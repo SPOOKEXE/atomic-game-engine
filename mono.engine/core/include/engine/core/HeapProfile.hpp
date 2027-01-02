@@ -309,7 +309,7 @@ namespace engine::core {
 		//
 		// Past it the depth is still tracked so the matching pop stays balanced,
 		// exactly as `FrameGraph` does and for the same reason.
-		static constexpr uint32_t MAXIMUM_DEPTH = 32;
+		static constexpr uint32_t MAXIMUM_DEPTH = 64;
 
 		// Opens a tag scope on the calling thread and returns what to restore.
 		//
@@ -428,9 +428,6 @@ namespace engine::core {
 		//
 		// @param enabled Whether `Sample` should record.
 		static void SetSamplingEnabled(bool enabled);
-
-		// Reports whether sampling is on.
-		static bool IsSampling();
 
 		// Records one reading of every tracked node, if sampling is on.
 		//
@@ -591,6 +588,28 @@ namespace engine::core {
 
 		  private:
 			bool Previous;
+		};
+
+		// Goes on under a tag another thread has open, as `Current` gave it, until
+		// destruction. For a thread that does a part of that thread's work, so that
+		// what it allocates is filed under the work and not under the thread.
+		class AdoptedScope {
+		  public:
+			// Leaves the thread's own scopes for the one of index `node`.
+			explicit AdoptedScope(uint32_t node);
+
+			// Returns to the thread's own scopes.
+			~AdoptedScope();
+
+			// A scope owns one thread's place in the tree and cannot be copied.
+			AdoptedScope(const AdoptedScope &) = delete;
+
+			// A scope cannot take ownership of another's place by copy.
+			AdoptedScope &operator=(const AdoptedScope &) = delete;
+
+		  private:
+			uint32_t PreviousNode;
+			uint32_t PreviousDepth;
 		};
 
 		// Attributes every allocation made on this thread, until the enclosing

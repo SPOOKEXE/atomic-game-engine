@@ -116,6 +116,25 @@
           ]
         },
         {
+          "id": "client.network",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "network_inspect",
+            "network_conditions"
+          ]
+        },
+        {
+          "id": "client.updates",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "update_counts"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -800,6 +819,76 @@
             "type": "object"
           },
           "name": "device_emulation"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "seconds": {
+                "description": "The window of `recent` and `series`. Default 5.",
+                "maximum": 60.0,
+                "minimum": 0,
+                "type": "number"
+              },
+              "series": {
+                "description": "List the samples. Default false.",
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "network_inspect"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "interrupt_seconds": {
+                "maximum": 600,
+                "minimum": 0,
+                "type": "number"
+              },
+              "profile": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "network_conditions"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "description": "Places to answer with, 50 when left out.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "only_suspects": {
+                "description": "Leave out what is not suspect.",
+                "type": "boolean"
+              },
+              "reset": {
+                "description": "Forget every count after this answer, for a fresh measurement.",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "update_counts"
         },
         {
           "input_schema": {
@@ -3792,6 +3881,12 @@
       }
     },
     "resources": {
+      "atomic://agents/browserclient": {
+        "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (browserclient)",
+        "uri": "atomic://agents/browserclient"
+      },
       "atomic://agents/cdn": {
         "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -3882,6 +3977,12 @@
         "name": "AGENTS.md (engine/core)",
         "uri": "atomic://agents/engine/core"
       },
+      "atomic://agents/engine/dashboard": {
+        "description": "The invariants specific to engine/dashboard. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/dashboard)",
+        "uri": "atomic://agents/engine/dashboard"
+      },
       "atomic://agents/engine/datastore": {
         "description": "The invariants specific to engine/datastore. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -3941,6 +4042,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/input)",
         "uri": "atomic://agents/engine/input"
+      },
+      "atomic://agents/engine/inputactions": {
+        "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/inputactions)",
+        "uri": "atomic://agents/engine/inputactions"
       },
       "atomic://agents/engine/msl": {
         "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
@@ -4044,6 +4151,12 @@
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
       },
+      "atomic://agents/engine/vegetation": {
+        "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/vegetation)",
+        "uri": "atomic://agents/engine/vegetation"
+      },
       "atomic://agents/engine/videocodec": {
         "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -4062,6 +4175,12 @@
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
       },
+      "atomic://agents/installer": {
+        "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (installer)",
+        "uri": "atomic://agents/installer"
+      },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -4079,6 +4198,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (root)",
         "uri": "atomic://agents/root"
+      },
+      "atomic://agents/scripts": {
+        "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (scripts)",
+        "uri": "atomic://agents/scripts"
       },
       "atomic://agents/server": {
         "description": "The invariants specific to server. AGENTS.md rule: read this before changing anything in it.",
@@ -4169,6 +4294,12 @@
         "mimeType": "application/json",
         "name": "The engine API dump",
         "uri": "atomic://bindings/api-dump"
+      },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
       }
     },
     "tools": {
@@ -4218,6 +4349,39 @@
           "type": "object"
         },
         "name": "engine_components"
+      },
+      "update_counts": {
+        "description": "Which places of the engine updated something, how often, over how many rows, and how many rows were new. Finds what runs in every frame although nothing changed. `verdict` is `unchanged`, `scan`, `split` or `always` for a suspect, explained in `verdicts`, and `none` otherwise. Suspects come first, the worst on top. `total` is since collection began or `reset`, over `closed_frames`; `shown` is one statistic of the last ten. `visited` and `changed` are null where a place does not count rows. The first call switches collection on and holds nothing: call again after a few seconds. Collection stays on and costs about a microsecond for each system that runs.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "description": "Places to answer with, 50 when left out.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "only_suspects": {
+              "description": "Leave out what is not suspect.",
+              "type": "boolean"
+            },
+            "reset": {
+              "description": "Forget every count after this answer, for a fresh measurement.",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "update_counts"
       },
       "world_list": {
         "description": "Every scene, with its state, its tick statistics and how many instances it holds, not counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A world is a scene; the universe is the game.",
@@ -6777,7 +6941,7 @@
         "name": "release_scene_snapshot"
       },
       "export_gltf_scene": {
-        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and perspective cameras. Unavailable source facts are listed explicitly.",
+        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and cameras. Unavailable source facts are listed explicitly.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -7622,6 +7786,46 @@
           "type": "object"
         },
         "name": "device_emulation"
+      },
+      "network_conditions": {
+        "description": "Reads or changes the network this program simulates. `profile` is a name, optionally with changes after commas: `mobile` or `mobile,latency-ms=120,down.loss-percent=5`; `off` ends it. It applies at once to open connections. `interrupt_seconds` loses everything both ways for that long. With no argument it only answers what is in force and which names are known. Up is client to server. A shipping build refuses a change.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "interrupt_seconds": {
+              "maximum": 600,
+              "minimum": 0,
+              "type": "number"
+            },
+            "profile": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "network_conditions"
+      },
+      "network_inspect": {
+        "description": "Reads this program's network connections: traffic by message kind and by channel, round trip, loss, queue, replicated rows, prediction corrections and what the simulated network did. `recent` is what changed over the last `seconds`, `total` is since the connection opened. Ten samples a second are kept for a minute; `series` lists them, oldest first. A server adds one row for each client.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "description": "The window of `recent` and `series`. Default 5.",
+              "maximum": 60.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            "series": {
+              "description": "List the samples. Default false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "network_inspect"
       }
     }
   },
@@ -7739,6 +7943,25 @@
           "state": "active",
           "tools": [
             "device_emulation"
+          ]
+        },
+        {
+          "id": "client.network",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "network_inspect",
+            "network_conditions"
+          ]
+        },
+        {
+          "id": "client.updates",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "update_counts"
           ]
         },
         {
@@ -8299,6 +8522,76 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "seconds": {
+                "description": "The window of `recent` and `series`. Default 5.",
+                "maximum": 60.0,
+                "minimum": 0,
+                "type": "number"
+              },
+              "series": {
+                "description": "List the samples. Default false.",
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "network_inspect"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "interrupt_seconds": {
+                "maximum": 600,
+                "minimum": 0,
+                "type": "number"
+              },
+              "profile": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "network_conditions"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "description": "Places to answer with, 50 when left out.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "only_suspects": {
+                "description": "Leave out what is not suspect.",
+                "type": "boolean"
+              },
+              "reset": {
+                "description": "Forget every count after this answer, for a fresh measurement.",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "update_counts"
+        },
+        {
+          "input_schema": {
             "properties": {
               "contract_version": {
                 "type": "string"
@@ -8627,6 +8920,12 @@
       }
     },
     "resources": {
+      "atomic://agents/browserclient": {
+        "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (browserclient)",
+        "uri": "atomic://agents/browserclient"
+      },
       "atomic://agents/cdn": {
         "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8717,6 +9016,12 @@
         "name": "AGENTS.md (engine/core)",
         "uri": "atomic://agents/engine/core"
       },
+      "atomic://agents/engine/dashboard": {
+        "description": "The invariants specific to engine/dashboard. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/dashboard)",
+        "uri": "atomic://agents/engine/dashboard"
+      },
       "atomic://agents/engine/datastore": {
         "description": "The invariants specific to engine/datastore. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8776,6 +9081,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/input)",
         "uri": "atomic://agents/engine/input"
+      },
+      "atomic://agents/engine/inputactions": {
+        "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/inputactions)",
+        "uri": "atomic://agents/engine/inputactions"
       },
       "atomic://agents/engine/msl": {
         "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
@@ -8879,6 +9190,12 @@
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
       },
+      "atomic://agents/engine/vegetation": {
+        "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/vegetation)",
+        "uri": "atomic://agents/engine/vegetation"
+      },
       "atomic://agents/engine/videocodec": {
         "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8897,6 +9214,12 @@
         "name": "AGENTS.md (engine/world)",
         "uri": "atomic://agents/engine/world"
       },
+      "atomic://agents/installer": {
+        "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (installer)",
+        "uri": "atomic://agents/installer"
+      },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -8914,6 +9237,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (root)",
         "uri": "atomic://agents/root"
+      },
+      "atomic://agents/scripts": {
+        "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (scripts)",
+        "uri": "atomic://agents/scripts"
       },
       "atomic://agents/server": {
         "description": "The invariants specific to server. AGENTS.md rule: read this before changing anything in it.",
@@ -8998,6 +9327,12 @@
         "mimeType": "application/json",
         "name": "The engine API dump",
         "uri": "atomic://bindings/api-dump"
+      },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
       }
     },
     "tools": {
@@ -9047,6 +9382,39 @@
           "type": "object"
         },
         "name": "engine_components"
+      },
+      "update_counts": {
+        "description": "Which places of the engine updated something, how often, over how many rows, and how many rows were new. Finds what runs in every frame although nothing changed. `verdict` is `unchanged`, `scan`, `split` or `always` for a suspect, explained in `verdicts`, and `none` otherwise. Suspects come first, the worst on top. `total` is since collection began or `reset`, over `closed_frames`; `shown` is one statistic of the last ten. `visited` and `changed` are null where a place does not count rows. The first call switches collection on and holds nothing: call again after a few seconds. Collection stays on and costs about a microsecond for each system that runs.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "description": "Places to answer with, 50 when left out.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "only_suspects": {
+              "description": "Leave out what is not suspect.",
+              "type": "boolean"
+            },
+            "reset": {
+              "description": "Forget every count after this answer, for a fresh measurement.",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "update_counts"
       },
       "world_list": {
         "description": "Every scene, with its state, its tick statistics and how many instances it holds, not counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A world is a scene; the universe is the game.",
@@ -9683,6 +10051,46 @@
           "type": "object"
         },
         "name": "device_emulation"
+      },
+      "network_conditions": {
+        "description": "Reads or changes the network this program simulates. `profile` is a name, optionally with changes after commas: `mobile` or `mobile,latency-ms=120,down.loss-percent=5`; `off` ends it. It applies at once to open connections. `interrupt_seconds` loses everything both ways for that long. With no argument it only answers what is in force and which names are known. Up is client to server. A shipping build refuses a change.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "interrupt_seconds": {
+              "maximum": 600,
+              "minimum": 0,
+              "type": "number"
+            },
+            "profile": {
+              "maxLength": 1024,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "network_conditions"
+      },
+      "network_inspect": {
+        "description": "Reads this program's network connections: traffic by message kind and by channel, round trip, loss, queue, replicated rows, prediction corrections and what the simulated network did. `recent` is what changed over the last `seconds`, `total` is since the connection opened. Ten samples a second are kept for a minute; `series` lists them, oldest first. A server adds one row for each client.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "seconds": {
+              "description": "The window of `recent` and `series`. Default 5.",
+              "maximum": 60.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            "series": {
+              "description": "List the samples. Default false.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "network_inspect"
       }
     }
   }

@@ -3,11 +3,14 @@
 // What one Render call did: pass activity, frame results and GPU memory statistics.
 
 #include <engine/core/Name.hpp>
+#include <engine/render/SurfaceView.hpp>
 #include <engine/render/capture/SpatialDepthFrame.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace engine::render {
@@ -42,7 +45,13 @@ namespace engine::render {
 		bool Ribbons = false;
 		// Whether the recorded view had highlights covering drawn rows.
 		bool Highlights = false;
+		// Whether the recorded view had projected decals.
+		bool Decals = false;
 	};
+
+	// Joins a capture node's name to a depth in the name its deeper captures are
+	// timed under: `surface-capture.depth-2`. The first depth keeps the node's name.
+	inline constexpr std::string_view CAPTURE_DEPTH_PASS = ".depth-";
 
 	// What one `Render` call submitted, and whether it reached the display.
 	//
@@ -95,6 +104,13 @@ namespace engine::render {
 		// @since v0.8
 		uint32_t SurfacePasses = 0;
 
+		// The same passes by how many mirrors they were seen through, the first
+		// entry being those the view itself sees, and the pixels they covered.
+		//@{
+		std::array<uint32_t, MAX_PORTAL_DEPTH> SurfacePassesByDepth{};
+		std::array<uint64_t, MAX_PORTAL_DEPTH> SurfacePixelsByDepth{};
+		//@}
+
 		// How many surface slots had their textures built or resized this
 		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more
 		// slots to size than that finishes over the following frames.
@@ -127,8 +143,8 @@ namespace engine::render {
 		// @since v0.10
 		uint32_t Particles = 0;
 
-		// How many particle quads reached a draw in any camera pass. This may exceed
-		// Particles when portals draw the pool again. Zero means resident simulation
+		// How many particles reached a draw in any camera or shadow pass. This may
+		// exceed Particles when portals or shadows draw the pool again. Zero means resident simulation
 		// changed no scene pixel and the particle image can remain cached.
 		uint32_t ParticlesDrawn = 0;
 
@@ -179,11 +195,12 @@ namespace engine::render {
 		uint64_t QueueTransferBytes = 0;
 		//@}
 
-		// Bytes actually copied from CPU staging memory, and any dedicated SDL
-		// copy command buffers that carried them. Unlike the scheduled figures
-		// above, these are observed backend traffic for this frame. Ordinary frame
-		// uploads are recorded into the main buffer, so a non-zero buffer count
-		// identifies a transfer that could not join the batch.
+		// Bytes the frame's own passes copied from CPU staging memory, and any
+		// dedicated SDL copy command buffers that carried them. Content that
+		// arrives between frames is not in it: `core::GpuTraffic` counts every
+		// copy by label. Ordinary frame uploads are recorded into the main
+		// buffer, so a non-zero buffer count identifies a transfer that could not
+		// join the batch.
 		//@{
 		uint64_t UploadedBytes = 0;
 		uint32_t UploadCommandBuffers = 0;
@@ -290,12 +307,33 @@ namespace engine::render {
 		uint64_t Resources = 0;
 	};
 
-	// One content mesh's live instance rows and the latest staged GPU delta.
-	// A row is one `GpuInstance`, so `StagedBytes` is exact transfer payload.
+	// The smooth ground of the view drawn last. Zeros for a view without any.
+	// @since v0.28
+	// @client
+	struct GroundResidency {
+		// Chunks shown, and those that are still to come before the next ones are.
+		uint32_t Chunks = 0;
+		uint32_t ChunksWaiting = 0;
+		// Device memory of the chunks of every world's ground.
+		uint64_t Bytes = 0;
+		// Whether what is shown is what was asked for last.
+		bool Settled = false;
+		// Metres round the eye within which it is as fine as it gets, though not all may be there yet.
+		float FineWithin = 0.0f;
+	};
+
+	// What one mesh or texture holds on the device, over every world that has it,
+	// whether it was delivered or made by the program. A mesh also has its live
+	// instance rows and the latest staged delta of them. A row is one
+	// `GpuInstance`, so `StagedBytes` is exact transfer payload.
 	// @client
 	struct AssetResidencyStatistics {
-		// Asset whose instance residency is being measured.
 		core::Name Name;
+		// A texture and a mesh may have one name and are two rows then.
+		bool Texture = false;
+		// Device bytes: geometry of a mesh, the levels held of a texture.
+		// @since v0.28
+		uint64_t DeviceBytes = 0;
 		// Instance rows already resident on the device.
 		uint32_t ResidentInstances = 0;
 		// Instance rows included in the latest staged delta.

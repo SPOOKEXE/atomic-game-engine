@@ -29,7 +29,7 @@ namespace engine::render {
 	// Parts deformed, vertices stored and dispatches recorded by the last frame's
 	// stage, and the device milliseconds of the most recent stage whose
 	// timestamps resolved (negative before any), measured while the renderer
-	// profiles at its full tier or with `ENGINE_DEFORM_TIMING` set.
+	// profiles at its full tier or with `render.deform-timing` on.
 	struct MeshDeformFrame {
 		uint32_t Parts = 0;
 		uint32_t Vertices = 0;

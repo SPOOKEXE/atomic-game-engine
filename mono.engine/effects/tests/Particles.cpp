@@ -6,6 +6,8 @@
 // screenshot: a block whose live prefix is off by one loses a particle somewhere
 // off camera, and the frame looks fine.
 
+#include "HostileRows.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -28,12 +30,17 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <set>
+#include <span>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.effects.particles")
 
@@ -323,6 +330,83 @@ TEST_CASE("a burst asked of an emitter just taken out of storage is not lost", "
 	CHECK(store.Resource<ParticleSystem>()->Statistics.Live == 10);
 }
 
+TEST_CASE("a world loaded over emitters keeps nothing of their pool", "[effects][snapshot]") {
+	const auto running = [](Store &store, bool device, int more) {
+		const Entity first = MakeEmitter(store);
+		store.ResourceMutable<ParticleSystem>()->DeviceStepped = device;
+		Settings(store, first).Rate = 40.0f;
+		std::vector<Entity> others;
+		for (int at = 0; at < more; at++) {
+			others.push_back(
+				store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter")))
+			);
+			store.SetParent(others.back(), store.ParentOf(first));
+			Settings(store, others.back()).Rate = 10.0f + float(at);
+		}
+		for (int tick = 0; tick < 20; tick++)
+			Frame(store, 1.0f / 60.0f);
+		return std::pair{first, others};
+	};
+
+	for (const bool device : {false, true}) {
+		INFO("device " << device);
+		Store source{"source"};
+		const Entity emitter = running(source, device, 1).first;
+		engine::core::ByteWriter writer;
+		REQUIRE(source.Save(writer));
+
+		// Many blocks, some of them freed and some still retiring.
+		Store used{"used"};
+		const auto [kept, others] = running(used, device, 12);
+		for (size_t at = 0; at < others.size(); at += 2)
+			used.Destroy(others[at]);
+		Settings(used, others[1]).Enabled = false;
+		Frame(used, 1.0f / 60.0f);
+		{
+			const auto &pool = *used.Resource<ParticleSystem>();
+			REQUIRE(pool.SpawnStates.size() > 2);
+			REQUIRE((!pool.FreeSlots.empty() || !pool.RetiringBlocks.empty()));
+
+			// The reader clears whatever it is given, not only the new pool a load hands it.
+			ParticleSystem worn = pool;
+			engine::core::ByteReader none({});
+			engine::ecs::Components::Describe(engine::ecs::Components::Of<ParticleSystem>())
+				.Read(none, &worn, 1);
+			CHECK(worn.SpawnStates.empty());
+			CHECK(worn.RuntimeStates.empty());
+			CHECK(worn.FreeSlots.empty());
+			CHECK(worn.RetiringBlocks.empty());
+		}
+		Store fresh{"fresh"};
+		for (Store *store : {&used, &fresh}) {
+			engine::core::ByteReader reader(writer.Bytes());
+			REQUIRE(store->Load(reader));
+			const auto &pool = *store->Resource<ParticleSystem>();
+			CHECK(pool.Blocks.empty());
+			CHECK(pool.SpawnStates.empty());
+			CHECK(pool.RuntimeStates.empty());
+			CHECK(pool.FreeSlots.empty());
+			CHECK(pool.RetiringBlocks.empty());
+			CHECK(pool.Births.empty());
+			CHECK(pool.Reserved.empty());
+			CHECK(pool.Free.empty());
+			CHECK(pool.States.empty());
+			CHECK(store->Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+			// How large a pool is belongs to whoever draws the world, so it is asked for again.
+			REQUIRE(pool.MaximumCapacity == 0);
+			engine::effects::InstallParticles(*store, 4096);
+			store->ResourceMutable<ParticleSystem>()->DeviceStepped = device;
+			for (int tick = 0; tick < 20; tick++)
+				Frame(*store, 1.0f / 60.0f);
+			const auto &again = *store->Resource<ParticleSystem>();
+			CHECK(again.Blocks.size() == 2);
+			CHECK(again.SpawnStates.size() == 2);
+			CHECK(again.Statistics.EmittersRefused == 0);
+			if (!device) CHECK(again.Statistics.Live > 0);
+		}
+	}
+}
+
 TEST_CASE("a disabled emitter keeps its block until its particles are gone", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
@@ -376,6 +460,216 @@ TEST_CASE("an emitter edit moves the layout only when a batch field changes", "[
 	REQUIRE(store.SetProperty(emitter, engine::core::Name("Effect"), &thermal, sizeof(thermal)));
 	Frame(store, 0.0f);
 	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 2);
+
+	store.ClearChanges();
+	Settings(store, emitter).DepthFade = 0.5f;
+	Frame(store, 0.0f);
+	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 3);
+
+	store.ClearChanges();
+	Settings(store, emitter).HaloSize = 6.0f;
+	Frame(store, 0.0f);
+	CHECK(store.Resource<ParticleSystem>()->LayoutRevision == layout + 4);
+}
+
+// Emitters are refreshed in the middle of a tick. What moves after that is cleared before
+// they are refreshed again, and only the emitters it carries may become other ones by it.
+TEST_CASE("an emitter whose parent stands is left alone while other things move", "[effects]") {
+	Store store("effects_test");
+	const Entity emitter = MakeEmitter(store);
+	const Entity part = store.ParentOf(emitter);
+	Settings(store, emitter).Rate = 10.0f;
+	Settings(store, emitter).VelocityInheritance = 1.0f;
+	engine::scene::PartDesc desc;
+	desc.Simulated = false;
+	const Entity stranger = engine::scene::MakePart(store, desc);
+	const auto place = [&](Entity moved, float x) {
+		store.GetMutable<engine::scene::Transform>(moved)->Frame.Position.X = x;
+	};
+	const auto tick = [&](auto &&late) {
+		engine::scene::ResolveAttachments(store);
+		engine::effects::RefreshEmitters(store);
+		late();
+		store.ClearChanges();
+	};
+	const auto nothing = [] {};
+	tick(nothing);
+	tick(nothing);
+	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
+	REQUIRE(slot != NO_SLOT);
+	const auto block = [&]() -> const engine::effects::EmitterBlock & {
+		return store.Resource<ParticleSystem>()->Blocks[slot];
+	};
+	const auto resident = [&] { return store.Resource<ParticleSystem>()->ResidentRevision; };
+
+	uint32_t revision = block().Revision;
+	const uint64_t sent = resident();
+	for (int step = 1; step <= 5; ++step)
+		tick([&] { place(stranger, float(step)); });
+	CHECK(block().Revision == revision);
+	CHECK(resident() == sent);
+
+	// Its own part moved in the same way is seen in the next tick, and once.
+	tick([&] { place(part, 7.0f); });
+	CHECK(block().Frame.Position.X == 0.0f);
+	tick(nothing);
+	CHECK(block().Frame.Position.X == 7.0f);
+	CHECK(block().Revision != revision);
+	revision = block().Revision;
+	tick([&] { place(stranger, 0.0f); });
+	tick(nothing);
+	CHECK(block().Revision == revision);
+
+	// So are its size and its speed, which leave the frame as it was.
+	tick([&] { store.GetMutable<engine::scene::Bounds>(part)->HalfExtent.X = 4.0f; });
+	tick(nothing);
+	CHECK(store.Resource<ParticleSystem>()->SpawnStates[slot].Half.X == 4.0f);
+	CHECK(block().Revision != revision);
+	revision = block().Revision;
+	engine::scene::Motion rising;
+	rising.Linear.Y = 3.0f;
+	tick([&] { store.Set(part, rising); });
+	tick(nothing);
+	CHECK(store.Resource<ParticleSystem>()->SpawnStates[slot].Inherited.Y == 3.0f);
+	CHECK(block().Revision != revision);
+
+	// A field the emitter lies in moves with its part, which is not the emitter's parent.
+	engine::scene::VectorField3D wind;
+	wind.Vector = {1.0f, 0.0f, 0.0f};
+	store.Set(stranger, wind);
+	store.SetParent(part, stranger);
+	tick(nothing);
+	tick(nothing);
+	REQUIRE(block().ForceField.Source == stranger);
+	revision = block().Revision;
+	tick([&] { place(stranger, 12.0f); });
+	tick(nothing);
+	CHECK(block().ForceField.Frame.Position.X == 12.0f);
+	CHECK(block().Revision != revision);
+}
+
+// Most ticks ask only the emitters that something was done to. A second world that asks all of
+// them in every tick has to come to the same rows, and a reader has to be told of each that changed.
+TEST_CASE("asking only the emitters that something concerns changes no block", "[effects]") {
+	using engine::effects::EmitterBlock;
+	constexpr size_t PARTS = 12;
+	struct World {
+		Store Rows{"effects_test"};
+		std::vector<Entity> Parts, Points, Emitters;
+		std::map<uint32_t, std::array<uint32_t, 3>> Seen;
+	};
+	std::array<World, 2> worlds;
+	const auto kind = engine::ecs::Classes::Find;
+	for (World &world : worlds) {
+		Store &store = world.Rows;
+		world.Emitters.push_back(MakeEmitter(store));
+		store.ResourceMutable<ParticleSystem>()->DeviceStepped = true;
+		world.Parts.push_back(store.ParentOf(world.Emitters[0]));
+		while (world.Parts.size() < PARTS) {
+			engine::scene::PartDesc desc;
+			desc.Simulated = false;
+			world.Parts.push_back(engine::scene::MakePart(store, desc));
+		}
+		for (size_t part = 0; part < PARTS; part++) {
+			const Entity point = store.CreateInstance(kind(engine::core::Name("Attachment")));
+			store.SetParent(point, world.Parts[part]);
+			world.Points.push_back(point);
+			for (int each = 0; each < 4; each++) {
+				const Entity emitter = store.CreateInstance(kind(engine::core::Name("ParticleEmitter")));
+				store.SetParent(emitter, each < 3 ? world.Parts[part] : point);
+				ParticleEmitter &settings = Settings(store, emitter);
+				settings.Rate = 5.0f;
+				settings.Lifetime = NumberRange{0.2f, 0.4f};
+				settings.VelocityInheritance = part % 3 == 0 && each == 1 ? 1.0f : 0.0f;
+				settings.RateOverDistance = part % 4 == 0 && each == 2 ? 3.0f : 0.0f;
+				if (part % 5 == 1 && each == 2) settings.TrailOf = world.Emitters.back();
+				world.Emitters.push_back(emitter);
+			}
+		}
+		engine::scene::VectorField3D wind;
+		wind.Vector = {1.0f, 0.0f, 0.0f};
+		store.Set(world.Parts[2], wind);
+	}
+
+	uint32_t dice = 7;
+	const auto roll = [&](uint32_t sides) {
+		dice = dice * 1664525u + 1013904223u;
+		return (dice >> 8) % sides;
+	};
+	size_t narrower = 0;
+	uint64_t told = 0;
+	for (int tick = 0; tick < 600; tick++) {
+		const uint32_t what = roll(12), which = roll(1000), late = roll(PARTS);
+		const float value = float(roll(100)) * 0.1f;
+		for (size_t at = 0; at < worlds.size(); at++) {
+			Store &store = worlds[at].Rows;
+			const Entity part = worlds[at].Parts[which % PARTS];
+			const Entity emitter = worlds[at].Emitters[which % worlds[at].Emitters.size()];
+			const auto turned = [&](Entity moved) {
+				auto &frame = store.GetMutable<engine::scene::Transform>(moved)->Frame;
+				frame.Position.X = value;
+			};
+			if (what < 4) turned(part);
+			if (what == 4)
+				store.GetMutable<engine::scene::Attachment>(worlds[at].Points[which % PARTS])
+					->Frame.Position.Y = value;
+			if (what == 5) Settings(store, emitter).Rate = value * 4.0f;
+			if (what == 6) Settings(store, emitter).Enabled = !Settings(store, emitter).Enabled;
+			if (what == 7) (void)engine::effects::EmitParticles(store, emitter, 3);
+			if (what == 8) store.GetMutable<engine::scene::Bounds>(part)->HalfExtent.X = value;
+			if (what == 9) {
+				engine::scene::Motion motion;
+				motion.Linear.Y = value;
+				store.Set(part, motion);
+			}
+			if (what == 10 && which % 5 == 0) store.SetParent(emitter, part);
+			if (what == 11 && which % 5 == 0) Settings(store, emitter).MaxParticles = int(which % 40);
+
+			auto &system = *store.ResourceMutable<ParticleSystem>();
+			if (at == 1) system.RefreshRequested = true;
+			engine::scene::ResolveAttachments(store);
+			const uint32_t generation = system.ClaimGeneration;
+			engine::effects::RefreshEmitters(store);
+			if (at == 0) narrower += system.ClaimGeneration == generation;
+			(void)engine::effects::StepParticles(store, 1.0f / 60.0f);
+			// Something moves after them, so that no list of what was written is whole.
+			if (tick % 3 != 0) turned(worlds[at].Parts[late]);
+			store.ClearChanges();
+		}
+
+		const auto &some = *worlds[0].Rows.Resource<ParticleSystem>();
+		const auto &all = *worlds[1].Rows.Resource<ParticleSystem>();
+		INFO("tick " << tick << " did " << what << " to " << which);
+		REQUIRE(some.Blocks.size() == all.Blocks.size());
+		REQUIRE(some.Statistics.Blocks == all.Statistics.Blocks);
+		REQUIRE(some.LayoutRevision == all.LayoutRevision);
+		REQUIRE(some.ResidentRevision == all.ResidentRevision);
+		for (uint32_t index = 0; index < some.Blocks.size(); index++) {
+			const EmitterBlock &one = some.Blocks[index], &other = all.Blocks[index];
+			INFO("block " << index);
+			REQUIRE(one.Capacity == other.Capacity);
+			const std::array<uint32_t, 3> now{one.Generation, one.Revision, one.CurveRevision};
+			if (worlds[0].Seen[index] != now) REQUIRE(some.RowChangedSince(index, told));
+			worlds[0].Seen[index] = now;
+			REQUIRE(now == std::array{other.Generation, other.Revision, other.CurveRevision});
+			if (one.Capacity == 0) continue;
+			REQUIRE(one.First == other.First);
+			REQUIRE(one.Owner == other.Owner);
+			REQUIRE(one.Frame.Position == other.Frame.Position);
+			REQUIRE(one.Source == other.Source);
+			REQUIRE(one.TrailRate == other.TrailRate);
+			REQUIRE(one.ForceField.Source == other.ForceField.Source);
+			REQUIRE(some.SpawnStates[index].Half == all.SpawnStates[index].Half);
+			REQUIRE(some.SpawnStates[index].Inherited == all.SpawnStates[index].Inherited);
+			REQUIRE(some.RuntimeStates[index].Requested == all.RuntimeStates[index].Requested);
+			REQUIRE(some.RuntimeStates[index].Live == all.RuntimeStates[index].Live);
+			REQUIRE(some.RuntimeStates[index].ContinuousRate == all.RuntimeStates[index].ContinuousRate);
+			REQUIRE(some.RuntimeStates[index].DeviceRetiring == all.RuntimeStates[index].DeviceRetiring);
+		}
+		told = some.ResidentRevision;
+	}
+	// Otherwise this compared a thing with itself.
+	CHECK(narrower > 100);
 }
 
 TEST_CASE("a pool that is full refuses blocks rather than overlapping them", "[effects]") {
@@ -563,7 +857,7 @@ TEST_CASE("a fractional rate still emits", "[effects]") {
 	Settings(store, emitter).Lifetime = NumberRange{10.0f, 10.0f};
 
 	// **One immediately, then three over the second**, which is the other half of
-	// the accumulator's job and the one a dancing-fox emitter at a fifth of a
+	// the accumulator's job and the one a slow fox emitter at a fifth of a
 	// particle a second found: a block starts owing one, so "enable it and it
 	// starts" is true at every rate. Without it an author sees nothing for five
 	// seconds, turns the rate up, gets a crowd, and never learns the first one
@@ -715,6 +1009,51 @@ TEST_CASE("distance emission follows parent travel rather than frame time", "[ef
 	CHECK(Frame(store, 0.0f).Emitted == 6);
 }
 
+TEST_CASE("distance emission counts no way over a cut", "[effects]") {
+	for (const bool device : {false, true})
+		for (const bool attached : {false, true}) {
+			INFO("device " << device << ", on an attachment " << attached);
+			Store store("effects_test");
+			const Entity emitter = MakeEmitter(store);
+			const Entity part = store.ParentOf(emitter);
+			if (attached) {
+				const Entity point = store.CreateInstance(engine::scene::AttachmentClass(), "Point");
+				REQUIRE(store.SetParent(point, part));
+				REQUIRE(store.SetParent(emitter, point));
+			}
+			auto *system = store.ResourceMutable<ParticleSystem>();
+			system->DeviceStepped = device;
+			Settings(store, emitter).Rate = 0.0f;
+			Settings(store, emitter).RateOverDistance = 2.0f;
+			Settings(store, emitter).Lifetime = NumberRange{10.0f, 10.0f};
+
+			// What this frame asks for: a device counts all requests so far.
+			uint32_t before = 0;
+			const auto asked = [&] {
+				const auto emitted = static_cast<uint32_t>(Frame(store, 0.0f).Emitted);
+				if (!device) return emitted;
+				const uint32_t total =
+					system->RuntimeStates[store.Get<EmitterSlot>(emitter)->Index].Requested;
+				return total - std::exchange(before, total);
+			};
+			const auto move = [&](float way) {
+				store.GetMutable<engine::scene::Transform>(part)->Frame.Position.X += way;
+			};
+			CHECK(asked() == 0);
+			move(3.0f);
+			CHECK(asked() == 6);
+			for (const float place : {100.0f, -400.0f}) {
+				REQUIRE(engine::scene::CutTo(store, part, CFrame{Vector3{place, 0.0f, 0.0f}}));
+				CHECK(asked() == 0);
+				// The way starts anew at the new place.
+				move(3.0f);
+				CHECK(asked() == 6);
+				const uint32_t index = store.Get<EmitterSlot>(emitter)->Index;
+				CHECK(system->Blocks[index].Frame.Position.X == place + 3.0f);
+			}
+		}
+}
+
 TEST_CASE("an emitter's cached frame follows reparenting and a moved attachment", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
@@ -751,6 +1090,71 @@ TEST_CASE("an emitter's cached frame follows reparenting and a moved attachment"
 	CHECK(store.Resource<ParticleSystem>()->Blocks[moved].Frame.Position == Vector3{9.0f, 2.0f, 0.0f});
 }
 
+TEST_CASE("a locked particle flies as a loose one does and goes with its part", "[effects]") {
+	constexpr float STEP = 1.0f / 60.0f;
+	// Turned every way, so no two axes can be mistaken for each other.
+	CFrame turned = CFrame::Angles(0.4f, 1.1f, -0.7f);
+	turned.Position = Vector3{30.0f, 5.0f, -12.0f};
+
+	const auto world = [&](Store &store, bool locked) {
+		const Entity emitter = MakeEmitter(store);
+		auto &settings = Settings(store, emitter);
+		settings.Rate = 60.0f;
+		settings.Lifetime = NumberRange{5.0f, 5.0f};
+		settings.Speed = NumberRange{2.0f, 6.0f};
+		settings.SpreadAngle = {30.0f, 30.0f};
+		settings.Acceleration = Vector3{1.0f, -4.0f, 0.5f};
+		settings.Drag = 0.2f;
+		settings.NoiseStrength = 2.0f;
+		settings.LockedToPart = locked;
+		store.GetMutable<engine::scene::Transform>(store.ParentOf(emitter))->Frame = turned;
+		return store.ParentOf(emitter);
+	};
+	Store lockedStore("effects_locked"), looseStore("effects_loose");
+	const Entity part = world(lockedStore, true);
+	(void)world(looseStore, false);
+	const auto &locked = *lockedStore.Resource<ParticleSystem>();
+	const auto &loose = *looseStore.Resource<ParticleSystem>();
+	const auto live = [](const ParticleSystem &system) { return system.RuntimeStates[0].Live; };
+
+	// While the part stands still, being locked to it changes nothing.
+	for (int step = 0; step < 60; ++step) {
+		Frame(lockedStore, STEP);
+		Frame(looseStore, STEP);
+	}
+	REQUIRE(live(locked) > 50);
+	REQUIRE(live(locked) == live(loose));
+	float apart = 0.0f, flown = 0.0f;
+	for (uint32_t row = 0; row < live(locked); ++row) {
+		const auto &one = locked.States[locked.Blocks[0].First + row];
+		const auto &other = loose.States[loose.Blocks[0].First + row];
+		REQUIRE(one.Seed == other.Seed);
+		apart = std::max(apart, (one.Position - other.Position).Magnitude());
+		flown = std::max(flown, (one.Position - turned.Position).Magnitude());
+	}
+	CHECK(flown > 3.0f);
+	CHECK(apart < 1.0e-2f);
+
+	// Then the part is somewhere else and turned another way, and they are where they were on it.
+	std::map<uint32_t, Vector3> before;
+	for (uint32_t row = 0; row < live(locked); ++row) {
+		const auto &state = locked.States[locked.Blocks[0].First + row];
+		before[state.Seed] = turned.PointToObjectSpace(state.Position);
+	}
+	CFrame moved = CFrame::Angles(-1.2f, 0.3f, 2.0f);
+	moved.Position = Vector3{-8.0f, 40.0f, 3.0f};
+	lockedStore.GetMutable<engine::scene::Transform>(part)->Frame = moved;
+	Frame(lockedStore, 1.0e-4f);
+	size_t followed = 0;
+	for (uint32_t row = 0; row < live(locked); ++row) {
+		const auto &state = locked.States[locked.Blocks[0].First + row];
+		const auto was = before.find(state.Seed);
+		if (was == before.end()) continue;
+		followed += (moved.PointToObjectSpace(state.Position) - was->second).Magnitude() < 1.0e-2f;
+	}
+	CHECK(followed == before.size());
+}
+
 TEST_CASE("a disabled emitter accepts a burst and clear invalidates its block", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
@@ -767,6 +1171,126 @@ TEST_CASE("a disabled emitter accepts a burst and clear invalidates its block", 
 	Frame(store, 0.0f);
 	CHECK(store.Resource<ParticleSystem>()->Statistics.Live == 0);
 	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
+}
+
+TEST_CASE("an emitter whose rate rises gets the rows for it and loses no particle", "[effects][device]") {
+	constexpr float STEP = 1.0f / 60.0f;
+	const auto start = [](Store &store, Entity emitter, float rate) {
+		Settings(store, emitter).Lifetime = NumberRange{1.0f, 1.0f};
+		Settings(store, emitter).Rate = rate;
+	};
+	const auto blockOf = [](const Store &store, Entity emitter) {
+		const uint32_t index = store.Get<EmitterSlot>(emitter)->Index;
+		REQUIRE(index != NO_SLOT);
+		return store.Resource<ParticleSystem>()->Blocks[index];
+	};
+	Store risen("effects_test"), steady("effects_test");
+	const Entity climbs = MakeEmitter(risen), even = MakeEmitter(steady);
+	start(risen, climbs, 1.0f);
+	start(steady, even, 100.0f);
+
+	// The age of each particle by its number. One that is gone before its second is over
+	// was overwritten or dropped.
+	std::map<uint32_t, float> alive;
+	size_t cut = 0, moves = 0;
+	uint32_t first = 0;
+	const auto step = [&](float rate) {
+		Settings(risen, climbs).Rate = rate;
+		Frame(risen, STEP);
+		Frame(steady, STEP);
+		const auto *system = risen.Resource<ParticleSystem>();
+		const auto block = blockOf(risen, climbs);
+		std::map<uint32_t, float> now;
+		for (uint32_t row = 0; row < system->Statistics.Live; ++row) {
+			const auto &state = system->States[block.First + row];
+			now[state.Seed] = state.Age;
+			CHECK(system->Instances[block.First + row].Position == state.Position);
+		}
+		for (const auto &[number, age] : alive)
+			cut += age + 2.0f * STEP < 1.0f && !now.contains(number) ? 1 : 0;
+		alive = std::move(now);
+		moves += std::exchange(first, block.First) != block.First ? 1 : 0;
+	};
+	for (int tick = 0; tick < 30; ++tick)
+		step(1.0f);
+	CHECK(alive.size() <= 2);
+	for (int tick = 0; tick < 90; ++tick)
+		step(100.0f);
+	const uint32_t wanted = steady.Resource<ParticleSystem>()->Statistics.Live;
+	CHECK(wanted > 95);
+	INFO("alive " << alive.size() << ", from the start " << wanted << ", cut short " << cut);
+	CHECK(std::abs(int(alive.size()) - int(wanted)) <= 2);
+	CHECK(cut == 0);
+
+	// A rate that wobbles or falls moves nothing, and one that climbs does it seldom.
+	moves = 0;
+	for (int tick = 0; tick < 60; ++tick)
+		step(100.0f + float(tick % 7) * 3.0f);
+	step(5.0f);
+	CHECK(moves == 0);
+	for (int tick = 0; tick < 300; ++tick)
+		step(100.0f + float(tick));
+	CHECK(moves <= 2);
+	CHECK(cut == 0);
+
+	// No more than its own limit.
+	Settings(risen, climbs).MaxParticles = 150;
+	Frame(risen, STEP);
+	Settings(risen, climbs).Rate = 1'000.0f;
+	Frame(risen, STEP);
+	CHECK(blockOf(risen, climbs).Capacity == 150);
+
+	// In a full pool it goes on with what it has, and gets its rows when some come free.
+	{
+		Store full("effects_test");
+		const Entity small = MakeEmitter(full, 40), large = MakeEmitter(full, 40);
+		start(full, large, 29.0f);
+		Frame(full, STEP);
+		start(full, small, 1.0f);
+		Frame(full, STEP);
+		Settings(full, small).Rate = 20.0f;
+		Frame(full, STEP);
+		CHECK(blockOf(full, small).Capacity < 21);
+		CHECK(blockOf(full, large).Capacity == 30);
+		full.DestroyInstance(large);
+		Frame(full, STEP);
+		Frame(full, STEP);
+		CHECK(blockOf(full, small).Capacity >= 21);
+	}
+
+	// A device moves the particles itself on its next step, and it may take a while to come
+	// to that. So the block stays the same one, and nobody gets the old rows while one of
+	// its particles can be alive.
+	{
+		Store device("effects_test");
+		const Entity emitter = MakeEmitter(device);
+		device.ResourceMutable<ParticleSystem>()->DeviceStepped = true;
+		start(device, emitter, 1.0f);
+		Frame(device, STEP);
+		const auto before = blockOf(device, emitter);
+		const uint32_t index = device.Get<EmitterSlot>(emitter)->Index;
+		const uint64_t layout = device.Resource<ParticleSystem>()->LayoutRevision;
+		Settings(device, emitter).Rate = 100.0f;
+		Frame(device, STEP);
+		const auto after = blockOf(device, emitter);
+		CHECK(device.Get<EmitterSlot>(emitter)->Index == index);
+		CHECK(after.Generation == before.Generation);
+		CHECK(after.Revision != before.Revision);
+		CHECK(after.Capacity >= 101);
+		CHECK(device.Resource<ParticleSystem>()->LayoutRevision != layout);
+		const auto claims = [&] {
+			const Entity other =
+				device.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter")));
+			REQUIRE(device.SetParent(other, device.ParentOf(emitter)));
+			start(device, other, 1.0f);
+			Frame(device, STEP);
+			return blockOf(device, other).First;
+		};
+		CHECK(claims() != before.First);
+		for (int tick = 0; tick < 62; ++tick)
+			Frame(device, STEP);
+		CHECK(claims() == before.First);
+	}
 }
 
 TEST_CASE("changing MaxParticles reclaims the block at the new capacity and keeps its row", "[effects]") {
@@ -893,6 +1417,210 @@ TEST_CASE("particle force controls survive component serialisation", "[effects]"
 	CHECK(restored.TangentialAcceleration == -5.0f);
 	CHECK(restored.Flipbook == FlipbookLayout::Grid16x16);
 	CHECK(restored.FlipbookFrames == 256);
+}
+
+TEST_CASE("an emitter's curves hold no more keypoints than were sent", "[effects][hostile]") {
+	engine::effects::RegisterEffectComponents();
+	const auto &type = engine::ecs::Components::Describe(
+		engine::ecs::Components::Find(engine::core::Name("effects.ParticleEmitter"))
+	);
+	// Four curves lead a row: three of numbers, then the colours.
+	for (const int huge : {0, 3}) {
+		INFO("curve " << huge);
+		engine::core::ByteWriter bytes;
+		for (int curve = 0; curve <= huge; ++curve)
+			bytes.WriteUInt32(curve == huge ? 0xFFFFFFFFu : 0u);
+		ParticleEmitter emitter;
+		engine::core::ByteReader reader(bytes.Bytes());
+		type.Read(reader, &emitter, 1);
+		CHECK(reader.Failed());
+	}
+
+	// More than fit are dropped, and what follows them is still read in its place.
+	ParticleEmitter plain;
+	plain.Size = {};
+	plain.Transparency = {};
+	plain.Squash = {};
+	plain.Colour = {};
+	plain.MaxParticles = 321;
+	plain.FlipbookFrames = 77;
+	engine::core::ByteWriter tail, bytes;
+	type.Write(tail, &plain, 1);
+	constexpr size_t EMPTY_CURVES = 4 * sizeof(uint32_t);
+	constexpr uint32_t KEYPOINTS = engine::core::SEQUENCE_CAPACITY + 5;
+	for (const int numbers : {3, 3, 3, 4}) {
+		bytes.WriteUInt32(KEYPOINTS);
+		for (uint32_t key = 0; key < KEYPOINTS; ++key) {
+			bytes.WriteFloat(static_cast<float>(key) / KEYPOINTS);
+			for (int number = 1; number < numbers; ++number)
+				bytes.WriteFloat(0.5f);
+		}
+	}
+	const auto rest = tail.Bytes().subspan(EMPTY_CURVES);
+	bytes.WriteRaw(rest.data(), rest.size());
+	ParticleEmitter restored;
+	engine::core::ByteReader reader(bytes.Bytes());
+	type.Read(reader, &restored, 1);
+	CHECK_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	CHECK(restored.Size.Count == engine::core::SEQUENCE_CAPACITY);
+	CHECK(restored.Colour.Count == engine::core::SEQUENCE_CAPACITY);
+	CHECK(restored.MaxParticles == 321);
+	CHECK(restored.FlipbookFrames == 77);
+}
+
+TEST_CASE("an emitter's numbers arrive as a script could set them", "[effects][hostile]") {
+	using Row = ParticleEmitter;
+	using engine::effects::testing::ThroughBytes;
+	constexpr std::string_view COMPONENT = "effects.ParticleEmitter";
+	engine::effects::testing::CheckHeldToSetters<Row>(
+		"ParticleEmitter",
+		COMPONENT,
+		{{&Row::Rate, "Rate"},
+		 {&Row::RateOverDistance, "RateOverDistance"},
+		 {&Row::Drag, "Drag"},
+		 {&Row::MaxSpeed, "MaxSpeed"},
+		 {&Row::NoiseStrength, "NoiseStrength"},
+		 {&Row::NoiseFrequency, "NoiseFrequency"},
+		 {&Row::VelocityInheritance, "VelocityInheritance"},
+		 {&Row::LightEmission, "LightEmission"},
+		 {&Row::LightInfluence, "LightInfluence"},
+		 {&Row::Brightness, "Brightness"},
+		 {&Row::ShapePartial, "ShapePartial"},
+		 {&Row::DepthFade, "DepthFade"},
+		 {&Row::HaloSize, "HaloSize"},
+		 {&Row::HaloStrength, "HaloStrength"},
+		 {&Row::TimeScale, "TimeScale"}},
+		{{&Row::MaxParticles, "MaxParticles"}}
+	);
+
+	// These have no range of their own, and must be numbers all the same.
+	constexpr float INFINITE = std::numeric_limits<float>::infinity();
+	for (const float value : {std::numeric_limits<float>::quiet_NaN(), INFINITE, -INFINITE}) {
+		INFO(value);
+		Row hostile;
+		for (NumberRange *range :
+			 {&hostile.Lifetime,
+			  &hostile.Speed,
+			  &hostile.Rotation,
+			  &hostile.RotationSpeed,
+			  &hostile.FlipbookFramerate})
+			*range = {value, value};
+		hostile.Size = NumberSequence(value);
+		hostile.Colour = ColorSequence(Color3{value, value, value});
+		hostile.Acceleration = {value, value, value};
+		hostile.SpreadAngle = {value, value};
+		hostile.NoiseScrollSpeed = hostile.RadialAcceleration = value;
+		hostile.TangentialAcceleration = hostile.ZOffset = value;
+		const Row back = ThroughBytes(COMPONENT, hostile);
+		CHECK(back.Lifetime == Row{}.Lifetime);
+		CHECK(back.Speed == Row{}.Speed);
+		CHECK(back.Rotation == Row{}.Rotation);
+		CHECK(back.RotationSpeed == Row{}.RotationSpeed);
+		CHECK(back.FlipbookFramerate == Row{}.FlipbookFramerate);
+		CHECK(back.Acceleration == Row{}.Acceleration);
+		CHECK(back.SpreadAngle == Row{}.SpreadAngle);
+		CHECK(back.NoiseScrollSpeed == Row{}.NoiseScrollSpeed);
+		CHECK(back.RadialAcceleration == Row{}.RadialAcceleration);
+		CHECK(back.TangentialAcceleration == Row{}.TangentialAcceleration);
+		CHECK(back.ZOffset == Row{}.ZOffset);
+		CHECK(std::isfinite(back.Size.Evaluate(0.5f)));
+		CHECK(std::isfinite(back.Colour.Evaluate(0.5f).G));
+	}
+
+	// An ordinal past the last of its enum is the default, not a value no case handles.
+	Row unnamed;
+	unnamed.EmissionDirection = static_cast<engine::scene::NormalId>(6);
+	unnamed.Orientation = static_cast<engine::effects::ParticleOrientation>(4);
+	unnamed.Shape = static_cast<ParticleShape>(4);
+	unnamed.ShapeStyle = static_cast<engine::effects::ParticleShapeStyle>(2);
+	unnamed.ShapeDirection = static_cast<engine::effects::ParticleShapeDirection>(3);
+	unnamed.Flipbook = static_cast<FlipbookLayout>(255);
+	unnamed.FlipbookPlayback = static_cast<FlipbookMode>(4);
+	unnamed.FlipbookFrames = 65535;
+	const Row named = ThroughBytes(COMPONENT, unnamed);
+	CHECK(named.EmissionDirection == Row{}.EmissionDirection);
+	CHECK(named.Orientation == Row{}.Orientation);
+	CHECK(named.Shape == Row{}.Shape);
+	CHECK(named.ShapeStyle == Row{}.ShapeStyle);
+	CHECK(named.ShapeDirection == Row{}.ShapeDirection);
+	CHECK(named.Flipbook == Row{}.Flipbook);
+	CHECK(named.FlipbookPlayback == Row{}.FlipbookPlayback);
+	CHECK(named.FlipbookFrames == 4096);
+}
+
+TEST_CASE(
+	"an emitter without a fade or a halo is saved as it was before there were any", "[effects][emitter]"
+) {
+	engine::effects::RegisterEffectClasses();
+	const auto &type =
+		engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::effects::ParticleEmitter>());
+	std::array<ParticleEmitter, 4> rows;
+	rows[0].SoftParticles = true;
+	rows[1].DepthFade = 1.5f;
+	rows[3].HaloSize = 8.0f;
+	rows[3].HaloStrength = 0.5f;
+	rows[2].Rate = 7.0f;
+	const auto written = [&](std::span<const ParticleEmitter> some) {
+		engine::core::ByteWriter bytes;
+		type.Write(bytes, some.data(), some.size());
+		return std::vector<std::byte>(bytes.Bytes().begin(), bytes.Bytes().end());
+	};
+	// A row used to end in one byte, whether its particles are soft.
+	const auto soft = written({&rows[0], 1}), plain = written({&rows[2], 1}), fading = written({&rows[1], 1});
+	CHECK(soft.back() == std::byte{1});
+	CHECK(plain.back() == std::byte{0});
+	CHECK(soft.size() == plain.size());
+	CHECK(fading.size() == plain.size() + sizeof(float));
+	CHECK(written({&rows[3], 1}).size() == plain.size() + 2 * sizeof(float));
+
+	const auto all = written(rows);
+	std::array<ParticleEmitter, 4> back;
+	back[0].DepthFade = back[0].HaloSize = 9.0f;
+	engine::core::ByteReader reader(all);
+	type.Read(reader, back.data(), back.size());
+	CHECK_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	for (size_t row = 0; row < rows.size(); ++row) {
+		CHECK(back[row].DepthFade == rows[row].DepthFade);
+		CHECK(back[row].HaloSize == rows[row].HaloSize);
+		CHECK(back[row].HaloStrength == rows[row].HaloStrength);
+		CHECK(back[row].SoftParticles == rows[row].SoftParticles);
+		CHECK(back[row].Rate == rows[row].Rate);
+	}
+}
+
+TEST_CASE("an emitter of huge numbers fills its block and no more", "[effects][hostile]") {
+	// Finite, so a script may set them, and past what any integer holds.
+	constexpr float HUGE_NUMBER = std::numeric_limits<float>::max();
+	Store store("effects_test");
+	const Entity emitter = MakeEmitter(store);
+	ParticleEmitter &settings = Settings(store, emitter);
+	settings.Rate = 500.0f;
+	settings.Lifetime = NumberRange{HUGE_NUMBER, HUGE_NUMBER};
+	settings.RotationSpeed = NumberRange{HUGE_NUMBER, HUGE_NUMBER};
+	settings.Rotation = NumberRange{-HUGE_NUMBER, HUGE_NUMBER};
+	settings.FlipbookFramerate = NumberRange{HUGE_NUMBER, HUGE_NUMBER};
+	settings.Flipbook = FlipbookLayout::Grid4x4;
+	settings.Size = NumberSequence(-HUGE_NUMBER, HUGE_NUMBER);
+	settings.Squash = NumberSequence(HUGE_NUMBER, -HUGE_NUMBER);
+	settings.Transparency = NumberSequence(-HUGE_NUMBER, HUGE_NUMBER);
+	for (int frame = 0; frame < 4; ++frame)
+		(void)Frame(store, 0.1f);
+
+	const auto *system = store.Resource<ParticleSystem>();
+	const uint32_t slot = store.Get<EmitterSlot>(emitter)->Index;
+	REQUIRE(slot != NO_SLOT);
+	CHECK(system->Blocks[slot].Capacity == system->BlockCeiling);
+	// The first comes at once, and then fifty a frame.
+	CHECK(system->RuntimeStates[slot].Live == 1 + 4 * 50);
+	for (uint32_t sample = 0; sample + 1 < CURVE_SAMPLES; ++sample) {
+		INFO(sample);
+		const ParticleCurves &curves = system->Blocks[slot].Curves;
+		CHECK(std::isfinite(curves.Size[sample + 1] - curves.Size[sample]));
+		CHECK(std::isfinite(curves.Squash[sample + 1] - curves.Squash[sample]));
+		CHECK(std::isfinite(curves.Alpha[sample + 1] - curves.Alpha[sample]));
+	}
 }
 
 TEST_CASE("a spawn point lands inside the parent's own volume", "[effects]") {
@@ -1084,7 +1812,7 @@ namespace {
 		Store store("effects_test");
 		const Entity emitter = MakeEmitter(store);
 		if (textureFrames > 0) {
-			const engine::core::Name texture("effects/fox_dance.atex");
+			const engine::core::Name texture("demoassets/Particles/image/fox_backflip.atex");
 			REQUIRE(
 				engine::scene::RecordTexture(
 					store,
@@ -1127,10 +1855,8 @@ TEST_CASE("a flipbook plays only the cells its emitter or texture says hold a fr
 	// quads: an effect that flashes on and vanishes rather than one that plays.
 	CHECK(HighestCellOverALife(24, 0) == 23);
 
-	// **The bug this closes played half a dance and looked fine.**
-	// `fox_dance.gif` has forty-eight frames and the scene said twenty-four, so
-	// the animation held its halfway pose. An emitter that says nothing adopts
-	// the count its baked texture states.
+	// An emitter that says nothing adopts the count its baked texture states. A
+	// wrong number written beside it looks fine and holds a halfway pose.
 	CHECK(HighestCellOverALife(0, 24) == 23);
 
 	// An author overriding the number means it: the texture is the default, not
@@ -1293,6 +2019,87 @@ TEST_CASE("unequal particle timing preserves playback modes and an explicit rate
 	checkPlayback(FlipbookMode::Loop, 30.0f, {{3, 1}, {8, 2}, {11, 0}});
 }
 
+TEST_CASE("no flipbook mode shows a cell past the last frame", "[effects]") {
+	// Both sheets leave cells of their grid clear, and those cells draw nothing. A
+	// texture that arrives late finds particles born when the whole grid counted.
+	const auto check = [](FlipbookMode mode, uint16_t frames, bool late, bool randomStart) {
+		CAPTURE(mode, frames, late, randomStart);
+		Store store("effects_test");
+		const Entity emitter = MakeEmitter(store);
+		const engine::core::Name texture("effects/partial.atex");
+		const engine::scene::FlipbookFacts facts{
+			.Side = 8, .Frames = frames, .FrameRate = 24.0f, .FrameDurations = {}, .CumulativeEnds = {}
+		};
+		auto &settings = Settings(store, emitter);
+		settings.Texture = texture;
+		settings.Rate = 60.0f;
+		settings.Lifetime = NumberRange{8.0f, 8.0f};
+		settings.Speed = NumberRange{0.0f, 0.0f};
+		settings.Flipbook = FlipbookLayout::Grid8x8;
+		settings.FlipbookPlayback = mode;
+		settings.FlipbookStartRandom = randomStart;
+
+		if (!late) REQUIRE(engine::scene::RecordTexture(store, texture, facts));
+		for (int step = 0; step < 60; step++)
+			Frame(store, 1.0f / 60.0f);
+		if (late) REQUIRE(engine::scene::RecordTexture(store, texture, facts));
+
+		const auto *system = store.Resource<ParticleSystem>();
+		std::set<uint32_t> seen;
+		for (int step = 0; step < 360; step++) {
+			Frame(store, 1.0f / 60.0f);
+			for (uint32_t index = 0; index < system->Statistics.Live; index++)
+				seen.insert(system->Instances[index].RotationAndCell >> 16);
+		}
+		CHECK(*seen.rbegin() < frames);
+		CHECK(seen.size() > frames / 2u);
+	};
+	for (const FlipbookMode mode :
+		 {FlipbookMode::OneShot, FlipbookMode::Loop, FlipbookMode::PingPong, FlipbookMode::Random})
+		for (const uint16_t frames : {uint16_t(48), uint16_t(59)})
+			for (const bool late : {false, true})
+				for (const bool randomStart : {false, true})
+					check(mode, frames, late, randomStart);
+}
+
+TEST_CASE("a random start on the way back of an unevenly timed ping-pong shows its own frame", "[effects]") {
+	Store store("effects_test");
+	const Entity emitter = MakeEmitter(store);
+	const engine::core::Name texture("effects/uneven-return.atex");
+	REQUIRE(
+		engine::scene::RecordTexture(
+			store,
+			texture,
+			engine::scene::FlipbookFacts{
+				.Side = 4,
+				.Frames = 6,
+				.FrameDurations = {0.4f, 1.0f, 0.6f, 0.8f, 0.5f, 0.7f},
+				.CumulativeEnds = {}
+			}
+		)
+	);
+	auto &settings = Settings(store, emitter);
+	settings.Texture = texture;
+	settings.Rate = 1000.0f;
+	settings.Lifetime = NumberRange{5.0f, 5.0f};
+	settings.Speed = NumberRange{0.0f, 0.0f};
+	settings.Flipbook = FlipbookLayout::Grid4x4;
+	settings.FlipbookPlayback = FlipbookMode::PingPong;
+	settings.FlipbookStartRandom = true;
+	Frame(store, 0.1f);
+
+	// Phases 0 to 5 are the way out and 6 to 9 are frames 4 to 1 on the way back.
+	const auto *system = store.Resource<ParticleSystem>();
+	std::set<uint32_t> phases;
+	for (uint32_t index = 0; index < system->Statistics.Live; index++) {
+		const uint32_t phase = system->States[index].Rotation >> 16;
+		phases.insert(phase);
+		CAPTURE(phase);
+		CHECK((system->Instances[index].RotationAndCell >> 16) == (phase < 6 ? phase : 10 - phase));
+	}
+	CHECK(phases.size() == 10);
+}
+
 // --- cleanup ------------------------------------------------------------------
 
 TEST_CASE("a destroyed emitter gives its block row back", "[effects]") {
@@ -1344,6 +2151,7 @@ TEST_CASE("a destroyed emitter gives its block row back", "[effects]") {
 	// emitters ever made rather than on emitters emitting at once.
 	CHECK(system->Blocks.size() == 2);
 	CHECK(system->FrameParents.size() == system->Blocks.size());
+	CHECK(system->FrameCuts.size() == system->Blocks.size());
 	CHECK(system->SpawnStates.size() == system->Blocks.size());
 	CHECK(system->RuntimeStates.size() == system->Blocks.size());
 

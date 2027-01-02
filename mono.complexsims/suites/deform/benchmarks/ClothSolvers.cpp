@@ -1,5 +1,5 @@
 // What a cloth step costs under each solver, at 4 substeps of 3 iterations.
-// `docs/system-plans/cloth-performance.md` holds what was measured, and
+// `docs/engine/CLOTH.md` holds what was measured, and
 // `ClothReplay.cpp` runs the cloths of the demos.
 //
 // Each case is a lattice hanging from its top edge over a ball it drapes on,
@@ -69,7 +69,7 @@ namespace cloth_bench {
 		const Lattice lattice = BuildLattice(slot->System, shape);
 		std::vector<uint32_t> held = lattice.Edge(LatticeEdge::Top);
 		for (const uint32_t p : held)
-			slot->System.Anchors.push_back({p, slot->System.Positions[p], 1.0f});
+			slot->System.Anchors.push_back({p, slot->System.Positions[p], 1.0f, {}});
 		slot->System.Tether(held, TetherSlack(shape.Elasticity), false);
 		slot->Ball.Size = Vector3(1, 0, 0);
 		slot->Step = SettingsFor(solver, self);
@@ -92,7 +92,7 @@ namespace cloth_bench {
 
 	// A lattice of `side` particles a side with every link from its middle
 	// half (by column and row) out torn: two pieces, the cut the piece
-	// finder's budget is set on (cloth-pieces.md P2). Built once a size.
+	// finder's budget of 50 us at 128 is set on. Built once a size.
 	ParticleSystem &RingCut(uint32_t side) {
 		static std::map<uint32_t, std::unique_ptr<ParticleSystem>> built;
 		auto &slot = built[side];

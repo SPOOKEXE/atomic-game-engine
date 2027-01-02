@@ -10,22 +10,24 @@
 #include <span>
 #include <string>
 #include <studio/RenderPipelineCatalogue.hpp>
+#include <studio/RenderPipelineGraph.hpp>
 #include <unordered_map>
 #include <vector>
 
 namespace studio::render_pipeline {
 
-	// A subgraph's ports before and after its boundary was edited. A port that is
-	// gone maps to an invalid name.
-	struct BoundaryRenames {
-		std::unordered_map<uint32_t, engine::core::Name> Inputs;
-		std::unordered_map<uint32_t, engine::core::Name> Outputs;
-	};
-
-	// Makes every composite of `graph` in a set bind the ports it has now. A row of
-	// a removed port goes with it.
-	void
-	RebindCallers(engine::graph::PipelineSet &set, engine::core::Name graph, const BoundaryRenames &renames);
+	// Makes every composite of `graph` in a set bind the ports and set the parameters
+	// it has now. A line of one that was removed goes with it. A composite wired for an
+	// older version is brought to this one first.
+	//
+	// @param set    Holds `graph` as it is now.
+	// @param before The set that held it as the renames found it.
+	void RebindCallers(
+		engine::graph::PipelineSet &set,
+		const engine::graph::PipelineSet &before,
+		engine::core::Name graph,
+		const RenderPipelineBoundaryRenames &renames
+	);
 
 	// Moves nodes of a canvas into a new subgraph and puts one composite of it where
 	// they were. Its ports are the wires that cross the selection, named after their

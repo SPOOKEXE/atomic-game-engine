@@ -31,13 +31,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <studio/RobloxImport.hpp>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace studio {
@@ -213,9 +216,35 @@ namespace studio {
 	namespace {
 		constexpr uint8_t WATER = 1;
 
-		// 0 air, 1 water, 2 solid: which faces a voxel shows to which neighbour.
-		int Kind(uint8_t material) {
-			return material == AIR ? 0 : material == WATER ? 1 : 2;
+		// One bit for each voxel of a chunk, in rows of 32 along x. Row `z + y * CHUNK`,
+		// bit `x`. Which faces show is then one word operation for each row, and
+		// the inside of the ground, which is most of it, costs no more than air.
+		using ChunkRows = std::array<uint32_t, CHUNK * CHUNK>;
+
+		// One chunk's expanded materials and what its voxels are made of.
+		struct ChunkVoxels {
+			std::vector<uint8_t> Materials;
+			ChunkRows Solid{};
+			// Solid or water: what hides the face of a water voxel.
+			ChunkRows Filled{};
+			bool AnySolid = false;
+			bool AnyWater = false;
+		};
+
+		void FillRows(ChunkVoxels &chunk) {
+			for (size_t row = 0; row < chunk.Solid.size(); ++row) {
+				const uint8_t *materials = chunk.Materials.data() + row * CHUNK;
+				uint32_t solid = 0;
+				uint32_t filled = 0;
+				for (uint32_t x = 0; x < CHUNK; ++x) {
+					filled |= static_cast<uint32_t>(materials[x] != AIR) << x;
+					solid |= static_cast<uint32_t>(materials[x] > WATER) << x;
+				}
+				chunk.Solid[row] = solid;
+				chunk.Filled[row] = filled;
+				chunk.AnySolid = chunk.AnySolid || solid != 0;
+				chunk.AnyWater = chunk.AnyWater || filled != solid;
+			}
 		}
 
 		uint64_t ChunkKey(const std::array<int64_t, 3> &position) {
@@ -225,39 +254,131 @@ namespace studio {
 			return bits(position[0]) | (bits(position[1]) << 21) | (bits(position[2]) << 42);
 		}
 
+		// The faces that show in one direction, by slice along the axis. A slice is
+		// a square of materials, AIR where no face shows.
+		struct FaceSlices {
+			std::array<std::array<uint8_t, CHUNK * CHUNK>, CHUNK> Masks{};
+			std::array<bool, CHUNK> Any{};
+		};
+
+		// The vertices emitted for one slice, by corner and material. At most four
+		// rectangles meet at a corner, so four entries hold every material there.
+		struct CornerVertices {
+			struct Corner {
+				uint32_t Slice = 0;
+				uint32_t Count = 0;
+				std::array<uint8_t, 4> Materials{};
+				std::array<uint32_t, 4> Ids{};
+			};
+			std::array<Corner, (CHUNK + 1) * (CHUNK + 1)> Corners{};
+			// The slice being emitted. An entry of another slice is empty.
+			uint32_t Slice = 0;
+
+			// The vertex at a corner, or `next` with `added` set when it is new.
+			uint32_t At(int u, int v, uint8_t material, uint32_t next, bool &added) {
+				Corner &corner = Corners[static_cast<size_t>(u) + static_cast<size_t>(v) * (CHUNK + 1)];
+				if (corner.Slice != Slice) {
+					corner.Slice = Slice;
+					corner.Count = 0;
+				}
+				for (uint32_t index = 0; index < corner.Count; ++index)
+					if (corner.Materials[index] == material) {
+						added = false;
+						return corner.Ids[index];
+					}
+				corner.Materials[corner.Count] = material;
+				corner.Ids[corner.Count++] = next;
+				added = true;
+				return next;
+			}
+		};
+
+		// Collects the faces of `own` voxels whose neighbour along `axis` is not in
+		// `blockers`. `beyond` is the neighbouring chunk's blockers, null for air.
+		void CollectFaces(
+			const ChunkVoxels &chunk,
+			const ChunkRows &own,
+			const ChunkRows &blockers,
+			const ChunkRows *beyond,
+			int axis,
+			int direction,
+			FaceSlices &out
+		) {
+			for (int y = 0; y < CHUNK; ++y) {
+				for (int z = 0; z < CHUNK; ++z) {
+					const size_t row = static_cast<size_t>(z) + static_cast<size_t>(y) * CHUNK;
+					if (own[row] == 0) continue;
+					uint32_t hidden = 0;
+					if (axis == 0) {
+						const uint32_t edge = beyond == nullptr ? 0 : (*beyond)[row];
+						hidden = direction > 0 ? (blockers[row] >> 1) | (edge << (CHUNK - 1))
+											   : (blockers[row] << 1) | (edge >> (CHUNK - 1));
+					} else {
+						const int step = (axis == 1 ? y : z) + direction;
+						const int inside = (step + CHUNK) % CHUNK;
+						const size_t next =
+							axis == 1 ? static_cast<size_t>(z) + static_cast<size_t>(inside) * CHUNK
+									  : static_cast<size_t>(inside) + static_cast<size_t>(y) * CHUNK;
+						if (inside == step)
+							hidden = blockers[next];
+						else if (beyond != nullptr)
+							hidden = (*beyond)[next];
+					}
+					for (uint32_t faces = own[row] & ~hidden; faces != 0; faces &= faces - 1) {
+						const int x = std::countr_zero(faces);
+						const std::array<int, 3> at{x, y, z};
+						const auto slice = static_cast<size_t>(at[static_cast<size_t>(axis)]);
+						const auto a = static_cast<size_t>(at[static_cast<size_t>((axis + 1) % 3)]);
+						const auto b = static_cast<size_t>(at[static_cast<size_t>((axis + 2) % 3)]);
+						out.Masks[slice][a + b * CHUNK] =
+							chunk.Materials[row * CHUNK + static_cast<size_t>(x)];
+						out.Any[slice] = true;
+					}
+				}
+			}
+		}
+
+		// A chunk's neighbours, by axis and side: `[axis * 2]` is towards minus.
+		using ChunkNeighbours = std::array<const ChunkVoxels *, 6>;
+
 		// Appends one chunk's faces of one surface to `out`, merging coplanar
-		// faces of one material into rectangles slice by slice.
-		template <class Sample, class Shows>
+		// faces of one material into rectangles slice by slice. `Own` picks the
+		// voxels of the surface and `blockers` those that hide a face of it.
+		template <class Own>
 		void MeshChunk(
 			const std::array<int64_t, 3> &chunk,
-			const Sample &sample,
-			const Shows &shows,
+			const ChunkVoxels &voxels,
+			const ChunkNeighbours &neighbours,
+			const Own &own,
+			ChunkRows ChunkVoxels::*blockers,
+			FaceSlices &faces,
+			CornerVertices &shared,
 			RobloxTerrainSurface &out
 		) {
-			std::array<uint8_t, CHUNK * CHUNK> mask{};
-			// Vertices already emitted in this chunk, by corner, face and material.
-			std::unordered_map<uint64_t, uint32_t> shared;
+			ChunkRows rows;
+			for (size_t row = 0; row < rows.size(); ++row)
+				rows[row] = own(voxels, row);
 			for (int axis = 0; axis < 3; ++axis) {
 				const int u = (axis + 1) % 3;
 				const int v = (axis + 2) % 3;
 				for (const int direction : {-1, 1}) {
+					const ChunkVoxels *beyond =
+						neighbours[static_cast<size_t>(axis * 2 + (direction > 0 ? 1 : 0))];
+					CollectFaces(
+						voxels,
+						rows,
+						voxels.*blockers,
+						beyond == nullptr ? nullptr : &(beyond->*blockers),
+						axis,
+						direction,
+						faces
+					);
 					for (int slice = 0; slice < CHUNK; ++slice) {
-						bool any = false;
-						for (int b = 0; b < CHUNK; ++b) {
-							for (int a = 0; a < CHUNK; ++a) {
-								std::array<int, 3> at{};
-								at[axis] = slice;
-								at[u] = a;
-								at[v] = b;
-								const uint8_t material = sample(at);
-								std::array<int, 3> next = at;
-								next[axis] += direction;
-								const uint8_t face = shows(material, sample(next)) ? material : AIR;
-								mask[static_cast<size_t>(a) + static_cast<size_t>(b) * CHUNK] = face;
-								any = any || face != AIR;
-							}
-						}
-						if (!any) continue;
+						if (!std::exchange(faces.Any[static_cast<size_t>(slice)], false)) continue;
+						// The merge below clears each face it takes, so the mask is
+						// empty again for the next direction.
+						auto &mask = faces.Masks[static_cast<size_t>(slice)];
+						++shared.Slice;
 						const float plane = static_cast<float>(slice + (direction > 0 ? 1 : 0));
 						for (int b = 0; b < CHUNK; ++b) {
 							for (int a = 0; a < CHUNK;) {
@@ -303,21 +424,20 @@ namespace studio {
 											 : normal.Z) = static_cast<float>(direction);
 								// Corners shared with a neighbouring rectangle of the same
 								// plane and material are one vertex.
-								const int face = axis * 2 + (direction > 0 ? 1 : 0);
 								std::array<uint32_t, 4> id{};
 								for (size_t corner = 0; corner < corners.size(); ++corner) {
 									std::array<int, 3> local{};
 									local[axis] = static_cast<int>(plane);
 									local[u] = static_cast<int>(corners[corner][0]);
 									local[v] = static_cast<int>(corners[corner][1]);
-									const uint64_t key = static_cast<uint64_t>(local[0]) |
-														 (static_cast<uint64_t>(local[1]) << 6) |
-														 (static_cast<uint64_t>(local[2]) << 12) |
-														 (static_cast<uint64_t>(face) << 18) |
-														 (static_cast<uint64_t>(material) << 21);
-									const auto [found, added] =
-										shared.try_emplace(key, static_cast<uint32_t>(out.Positions.size()));
-									id[corner] = found->second;
+									bool added = false;
+									id[corner] = shared.At(
+										local[u],
+										local[v],
+										material,
+										static_cast<uint32_t>(out.Positions.size()),
+										added
+									);
 									if (!added) continue;
 									const auto stud = [&](int axisIndex) {
 										return (static_cast<float>(
@@ -387,7 +507,7 @@ namespace studio {
 
 		// Every chunk expanded and findable by position, so a face on a chunk
 		// edge asks the real neighbour rather than assuming air.
-		std::vector<std::vector<uint8_t>> voxels(chunks.size());
+		std::vector<ChunkVoxels> voxels(chunks.size());
 		std::unordered_map<uint64_t, size_t> byPosition;
 		byPosition.reserve(chunks.size());
 		for (size_t index = 0; index < chunks.size(); ++index)
@@ -397,8 +517,9 @@ namespace studio {
 			4,
 			[&](size_t begin, size_t end) {
 				for (size_t index = begin; index < end; ++index) {
-					voxels[index].resize(CHUNK_VOXELS);
-					FillChunk(bytes, chunks[index].Begin, voxels[index]);
+					voxels[index].Materials.resize(CHUNK_VOXELS);
+					FillChunk(bytes, chunks[index].Begin, voxels[index].Materials);
+					FillRows(voxels[index]);
 				}
 			},
 			1
@@ -412,47 +533,44 @@ namespace studio {
 			chunks.size(),
 			4,
 			[&](size_t begin, size_t end) {
+				// Too large for the stack of a worker, and used by every chunk here.
+				const auto faces = std::make_unique<FaceSlices>();
+				const auto shared = std::make_unique<CornerVertices>();
 				for (size_t index = begin; index < end; ++index) {
+					const ChunkVoxels &chunk = voxels[index];
+					if (!chunk.AnySolid && !chunk.AnyWater) continue;
 					const auto &position = chunks[index].Position;
-					const auto sample = [&](const std::array<int, 3> &at) -> uint8_t {
-						std::array<int64_t, 3> chunk = position;
-						std::array<int, 3> local = at;
-						for (size_t axis = 0; axis < 3; ++axis) {
-							if (local[axis] < 0) {
-								--chunk[axis];
-								local[axis] += CHUNK;
-							} else if (local[axis] >= CHUNK) {
-								++chunk[axis];
-								local[axis] -= CHUNK;
-							}
-						}
-						const std::vector<uint8_t> *held = &voxels[index];
-						if (chunk != position) {
-							const auto found = byPosition.find(ChunkKey(chunk));
-							if (found == byPosition.end()) return AIR;
-							held = &voxels[found->second];
-						}
-						return (
-							*held
-						)[static_cast<size_t>(local[0]) + static_cast<size_t>(local[2]) * CHUNK +
-						  static_cast<size_t>(local[1]) * CHUNK * CHUNK];
-					};
-					MeshChunk(
-						position,
-						sample,
-						[](uint8_t material, uint8_t neighbour) {
-							return Kind(material) == 2 && Kind(neighbour) != 2;
-						},
-						solid[index]
-					);
-					MeshChunk(
-						position,
-						sample,
-						[](uint8_t material, uint8_t neighbour) {
-							return Kind(material) == 1 && Kind(neighbour) == 0;
-						},
-						water[index]
-					);
+					ChunkNeighbours neighbours{};
+					for (size_t side = 0; side < neighbours.size(); ++side) {
+						std::array<int64_t, 3> beside = position;
+						beside[side / 2] += side % 2 == 0 ? -1 : 1;
+						const auto found = byPosition.find(ChunkKey(beside));
+						if (found != byPosition.end()) neighbours[side] = &voxels[found->second];
+					}
+					if (chunk.AnySolid)
+						MeshChunk(
+							position,
+							chunk,
+							neighbours,
+							[](const ChunkVoxels &from, size_t row) { return from.Solid[row]; },
+							&ChunkVoxels::Solid,
+							*faces,
+							*shared,
+							solid[index]
+						);
+					if (chunk.AnyWater)
+						MeshChunk(
+							position,
+							chunk,
+							neighbours,
+							[](const ChunkVoxels &from, size_t row) {
+								return from.Filled[row] & ~from.Solid[row];
+							},
+							&ChunkVoxels::Filled,
+							*faces,
+							*shared,
+							water[index]
+						);
 				}
 			},
 			1

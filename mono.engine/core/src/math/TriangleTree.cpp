@@ -204,13 +204,21 @@ namespace engine::core::math::tree {
 		const uint32_t triangles = Read<uint32_t>(tree, 4), nodes = Read<uint32_t>(tree, 8);
 		if (nodes > (tree.size() / NODE)) return false;
 		if (LayoutOf(triangles, nodes).Size != tree.size()) return false;
-		// Every node must point inside the tree; a script can edit the bytes.
+		// A script can edit the bytes. Every node must point inside the tree, no
+		// node may have two parents and the leaves may not name a slot twice, or
+		// a walk of a small buffer could take for ever.
+		std::vector<bool> owned(nodes);
+		uint64_t slots = 0;
 		for (uint32_t node = 0; node < nodes; ++node) {
 			const size_t at = HEADER + size_t(node) * NODE;
 			const uint32_t first = Read<uint32_t>(tree, at + 24), count = Read<uint32_t>(tree, at + 28);
 			if (count == 0 ? (first <= node || uint64_t(first) + 1 >= nodes)
 						   : uint64_t(first) + count > triangles)
 				return false;
+			if ((slots += count) > triangles) return false;
+			if (count != 0) continue;
+			if (owned[first] || owned[first + 1]) return false;
+			owned[first] = owned[first + 1] = true;
 		}
 		const size_t orderAt = HEADER + size_t(nodes) * NODE;
 		for (uint32_t slot = 0; slot < triangles; ++slot)

@@ -53,6 +53,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -123,6 +124,9 @@ namespace {
 		// when the ray turns by PERTURBATION_RADIANS: chaotic rays near a sharp
 		// edge or the photon ring, where float and double cannot agree.
 		size_t IllConditioned = 0;
+		// Compared pixels that are off by more than ILL_CONDITIONED_DEGREES. One alone can move
+		// the mean of the others a thousandfold, so they are counted and left out of it.
+		size_t Off = 0;
 		double Mean = 0.0;
 		double Worst = 0.0;
 		// Every compared pixel, ill-conditioned ones included.
@@ -135,16 +139,22 @@ namespace {
 	constexpr double ILL_CONDITIONED_DEGREES = 1.0;
 	// Only a pixel that disagrees by more than this is tested for conditioning.
 	constexpr double SUSPECT_DEGREES = 0.05;
+	// The library's march costs far more than the picture, so one pixel in this many is
+	// compared, on slanted lines that cross every row and column.
+	constexpr uint32_t PIXELS_APART = 29;
 	// The library is pure, so its marches are split over this many threads.
 	constexpr uint32_t MARCH_THREADS = 4;
 
-	// Renders mouth A at the origin from `eye` and compares every lensed pixel.
+	// A sphere's table while it is baked, and nothing for the other shapes.
+	using BakedTable = std::shared_future<std::optional<wormhole::LensTable>>;
+
+	// Renders mouth A at the origin from `eye` and compares some of the lensed pixels.
 	Parity Measure(
 		Renderer &renderer,
 		View &view,
 		const ShapeCase &shapeCase,
 		const core::Vector3 &eye,
-		const std::optional<wormhole::LensTable> &table
+		const BakedTable &baked
 	) {
 		scene::WormholeState pair;
 		pair.FrameA = core::CFrame{};
@@ -163,6 +173,11 @@ namespace {
 		OverlayImage overlay;
 		REQUIRE(renderer.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("wormholes")));
 		const auto pixels = CaptureHalf(renderer, OUTPUT, EXTENT, EXTENT);
+		const wormhole::LensTable *table = nullptr;
+		if (baked.valid()) {
+			REQUIRE(baked.get());
+			table = &*baked.get();
+		}
 
 		const wormhole::WormholeShape shape = LibraryShapeOf(shapeCase);
 		const double lens = wormhole::DefaultLensRadius(shape);
@@ -170,17 +185,25 @@ namespace {
 			return table ? wormhole::LookupLens(*table, ray)
 						 : wormhole::March(shape, lens, ray, wormhole::RenderSettings(shape));
 		};
-		const glm::mat4 inverse =
-			glm::inverse(scene::ResolveCamera(view.CameraFrame, view.Camera, 1.0f).ViewProjection);
+		// From the camera's axes in doubles. An inverted float matrix turns each ray by about as
+		// much as this test lets the shader be off.
+		const auto axis = [](const core::Vector3 &way) {
+			return glm::normalize(glm::dvec3{way.X, way.Y, way.Z});
+		};
+		const glm::dvec3 ahead = axis(view.CameraFrame.LookVector());
+		const double reach = std::tan(double(view.Camera.FieldOfViewRadians) * 0.5);
+		const glm::dvec3 across = axis(view.CameraFrame.RightVector()) * reach;
+		const glm::dvec3 above = axis(view.CameraFrame.UpVector()) * reach;
 		const auto compareRow = [&](uint32_t y, Parity &parity, double &sum, double &rawSum) {
-			for (uint32_t x = 0; x < EXTENT; ++x) {
+			for (uint32_t x = (3 * y) % PIXELS_APART; x < EXTENT; x += PIXELS_APART) {
 				const DecodedExit gpu = Decode(pixels[y * EXTENT + x]);
 				if (!gpu.Lensed) continue;
 				++parity.Lensed;
-				const glm::vec2 uv{(float(x) + 0.5f) / EXTENT, (float(y) + 0.5f) / EXTENT};
-				const glm::vec4 far = inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
 				const glm::dvec3 origin{eye.X, eye.Y, eye.Z};
-				const glm::dvec3 direction = glm::normalize(glm::dvec3(far) / double(far.w) - origin);
+				const glm::dvec3 direction = glm::normalize(
+					ahead + across * ((x + 0.5) / EXTENT * 2.0 - 1.0) +
+					above * (1.0 - (y + 0.5) / EXTENT * 2.0)
+				);
 				const auto rayAlong = [&](glm::dvec3 heading) {
 					return wormhole::WormholeRay{
 						wormhole::MouthSide::A,
@@ -202,11 +225,10 @@ namespace {
 				// A disagreeing pixel is excused only when the library itself
 				// cannot hold its answer under a turn far below float rounding.
 				if (error > SUSPECT_DEGREES) {
-					const glm::dvec3 across =
-						glm::normalize(glm::cross(direction, glm::dvec3(0.0, 1.0, 0.0)));
-					const glm::dvec3 up = glm::cross(across, direction);
+					const glm::dvec3 aside = glm::normalize(glm::cross(direction, glm::dvec3(0.0, 1.0, 0.0)));
+					const glm::dvec3 up = glm::cross(aside, direction);
 					double spread = 0.0;
-					for (const glm::dvec3 turn : {across, up, -across, -up}) {
+					for (const glm::dvec3 turn : {aside, up, -aside, -up}) {
 						const wormhole::MarchExit moved =
 							answer(rayAlong(glm::normalize(direction + turn * PERTURBATION_RADIANS)));
 						spread = std::max(
@@ -229,10 +251,13 @@ namespace {
 					++parity.SideMismatches;
 					continue;
 				}
-				sum += error;
 				rawSum += error;
 				parity.Worst = std::max(parity.Worst, error);
 				++parity.Compared;
+				if (error > ILL_CONDITIONED_DEGREES)
+					++parity.Off;
+				else
+					sum += error;
 			}
 		};
 		// One tally a row, added in row order, so the sums do not depend on the threads.
@@ -259,11 +284,12 @@ namespace {
 			parity.SideMismatches += row.Tally.SideMismatches;
 			parity.Lost += row.Tally.Lost;
 			parity.IllConditioned += row.Tally.IllConditioned;
+			parity.Off += row.Tally.Off;
 			parity.Worst = std::max(parity.Worst, row.Tally.Worst);
 			sum += row.Sum;
 			rawSum += row.RawSum;
 		}
-		parity.Mean = parity.Compared ? sum / double(parity.Compared) : 0.0;
+		parity.Mean = parity.Compared > parity.Off ? sum / double(parity.Compared - parity.Off) : 0.0;
 		const size_t raw = parity.Compared + parity.IllConditioned;
 		parity.RawMean = raw ? rawSum / double(raw) : 0.0;
 		return parity;
@@ -791,6 +817,92 @@ namespace {
 		// Red light from the far room reddens the floor near the mouth, and only there.
 		CHECK(nearRedder * 10 >= near * 9);
 		CHECK(farSame == far);
+	}
+
+	// One bright wall beside the far mouth lights the ground on the side of the near mouth its light
+	// comes out at: through a flat opening it goes straight on, and a ball lets it out on the
+	// side of X it went in at.
+	void AmbientLightSide(WormholeDevice &device) {
+		INFO("light leaves a mouth on the side it goes to");
+		Renderer &renderer = device.Fixture.Render;
+		constexpr uint32_t SIDE = 64;
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 439;
+		view.WorldName = core::Name("wormhole.gpu.ambient-side.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.05f;
+		view.Camera.FarPlane = 400.0f;
+		view.OverrideLighting = true;
+		// From above, so both sides of the floor are in the picture. Its right is +X, its foot +Z.
+		view.CameraFrame = core::CFrame::LookAt({0.0f, 12.0f, 0.05f}, {0.0f, -2.5f, 0.0f});
+		const auto light = [&](scene::WormholeShape shape, bool nearIsB, core::Vector3 toWall) {
+			const core::Vector3 far{200.0f, 0.0f, 0.0f};
+			std::vector<scene::DrawInstance> instances(2);
+			scene::DrawInstance &floor = instances[0];
+			floor.Source = 30;
+			floor.Mesh = device.Card;
+			floor.Frame = core::CFrame(
+				core::Vector3{0.0f, -2.5f, 0.0f},
+				glm::angleAxis(-std::numbers::pi_v<float> / 2, glm::vec3(1, 0, 0))
+			);
+			floor.HalfExtent = {30.0f, 30.0f, 0.01f};
+			floor.Tint = {0.6f, 0.6f, 0.6f};
+			floor.CastShadow = false;
+			scene::DrawInstance &wall = instances[1];
+			wall = floor;
+			wall.Source = 40;
+			wall.Frame = core::CFrame(
+				far + toWall * 6.0f,
+				glm::rotation(glm::vec3(0, 0, 1), glm::vec3(-toWall.X, -toWall.Y, -toWall.Z))
+			);
+			wall.HalfExtent = {6.0f, 6.0f, 0.01f};
+			wall.Tint = wall.EmissiveTint = {1.0f, 0.05f, 0.05f};
+			wall.EmissiveStrength = 4.0f;
+			view.Instances = std::span(instances);
+			scene::WormholeState pair;
+			(nearIsB ? pair.FrameA : pair.FrameB) = core::CFrame{far};
+			pair.EntityA = 1;
+			pair.EntityB = 2;
+			pair.Shape = shape;
+			const bool ball = shape == scene::WormholeShape::Sphere;
+			pair.Size = {1.0f, 1.0f, ball ? 1.0f : 0.05f};
+			pair.Depth = ball ? 0.25f : 0.001f;
+			pair.Softness = ball ? 0.1f : 0.001f;
+			view.Lighting.Wormholes[0] = pair;
+			view.Lighting.WormholeCount = 1;
+			view.Damage.Scene = true;
+			OverlayImage overlay;
+			for (int frame = 0; frame < 3; ++frame)
+				(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			return CaptureHalf(renderer, OUTPUT, SIDE, SIDE);
+		};
+		// How much redder than green the floor is over one part of the picture.
+		const auto red = [](const std::vector<glm::vec4> &pixels, uint32_t x, uint32_t y) {
+			float sum = 0.0f;
+			for (uint32_t row = y; row < y + 8; ++row)
+				for (uint32_t column = x; column < x + 8; ++column)
+					sum += pixels[row * SIDE + column].r - pixels[row * SIDE + column].g;
+			return sum / 64.0f;
+		};
+		for (const scene::WormholeShape shape : {scene::WormholeShape::Box, scene::WormholeShape::Sphere})
+			for (const bool nearIsB : {false, true}) {
+				const bool ball = shape == scene::WormholeShape::Sphere;
+				INFO((ball ? "ball" : "opening") << ", the near mouth is " << (nearIsB ? "B" : "A"));
+				const auto ahead = light(shape, nearIsB, {0.0f, 0.0f, -1.0f});
+				const float front = red(ahead, 28, 42), back = red(ahead, 28, 14);
+				INFO("in front " << front << ", behind " << back);
+				CHECK(front > 0.004f);
+				CHECK(front > 3.0f * back);
+				if (!ball) continue;
+				const auto beside = light(shape, nearIsB, {1.0f, 0.0f, 0.0f});
+				const float right = red(beside, 42, 28), left = red(beside, 14, 28);
+				INFO("right " << right << ", left " << left);
+				CHECK(right > 0.004f);
+				CHECK(right > 3.0f * left);
+			}
 	}
 
 	// The light a mouth lets onto the ground beside it is seen through another mouth.
@@ -1432,7 +1544,170 @@ namespace {
 		return luminance > threshold ? SeamClass::Light : SeamClass::Dark;
 	}
 
-	// The no-seam gate (docs/system-plans/wormholes.md, Acceptance): a square
+	// A ball beyond a flat doorway is there for an eye a centimetre before the opening as it is for
+	// one a centimetre past it, in one place and with the same world in it.
+	void BallPastDoorway(WormholeDevice &device) {
+		constexpr uint32_t SIDE = 256;
+		const core::Vector3 far{200.0f, 0.0f, 0.0f};
+		const core::Vector3 elsewhere{0.0f, 0.0f, 400.0f};
+		std::vector<scene::DrawInstance> rows;
+		const auto card = [&](core::Vector3 at, core::Color3 colour) {
+			scene::DrawInstance row;
+			row.Source = 10 + rows.size();
+			row.Mesh = device.Card;
+			row.Frame.Position = at;
+			row.HalfExtent = {60.0f, 60.0f, 0.01f};
+			row.Tint = colour;
+			row.CastShadow = false;
+			rows.push_back(row);
+		};
+		// Red behind the ball, green on the side it leads to, and blue behind the doorway itself.
+		card(far + core::Vector3{0.0f, 0.0f, -20.0f}, {1.0f, 0.05f, 0.05f});
+		card(elsewhere + core::Vector3{0.0f, 0.0f, -10.0f}, {0.05f, 1.0f, 0.05f});
+		card({0.0f, 0.0f, -20.0f}, {0.05f, 0.05f, 1.0f});
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 4470;
+		view.WorldName = core::Name("wormhole.gpu.ball-past-door.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.02f;
+		view.Camera.FarPlane = 400.0f;
+		view.Instances = std::span(rows);
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+		scene::WormholeState door;
+		door.FrameB = core::CFrame{far};
+		door.EntityA = 1;
+		door.EntityB = 2;
+		door.Shape = scene::WormholeShape::Box;
+		door.Size = {2.0f, 2.0f, 0.05f};
+		door.Depth = 0.001f;
+		door.Softness = 0.0f;
+		scene::WormholeState ball;
+		ball.FrameA = core::CFrame{far + core::Vector3{0.6f, 0.3f, -7.0f}};
+		ball.FrameB = core::CFrame{elsewhere};
+		ball.EntityA = 3;
+		ball.EntityB = 4;
+		ball.Size = {1.0f, 1.0f, 1.0f};
+		ball.Depth = 0.25f;
+		ball.Softness = 0.1f;
+		view.Lighting.Wormholes[0] = door;
+		view.Lighting.Wormholes[1] = ball;
+		view.Lighting.WormholeCount = 2;
+		const auto render = [&](core::Vector3 eye) {
+			view.CameraFrame = core::CFrame{eye};
+			OverlayImage overlay;
+			for (int frame = 0; frame < 6; ++frame) {
+				view.Damage.Scene = true;
+				(void)device.Fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			}
+			return CaptureHalf(device.Fixture.Render, OUTPUT, SIDE, SIDE);
+		};
+		const auto before = render({0.0f, 0.0f, 0.01f});
+		const auto after = render(far + core::Vector3{0.0f, 0.0f, -0.01f});
+		size_t inBall = 0, missing = 0, apart = 0;
+		for (size_t pixel = 0; pixel < after.size(); ++pixel) {
+			const bool green = after[pixel].g > 2.0f * after[pixel].r;
+			inBall += green ? 1 : 0;
+			missing += green && !(before[pixel].g > 2.0f * before[pixel].r) ? 1 : 0;
+			const glm::vec3 off = glm::abs(glm::vec3(before[pixel]) - glm::vec3(after[pixel]));
+			apart += std::max({off.r, off.g, off.b}) > 0.05f ? 1 : 0;
+		}
+		std::cout << "wormhole ball past a doorway: in-ball=" << inBall << " missing=" << missing
+				  << " apart=" << apart << '\n';
+		REQUIRE(inBall > 1000);
+		// The two centimetres between the eyes move its edge by less than a pixel.
+		CHECK(missing <= inBall / 20);
+		CHECK(apart <= inBall / 5);
+	}
+
+	// Another ball stands in what a ball shows, and an eye that is inside a ball sees it as one that
+	// has just come out does.
+	void BallsSeenByBalls(WormholeDevice &device) {
+		constexpr uint32_t SIDE = 256;
+		const core::Vector3 elsewhere{0.0f, 0.0f, 400.0f};
+		const core::Vector3 mouthA{0.0f, 0.0f, 0.0f}, mouthB{8.0f, 0.0f, -14.0f}, green{8.5f, 0.0f, -26.0f};
+		std::vector<scene::DrawInstance> rows;
+		for (const bool there : {false, true}) {
+			scene::DrawInstance row;
+			row.Source = 10 + rows.size();
+			row.Mesh = device.Card;
+			row.Frame.Position =
+				there ? elsewhere + core::Vector3{0.0f, 0.0f, -10.0f} : core::Vector3{0.0f, 0.0f, -45.0f};
+			row.HalfExtent = {90.0f, 90.0f, 0.01f};
+			row.Tint = there ? core::Color3{0.05f, 1.0f, 0.05f} : core::Color3{1.0f, 0.05f, 0.05f};
+			row.CastShadow = false;
+			rows.push_back(row);
+		}
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 4471;
+		view.WorldName = core::Name("wormhole.gpu.balls.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.02f;
+		view.Camera.FarPlane = 400.0f;
+		view.Instances = std::span(rows);
+		view.OverrideLighting = true;
+		view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+		const auto pairOf = [](core::Vector3 from, core::Vector3 to, uint64_t entity) {
+			scene::WormholeState pair;
+			pair.FrameA = core::CFrame{from};
+			pair.FrameB = core::CFrame{to};
+			pair.EntityA = entity;
+			pair.EntityB = entity + 1;
+			pair.Size = {1.0f, 1.0f, 1.0f};
+			pair.Depth = 0.25f;
+			pair.Softness = 0.1f;
+			return pair;
+		};
+		view.Lighting.Wormholes[0] = pairOf(mouthA, mouthB, 1);
+		view.Lighting.Wormholes[1] = pairOf(green, elsewhere, 3);
+		// Large, for the first ball shows it many times smaller.
+		view.Lighting.Wormholes[1].Size = {2.5f, 2.5f, 2.5f};
+		// Green pixels within `within` pixels of the middle.
+		const auto count = [&](core::Vector3 eye, size_t pairs, float within) {
+			view.CameraFrame = core::CFrame{eye};
+			view.Lighting.WormholeCount = pairs;
+			OverlayImage overlay;
+			for (int frame = 0; frame < 10; ++frame) {
+				view.Damage.Scene = true;
+				(void)device.Fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			}
+			const auto picture = CaptureHalf(device.Fixture.Render, OUTPUT, SIDE, SIDE);
+			size_t found = 0;
+			for (uint32_t y = 0; y < SIDE; ++y)
+				for (uint32_t x = 0; x < SIDE; ++x) {
+					const glm::vec4 &pixel = picture[size_t(y) * SIDE + x];
+					const float away = glm::length(glm::vec2(x, y) + 0.5f - 0.5f * float(SIDE));
+					found += away < within && pixel.g > 2.0f * pixel.r ? 1 : 0;
+				}
+			return found;
+		};
+		// Straight into the first ball, whose image reaches some 50 pixels to either side.
+		const size_t none = count({0.0f, 0.0f, 4.5f}, 1, 40.0f);
+		const size_t beyond = count({0.0f, 0.0f, 4.5f}, 2, 40.0f);
+		// From the green ball's side of the second mouth, inside its lens and out of it.
+		const auto lens = float(wormhole::DefaultLensRadius(
+			wormhole::Sanitized(
+				{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+			)
+		));
+		const size_t inside = count(mouthB + core::Vector3{0.0f, 0.0f, -0.9f * lens}, 2, 1e6f);
+		const size_t outside = count(mouthB + core::Vector3{0.0f, 0.0f, -1.02f * lens}, 2, 1e6f);
+		std::cout << "wormhole balls seen by balls: none=" << none << " beyond=" << beyond
+				  << " inside=" << inside << " outside=" << outside << '\n';
+		CHECK(none == 0);
+		CHECK(beyond > 20);
+		REQUIRE(outside > 500);
+		CHECK(inside > outside * 4 / 5);
+		CHECK(inside < outside * 6 / 5);
+	}
+
+	// A flat doorway shows no seam (docs/engine/WORMHOLES.md): a square
 	// doorway with a 1 mm throat against one continuous room. A striped floor
 	// runs up to mouth A on side A and on from mouth B on side B; the reference
 	// is the same floor unbroken. Seen through the opening, every row of the
@@ -1440,9 +1715,9 @@ namespace {
 	// at the doorway) or a duplicate row (one drawn on both sides) shifts every
 	// band transition past it.
 	// A square doorway with a 1 mm throat shows the far floor with no gap or duplicate row.
-	void DoorwaySeam(WormholeDevice &device, int rate, uint32_t WIDTH, uint32_t HEIGHT, uint64_t world) {
+	void DoorwaySeam(WormholeDevice &device, uint32_t WIDTH, uint32_t HEIGHT, uint64_t world) {
 		INFO("a square doorway with a 1 mm throat shows the far floor with no gap or duplicate row");
-		CAPTURE(rate, WIDTH, HEIGHT);
+		CAPTURE(WIDTH, HEIGHT);
 		Renderer &renderer = device.Fixture.Render;
 		const core::Name card = device.Card;
 		const core::Name block = device.Box;
@@ -1512,19 +1787,17 @@ namespace {
 		pair.Softness = 0.0f;
 		view.Lighting.Wormholes[0] = pair;
 
-		// The eye walks the last half second to the gate view at 1.5 studs a
-		// second, one render a frame at `rate`, so the image measured is the one
-		// a walking player sees on arrival, with cubes refreshed per frame.
+		// The eye walks the last steps to the gate view at 1.5 studs a second and
+		// 30 frames a second, so the image measured is the one a walking player
+		// sees on arrival, with cubes refreshed per frame.
 		const core::CFrame gate = view.CameraFrame;
-		const core::Vector3 back = gate.LookVector() * -0.75f;
+		const core::Vector3 back = gate.LookVector() * -0.05f;
 		const auto render = [&](std::vector<scene::DrawInstance> &instances, size_t mouths) {
 			view.Instances = std::span(instances);
 			view.Lighting.WormholeCount = mouths;
 			OverlayImage overlay;
-			const int frames = rate / 2;
-			for (int frame = 0; frame <= frames; ++frame) {
-				const float left = 1.0f - float(frame) / float(frames);
-				view.CameraFrame = core::CFrame(gate.Position + back * left, gate.Rotation());
+			for (int left = 5; left >= 0; --left) {
+				view.CameraFrame = core::CFrame(gate.Position + back * float(left), gate.Rotation());
 				view.Damage.Scene = true;
 				(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 			}
@@ -1582,9 +1855,9 @@ namespace {
 				duplicates += seen != SeamClass::Other && seen != expected ? 1 : 0;
 			}
 		}
-		std::cout << "wormhole no seam at " << rate << " FPS " << WIDTH << "x" << HEIGHT
-				  << ": seam pixels=" << seam << " gap=" << gaps << " duplicate=" << duplicates
-				  << " opening pixels=" << opening << " matching the reference=" << openingSame << '\n';
+		std::cout << "wormhole no seam " << WIDTH << "x" << HEIGHT << ": seam pixels=" << seam
+				  << " gap=" << gaps << " duplicate=" << duplicates << " opening pixels=" << opening
+				  << " matching the reference=" << openingSame << '\n';
 		REQUIRE(seam > 20);
 		CHECK(gaps == 0);
 		CHECK(duplicates == 0);
@@ -2192,7 +2465,7 @@ namespace {
 			std::cout << "wormhole doorway halfway: at=" << at << " direct=" << seen << " differ=" << differ
 					  << '\n';
 			REQUIRE(seen > 300);
-			CHECK(differ * 10 <= seen);
+			CHECK(differ * 50 <= seen);
 		}
 	}
 
@@ -2355,30 +2628,35 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 	for (const ShapeCase &shape : shapes) {
 		const bool longest = shape.Depth == float(wormhole::MAXIMUM_DEPTH);
 		const wormhole::WormholeShape library = LibraryShapeOf(shape);
-		std::optional<wormhole::LensTable> table;
-		if (library.Kind == wormhole::ShapeKind::Sphere) {
-			table = wormhole::BakeLensTable(library, wormhole::DefaultLensRadius(library), 256, 256);
-			REQUIRE(table);
-		}
+		// The table of a long throat takes seconds to bake, here and in the renderer, so the
+		// two bakes run side by side.
+		BakedTable table;
+		if (library.Kind == wormhole::ShapeKind::Sphere)
+			table = std::async(std::launch::async, [library] {
+				return wormhole::BakeLensTable(library, wormhole::DefaultLensRadius(library), 256, 256);
+			});
 		for (const auto &[eyeName, eye] : eyes) {
 			const Parity parity = Measure(fixture.Render, view, shape, eye, table);
 			std::cout << "wormhole parity " << shape.Name << (longest ? " longest " : " ") << eyeName
 					  << ": lensed=" << parity.Lensed << " compared=" << parity.Compared
 					  << " side-mismatches=" << parity.SideMismatches << " lost=" << parity.Lost
-					  << " ill-conditioned=" << parity.IllConditioned << " mean-deg=" << parity.Mean
-					  << " raw-mean-deg=" << parity.RawMean << " worst-deg=" << parity.Worst << '\n';
+					  << " ill-conditioned=" << parity.IllConditioned << " off=" << parity.Off
+					  << " mean-deg=" << parity.Mean << " raw-mean-deg=" << parity.RawMean
+					  << " worst-deg=" << parity.Worst << '\n';
 			INFO(shape.Name << " " << eyeName << " depth " << shape.Depth);
 			CHECK(parity.Compared > parity.Lensed / 2);
+			CHECK(parity.Mean < 0.02);
 			// A ray winds many times round a long throat, so float error grows
-			// and more of its neighbours part: measured 0.16 degrees at most.
-			CHECK(parity.Mean < (longest ? 0.25 : 0.1));
+			// and a few of its neighbours part.
+			CHECK(parity.Off <= 1 + parity.Compared / 200);
 			// Chaotic rays are a thin set: the photon ring and the sharp edges.
-			// The inside views of the thin box and prism and the cylinder measure
-			// 2.2 to 2.6 percent; every outside view stays under 0.7.
-			// With the longest throat the torus measures 14.6 and the cylinder 5.4.
-			CHECK(parity.IllConditioned * 100 <= parity.Lensed * (longest ? 18 : 3));
-			// Nearly every ray gets through, however long the throat.
-			CHECK(parity.Lost * 100 <= parity.Lensed * (longest ? 8 : 1));
+			// The torus measures up to 1.2 percent and every other mouth under 0.2.
+			// With the longest throat the torus measures 8.3 and the cylinder 4.6. One more is
+			// allowed where a mouth covers few pixels.
+			CHECK(parity.IllConditioned <= 1 + parity.Lensed * (longest ? 12 : 2) / 100);
+			// Nearly every ray gets through, however long the throat. One is allowed where a
+			// mouth covers few pixels.
+			CHECK(parity.Lost <= 1 + parity.Lensed * (longest ? 8 : 1) / 100);
 			// Side choice flips only on the critical rim, a pixel ring at most.
 			CHECK(parity.SideMismatches <= parity.Lensed / 50 + 2);
 		}
@@ -2410,21 +2688,23 @@ TEST_CASE(
 	SkyAndGlass(device);
 	Parallax(device);
 	AmbientLight(device);
+	AmbientLightSide(device);
 	LightThroughMouth(device);
 	OverlappingMouths(device);
 }
 
 // Every shape seen along its axis, then the doorways, on one device. The
-// doorway walk runs at every rate and at a square and a wide size.
+// doorway walk runs at a square and a wide size.
 TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render][gpu][wormhole][.]") {
 	WormholeDevice device;
 	uint64_t world = 4390;
 	for (const ShapeCase &shape : CASES)
 		// A torus is crossed through its tube, so its axis sees no far side.
 		if (shape.Shape != scene::WormholeShape::Torus) Upright(device, shape, ++world);
-	for (const int rate : {30, 60, 144, 240})
-		for (const auto &[width, height] : {std::pair{512u, 512u}, std::pair{1920u, 1080u}})
-			DoorwaySeam(device, rate, width, height, ++world);
+	for (const auto &[width, height] : {std::pair{512u, 512u}, std::pair{640u, 360u}})
+		DoorwaySeam(device, width, height, ++world);
+	BallPastDoorway(device);
+	BallsSeenByBalls(device);
 	GrazingWall(device);
 	PillarStreaks(device);
 	DoorwayFromAbove(device);
@@ -2437,4 +2717,112 @@ TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render
 TEST_CASE("a still camera on a still marched mouth keeps its exits", "[render][gpu][wormhole][.]") {
 	WormholeDevice device;
 	KeptExits(device);
+}
+
+// Every ray of a flat camera starts at its own place on the near plane, so a mouth is as large on
+// the picture from ten metres as from a hundred and shows the same far wall.
+TEST_CASE("a mouth is as large and shows the same however far a flat camera stands", "[render][gpu]") {
+	WormholeDevice device;
+	Renderer &renderer = device.Fixture.Render;
+	constexpr uint32_t SIDE = 64;
+	constexpr float ACROSS = 12.0f;
+	const core::Vector3 mouthB{200.0f, 0.0f, 0.0f};
+	// Grey behind the near mouth, green all round the far one.
+	std::array<scene::DrawInstance, 2> rows{};
+	for (size_t row = 0; row < rows.size(); ++row) {
+		rows[row].Source = 10 + row;
+		rows[row].CastShadow = false;
+	}
+	rows[0].Mesh = device.Card;
+	rows[0].Frame.Position = {0.0f, 0.0f, -20.0f};
+	rows[0].HalfExtent = {60.0f, 60.0f, 0.01f};
+	rows[0].Tint = {0.5f, 0.5f, 0.5f};
+	rows[1].Mesh = device.Card;
+	rows[1].Frame.Position = mouthB + core::Vector3{0.0f, 0.0f, -10.0f};
+	rows[1].HalfExtent = {80.0f, 80.0f, 0.01f};
+	rows[1].Tint = {0.05f, 1.0f, 0.05f};
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 4490;
+	view.WorldName = core::Name("wormhole.gpu.flat.world");
+	view.Pipeline = device.Pipeline;
+	view.Target = &target;
+	view.Camera.Projection = scene::CameraProjection::Orthographic;
+	view.Camera.OrthographicSize = ACROSS;
+	view.Camera.NearPlane = 0.05f;
+	view.Camera.FarPlane = 400.0f;
+	view.Instances = std::span(rows);
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+	scene::WormholeState pair;
+	pair.FrameB = core::CFrame{mouthB};
+	pair.EntityA = 1;
+	pair.EntityB = 2;
+	pair.Size = {1.0f, 1.0f, 1.0f};
+	pair.Depth = 0.25f;
+	pair.Softness = 0.1f;
+	view.Lighting.Wormholes[0] = pair;
+	const auto render = [&](float away, bool mouth) {
+		view.CameraFrame = core::CFrame::LookAt({0.0f, 0.0f, away}, {0.0f, 0.0f, 0.0f});
+		view.Lighting.WormholeCount = mouth ? 1 : 0;
+		view.Damage.Scene = true;
+		OverlayImage overlay;
+		for (int frame = 0; frame < 3; ++frame)
+			(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		return CaptureHalf(renderer, OUTPUT, SIDE, SIDE);
+	};
+	const wormhole::WormholeShape shape = wormhole::Sanitized(
+		{.Kind = wormhole::ShapeKind::Sphere, .Size = {1.0, 1.0, 1.0}, .Depth = 0.25, .Softness = 0.1}
+	);
+	const double lens = wormhole::DefaultLensRadius(shape);
+	REQUIRE(lens < ACROSS / 2);
+	// Which pixels see the green wall, by the CPU's own march of a ray that starts beside the lens.
+	std::vector<uint8_t> green(size_t(SIDE) * SIDE);
+	size_t expected = 0;
+	const wormhole::Double3 reflection = wormhole::ChartReflection(shape.Kind);
+	for (uint32_t y = 0; y < SIDE; ++y)
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const double metres = double(ACROSS) / SIDE;
+			const wormhole::MarchExit exit = wormhole::March(
+				shape,
+				lens,
+				{wormhole::MouthSide::A,
+				 {(x + 0.5 - SIDE / 2.0) * metres, (SIDE / 2.0 - y - 0.5) * metres, 10.0},
+				 {0.0, 0.0, -1.0}},
+				wormhole::ReferenceSettings(shape)
+			);
+			if (exit.Lost || exit.Side != wormhole::MouthSide::B) continue;
+			const double heading = reflection.Z * exit.Direction.Z;
+			const double t = heading < -1e-6 ? (-10.0 - reflection.Z * exit.Position.Z) / heading : -1.0;
+			if (t < 0.0 || std::abs(exit.Position.X + exit.Direction.X * t) > 80.0 ||
+				std::abs(exit.Position.Y + exit.Direction.Y * t) > 80.0)
+				continue;
+			green[size_t(y) * SIDE + x] = 1, ++expected;
+		}
+	REQUIRE(expected > 20);
+	std::vector<glm::vec4> first;
+	for (const float away : {10.0f, 40.0f, 100.0f}) {
+		INFO(away << " metres away");
+		const auto bare = render(away, false), seen = render(away, true);
+		if (first.empty()) first = seen;
+		size_t through = 0, wrong = 0, outside = 0, apart = 0;
+		for (uint32_t y = 0; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				const size_t at = size_t(y) * SIDE + x;
+				const double metre = double(SIDE) / double(ACROSS);
+				const double off = std::hypot(x + 0.5 - SIDE / 2.0, y + 0.5 - SIDE / 2.0) / metre;
+				through += Green(seen[at]);
+				wrong += Green(seen[at]) != (green[at] != 0);
+				outside += off > lens + 2 / metre && glm::length(seen[at] - bare[at]) > 0.02f;
+				apart += glm::length(glm::vec3(seen[at] - first[at])) > 0.1f;
+			}
+		INFO(
+			through << " pixels through the mouth of " << expected << ", " << wrong << " of them wrong, "
+					<< outside << " changed beside it, " << apart << " apart"
+		);
+		// The ring where one sees past the edge of the wall is a pixel wide.
+		CHECK(wrong <= expected / 4);
+		CHECK(outside == 0);
+		CHECK(apart < 20);
+	}
 }

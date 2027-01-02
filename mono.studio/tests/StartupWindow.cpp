@@ -11,20 +11,21 @@
 TEST_SUITE_ID("studio.startup_window")
 
 namespace {
-	struct DummyVideo {
+	// One SDL video driver for the length of a section, then the previous choice.
+	struct ScopedVideo {
 		std::string PreviousDriver;
 		bool HadDriver = false;
 		bool Ready = false;
 
-		DummyVideo() {
+		explicit ScopedVideo(const char *driver) {
 			const char *previous = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
 			HadDriver = previous != nullptr;
 			if (previous != nullptr) PreviousDriver = previous;
-			SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+			SDL_SetHint(SDL_HINT_VIDEO_DRIVER, driver);
 			Ready = SDL_InitSubSystem(SDL_INIT_VIDEO);
 		}
 
-		~DummyVideo() {
+		~ScopedVideo() {
 			if (Ready) SDL_QuitSubSystem(SDL_INIT_VIDEO);
 			if (HadDriver)
 				SDL_SetHint(SDL_HINT_VIDEO_DRIVER, PreviousDriver.c_str());
@@ -55,7 +56,7 @@ TEST_CASE("the startup window draws without a GPU and keeps its status and quit"
 	}
 
 	SECTION("startup surface draws without GPU and preserves editor events") {
-		DummyVideo video;
+		ScopedVideo video("dummy");
 		REQUIRE(video.Ready);
 		studio::StartupWindow popup;
 		REQUIRE(popup.Open("missing-startup-test-icon.png"));
@@ -94,7 +95,7 @@ TEST_CASE("the startup window draws without a GPU and keeps its status and quit"
 	SECTION("startup quit is sticky and an unopened popup is harmless") {
 		studio::StartupWindow unopened;
 		CHECK(unopened.Update(0, 0, ""));
-		DummyVideo video;
+		ScopedVideo video("dummy");
 		REQUIRE(video.Ready);
 		studio::StartupWindow popup;
 		REQUIRE(popup.Open("missing-startup-test-icon.png"));
@@ -107,4 +108,30 @@ TEST_CASE("the startup window draws without a GPU and keeps its status and quit"
 		REQUIRE(popup.Open("missing-startup-test-icon.png"));
 		CHECK(popup.Update(0, 0, "Preparing renderer"));
 	}
+}
+
+// Stays hidden, so it puts nothing on the desktop it runs on.
+TEST_CASE("the Wayland driver gives a window a framebuffer without a renderer", "[studio][startup]") {
+	ScopedVideo video("wayland");
+	if (!video.Ready) SKIP("no Wayland compositor to connect to");
+	const std::string previousHint = [] {
+		const char *hint = SDL_GetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION);
+		return std::string(hint != nullptr ? hint : "");
+	}();
+	SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
+	SDL_Window *window = SDL_CreateWindow("startup framebuffer", 64, 32, SDL_WINDOW_HIDDEN);
+	REQUIRE(window != nullptr);
+	SDL_Surface *surface = SDL_GetWindowSurface(window);
+	INFO(SDL_GetError());
+	CHECK(surface != nullptr);
+	if (surface != nullptr) {
+		CHECK(surface->w >= 64);
+		CHECK(surface->h >= 32);
+		CHECK(SDL_FillSurfaceRect(surface, nullptr, SDL_MapSurfaceRGB(surface, 255, 255, 255)));
+		CHECK(SDL_UpdateWindowSurface(window));
+		CHECK(SDL_UpdateWindowSurface(window));
+	}
+	SDL_DestroyWindow(window);
+	SDL_ResetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION);
+	if (!previousHint.empty()) SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, previousHint.c_str());
 }

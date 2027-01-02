@@ -7,11 +7,16 @@
 // games, the demos, the device presets) carry a `Draw` instead and are not
 // bindable.
 
+#include "EditorState.hpp"
 #include "InsertTarget.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Controls.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 #include <string>
@@ -165,12 +170,67 @@ namespace studio {
 		toggle("View", "General", "View Hidden Components", &ShowHiddenComponents);
 		toggle("View", "General", "View Hidden Services", &ShowHiddenServices);
 
-		toggle("View", "Debug & Visual", "Ground Grid", &ShowGrid);
+		// What only a panel's own camera shows is greyed while a player's view is in front.
+		const char *turn = TurnRefusal(FocusedViewport);
+		run(
+			{.Menu = "View",
+			 .Label = "Ground Grid",
+			 .Section = "Debug & Visual",
+			 .Hint = turn != nullptr ? GRID_REFUSAL : "",
+			 .Toggle = &ShowGrid,
+			 .Enabled = turn == nullptr}
+		);
 		toggle("View", "Debug & Visual", "Direction Gizmo", &ShowDirectionGizmo);
 		toggle("View", "Debug & Visual", "3D Cursor", &ShowCursor);
-		toggle("View", "Debug & Visual", "Orbit Around Cursor", &OrbitCamera);
-		toggle("View", "Debug & Visual", "Lock Camera Direction", &DirectionLocked);
+		run(
+			{.Menu = "View",
+			 .Label = "Orbit Around Cursor",
+			 .Section = "Debug & Visual",
+			 .Hint = turn != nullptr ? turn : (ShowCursor ? "" : ORBIT_REFUSAL),
+			 .Toggle = &OrbitCamera,
+			 .Enabled = turn == nullptr && ShowCursor}
+		);
+		run(
+			{.Menu = "View",
+			 .Label = "Lock Camera Direction",
+			 .Section = "Debug & Visual",
+			 .Hint = turn != nullptr ? turn : "",
+			 .Toggle = &DirectionLocked,
+			 .Enabled = turn == nullptr}
+		);
 		toggle("View", "Debug & Visual", "Particle Emitters", &ShowParticleEmitters);
+
+		// How the focused viewport looks at the world, for its own camera.
+		if (wanted("View")) {
+			run(
+				{.Menu = "View",
+				 .Label = "Orthographic View",
+				 .Section = "Viewport Camera",
+				 .Hint = "Draws the focused viewport without perspective, so things keep their size at any "
+						 "distance. The wheel zooms. The world camera's own lens is not changed.",
+				 .Run = [this] { SetViewportFlat(FocusedViewport, !FlatnessOf(FocusedViewport).Flat); },
+				 .Checked = FlatnessOf(FocusedViewport).Flat}
+			);
+			constexpr std::array<std::pair<const char *, ViewportSide>, 7> SIDES{
+				{{"Top View", ViewportSide::Top},
+				 {"Bottom View", ViewportSide::Bottom},
+				 {"Front View", ViewportSide::Front},
+				 {"Back View", ViewportSide::Back},
+				 {"Left View", ViewportSide::Left},
+				 {"Right View", ViewportSide::Right},
+				 {"Isometric View", ViewportSide::Isometric}}
+			};
+			for (const auto &[label, side] : SIDES) {
+				run(
+					{.Menu = "View",
+					 .Label = label,
+					 .Section = "Viewport Camera",
+					 .Hint = turn != nullptr ? turn : "",
+					 .Run = [this, side = side] { FaceViewport(FocusedViewport, side); },
+					 .Enabled = turn == nullptr}
+				);
+			}
+		}
 
 		// The focused viewport's diagnostics, read when the row runs rather than
 		// held, because the viewport can close between listing and running.
@@ -217,6 +277,8 @@ namespace studio {
 		}
 		// Off by default, see `ShowColliders`.
 		toggle("View", "Viewport Diagnostics", "Collider Outlines", &ShowColliders);
+		// Off by default, see `ShowProbes`.
+		toggle("View", "Viewport Diagnostics", "Baked Probes", &ShowProbes);
 		// Off by default, see `ShowPhysicsContacts`.
 		toggle("View", "Viewport Diagnostics", "Contact Points", &ShowPhysicsContacts);
 		toggle("View", "Viewport Diagnostics", "Contact Impulses", &ShowPhysicsImpulses);
@@ -234,6 +296,8 @@ namespace studio {
 				 DrawColliderShapeMenu();
 			 }});
 		toggle("View", "Viewport Diagnostics", "Show Active LOD", &ShowActiveLod);
+		toggle("View", "Viewport Diagnostics", "Tint Impostors", &TintImpostors);
+		toggle("View", "Viewport Diagnostics", "Draw All As Impostors", &ForceImpostors);
 		run(
 			{.Menu = "View",
 			 .Label = "Character Tiers",
@@ -289,6 +353,7 @@ namespace studio {
 		toggle("Windows", "Script", "Scripting", &ShowScripting);
 		toggle("Windows", "Script", "Call Stack", &ShowCallStack);
 		toggle("Windows", "Script", "Breakpoints", &ShowBreakpointsWatch);
+		toggle("Windows", "Script", "Breakpoint History", &ShowBreakpointHistory);
 		toggle("Windows", "Script", "Debugger", &ShowDebugger);
 
 		toggle("Windows", "Render", "Render Pipeline", &ShowRenderPipeline);
@@ -296,16 +361,28 @@ namespace studio {
 		toggle("Windows", "Render", "Asset Pipeline", &ShowAssetPipeline);
 		toggle("Windows", "Render", "Procedural Generation", &ShowProcedural);
 		toggle("Windows", "Render", "Material Preview", &ShowMaterialPreview);
+		toggle("Windows", "Render", "Material Graph", &ShowMaterialGraph);
+		toggle("Windows", "Render", "Strand Editor", &ShowStrandEditor);
+		toggle("Windows", "Render", "Biome Editor", &ShowBiomeEditor);
+		toggle("Windows", "Render", "Effect Timeline", &ShowEffectTimeline);
 
 		toggle("Windows", "Engine", "DataStore Config", &ShowDataStores);
 		toggle("Windows", "Engine", "DataStore Editor", &ShowDatasets);
 		toggle("Windows", "Engine", "Localization", &ShowLocalization);
+		toggle("Windows", "Engine", "Input Actions", &ShowInputActions);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
+		toggle("Windows", "Engine", "Foliage", &ShowFoliage);
+		toggle("Windows", "Engine", "Terrain", &ShowTerrain);
+		toggle("Windows", "Engine", "Planet", &ShowPlanet);
+		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
+		toggle("Windows", "Engine", "Vegetation", &ShowVegetation);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
+		toggle("Windows", "Engine", "Surface Masks", &ShowSurfaceMasks);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
 		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);
 		toggle("Windows", "Engine", "Control (MCP)", &ShowControl);
+		toggle("Windows", "Engine", "Web Dashboard", &State->ShowWeb);
 		toggle("Windows", "Engine", "Bus", &ShowBus);
 		toggle("Windows", "Engine", "Changes", &ShowDiff);
 
@@ -342,7 +419,10 @@ namespace studio {
 		// --- Profilers ------------------------------------------------------
 		command("Profilers", "Frame Graphs", "CPU FrameGraph", Action::ShowFrameGraph, ShowFrameGraph);
 		command("Profilers", "Frame Graphs", "GPU FrameGraph", Action::ShowGpuFrameGraph, ShowGpuFrameGraph);
+		toggle("Profilers", "Frame Graphs", "CPU Memory Graph", &State->Memory.ShowCpu);
+		toggle("Profilers", "Frame Graphs", "GPU Memory Graph", &State->Memory.ShowGpu);
 		toggle("Profilers", "Frame Graphs", "GPU Traffic", &ShowGpuTraffic);
+		toggle("Profilers", "Frame Graphs", "Updates", &State->Updates.Show);
 
 		command("Profilers", "Heaps", "CPU Heap", Action::ShowHeap, ShowHeap);
 		command("Profilers", "Heaps", "GPU Heap", Action::ShowGpuHeap, ShowGpuHeap);
@@ -352,6 +432,7 @@ namespace studio {
 		toggle("Profilers", "Profilers", "Pipeline Profile", &ShowPipelineProfile);
 		toggle("Profilers", "Profilers", "Physics Profiler", &ShowPhysicsSolver);
 		toggle("Profilers", "Profilers", "Asset Profiler", &ShowAssetProfiler);
+		toggle("Profilers", "Profilers", "Content Processing", &ShowContentProcessing);
 
 		// --- UI -------------------------------------------------------------
 		toggle("UI", "", "Toolbar Editor", &ShowToolbarEditor);
@@ -457,6 +538,8 @@ namespace studio {
 	}
 
 	void Editor::DrawTopbarMenu(std::string_view menu) {
+		// A click acts from in here, so what it starts is under the menu's name.
+		ENGINE_PROFILE_DYNAMIC("menu", menu, engine::core::ProfileCategory::Render);
 		std::string_view section;
 		for (const TopbarItem &row : TopbarItems(menu)) {
 			if (row.Divider) {
@@ -617,18 +700,118 @@ namespace studio {
 		// moved since.
 		ViewportState *viewport = ExtraAt(FocusedViewport);
 		engine::core::CFrame frame = viewport != nullptr ? viewport->Frame : CameraFrame;
-		float fieldOfView = 0.0f;
+		std::optional<engine::scene::Camera> lens;
 		float aspect = 0.0f;
 		if (FocusedViewport < Overlays.size() && Overlays[FocusedViewport].Presented &&
 			Overlays[FocusedViewport].PresentedWorld == ViewportWorld(FocusedViewport)) {
 			const OverlaySlot &presented = Overlays[FocusedViewport];
 			frame = presented.PresentedFrame;
-			fieldOfView = presented.PresentedFieldOfView;
+			lens = presented.PresentedLens;
 			if (presented.RenderHeight > 0) {
 				aspect = float(presented.RenderWidth) / float(presented.RenderHeight);
 			}
 		}
-		FocusedDiagnostics().LockFrustum(frame, fieldOfView, aspect);
+		FocusedDiagnostics().LockFrustum(frame, lens, aspect);
+	}
+
+	ViewportFlatness &Editor::FlatnessOf(size_t viewport) {
+		ViewportState *panel = ExtraAt(viewport);
+		return panel != nullptr ? panel->Flatness : MainViewportFlatness;
+	}
+
+	void Editor::SetViewportFlat(size_t viewport, bool flat) {
+		ViewportFlatness &flatness = FlatnessOf(viewport);
+		if (flatness.Flat == flat) return;
+		ViewportState *panel = ExtraAt(viewport);
+		// A borrowed camera is not moved, and neither is the pose under it: turning on
+		// and off again leaves it where it was.
+		engine::core::CFrame &frame = panel != nullptr ? panel->Frame : CameraFrame;
+		// The lens on the other side of the change, which a flat one still carries.
+		const float fieldOfView = viewport < Overlays.size()
+									  ? Overlays[viewport].PresentedLens.FieldOfViewRadians
+									  : engine::scene::Camera{}.FieldOfViewRadians;
+		if (!flat) {
+			flatness.Leave(frame, fieldOfView);
+			return;
+		}
+		// What the panel is aimed at: the selection when it is ahead, else the ground,
+		// else a point a room's length away.
+		const engine::world::WorldId shown = ViewportWorld(viewport);
+		engine::core::CFrame seen = frame;
+		if (BorrowsCamera(viewport) && viewport < Overlays.size() && Overlays[viewport].Presented &&
+			Overlays[viewport].PresentedWorld == shown)
+			seen = Overlays[viewport].PresentedFrame;
+		const engine::core::Vector3 look = seen.LookVector();
+		float distance = 0.0f;
+		engine::core::Vector3 centre;
+		if (shown == SelectionWorld && SelectionCentre(shown, centre))
+			distance = (centre - seen.Position).Dot(look);
+		if (!(distance > 1.0f) && std::abs(look.Y) > 0.05f) distance = -seen.Position.Y / look.Y;
+		if (!(distance > 1.0f) || distance > Prefs.ViewDistance) distance = 20.0f;
+		flatness.Enter(frame, distance, fieldOfView);
+	}
+
+	bool Editor::BorrowsCamera(size_t viewport) {
+		const WorldId shown = ViewportWorld(viewport);
+		if (!shown.IsValid()) return false;
+		if (IsReplicaWorld(shown)) return true;
+		const ViewportState *panel = ExtraAt(viewport);
+		return (panel != nullptr ? panel->Follow : FollowCamera) != engine::ecs::NULL_ENTITY &&
+			   !IsRunning(shown);
+	}
+
+	const char *Editor::TurnRefusal(size_t viewport) {
+		const WorldId shown = ViewportWorld(viewport);
+		return shown.IsValid() && IsReplicaWorld(shown) ? "The game turns this player's camera. Look around "
+														  "freely in Edit or in the server's view."
+														: nullptr;
+	}
+
+	bool Editor::OverViewControls(size_t viewport) {
+		if (!ShowDirectionGizmo || viewport >= Overlays.size() || !Overlays[viewport].Drawn) return false;
+		const OverlaySlot &slot = Overlays[viewport];
+		const ViewportDirectionControls controls =
+			ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, Settings.Scale);
+		const ImVec2 at = ImGui::GetIO().MousePos;
+		return controls.GimbalContains(at.x, at.y) || controls.WireframeContains(at.x, at.y) ||
+			   controls.FlatContains(at.x, at.y);
+	}
+
+	float Editor::DistanceToSubject(WorldId world, const engine::core::CFrame &eye) const {
+		if (Universe == nullptr || !IsReplicaWorld(world)) return 0.0f;
+		float distance = 0.0f;
+		Universe->Enter(world, [&](const engine::ecs::Store &store) {
+			const engine::ecs::Entity camera = RuntimeCameraOf(store);
+			if (camera == engine::ecs::NULL_ENTITY) return;
+			const engine::ecs::Entity root = engine::scene::CameraSubjectRoot(store, camera);
+			if (const auto *body = store.Get<engine::scene::Transform>(root))
+				distance = (body->Frame.Position - eye.Position).Dot(eye.LookVector());
+		});
+		return distance;
+	}
+
+	void Editor::FlattenView(size_t viewport, engine::core::CFrame &eye, engine::scene::Camera &lens) {
+		ViewportFlatness &flatness = FlatnessOf(viewport);
+		if (!flatness.Flat) return;
+		// In first person there is no distance to the body, so the last size stays.
+		const float distance = DistanceToSubject(ViewportWorld(viewport), eye);
+		flatness.SizedByPlayer = distance > 1.0f;
+		if (flatness.SizedByPlayer)
+			flatness.Height = 2.0f * distance * std::tan(lens.FieldOfViewRadians * 0.5f);
+		eye = flatness.Eye(eye, Prefs.ViewDistance);
+		flatness.Apply(lens, Prefs.ViewDistance);
+	}
+
+	void Editor::FaceViewport(size_t viewport, ViewportSide side) {
+		// Off a followed camera first, so what the panel's own one is aimed at stays in place.
+		ViewportState *panel = ExtraAt(viewport);
+		(panel != nullptr ? panel->Follow : FollowCamera) = engine::ecs::NULL_ENTITY;
+		SetViewportFlat(viewport, true);
+		engine::core::CFrame &frame = panel != nullptr ? panel->Frame : CameraFrame;
+		const ViewportCameraPose pose = FaceSide(frame.Position, side);
+		frame = pose.Frame;
+		(panel != nullptr ? panel->Yaw : CameraYaw) = pose.Yaw;
+		(panel != nullptr ? panel->Pitch : CameraPitch) = pose.Pitch;
 	}
 
 	void Editor::DrawColliderShapeMenu() {

@@ -34,6 +34,7 @@ namespace engine::physics {
 	bool PhysicsWorkActive(const ecs::Store &store);
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units);
 	// @param limit Names the exceeded count cap and its values, or empty for work units.
+	// Throws `PhysicsWorkExhausted`.
 	[[noreturn]] void FailPhysicsWork(ecs::Store &store, PhysicsWorkStage stage, std::string_view limit = {});
 	// The same three against one root's budget.
 	inline bool PhysicsWorkActive(const PhysicsScope &scope) {
@@ -144,15 +145,20 @@ namespace engine::physics {
 	// after. Nothing of the tick's is charged.
 	template <class Fill>
 	void RebuildResidentGrid(
-		const PhysicsScope &scope, spatial::HashGrid &grid, size_t count, Fill &&fill, bool measure
+		const PhysicsScope &scope,
+		spatial::HashGrid &grid,
+		size_t count,
+		Fill &&fill,
+		const spatial::HashGrid::RangeDispatcher &dispatcher,
+		bool measure
 	) {
 		BuildPhysicsIndex(
 			scope,
 			0,
 			[&](spatial::TraversalBudget &budget, size_t entries) {
-				grid.RebuildGenerated(count, fill, measure, budget, entries);
+				grid.RebuildGeneratedParallel(count, fill, dispatcher, measure, budget, entries);
 			},
-			[&] { grid.RebuildGenerated(count, fill, measure); }
+			[&] { grid.RebuildGeneratedParallel(count, fill, dispatcher, measure); }
 		);
 	}
 	template <class Fill>
@@ -195,24 +201,5 @@ namespace engine::physics {
 		const bool synchronized = tree.Sync(proxies, preflight, budget);
 		FinishPhysicsTraversal(scope, PhysicsWorkStage::BroadphaseSync, budget, initial);
 		return synchronized;
-	}
-
-	template <class... Arguments>
-	spatial::QueryResult QueryPhysicsOverlap(const PhysicsScope &scope, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(scope)) return spatial::OverlapBox(std::forward<Arguments>(arguments)...);
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		const auto found = spatial::OverlapBox(std::forward<Arguments>(arguments)..., budget);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::Continuous, budget, initial);
-		return found;
-	}
-	template <class... Arguments>
-	spatial::QueryResult QueryPhysicsShapeCast(const PhysicsScope &scope, Arguments &&...arguments) {
-		if (!PhysicsWorkActive(scope)) return spatial::ShapeCast(std::forward<Arguments>(arguments)...);
-		auto budget = PhysicsTraversalBudget(scope);
-		const size_t initial = budget.Remaining;
-		const auto found = spatial::ShapeCast(std::forward<Arguments>(arguments)..., budget);
-		FinishPhysicsTraversal(scope, PhysicsWorkStage::Continuous, budget, initial);
-		return found;
 	}
 }

@@ -1,0 +1,146 @@
+title = "Worlds and streaming"
+order = 15
+summary = "Streaming of large worlds, wormholes between places and messages between worlds."
+
+[classes.WorldStreamingService]
+summary = "The service that streams a large world to each player by cells and regions."
+details = """
+Set `Enabled`. The server keeps everything and sends each player the cells near them. A far instance is nil on a client.
+
+When the origin moves, a saved `Vector3` goes stale. Save `ToAbsolute` tables and turn them back with `FromAbsolute`.
+"""
+example = '''
+local streaming = game:GetService("WorldStreamingService")
+streaming.CellSize = Vector3.new(64, 256, 64)
+streaming.StreamingRange = 192
+streaming.Enabled = true
+
+streaming:KeepLoaded(Vector3.new(640, 4, 0), 16)
+
+local place = streaming:ToAbsolute(Vector3.new(128, 4, 0))
+print(streaming:FromAbsolute(place))
+'''
+guides = ["skills/atomic-worlds-streaming/SKILL.md"]
+[classes.WorldStreamingService.members]
+BudgetPressureChanged = "Fires when a budget starts or stops holding back wanted cells."
+CellActivated = "Fires when a cell becomes active, with its name and revision."
+CellDeactivated = "Fires when a cell stops being active, with its name and revision."
+CellFailed = "Fires when a cell cannot load, with its name and the reason."
+CellResumed = "Fires when a cell simulates again, with its name and the seconds an `OfflineAdvance` cell stood still."
+CellSuspended = "Fires when the server stops simulating a cell."
+FromAbsolute = "Turns a table of absolute numbers into a position in the current origin. Raises unless X, Y and Z are finite numbers."
+GetCellInfo = "Returns state, policy, simulation, demand, size and failure of a cell, or nil for an unknown name."
+GetCellName = "Returns the name of the cell that owns `position`, or nil."
+GetCellsInRegion = "Returns the sorted names of declared cells that touch the box."
+GetOrigin = "Returns the absolute place of the current origin."
+GetRegionAt = "Returns the group region that owns `position`, or nil. Regions without `Group` are not returned."
+GetRegions = "Returns the regions that count."
+GetStreamingStatistics = "Returns counts of declared, active, wanted, failed, resting and stored cells, bytes, leases and pressure."
+IsRegionReady = "Returns true when the region is all there for that player. A client can ask only for the local player."
+KeepLoaded = "Makes a region that stays loaded and running until destroyed: a ball for a number radius, or a box for a size. Server only. Raises past 256 regions."
+LoadRegion = "Loads a `Manual` region for one player, or for everybody with no player. One player has at most 16 of their own. Server only."
+OriginMoved = "Fires first after the origin moves, with the vector to add to stored positions."
+PlayerEnteredRegion = "Fires when a player character goes into a region."
+PlayerLeftRegion = "Fires when a player character goes out of a region."
+RegionLeaving = "Fires when nobody wants a group any more. It unloads after the grace time."
+RegionReady = "Fires when a wanted group is all here."
+ReleaseRegion = "Ends a lease from `RequestRegion`. Returns false when there is none."
+RequestRegion = "Asks for a box of cells for up to 600 seconds and returns a lease id, or nil when refused. `Player` and `Priority` are for the server only."
+ToAbsolute = "Returns a position as absolute numbers that an origin move does not change."
+UnloadRegion = "Drops the grant of `LoadRegion`. Server only."
+
+[classes.StreamingCell]
+summary = "The settings of one streaming cell, such as its policy and simulation."
+details = """
+It is made under `WorldStreamingService` when a saved world opens or in Studio. A server run from a script file has none.
+"""
+guides = ["skills/atomic-worlds-streaming/SKILL.md"]
+
+[classes.StreamingRegion]
+summary = "A box or ball that loads, holds and reports on a part of a streamed world."
+details = """
+It is a placed instance: move and size it. With `Group` it is a cell of its own, and a player cannot walk in before all of it is there.
+"""
+guides = ["skills/atomic-worlds-streaming/SKILL.md"]
+
+[classes.Wormhole]
+summary = "One mouth of a doorway between two places, worlds or servers."
+details = """
+Set `Destination` to the other mouth. The mouth that names it gives the throat its shape, and `Shape` and `Size` set it. Bodies and characters go through and keep their speed.
+
+For another world, set `DestinationWorld` and make `Destination` a second local mouth at the far position. At most 16 pairs exist per world snapshot, and the 4 nearest are drawn.
+"""
+example = '''
+local a = Instance.new("Wormhole")
+a.CFrame = CFrame.new(0, 3, 0)
+a.Parent = workspace
+
+local b = Instance.new("Wormhole")
+b.CFrame = CFrame.new(20, 3, 0)
+b.Parent = workspace
+
+a.Destination = b
+b.Destination = a
+'''
+guides = ["skills/atomic-worlds-streaming/SKILL.md"]
+
+[classes.CrossWorldService]
+summary = "Messages to one named channel of one named world."
+details = """
+A channel opens at the next barrier, so wait a tick before the first send. Delivery is at most once and nothing retries.
+"""
+example = '''
+local CrossWorld = game:GetService("CrossWorldService")
+
+CrossWorld:OpenChannel("scores"):Connect(function(message, fromWorld)
+	print(fromWorld, message)
+end)
+task.wait(0.1)
+local _, status = CrossWorld:SendAsync("client.world.1", "scores", 10)
+print(status)
+'''
+guides = ["skills/atomic-worlds-streaming/SKILL.md"]
+[classes.CrossWorldService.members]
+CloseChannel = "Stops delivery on a channel. Connected handlers stay for a reopen. Raises when over the bus budget."
+OpenChannel = "Listens on a channel and returns its signal, which calls the handler with the message and sender world. Raises when over the bus budget."
+SendAsync = "Sends a value and yields for the status: `Ok`, `NoSuchWorld`, `NoSuchChannel`, `WorldNotReady` or `Overflow`. The value returned is nil. Raises when over the bus budget."
+
+[enums.StreamingCellPolicy]
+summary = "When a cell is loaded."
+[enums.StreamingCellPolicy.items]
+Streamed = "While something wants it."
+AlwaysLoaded = "From the start, and never unloaded."
+PresentationOnly = "Scenery that a client can build. The simulation reads nothing in it."
+
+[enums.StreamingCellSimulation]
+summary = "What a cell does with nobody near."
+[enums.StreamingCellSimulation.items]
+Automatic = "Follows the world setting."
+AlwaysSimulate = "Keeps running."
+SuspendWhenEmpty = "Stops and stays loaded."
+UnloadWhenEmpty = "Stops, and leaves the world when nobody is in range."
+OfflineAdvance = "Like `UnloadWhenEmpty`, and `CellResumed` gives the time away."
+
+[enums.StreamingRegionLoad]
+summary = "When a `StreamingRegion` is loaded."
+[enums.StreamingRegionLoad.items]
+Always = "As long as it exists."
+Range = "By distance, as cells are."
+Inside = "While a player is in it or within its `EntryMargin`."
+Manual = "While a script says so."
+
+[enums.StreamingRegionShape]
+summary = "The shape of a `StreamingRegion`."
+[enums.StreamingRegionShape.items]
+Box = "The box as turned."
+Ball = "The largest ball in the box."
+
+[enums.WormholeShape]
+summary = "The shape of a wormhole mouth."
+[enums.WormholeShape.items]
+Sphere = "A lens ball to enter from any side."
+Disc = "A round doorway."
+Box = "A square doorway."
+Prism = "A triangle doorway."
+Torus = "A ring with an ordinary hole."
+Cylinder = "A round solid."

@@ -192,7 +192,9 @@ move. You can store it or send it to a worker.
 
 The functions that end in `Into` write to buffers you own, so a loop that runs
 every frame allocates nothing. Each returns true, or false with nothing written
-when a buffer is too short or an index is out of range.
+when a buffer is too short or an index is out of range. It also refuses work far
+past any real mesh: a `cell` so small that the shapes touch millions of cubes, a
+`limit` more than 65536 cells away, or a tube or lathe over 4194304 vertices.
 
 | Call | Does |
 | --- | --- |
@@ -246,7 +248,7 @@ script steps them. For the engine's own simulation use `SoftBody` and
 
 | Call | Does |
 | --- | --- |
-| `solveLinks(positions, weights, links, count, iterations)` | XPBD distance links, in order |
+| `solveLinks(positions, weights, links, count, iterations)` | XPBD distance links, in order, up to 1024 times |
 | `shapeMatch(positions, pinned, offsets, members, rest, clusters, share)` | Pulls each cluster's free members toward its centre plus their rest offset |
 | `dualQuaternionSkin(out, rest, bones, boneCount, offsets, influences, vertices, girth)` | Skins to a bone chain with stretch and girth |
 

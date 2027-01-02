@@ -19,10 +19,12 @@
 #include <engine/net/Packet.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/net/quic/Connection.hpp>
 #include <engine/net/quic/Tls.hpp>
 #include <engine/replication/Admission.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/replication/QuicSession.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/testing/Suite.hpp>
@@ -216,6 +218,37 @@ TEST_CASE("a quic-only server refuses a datagram hello by name", "[replication][
 	CHECK(field.Server->Count() == 0);
 }
 
+TEST_CASE("a client of another protocol version is refused in the handshake", "[replication][negotiation]") {
+	Field field(WireMode::Quic);
+	// What a client up to version 28 offers: a name without the version in it.
+	engine::net::quic::ConnectionSettings offered;
+	offered.Tls.PinIdentity = false;
+	auto old = engine::net::quic::Connection::Connect(
+		*field.ClientWire, field.ServerWire->Local(), field.Now, offered
+	);
+	REQUIRE(old != nullptr);
+	bool established = false;
+	int ticks = 0;
+	std::vector<std::byte> datagram;
+	for (; ticks < 300 && old->State() != engine::net::quic::ConnectionState::Closed; ticks++) {
+		field.Tick(static_cast<uint64_t>(ticks) + 1);
+		while (field.ClientWire->Receive(datagram).Status == engine::net::TransportStatus::Ok)
+			old->Receive(datagram, field.Now);
+		old->Flush(field.Now);
+		established |= old->State() == engine::net::quic::ConnectionState::Established;
+	}
+	CAPTURE(ticks, old->Failure());
+	CHECK_FALSE(established);
+	// It is told so, and does not wait out its handshake.
+	CHECK(ticks < 5);
+	CHECK(old->Refused());
+	CHECK(field.Server->Carrying() == 0);
+
+	// The same version still gets in, on a server that just refused one.
+	field.Connect(ConnectorSettings{});
+	CHECK(field.Admit());
+}
+
 TEST_CASE("a refusal is smaller than the hello that caused it", "[replication][negotiation]") {
 	// `net/AGENTS.md`: a responder that answers a 35-byte hello with something
 	// larger is a reflector somebody else's traffic can be bounced off, and the
@@ -351,13 +384,41 @@ TEST_CASE("a silent server costs two attempts and no more", "[replication][negot
 	}
 
 	// **Bounded, and the bound is two because there are two stacks.** A client
-	// that kept cycling would be one that never reports a wrong address.
+	// that kept cycling would be one that never reports a wrong address. The
+	// third attempt is only for a server that answered something.
 	CHECK(client.Rejected());
-	CHECK(client.Attempts() == Connector::MAXIMUM_ATTEMPTS);
+	CHECK(client.Attempts() == 2);
 	CHECK(client.Wire() == WireKind::Datagram);
 }
 
 // --- over a link that loses things ------------------------------------------
+
+TEST_CASE("a client that freezes while it dials still gets in", "[replication][negotiation]") {
+	// Without a poll after each step of the dial in turn. After four seconds the answer is in
+	// the client's socket, and that is longer than an attempt may stay silent. After thirty the
+	// server has given up on the dial, so an answer that still lies there leads nowhere. A
+	// first start that compiles its shaders freezes that long.
+	const auto mode = GENERATE(WireMode::Datagram, WireMode::Quic);
+	const int before = GENERATE(0, 1, 2);
+	const double freeze = GENERATE(4.0, 30.0);
+	CAPTURE(static_cast<int>(mode), before, freeze);
+	Field field(mode);
+	field.Connect({});
+	for (int tick = 1; tick <= before; tick++)
+		field.Tick(static_cast<uint64_t>(tick));
+	field.Server->Poll(field.Now);
+	field.Server->Advance(field.Now);
+	// Then nothing was left to dial, and what ends such a silence is the idle timeout.
+	if (field.Client->Admitted()) return;
+	for (double slept = 0.0; slept < freeze; slept += 0.5) {
+		field.Now += 0.5;
+		field.Server->Poll(field.Now);
+		field.Server->Advance(field.Now);
+	}
+	CHECK(field.Admit());
+	CHECK(field.Server->Count() == 1);
+	CHECK(field.Client->Wire() == (mode == WireMode::Quic ? WireKind::Quic : WireKind::Datagram));
+}
 
 TEST_CASE("a lost refusal costs the deadline and not the connection", "[replication][negotiation]") {
 	// **The case the timeout exists for.** The refusal is one datagram and one
@@ -378,6 +439,43 @@ TEST_CASE("a lost refusal costs the deadline and not the connection", "[replicat
 
 	CHECK(field.Client->Wire() == WireKind::Datagram);
 	CHECK(field.Client->Attempts() == 2);
+}
+
+TEST_CASE(
+	"a client whose first quic attempt was lost still joins a quic-only server", "[replication][negotiation]"
+) {
+	// A bad link eats the whole first attempt. The server then turns the datagram
+	// wire away, which says that it is there, so QUIC is worth asking again.
+	ConnectorSettings connecting;
+	connecting.AttemptSeconds = 1.0;
+
+	Field field(WireMode::Quic);
+	auto &link = static_cast<LossyTransport &>(*field.ClientWire);
+	engine::net::NetworkProfile dead;
+	dead.Up.LossChance = dead.Down.LossChance = 1.0f;
+	link.SetProfile(dead, engine::net::LinkEnd::Client);
+	field.Connect(connecting);
+	for (uint64_t tick = 1; tick <= 120 && field.Client->Wire() == WireKind::Quic; tick++)
+		field.Tick(tick);
+	REQUIRE(field.Client->Wire() == WireKind::Datagram);
+
+	link.SetProfile({}, engine::net::LinkEnd::Client);
+	SECTION("the second time it is asked") {
+		REQUIRE(field.Admit());
+		CHECK(field.Client->Attempts() == 3);
+		CHECK(field.Client->Wire() == WireKind::Quic);
+		CHECK(field.Server->Count() == 1);
+	}
+	SECTION("and not for ever once the link is dead for good") {
+		for (uint64_t tick = 121; tick <= 200 && field.Client->Wire() == WireKind::Datagram; tick++)
+			field.Tick(tick);
+		REQUIRE(field.Client->Wire() == WireKind::Quic);
+		link.SetProfile(dead, engine::net::LinkEnd::Client);
+		for (uint64_t tick = 201; tick <= 1200 && !field.Client->Rejected(); tick++)
+			field.Tick(tick);
+		CHECK(field.Client->Rejected());
+		CHECK(field.Client->Attempts() == Connector::MAXIMUM_ATTEMPTS);
+	}
 }
 
 TEST_CASE("the fallback survives a link losing the handshake too", "[replication][negotiation]") {
@@ -523,7 +621,9 @@ TEST_CASE(
 		field.Replica.Set(provider, beforePause);
 	}
 	const auto bulk = field.World.Create();
-	field.World.Set(bulk, Bulk{replication_test::NoisyText(24 * 1024, 'w')});
+	// More than the first windows of a new link take, so the snapshot is still on
+	// its way when the pause arrives.
+	field.World.Set(bulk, Bulk{replication_test::NoisyText(160 * 1024, 'w')});
 	field.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
 	field.Server->Authority().Replicate(Name("scene.WeatherClock"));
 	ConnectorSettings settings;
@@ -767,4 +867,48 @@ TEST_CASE(
 		field.Tick(tick++);
 	}
 	CHECK(receipts == 34);
+}
+
+TEST_CASE("invented addresses cannot fill a quic server", "[replication][negotiation][quic]") {
+	// Every end but the first is somebody who sends one Initial and never
+	// listens for the answer, which is what a spoofed source looks like.
+	constexpr size_t STRANGERS = 96;
+	RegisterTypes();
+	auto ends = MakeLoopbackTransport(STRANGERS + 2);
+	REQUIRE(ends.size() == STRANGERS + 2);
+
+	ListenerSettings serving;
+	serving.Wire = WireMode::Quic;
+	serving.Quic.Connection.Tls.Seed = Seed();
+	serving.Quic.Connection.Tls.HasSeed = true;
+	Listener server(*ends[0], serving);
+	const engine::net::Endpoint home = ends[0]->Local();
+
+	double now = 0.0;
+	for (size_t index = 0; index < STRANGERS; ++index) {
+		// A session's own opening, so the server refuses it for nothing but room.
+		const auto spoofed = engine::replication::QuicSession::Connect(*ends[index + 2], home, now, {});
+		REQUIRE(spoofed != nullptr);
+		spoofed->Flush(now);
+		server.Poll(now);
+	}
+	CHECK(server.Count() == 16);
+	CHECK(server.Stats().Challenged == STRANGERS - 16);
+
+	// Somebody real arrives in the middle of it, is asked to prove its address,
+	// and does.
+	engine::ecs::Store world{"server"};
+	engine::ecs::Store replica{"client"};
+	Connector client(*ends[1], home, now, {});
+	for (uint64_t tick = 1; tick <= 60 && !client.Admitted(); ++tick) {
+		now += 1.0 / 60.0;
+		client.Poll(replica, now);
+		server.Poll(now);
+		server.Publish(world, tick, now);
+		server.Advance(now);
+		client.Poll(replica, now);
+		client.Advance(now);
+	}
+	CHECK(client.Admitted());
+	CHECK(server.Stats().Turned == 0);
 }

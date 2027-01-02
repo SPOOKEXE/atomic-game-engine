@@ -1,0 +1,7 @@
+# Violet paint with veins of glitter. The graph draws the colour and the scatter map: grains in
+# its red, soft light in its green.
+colour = glitter.imagegraph#colour
+scatter = glitter.imagegraph#scatter
+sparkle = 1
+scattering = 0.5
+sparkle_grains = 420

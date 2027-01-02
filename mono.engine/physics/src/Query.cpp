@@ -31,7 +31,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
@@ -157,13 +158,6 @@ namespace engine::physics {
 			return RebasedRay{core::Ray{origin, ray.Direction}, shift};
 		}
 
-		// Whether a kind's surface is baked geometry found by name, which the
-		// analytic filled and distance tests cannot answer for.
-		constexpr bool NamesGeometry(scene::ShapeKind kind) {
-			return kind == scene::ShapeKind::Hull || kind == scene::ShapeKind::Mesh ||
-				   kind == scene::ShapeKind::Compound;
-		}
-
 		// One collider, resolved from a candidate id.
 		struct QueryCandidate {
 			// The part it stands for, and the row it is.
@@ -186,8 +180,8 @@ namespace engine::physics {
 			}
 
 			const ecs::Entity owner = records[at].Owner;
-			// Terrain chunks are local rows every host derives alike; see `SyncBroadphase`.
-			if (!store.AdoptOnly() && !store.Has<scene::TerrainChunk>(owner) &&
+			// Generated ground and trunks are local rows every host derives alike.
+			if (!store.AdoptOnly() && !store.Has<scene::HostDerived>(owner) &&
 				ecs::IsClientLocalInstance(store, owner))
 				return QueryCandidate{};
 			const scene::Transform *transform = store.Get<scene::Transform>(owner);
@@ -214,26 +208,21 @@ namespace engine::physics {
 			// world at a time. A resource lookup is a subscript, and a query
 			// examines a handful of candidates where the narrow phase examines
 			// every pair.
-			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
-			const collision::ConvexHull *hull = nullptr;
-			const collision::TriangleMesh *mesh = nullptr;
-			const collision::CompoundHull *compound = nullptr;
-			if (shapes != nullptr) {
-				if (collider->Shape == scene::ShapeKind::Hull) {
-					hull = shapes->FindHull(collider->Geometry);
-				} else if (collider->Shape == scene::ShapeKind::Mesh) {
-					mesh = shapes->FindMesh(collider->Geometry);
-				} else if (collider->Shape == scene::ShapeKind::Compound) {
-					compound = shapes->FindCompound(collider->Geometry);
-				}
-			}
+			const scene::ColliderGeometry geometry = scene::ColliderShapes(store).Of(owner, *collider);
 
 			return QueryCandidate{
 				scene::CollisionPartOf(store, owner),
 				owner,
-				ShapeInstance{transform->Frame, collider->Extent, collider->Shape, hull, mesh, compound},
+				ShapeInstance{
+					transform->Frame,
+					collider->Extent,
+					collider->Shape,
+					geometry.Hull,
+					geometry.Mesh,
+					geometry.Compound,
+				},
 				true,
-				NamesGeometry(collider->Shape),
+				scene::NamesBakedShape(collider->Shape),
 				collider->Trigger,
 			};
 		}
@@ -660,7 +649,7 @@ namespace engine::physics {
 					if (!candidate.Present) continue;
 					const scene::Collider *collider = store.Get<scene::Collider>(candidate.Owner);
 					if (collider == nullptr) continue;
-					if (NamesGeometry(collider->Shape)) {
+					if (scene::NamesBakedShape(collider->Shape)) {
 						// Broadphase overlap is enough to make a negative answer unsafe.
 						answer.Complete = false;
 						if (answer.Why == ColliderOccupancy::Reason::None)
@@ -727,7 +716,7 @@ namespace engine::physics {
 					const QueryCandidate candidate =
 						ResolveCandidate(store, index, candidates[candidateIndex]);
 					if (!candidate.Present) continue;
-					if (candidate.BakedGeometry || NamesGeometry(candidate.Shape.Shape)) {
+					if (candidate.BakedGeometry || scene::NamesBakedShape(candidate.Shape.Shape)) {
 						answer.Complete = false;
 						answer.Why = FilledColliderOccupancy::Reason::BakedGeometryUncertain;
 						continue;
@@ -810,7 +799,7 @@ namespace engine::physics {
 				continue;
 			}
 			const QueryCandidate &candidate = candidates.front();
-			if (candidate.BakedGeometry || NamesGeometry(candidate.Shape.Shape)) {
+			if (candidate.BakedGeometry || scene::NamesBakedShape(candidate.Shape.Shape)) {
 				answer.Why = ColliderSignedDistance::Reason::BakedGeometryUncertain;
 				continue;
 			}
@@ -831,6 +820,7 @@ namespace engine::physics {
 	PlacementSweep SweepPlacement(
 		const ecs::Store &store,
 		const scene::Collider &collider,
+		const scene::ColliderGeometry &geometry,
 		const core::CFrame &from,
 		const core::Vector3 &displacement,
 		const core::Vector3 &angularDisplacement,
@@ -850,12 +840,8 @@ namespace engine::physics {
 			return answer;
 		const Indexes indexes = IndexesOf(store);
 		if (!indexes.Valid) return answer;
-		const auto *baked = scene::CollisionShapesOf(store);
-		const auto *hull =
-			baked && collider.Shape == scene::ShapeKind::Hull ? baked->FindHull(collider.Geometry) : nullptr;
-		const auto *compound = baked && collider.Shape == scene::ShapeKind::Compound
-								   ? baked->FindCompound(collider.Geometry)
-								   : nullptr;
+		const auto *hull = geometry.Hull;
+		const auto *compound = geometry.Compound;
 		const ShapeInstance moving{from, collider.Extent, collider.Shape, hull, nullptr, compound};
 		const auto ended = Advanced(from, displacement, angularDisplacement, 1);
 		const ShapeInstance arrived{ended, collider.Extent, collider.Shape, hull, nullptr, compound};
@@ -903,6 +889,37 @@ namespace engine::physics {
 		return answer;
 	}
 
+	namespace {
+		// Which bake of the geometry `row` names a shape has, zero for a shape without.
+		uint64_t BakeOf(const ecs::Store &store, ecs::Entity row, const ShapeInstance &shape) {
+			if (!scene::NamesBakedShape(shape.Shape)) return 0;
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			const scene::Collider *collider = store.Get<scene::Collider>(row);
+			if (shapes == nullptr || collider == nullptr) return 0;
+			if (shape.Hull != nullptr) {
+				const auto *held = shapes->HullRowOf(collider->Geometry);
+				return held != nullptr ? held->Edition : 0;
+			}
+			if (shape.Mesh != nullptr) {
+				const auto *held = shapes->MeshRowOf(collider->Geometry);
+				return held != nullptr ? held->Edition : 0;
+			}
+			const auto *held = shapes->CompoundRowOf(collider->Geometry);
+			return held != nullptr ? held->Edition : 0;
+		}
+
+		// Whether `part` is worn by the character whose root is `root`: one of its
+		// limbs, or anything under its model. The root sweeps for them all, so what
+		// it carries must never stop it.
+		bool WornBy(const ecs::Store &store, ecs::Entity part, ecs::Entity root) {
+			const auto *limb = store.Get<scene::CharacterLimb>(part);
+			if (limb != nullptr && limb->Root == root) return true;
+			const ecs::Entity model = store.ParentOf(root);
+			const auto *character = store.Get<scene::Character>(model);
+			return character != nullptr && character->Root == root && store.IsDescendantOf(part, model);
+		}
+	}
+
 	SolidGather GatherSolidShapes(
 		const ecs::Store &store,
 		const core::AABB &box,
@@ -923,12 +940,15 @@ namespace engine::physics {
 				if (!candidate.Present || candidate.Trigger || candidate.Owner == ignore) continue;
 				const scene::Collider *other = store.Get<scene::Collider>(candidate.Owner);
 				if (other == nullptr || !other->Mask.Overlaps(self.Layer)) continue;
+				if (WornBy(store, candidate.Owner, ignore)) continue;
 				if (gathered.Count == out.size()) {
 					gathered.Complete = false;
 					break;
 				}
 				CountHit(index);
-				out[gathered.Count++] = SolidShape{candidate.Owner, candidate.Shape};
+				out[gathered.Count++] = SolidShape{
+					candidate.Owner, candidate.Shape, BakeOf(store, candidate.Row, candidate.Shape)
+				};
 			}
 		}
 		std::sort(out.begin(), out.begin() + gathered.Count, [](const SolidShape &a, const SolidShape &b) {
@@ -1117,7 +1137,7 @@ namespace engine::physics {
 			answer.Points[answer.PointCount++] = {
 				(std::max(left.MinimumX, right.MinimumX) + std::min(left.MaximumX, right.MaximumX)) * 0.5f,
 				left.Height,
-				(std::max(left.MinimumZ, right.MinimumZ) + std::min(left.MaximumZ, right.MinimumZ)) * 0.5f
+				(std::max(left.MinimumZ, right.MinimumZ) + std::min(left.MaximumZ, right.MaximumZ)) * 0.5f
 			};
 		}
 		answer.Points[answer.PointCount++] = {goal.X, surfaces[destination].Height, goal.Z};

@@ -23,7 +23,8 @@ namespace studio {
 			  "OcclusionMap",
 			  "HeightMap",
 			  "EmissiveMap",
-			  "PackedPbrMap"})
+			  "PackedPbrMap",
+			  "ScatterMap"})
 			if (property == map) return true;
 		return false;
 	}

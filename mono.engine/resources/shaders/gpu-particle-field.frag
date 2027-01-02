@@ -11,17 +11,22 @@ layout(set = 3, binding = 0) uniform Material { vec4 Flags, Illumination, FogCol
 #include "medium-lighting.glsl"
 #include "surface-effect.glsl"
 #include "content-hook.glsl"
+#include "fog.glsl"
 
 layout(location = 0) out vec4 outColour;
 void main() {
 	vec4 result = texture(particleTexture, inTexCoord) * inColour;
 	result.a *= 1.0 - smoothstep(0.42, 1.0, length(inTexCoord - vec2(0.5)) * 2.0);
-	result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
+#ifndef CONTENT_HOOK
+	// The corners of the square are empty, and lamps are dear. What follows adds no coverage.
+	if (result.a < 0.00001) discard;
+#endif
+	if (material.Flags.z > 0.0)
+		result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
 	result = ApplyContentHook(
 		result, inTexCoord, inWorldPosition, normalize(inWorldPosition - material.Eye.xyz), material.Fog.w
 	);
-	float interval = max(material.Fog.y - material.Fog.x, 0.0001);
-	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / interval, 0.0, 1.0);
+	float fog = FogShare(material.Fog.xy, distance(inWorldPosition, material.Eye.xyz));
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
 	// Fog z is the field's grade and w its clock; Eye w is a capture atlas
 	// cell's corner, packed for `CapturePixel`.

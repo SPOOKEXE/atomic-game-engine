@@ -117,6 +117,16 @@ namespace engine::collision {
 	// @return The compound.
 	CompoundHull AssembleCompoundHull(std::vector<ConvexHull> hulls);
 
+	// A copy of a compound with every point moved to `(point - centre) * stretch`,
+	// weighed again. The hulls keep their numbers.
+	//
+	// @param compound The compound to copy.
+	// @param centre   The point that lands on the origin.
+	// @param stretch  What each axis is multiplied by. All above zero.
+	// @since v0.28
+	CompoundHull
+	RefitCompound(const CompoundHull &compound, const core::Vector3 &centre, const core::Vector3 &stretch);
+
 	// Every hull whose bound overlaps `box`, in ascending order.
 	//
 	// @param compound The compound, in the same space as `box`.

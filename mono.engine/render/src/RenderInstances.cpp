@@ -5,15 +5,23 @@
 // change, and issues one call per run. `render/AGENTS.md` states the rule it
 // must keep - the runs are split but never sorted, because the blended pass's
 // order is back-to-front from the eye and reordering it is the transparency bug
-// the sort exists to prevent.
+// the sort exists to prevent. Opaque coats are the one exception: they are
+// gathered and drawn at the end, see `scatter/CoatDraws.hpp`.
 
+#include "ContentHash.hpp"
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "RendererTestHooks.hpp"
 #include "bodies/BodyField.hpp"
+#include "compute/MeshDeformStage.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "groups/InstanceGroups.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "presentation/GpuDrawPackets.hpp"
+#include "resources/PackedMeshDescriptor.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/core/Log.hpp>
@@ -28,6 +36,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -39,10 +48,16 @@ namespace engine::render {
 		// Scene slots feed shadows, mirrors, portals, and surfaces. The camera
 		// rows start after them, so only they describe this view's main output.
 		if (first < sceneCount) return;
-		for (uint32_t slot = first; slot < first + count; slot++) {
-			const uint32_t source = slot - sceneCount;
-			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index < SceneInstances.size()) VisibilityWorking.Submitted(SceneInstances[index]);
+		// Of a long list only the first few thousand things are observed, and they stand at its
+		// front. The places of the others lie scattered and are not worth a look.
+		const std::vector<uint32_t> &observed = ObservedRows.Observed;
+		const uint32_t end = observed.empty() ? 0 : std::min(observed.back() + 1, sceneCount);
+		const std::span<const uint32_t> order(DrawOrder);
+		const size_t from = std::min<size_t>(first - sceneCount, order.size());
+		for (const uint32_t index : order.subspan(from, std::min<size_t>(count, order.size() - from))) {
+			if (index >= end) continue;
+			if (const int32_t place = ObservedRows.PlaceOf(index); place >= 0)
+				VisibilityWorking.Submitted(place, scene::IsTransparent(SceneInstances[index]));
 		}
 	}
 	void Renderer::Impl::RecordVisibilityCandidate(uint32_t first, uint32_t count) {
@@ -51,7 +66,8 @@ namespace engine::render {
 		for (uint32_t slot = first; slot < first + count; slot++) {
 			const uint32_t source = slot - sceneCount;
 			const uint32_t index = source < DrawOrder.size() ? DrawOrder[source] : sceneCount;
-			if (index < SceneInstances.size()) VisibilityWorking.GpuIndirectCandidate(SceneInstances[index]);
+			if (index < SceneInstances.size())
+				VisibilityWorking.GpuIndirectCandidate(ObservedRows.PlaceOf(index));
 		}
 	}
 
@@ -59,6 +75,41 @@ namespace engine::render {
 		for (const scene::DrawInstance &instance : instances)
 			VisibilityWorking.GpuIndirectCandidate(instance);
 	}
+	SDL_GPUBuffer *Renderer::Impl::EnsureEmptyStorage() {
+		if (EmptyStorageBuffer != nullptr) return EmptyStorageBuffer;
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+		info.size = 256;
+		EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
+		if (EmptyStorageBuffer == nullptr) {
+			ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
+			return nullptr;
+		}
+		// A new buffer holds whatever was there before, and a table of nothing has to say so.
+		SDL_GPUTransferBufferCreateInfo upload{};
+		upload.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		upload.size = info.size;
+		SDL_GPUTransferBuffer *const zeros = gpu::CreateTransferBuffer(Device, &upload);
+		void *const mapped = zeros != nullptr ? SDL_MapGPUTransferBuffer(Device, zeros, false) : nullptr;
+		SDL_GPUCommandBuffer *const command =
+			mapped != nullptr ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
+		if (mapped != nullptr) {
+			std::memset(mapped, 0, info.size);
+			SDL_UnmapGPUTransferBuffer(Device, zeros);
+		}
+		if (command != nullptr) {
+			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+			const SDL_GPUTransferBufferLocation from{zeros, 0};
+			const SDL_GPUBufferRegion to{EmptyStorageBuffer, 0, info.size};
+			gpu::UploadBuffer(copy, &from, &to, false, "empty instance storage");
+			SDL_EndGPUCopyPass(copy);
+			SDL_SubmitGPUCommandBuffer(command);
+		} else
+			ENGINE_WARN("empty instance storage buffer is not cleared: {}", SDL_GetError());
+		if (zeros != nullptr) gpu::ReleaseTransferBuffer(Device, zeros);
+		return EmptyStorageBuffer;
+	}
+
 	void Renderer::Impl::BindInstanceBuffers(
 		SDL_GPURenderPass *pass, SDL_GPUBuffer *indices, SDL_GPUBuffer *instances, SDL_GPUBuffer *skinOffsets
 	) {
@@ -68,7 +119,9 @@ namespace engine::render {
 
 		SDL_GPUBuffer *storage[] = {
 			instances != nullptr ? instances : InstanceBuffer,
-			indices != nullptr ? indices : InstanceIndexBuffer,
+			indices != nullptr				? indices
+			: SecondarySlotPicks != nullptr ? SecondarySlotPicks->Indices
+											: InstanceIndexBuffer,
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
 			Meshes.Attributes(),
@@ -76,21 +129,343 @@ namespace engine::render {
 		};
 		for (SDL_GPUBuffer *&buffer : storage) {
 			if (buffer != nullptr) continue;
-			if (EmptyStorageBuffer == nullptr) {
-				SDL_GPUBufferCreateInfo info{};
-				info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-				info.size = 256;
-				EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
-				// Without a buffer to stand in, binding a null one would fault in
-				// the backend; drawing nothing this pass is the safe answer.
-				if (EmptyStorageBuffer == nullptr) {
-					ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
-					return;
-				}
-			}
+			// Without a buffer to stand in, binding a null one would fault in
+			// the backend; drawing nothing this pass is the safe answer.
+			if (EnsureEmptyStorage() == nullptr) return;
 			buffer = EmptyStorageBuffer;
 		}
 		encoder.VertexStorage(0, storage, 6);
+	}
+
+	VertexValues Renderer::Impl::VertexValuesOf(uint32_t slot) const {
+		VertexValues values;
+		const MaterialValues &material = SlotMaterialValues[slot];
+		std::memcpy(values.Parameters, material.Values, sizeof(material.Values));
+		values.ParameterState.x = static_cast<float>(material.Mask);
+		values.View = {static_cast<float>(std::fmod(AnimationSeconds, 1000.0)), Wind.X, Wind.Z, 0.0f};
+		return values;
+	}
+
+	const scene::SurfaceShells *Renderer::Impl::ShellsOf(uint32_t slot) const {
+		const core::Name shader = SlotShader[slot];
+		if (!shader.IsValid() || WireframeMode) return nullptr;
+		const auto found = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
+		return found != ShaderVariants.end() && found->second.Shells.Count != 0 ? &found->second.Shells
+																				: nullptr;
+	}
+
+	Renderer::Impl::CoatLook Renderer::Impl::CoatLookOf(const scene::SurfaceShells &shells, uint32_t slot) {
+		const float *const values = &SlotMaterialValues[slot].Values[0];
+		const auto held = static_cast<uint32_t>(SlotMaterialValues[slot].Mask);
+		CoatLook coat{.Shells = &shells, .Height = shells.Height(values, held), .Most = float(shells.Count)};
+		const StrandEntry *const entry = StrandEntryOf(slot);
+		if (entry == nullptr) return coat;
+		coat.Style = &entry->Style;
+		coat.Most = entry->Style.Layers;
+		const core::Name picture = SlotMaterialTexture0[slot];
+		coat.Pictured = picture.IsValid() && !scene::IsStrandStyle(picture.Text());
+		if (shells.Points && entry->Stack.Pieces != 0) {
+			const auto pieces = std::span(entry->Stack.Feature).first(entry->Stack.Pieces);
+			// `ScatterSeen` in engine-scatter.glsl.
+			coat.Far =
+				SCATTER_TOLD_APART * std::ranges::max(pieces) * shells.PointSize(values, held) * FocalPixels;
+		}
+		return coat;
+	}
+
+	CoatSeen
+	Renderer::Impl::CoatSeenOf(const CoatLook &coat, uint32_t slot, const glm::vec3 &eye, bool pointed) {
+		CoatSeen seen;
+		const std::vector<uint32_t> &residents = SlotAt(ActiveSlot).InstanceIndices;
+		if (coat.Height <= 0.0f || ActiveInstanceWorld == nullptr || slot >= residents.size()) return seen;
+		const GpuInstance &row = ActiveInstanceWorld->Instances.Row(residents[slot]);
+		const core::Vector3 &extent = SlotMesh[slot]->Extent;
+		const float reach = glm::length(
+			glm::vec3{row.Scale[0], row.Scale[1], row.Scale[2]} * glm::vec3{extent.X, extent.Y, extent.Z}
+		);
+		const float distance =
+			glm::length(glm::vec3{row.Position[0], row.Position[1], row.Position[2]} - eye) - reach;
+		seen.Distance = std::max(distance, 0.0f);
+		seen.Pixels = coat.Height * FocalPixels / std::max(distance, coat.Height);
+		// A layer every pixel and a half: closer ones are not told apart.
+		constexpr float LEAST = 0.75f, SPACING = 1.5f;
+		// Its pieces are looked for a little before they are needed.
+		constexpr float AHEAD = 1.25f;
+		seen.Blurred = distance > coat.Far;
+		if (seen.Pixels < LEAST || distance > coat.Far * AHEAD) return seen;
+		if (pointed) seen.Pieces = PiecesOf(*coat.Shells, slot);
+		if (seen.Blurred) {
+			seen.Pieces = nullptr;
+			return seen;
+		}
+		seen.Layers = std::clamp(seen.Pixels / SPACING, 1.0f, coat.Most);
+		return seen;
+	}
+
+	ContentHash Renderer::Impl::LookHashOf(uint32_t slot) const {
+		ContentHash hash;
+		hash.Add(static_cast<const void *>(SlotMesh[slot]));
+		for (const core::Name name :
+			 {SlotTexture[slot], SlotShader[slot], SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
+			hash.Add(uint64_t(name.Id()));
+		hash.AddRow(std::to_array(SlotMaterialValues[slot].Values));
+		return hash;
+	}
+
+	void Renderer::Impl::GatherLod(uint32_t slot, const LodDrawLevel &level, bool simpleShadow) {
+		constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+		const auto joins = [&](const LodRun &run) {
+			return run.Level.Mesh == level.Mesh && run.Level.Texture == level.Texture &&
+				   run.Level.Billboard == level.Billboard && run.SimpleShadow == simpleShadow &&
+				   SlotMesh[run.Slot] == SlotMesh[slot] &&
+				   (slot >= SlotWetness.size() || SlotWetness[run.Slot] == SlotWetness[slot]) &&
+				   SlotsLookAlike(run.Slot, slot);
+		};
+		// Neighbours mostly go together.
+		uint32_t run = LodParts.empty() ? NONE : LodParts.back()[0];
+		if (run == NONE || !joins(LodRuns[run])) {
+			const auto count = static_cast<uint32_t>(LodRuns.size());
+			const uint64_t hash = LookHashOf(slot)
+									  .Add(static_cast<const void *>(level.Mesh))
+									  .Add(uint64_t(simpleShadow))
+									  .Value();
+			const auto [first, fresh] = LodRunOf.try_emplace(hash, count);
+			run = count;
+			for (uint32_t at = fresh ? NONE : first->second, last = NONE;; last = at, at = LodRuns[at].Next) {
+				if (at == NONE) {
+					if (last != NONE) LodRuns[last].Next = count;
+					LodRuns.push_back({.Slot = slot, .Level = level, .SimpleShadow = simpleShadow});
+					break;
+				}
+				if (joins(LodRuns[at])) {
+					run = at;
+					break;
+				}
+			}
+		}
+		++LodRuns[run].Count;
+		LodParts.push_back({run, level.Row});
+	}
+
+	uint32_t Renderer::Impl::CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed) {
+		constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+		const auto count = static_cast<uint32_t>(CoatedLooks.size());
+		const auto [first, fresh] = CoatedLookOf.try_emplace(LookHashOf(slot).Value(), count);
+		if (!fresh) {
+			uint32_t last = first->second;
+			for (uint32_t look = last; look != NONE; look = CoatedLooks[look].Next) {
+				if (SlotsShareRun(CoatedLooks[look].Slot, slot)) return look;
+				last = look;
+			}
+			CoatedLooks[last].Next = count;
+		}
+		CoatedLooks.push_back({.Slot = slot, .Coat = CoatLookOf(shells, slot), .Pointed = pointed});
+		return count;
+	}
+
+	const graph::RowBounds *Renderer::Impl::RowsKept() {
+		const SceneSlot &slot = SlotAt(ActiveSlot);
+		// A mesh bent on the device leaves its row's box, and the row does not say so.
+		if (slot.BoundsFrame != FrameCounter || SceneInstances.empty() ||
+			(MeshDeform != nullptr && MeshDeform->HasDeformed()))
+			return nullptr;
+		const bool same = slot.BoundsOf.data() == SceneInstances.data() &&
+						  slot.BoundsOf.size() == SceneInstances.size() &&
+						  slot.Bounds.Boxes().size() == SceneInstances.size();
+		return same ? &slot.Bounds : nullptr;
+	}
+
+	void Renderer::Impl::AddBodySlots(std::vector<uint32_t> &slots) const {
+		if (Bodies == nullptr) return;
+		for (uint32_t slot = 0; slot < std::min(Bodies->SlotCarriers.size(), SceneOrder.size()); ++slot)
+			if (Bodies->SlotCarriers[slot] != 0) slots.push_back(slot);
+	}
+
+	const Renderer::Impl::StrandEntry *Renderer::Impl::StrandEntryOf(uint32_t slot) {
+		for (const core::Name name : {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
+			if (name.IsValid() && scene::IsStyleText(name.Text())) {
+				const StrandEntry &entry = StrandsOf(name);
+				if (entry.Texture != nullptr) return &entry;
+			}
+		return nullptr;
+	}
+
+	const ScatterPoints::Set *Renderer::Impl::PiecesOf(const scene::SurfaceShells &shells, uint32_t slot) {
+		if (!shells.Points || test_support::ScatterPointsOff.Armed()) return nullptr;
+		const auto &values = SlotMaterialValues[slot];
+		const float size = shells.PointSize(&values.Values[0], static_cast<uint32_t>(values.Mask));
+		const auto &view = SlotAt(ActiveSlot);
+		if (size <= 0.0f || slot >= view.InstanceIndices.size()) return nullptr;
+		const uint32_t resident = view.InstanceIndices[slot];
+		// A posed mesh is not where its vertices say.
+		if (resident < view.SkinOffsets.size() && view.SkinOffsets[resident] != UINT32_MAX) return nullptr;
+		const GpuInstance &row = ActiveInstanceWorld->Instances.Row(resident);
+		const bool world = shells.PointsOnWorld(&values.Values[0], static_cast<uint32_t>(values.Mask));
+		const PiecesAsked asked{
+			.Frame = FrameCounter,
+			.Mesh = SlotMesh[slot],
+			.Scale = {row.Scale[0], row.Scale[1], row.Scale[2]},
+			.Size = size,
+			.Texts = {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]}
+		};
+		// Pieces that lie over the world are those of one part and not of its neighbour.
+		if (!world && LastPieces.Frame == asked.Frame && LastPieces.Mesh == asked.Mesh &&
+			LastPieces.Scale == asked.Scale && LastPieces.Size == asked.Size &&
+			LastPieces.Texts[0] == asked.Texts[0] && LastPieces.Texts[1] == asked.Texts[1])
+			return LastPieces.Found;
+		for (const core::Name name : asked.Texts) {
+			if (!name.IsValid() || !scene::IsScatterStyle(name.Text())) continue;
+			const StrandEntry &entry = StrandsOf(name);
+			if (!Pieces) Pieces = std::make_shared<ScatterPoints>();
+			const ScatterPoints::Set *const found = Pieces->Find(
+				*this,
+				{.Mesh = *SlotMesh[slot],
+				 .Scale = row.Scale,
+				 .Place = row.Position,
+				 .Turn = UnpackRotation(row.Rotation),
+				 .World = world,
+				 .Size = size,
+				 .Text = name.Id(),
+				 .Texels = entry.Texture,
+				 .Stack = entry.Stack}
+			);
+			if (!world) {
+				LastPieces = asked;
+				LastPieces.Found = found;
+			}
+			return found;
+		}
+		return nullptr;
+	}
+
+	bool Renderer::Impl::PieceSheetsOf(
+		uint32_t slot,
+		const ScatterPoints::Set &pieces,
+		float height,
+		float sight,
+		float nearest,
+		SDL_GPUTexture *pictures,
+		PieceSheets &sheets
+	) {
+		const core::Name names[2]{SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]};
+		const bool second = !names[0].IsValid() || !scene::IsScatterStyle(names[0].Text());
+		const core::Name text = names[second ? 1 : 0], worn = names[second ? 0 : 1];
+		const core::Name owner = TextureContentOwnerWithFallback(
+			worn, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
+		);
+		if (!PieceShapes) PieceShapes = std::make_shared<ScatterShapes>();
+		const ScatterStack &stack = pieces.Stack;
+		bool ready = true;
+		for (uint32_t kind = 0; kind < stack.Pieces; ++kind) {
+			sheets[kind] = nullptr;
+			if (pieces.Ends[kind] == (kind == 0 ? 0 : pieces.Ends[kind - 1]) ||
+				nearest > stack.Feature[kind] * sight)
+				continue;
+			const bool pictured = stack.Pictured[kind] && pictures != nullptr;
+			sheets[kind] = PieceShapes->Find(
+				*this,
+				{.Look = stack.Look[kind],
+				 .Piece = kind,
+				 .Tuft = stack.Tuft[kind],
+				 .Texels = StrandsOf(text).Texture,
+				 .Height = height,
+				 .Tall = stack.Tall[kind],
+				 .Pictures = pictured ? pictures : nullptr,
+				 .PictureRevision = pictured && worn.IsValid() ? Textures.RevisionOf(worn, owner) : 0,
+				 // What is told apart of a piece is half of it, but of a tuft it is a blade.
+				 .Pixels = stack.Tuft[kind] ? std::numeric_limits<float>::infinity()
+											: 2.0f * stack.Feature[kind] * sight / SCATTER_TOLD_APART /
+												  std::max(nearest, 1e-3f)}
+			);
+			ready = ready && sheets[kind] != nullptr;
+		}
+		return ready;
+	}
+
+	const Renderer::Impl::StrandEntry &Renderer::Impl::StrandsOf(core::Name name) {
+		if (const auto held = Strands.find(name.Id()); held != Strands.end()) {
+			held->second.Used = FrameCounter;
+			return held->second;
+		}
+		// An editor makes a new text for each step of a slider, so the oldest go again. Those of the
+		// picture stay, however many it wears.
+		constexpr size_t MOST = 256;
+		constexpr uint64_t IDLE_FRAMES = 60;
+		if (Strands.size() >= MOST) {
+			const auto oldest =
+				std::ranges::min_element(Strands, {}, [](const auto &entry) { return entry.second.Used; });
+			if (oldest->second.Used + IDLE_FRAMES < FrameCounter) {
+				if (oldest->second.Texture != nullptr) gpu::ReleaseTexture(Device, oldest->second.Texture);
+				Strands.erase(oldest);
+			}
+		}
+		StrandEntry &entry = Strands[name.Id()];
+		entry.Used = FrameCounter;
+		std::string problem;
+		std::vector<float> texels;
+		uint32_t width = 0;
+		if (scene::IsScatterStyle(name.Text())) {
+			scene::ScatterStyle stack;
+			if (scene::ParseScatterStyle(name.Text(), stack, &problem)) {
+				texels = scene::ScatterTexels(stack);
+				width = scene::SCATTER_TEXELS;
+				entry.Stack = ScatterStack::Of(texels);
+				entry.Style.Layers = stack.Common.Layers;
+				entry.Style.LayerCurve = stack.Common.LayerCurve;
+				entry.Style.Fins = stack.Common.Fins;
+			}
+		} else if (scene::ParseStrandStyle(name.Text(), entry.Style, &problem)) {
+			const auto packed = scene::StrandTexels(entry.Style);
+			texels.assign(packed.begin(), packed.end());
+			width = static_cast<uint32_t>(texels.size() / 4);
+		}
+		if (texels.empty()) {
+			ENGINE_WARN("render: style refused: {}", problem);
+			return entry;
+		}
+		const auto height = static_cast<uint32_t>(texels.size() / 4) / width;
+		const auto bytes = static_cast<uint32_t>(texels.size() * sizeof(float));
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		const SDL_GPUTransferBufferCreateInfo staging{
+			.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes, .props = 0
+		};
+		SDL_GPUTexture *const texture = gpu::CreateTexture(Device, &info);
+		SDL_GPUTransferBuffer *const transfer = gpu::CreateTransferBuffer(Device, &staging);
+		void *const mapped =
+			transfer != nullptr ? SDL_MapGPUTransferBuffer(Device, transfer, false) : nullptr;
+		// Its own command buffer, submitted ahead of the frame that reads it.
+		SDL_GPUCommandBuffer *const command =
+			texture != nullptr && mapped != nullptr ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
+		if (mapped != nullptr) {
+			std::memcpy(mapped, texels.data(), bytes);
+			SDL_UnmapGPUTransferBuffer(Device, transfer);
+		}
+		if (command != nullptr) {
+			SubmissionRange timing(Device, command, "gpu style upload");
+			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+			const SDL_GPUTextureTransferInfo from{transfer, 0, width, height};
+			SDL_GPUTextureRegion to{};
+			to.texture = texture;
+			to.w = width;
+			to.h = height;
+			to.d = 1;
+			gpu::UploadTexture(copy, &from, &to, false, bytes, "styles");
+			SDL_EndGPUCopyPass(copy);
+			timing.End();
+			SDL_SubmitGPUCommandBuffer(command);
+			entry.Texture = texture;
+		} else if (texture != nullptr) {
+			gpu::ReleaseTexture(Device, texture);
+		}
+		if (transfer != nullptr) gpu::ReleaseTransferBuffer(Device, transfer);
+		return entry;
 	}
 
 	uint32_t Renderer::Impl::DrawSlots(
@@ -122,7 +497,51 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("draw slots", core::ProfileCategory::Render);
 		DrawEncoder encoder(command, pass, DrawPacketCapture);
 
+		const SlotPicks *const picks = indirect == nullptr ? SecondarySlotPicks : nullptr;
+		if (picks != nullptr && first + count > picks->End) return 0;
+		// How many picked slots lie before one. The walk goes forward, so the last answer is a
+		// few steps from the next, and a hundred thousand slots that were not picked are none.
+		size_t pickedBefore = 0;
+		const auto picksBefore = [&](uint32_t slot) {
+			const std::span<const uint32_t> slots = picks->Slots;
+			if (pickedBefore == 0)
+				pickedBefore = size_t(std::ranges::lower_bound(slots, slot) - slots.begin());
+			while (pickedBefore < slots.size() && slots[pickedBefore] < slot)
+				++pickedBefore;
+			while (pickedBefore > 0 && slots[pickedBefore - 1] >= slot)
+				--pickedBefore;
+			return uint32_t(pickedBefore);
+		};
+		// How many rows of the bound index stream some slots draw, and where the first one is.
+		const auto rowsOf = [&](uint32_t slot, uint32_t run) {
+			if (picks == nullptr) return run;
+			const uint32_t before = picksBefore(slot);
+			return picksBefore(slot + run) - before;
+		};
+		const auto rowAt = [&](uint32_t slot) {
+			return picks == nullptr ? slot : picks->First + picksBefore(slot);
+		};
+		// The next slot from one on that draws anything, or the end.
+		const auto nextDrawn = [&](uint32_t slot) {
+			if (picks == nullptr) return slot;
+			const uint32_t before = picksBefore(slot);
+			return before < picks->Slots.size() ? std::min(picks->Slots[before], first + count)
+												: first + count;
+		};
+
 		uint32_t calls = 0;
+
+		// The neighbouring slots drawn last, which are noted together.
+		uint32_t shownFirst = first, shownEnd = first;
+		const auto noteShown = [&](uint32_t slot, uint32_t run) {
+			// A mesh of several materials draws the same slots again.
+			if (slot >= shownFirst && slot + run <= shownEnd) return;
+			if (slot != shownEnd) {
+				RecordVisibilityDraw(shownFirst, shownEnd - shownFirst);
+				shownFirst = slot;
+			}
+			shownEnd = slot + run;
+		};
 
 		// Which slot-run and which draw argument the walk is at, for the
 		// indirect phases. Argument order **is** walk order - the builder in
@@ -152,11 +571,15 @@ namespace engine::render {
 			WeatherSampler
 		};
 		encoder.FragmentSamplers(15, &cloudMap, 1);
+		SDL_GPUBuffer *const crowns = CrownRowsBound();
+		encoder.FragmentStorage(0, &crowns, 1);
 		const bool layerPass = base == TransparentLayerPipeline || base == TransparentLayerColourPipeline ||
 							   base == PackedTransparentLayerPipeline ||
 							   base == PackedTransparentLayerColourPipeline;
+		SDL_GPUTexture *const takes = visibilityPass == VisibilityPass::MainCamera ? ClearTakes : nullptr;
 		const SDL_GPUTextureSamplerBinding reserved[2]{
-			{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
+			{takes != nullptr ? takes : FallbackTexture, OverlaySampler},
+			{takes != nullptr && HazeBefore != nullptr ? HazeBefore : FallbackTexture, Textures.Sampler()}
 		};
 		if (!layerPass) encoder.FragmentSamplers(13, reserved, 2);
 		// An authored surface reads its part's `SurfaceWetness` state at 13 and
@@ -194,26 +617,27 @@ namespace engine::render {
 				return EnsureDeferredPipeline(PackedWireframeGBufferPipeline, ActiveFormats);
 			if (native == DepthPeelPipeline)
 				return EnsureDeferredPipeline(PackedDepthPeelPipeline, ActiveFormats);
-			if (native == ShadowPipeline || native == RainCasterPipeline)
+			if (native == ShadowPipeline)
 				return EnsureDeferredPipeline(PackedMeshShadowPipeline, ActiveFormats);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
-			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
-				if (native != nullptr && native == HighlightMaskPipelines[mode])
-					return PackedHighlightMaskPipelines[mode];
+			for (size_t mode = 0; mode < InstanceMaskPipelines.size(); ++mode)
+				if (native != nullptr && native == InstanceMaskPipelines[mode])
+					return PackedInstanceMaskPipelines[mode];
+			if (native != nullptr && native == VelocityPipeline) return PackedVelocityPipeline;
+			if (native != nullptr && PartImpostorDraws != nullptr && native == PartImpostorDraws->Bake())
+				return PartImpostorDraws->PackedBake();
 			return TargetPipeline{};
 		};
-		struct PackedDescriptor {
-			std::array<uint32_t, 4> Position;
-			std::array<uint32_t, 4> Normal;
-			std::array<uint32_t, 4> UV;
-			std::array<float, 4> PositionRange;
-			std::array<float, 4> NormalRange;
-			std::array<float, 4> UVRange;
-		};
 		bool slotFourPacked = false;
+		// Of the packed mesh bound last.
+		PackedMeshDescriptor packedDescriptor{};
 		// Whether the pipeline `bindMesh` last chose is an authored shader's.
 		bool authoredPipeline = false;
+		// Whether the pass asks for places alone. A deformed part finds its places by its vertices'
+		// own numbers.
+		bool placesOnly = false;
+		const bool deforms = MeshDeform != nullptr && MeshDeform->HasDeformed();
 		// The vertex uniform slot a deforming surface's values go to, or -1.
 		int vertexValuesSlot = -1;
 		// Which authored texture slots the bound shader reads as arrays.
@@ -223,7 +647,8 @@ namespace engine::render {
 								  const core::Name &shader,
 								  core::Name owner,
 								  uint32_t &materialSamplerCount,
-								  bool twoSided) {
+								  bool twoSided,
+								  bool simpleShadow) {
 			TargetPipeline want = native;
 			bool authoredMaterial = native != base;
 			if (mesh.Packed) {
@@ -232,6 +657,10 @@ namespace engine::render {
 				want = variant != nullptr ? variant : packedPipeline(base);
 				authoredMaterial = variant != nullptr;
 			}
+			placesOnly = simpleShadow && !authoredMaterial && base == ShadowPipeline;
+			if (placesOnly)
+				want = mesh.Packed ? EnsureDeferredPipeline(PackedMeshSolidShadowPipeline, ActiveFormats)
+								   : SolidShadowPipeline;
 			if (want == nullptr) return false;
 			if (twoSided)
 				if (const TargetPipeline twin = TwoSidedFor(want, ActiveFormats)) want = twin;
@@ -247,13 +676,13 @@ namespace engine::render {
 				native == HdrWireframeTransparentPipeline || native == ForwardPipeline ||
 				native == TransparentLayerPipeline || native == TransparentLayerColourPipeline;
 			authoredPipeline = authoredMaterial;
-			materialSamplerCount = authoredMaterial || surfaceShader ? 13u : 11u;
+			materialSamplerCount = authoredMaterial || surfaceShader ? 13u : 12u;
 			vertexValuesSlot = -1;
 			arraySlots = 0;
 			if (authoredMaterial && shader.IsValid()) {
 				const auto found = ShaderVariants.find(ShaderVariantKey(shader, owner));
 				// After the frame block, and after the packed descriptor on a packed mesh.
-				if (found != ShaderVariants.end() && found->second.Deformed())
+				if (found != ShaderVariants.end() && found->second.Moves)
 					vertexValuesSlot = mesh.Packed ? 2 : 1;
 				if (found != ShaderVariants.end()) arraySlots = found->second.ArraySlots;
 			}
@@ -276,23 +705,8 @@ namespace engine::render {
 			if (packed == nullptr) return false;
 			encoder.VertexStorage(4, &packed, 1);
 			slotFourPacked = true;
-			const auto words = [](const PackedMeshStream &stream) {
-				return std::array<uint32_t, 4>{
-					stream.ByteOffset,
-					stream.ValueCount,
-					static_cast<uint32_t>(stream.Format),
-					stream.Components,
-				};
-			};
-			const PackedDescriptor descriptor{
-				words(mesh.PackedStreams[0]),
-				words(mesh.PackedStreams[1]),
-				words(mesh.PackedStreams[2]),
-				{mesh.PackedStreams[0].Minimum, mesh.PackedStreams[0].Maximum, 0.0f, 0.0f},
-				{mesh.PackedStreams[1].Minimum, mesh.PackedStreams[1].Maximum, 0.0f, 0.0f},
-				{mesh.PackedStreams[2].Minimum, mesh.PackedStreams[2].Maximum, 0.0f, 0.0f},
-			};
-			encoder.VertexUniform(1, &descriptor, sizeof(descriptor));
+			packedDescriptor = PackedMeshDescriptor::Of(mesh);
+			encoder.VertexUniform(1, &packedDescriptor, sizeof(packedDescriptor));
 			return true;
 		};
 		const auto resetShadowUniforms = [&] {
@@ -313,8 +727,152 @@ namespace engine::render {
 		// each tile's draw names that tile's textures here in place of the set.
 		struct SlotNames {
 			core::Name Colour, Normal, Roughness, Occlusion, Height, Metalness, Emissive, PackedPbr,
-				Material0, Material1;
+				Material0, Material1, Scatter;
+			bool operator==(const SlotNames &) const = default;
 		};
+		// What a draw's names stand for. Neighbouring runs mostly differ by their mesh alone,
+		// and nothing comes into the tables or leaves them while a pass is recorded, so the
+		// last answer serves until a name or an owner is another.
+		struct WornMaterial {
+			SlotNames Names;
+			core::Name Owner, World, AuthoredWorld;
+			uint8_t Arrays = 0;
+			bool Known = false;
+			// The colour map is the missing marker.
+			bool Absent = false;
+			SDL_GPUTexture *Colour = nullptr, *Normal = nullptr, *Roughness = nullptr, *Occlusion = nullptr,
+						   *Height = nullptr, *Metalness = nullptr, *Emissive = nullptr, *Material0 = nullptr,
+						   *Material1 = nullptr, *PackedPbr = nullptr, *Scatter = nullptr;
+			FlipbookCell Cell = {};
+		} lastWorn;
+		const auto wornBy = [&](const SlotNames &names, uint32_t slot) -> const WornMaterial & {
+			const core::Name owner = SlotContentOwner[slot];
+			const core::Name world = SlotImageGraphWorld[slot];
+			const core::Name authoredWorld = SlotImageGraphFallbackWorld[slot];
+			if (lastWorn.Known && lastWorn.Arrays == arraySlots && lastWorn.Owner == owner &&
+				lastWorn.World == world && lastWorn.AuthoredWorld == authoredWorld && lastWorn.Names == names)
+				return lastWorn;
+			const auto ownerOf = [&](core::Name name) {
+				return TextureContentOwnerWithFallback(name, owner, world, authoredWorld);
+			};
+			lastWorn = {
+				.Names = names,
+				.Owner = owner,
+				.World = world,
+				.AuthoredWorld = authoredWorld,
+				.Arrays = arraySlots,
+				.Known = true
+			};
+			// **The default, not the fallback texel, and not "do not
+			// sample".** A drawable naming no texture is not a drawable with
+			// nothing to draw - it is one made of the engine's default
+			// material, which `DefaultTexture.hpp` says is a real sheet of
+			// white plastic. So the slot always has content and the shader
+			// always samples it; what used to be the "no texture" branch is
+			// now the case where `Material = None` means something.
+			//
+			// **And naming a texture that is not here is a third case, not
+			// the first one again.** A part that asked for a sheet the table
+			// does not hold gets the purple checkerboard, because "nobody
+			// textured this" and "this asked for something that never
+			// arrived" are different facts and only one of them is finished.
+			// The same split `scene::KeepLoaded` makes for geometry.
+			//
+			// **A sheet still on its way is the first case, not the third**,
+			// which is `D00107` closed: the marker now means *nothing is
+			// coming*. `ChooseTexture` is the rule and carries the argument;
+			// it is a free function so a suite can state it without a
+			// device.
+			const core::Name textureOwner = ownerOf(names.Colour);
+			SDL_GPUTexture *const found = Textures.FindWorn(names.Colour, textureOwner);
+			const TextureChoice choice = ChooseTexture(
+				found != nullptr, names.Colour.IsValid(), AwaitingTexture(names.Colour, textureOwner)
+			);
+
+			// **Untextured draws the default and not the named image**, and
+			// it is one substitution rather than a second pipeline family
+			// because a texture is a *binding* and a fill mode is not -
+			// `WireframeMode` had to become pipelines and this does not.
+			// What it is for is the collider view: a collision shape drawn
+			// over a textured scene is a wireframe over a photograph, and
+			// nothing about the shape is legible in it.
+			lastWorn.Colour = UntexturedMode					 ? Textures.Default()
+							  : choice == TextureChoice::Named	 ? found
+							  : choice == TextureChoice::Missing ? Textures.Missing()
+																 : Textures.Default();
+			lastWorn.Absent = !UntexturedMode && choice == TextureChoice::Missing;
+
+			const auto dataMap = [&](core::Name name) {
+				if (UntexturedMode) {
+					// The data maps go with it. A normal map on a flat white
+					// surface is the one that still reads, and reading it is
+					// exactly what makes a shape hard to see.
+					return static_cast<SDL_GPUTexture *>(nullptr);
+				}
+				const core::Name mapOwner = ownerOf(name);
+				SDL_GPUTexture *foundMap = Textures.FindWorn(name, mapOwner);
+				if (foundMap != nullptr) {
+					return foundMap;
+				}
+				if (name.IsValid() && !AwaitingTexture(name, mapOwner)) {
+					return Textures.Missing();
+				}
+				return static_cast<SDL_GPUTexture *>(nullptr);
+			};
+
+			lastWorn.Normal = dataMap(names.Normal);
+			lastWorn.Roughness = dataMap(names.Roughness);
+			lastWorn.Occlusion = dataMap(names.Occlusion);
+			lastWorn.Height = dataMap(names.Height);
+			lastWorn.Metalness = dataMap(names.Metalness);
+			lastWorn.Emissive = dataMap(names.Emissive);
+			// A map that is not here counts as white. The marker's stripes would sparkle.
+			if (names.Scatter.IsValid() && !UntexturedMode)
+				lastWorn.Scatter = Textures.FindWorn(names.Scatter, ownerOf(names.Scatter));
+			// An authored shader's own textures take the two slots the engine's
+			// refraction uses, which no authored shader reads.
+			// An array slot reads a `layers:` set and nothing else; a plain slot
+			// never reads one.
+			const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
+				if (name.IsValid() && scene::IsStyleText(name.Text()))
+					return array ? nullptr : StrandsOf(name).Texture;
+				const bool layered = scene::IsLayerSet(name.Text());
+				if (!array) return layered ? nullptr : dataMap(name);
+				if (!layered) return nullptr;
+				return LayeredTexture(name, owner, ownerOf);
+			};
+			lastWorn.Material0 = materialMap(names.Material0, (arraySlots & 1u) != 0);
+			lastWorn.Material1 = materialMap(names.Material1, (arraySlots & 2u) != 0);
+			// A missing packed map must leave each semantic on its legacy map or
+			// scalar. Treating the missing marker as data would overwrite all of
+			// them with magenta-channel values.
+			lastWorn.PackedPbr = Textures.FindWorn(names.PackedPbr, ownerOf(names.PackedPbr));
+			lastWorn.Cell = Textures.CellOf(names.Colour, AnimationSeconds, textureOwner);
+			return lastWorn;
+		};
+		// How many layers over the skin the next draws of a shelled surface take, or 0, and
+		// the variant whose fins they add, with the row those start at.
+		float shellLayers = 0.0f;
+		// How they are spaced, and `View.w` of the fins; see `RaiseFin` in fin-corner.glsl.
+		float layerCurve = 0.0f, finValues = 0.0f;
+		const ShaderVariant *fins = nullptr;
+		uint32_t finInstance = 0;
+		// Whether the next draws take their rows from `finInstance` on in the stream of `Coats`.
+		bool gathered = false;
+		// The pieces the slices of a scattered part show, each a quad of its own, and the
+		// variant that draws them until they stand. Null for a coat the slices cut out of the
+		// mesh.
+		const ScatterPoints::Set *pieces = nullptr;
+		const ShaderVariant *pieceShader = nullptr;
+		// `CoatSeen::Blurred` of the next draws.
+		bool coatBlurred = false;
+		// How tall the coat of pieces is in metres and in pixels where it is nearest, how far that
+		// is, how many metres a length of 1 is, how far round its standing quads reach, and the most
+		// slices a piece gets.
+		float pieceHeight = 0.0f, piecePixels = 0.0f, pieceNearest = 0.0f, pieceSize = 1.0f,
+			  pieceRound = 0.0f, pieceLayers = 0.0f;
+		const bool blended =
+			ActiveFamily == PipelineFamily::Transparent || ActiveFamily == PipelineFamily::HdrTransparent;
 		// One draw for one range of one mesh, over `run` consecutive instances. A
 		// nonzero udimTile discards fragments outside that tile (see udim.glsl).
 		const auto emitOne = [&](const MeshRange &range,
@@ -339,126 +897,62 @@ namespace engine::render {
 				resetShadowUniforms();
 				shadowUniformsDirty = false;
 			}
+			VertexValues vertexValues;
+			// Each layer knows where the next one over it stands, 2 for none, and so whether that hides it.
+			const auto pushVertexValues = [&](float layer, float above = 2.0f) {
+				vertexValues.View.w = layer;
+				vertexValues.ParameterState.y = above;
+				encoder.VertexUniform(
+					static_cast<uint32_t>(vertexValuesSlot), &vertexValues, sizeof(vertexValues)
+				);
+			};
 			if (vertexValuesSlot >= 0) {
-				// What `engine/vertex` reads: the material's values and the clock.
-				struct VertexValues {
-					glm::vec4 Parameters[4];
-					glm::vec4 ParameterState;
-					glm::vec4 View;
-				} values{};
-				const auto &material = SlotMaterialValues[slot];
-				std::memcpy(values.Parameters, material.Values, sizeof(material.Values));
-				values.ParameterState.x = static_cast<float>(material.Mask);
-				values.View.x = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
-				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
+				vertexValues = VertexValuesOf(slot);
+				// The motion image takes what stands anywhere in the coat from its outermost
+				// layer, which lies in front of all of it.
+				pushVertexValues(
+					ActiveFamily == PipelineFamily::Velocity && ShellsOf(slot) != nullptr ? 1.0f : 0.0f
+				);
 			}
 			const core::Name &texture = names.Colour;
+			PieceSheets sheets{};
+			bool baked = false;
+			bool sheetsFirst = true;
+			// The shader's own two textures, for what follows a draw that had others there.
+			SDL_GPUTextureSamplerBinding own[2]{};
 
-			const core::Name textureOwner = TextureContentOwnerWithFallback(
-				texture, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
-			);
 			if (lighting != nullptr) {
-				// **The default, not the fallback texel, and not "do not
-				// sample".** A drawable naming no texture is not a drawable with
-				// nothing to draw - it is one made of the engine's default
-				// material, which `DefaultTexture.hpp` says is a real sheet of
-				// white plastic. So the slot always has content and the shader
-				// always samples it; what used to be the "no texture" branch is
-				// now the case where `Material = None` means something.
-				//
-				// **And naming a texture that is not here is a third case, not
-				// the first one again.** A part that asked for a sheet the table
-				// does not hold gets the purple checkerboard, because "nobody
-				// textured this" and "this asked for something that never
-				// arrived" are different facts and only one of them is finished.
-				// The same split `scene::KeepLoaded` makes for geometry.
-				//
-				// **A sheet still on its way is the first case, not the third**,
-				// which is `D00107` closed: the marker now means *nothing is
-				// coming*. `ChooseTexture` is the rule and carries the argument;
-				// it is a free function so a suite can state it without a
-				// device.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
-				const TextureChoice choice = ChooseTexture(
-					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
-				);
-
-				// **Untextured draws the default and not the named image**, and
-				// it is one substitution rather than a second pipeline family
-				// because a texture is a *binding* and a fill mode is not -
-				// `WireframeMode` had to become pipelines and this does not.
-				// What it is for is the collider view: a collision shape drawn
-				// over a textured scene is a wireframe over a photograph, and
-				// nothing about the shape is legible in it.
-				SDL_GPUTexture *const sampled = UntexturedMode					   ? Textures.Default()
-												: choice == TextureChoice::Named   ? found
-												: choice == TextureChoice::Missing ? Textures.Missing()
-																				   : Textures.Default();
-				const bool absent = !UntexturedMode && choice == TextureChoice::Missing;
-
-				const auto dataMap = [&](core::Name name) {
-					if (UntexturedMode) {
-						// The data maps go with it. A normal map on a flat white
-						// surface is the one that still reads, and reading it is
-						// exactly what makes a shape hard to see.
-						return static_cast<SDL_GPUTexture *>(nullptr);
-					}
-					const core::Name mapOwner = TextureContentOwnerWithFallback(
-						name,
-						SlotContentOwner[slot],
-						SlotImageGraphWorld[slot],
-						SlotImageGraphFallbackWorld[slot]
+				const WornMaterial &look = wornBy(names, slot);
+				if (pieceShader != nullptr) {
+					sheetsFirst = scene::IsScatterStyle(SlotMaterialTexture0[slot].Text());
+					baked = PieceSheetsOf(
+						slot,
+						*pieces,
+						pieceHeight / pieceSize,
+						SCATTER_TOLD_APART * pieceSize * FocalPixels,
+						pieceNearest,
+						sheetsFirst ? look.Material1 : look.Material0,
+						sheets
 					);
-					SDL_GPUTexture *foundMap = Textures.Find(name, mapOwner);
-					if (foundMap != nullptr) {
-						return foundMap;
-					}
-					if (name.IsValid() && !AwaitingTexture(name, mapOwner)) {
-						return Textures.Missing();
-					}
-					return static_cast<SDL_GPUTexture *>(nullptr);
+				}
+				if (!baked) {
+					// The slices look the pieces up themselves until their pictures are there.
+					pieces = nullptr;
+					pieceShader = nullptr;
+					if (pieceHeight > 0.0f) fins = nullptr;
+				}
+				SDL_GPUTexture *const height = look.Height;
+				SDL_GPUTexture *const packedPbr = look.PackedPbr;
+				// It lies where glass reads what is behind it. Glass scatters by its numbers alone.
+				SDL_GPUTexture *const scatterMap =
+					SlotTransmissionFactor[slot] > 0.0f || authoredPipeline ? nullptr : look.Scatter;
+				const bool pixelated = SlotResample[slot] == scene::SurfaceResampleMode::Pixelated;
+				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
+					return {
+						map != nullptr ? map : FallbackTexture,
+						pixelated ? Textures.PixelSampler() : Textures.SamplerFor(map, MaterialMipBias),
+					};
 				};
-
-				SDL_GPUTexture *const normal = dataMap(names.Normal);
-				SDL_GPUTexture *const roughness = dataMap(names.Roughness);
-				SDL_GPUTexture *const occlusion = dataMap(names.Occlusion);
-				SDL_GPUTexture *const height = dataMap(names.Height);
-				SDL_GPUTexture *const metalness = dataMap(names.Metalness);
-				SDL_GPUTexture *const emissive = dataMap(names.Emissive);
-				// An authored shader's own textures take the two slots the engine's
-				// refraction uses, which no authored shader reads.
-				// An array slot reads a `layers:` set and nothing else; a plain slot
-				// never reads one.
-				const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
-					const bool layered = scene::IsLayerSet(name.Text());
-					if (!array) return layered ? nullptr : dataMap(name);
-					if (!layered) return nullptr;
-					return LayeredTexture(name, SlotContentOwner[slot], [&](core::Name layer) {
-						return TextureContentOwnerWithFallback(
-							layer,
-							SlotContentOwner[slot],
-							SlotImageGraphWorld[slot],
-							SlotImageGraphFallbackWorld[slot]
-						);
-					});
-				};
-				SDL_GPUTexture *const material0 = materialMap(names.Material0, (arraySlots & 1u) != 0);
-				SDL_GPUTexture *const material1 = materialMap(names.Material1, (arraySlots & 2u) != 0);
-				// A missing packed map must leave each semantic on its legacy map or
-				// scalar. Treating the missing marker as data would overwrite all of
-				// them with magenta-channel values.
-				SDL_GPUTexture *const packedPbr = Textures.Find(
-					names.PackedPbr,
-					TextureContentOwnerWithFallback(
-						names.PackedPbr,
-						SlotContentOwner[slot],
-						SlotImageGraphWorld[slot],
-						SlotImageGraphFallbackWorld[slot]
-					)
-				);
-				SDL_GPUSampler *const materialSampler =
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
-																				: Textures.Sampler();
 				SDL_GPUSampler *const fallbackSampler =
 					surfaceSampler != nullptr ? surfaceSampler : Textures.Sampler();
 				SDL_GPUSampler *const sampledShadowSampler =
@@ -479,17 +973,18 @@ namespace engine::render {
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{shadow != nullptr ? shadow : FallbackTexture, sampledShadowSampler},
 					{surface != nullptr ? surface : FallbackTexture, fallbackSampler},
-					{sampled != nullptr ? sampled : FallbackTexture, materialSampler},
+					worn(look.Colour),
 					{BeamTexture != nullptr ? BeamTexture : FallbackTexture, sampledBeamSampler},
-					{normal != nullptr ? normal : FallbackTexture, materialSampler},
-					{roughness != nullptr ? roughness : FallbackTexture, materialSampler},
-					{occlusion != nullptr ? occlusion : FallbackTexture, materialSampler},
-					{emissive != nullptr ? emissive : FallbackTexture, materialSampler},
-					{height != nullptr ? height : FallbackTexture, materialSampler},
-					{metalness != nullptr ? metalness : FallbackTexture, materialSampler},
-					{packedPbr != nullptr ? packedPbr : FallbackTexture, materialSampler},
-					{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture,
-					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
+					worn(look.Normal),
+					worn(look.Roughness),
+					worn(look.Occlusion),
+					worn(look.Emissive),
+					worn(height),
+					worn(look.Metalness),
+					worn(packedPbr),
+					scatterMap != nullptr
+						? worn(scatterMap)
+						: SDL_GPUTextureSamplerBinding{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture, RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 					{RefractionGuardTexture != nullptr ? RefractionGuardTexture : FallbackTexture,
 					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 				};
@@ -501,9 +996,10 @@ namespace engine::render {
 							(arraySlots & bit) != 0 ? EnsureFallbackArrayTexture() : nullptr;
 						return array != nullptr ? array : FallbackTexture;
 					};
-					authored[11] = {material0 != nullptr ? material0 : standIn(1), materialSampler};
-					authored[12] = {material1 != nullptr ? material1 : standIn(2), materialSampler};
+					authored[11] = worn(look.Material0 != nullptr ? look.Material0 : standIn(1));
+					authored[12] = worn(look.Material1 != nullptr ? look.Material1 : standIn(2));
 					encoder.FragmentSamplers(0, authored, 13);
+					std::copy(authored + 11, authored + 13, own);
 					if (!layerPass) {
 						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
 						SDL_GPUTexture *state =
@@ -535,10 +1031,10 @@ namespace engine::render {
 				// marker that can be tinted into looking deliberate is not a
 				// marker.
 				const std::array<float, 4> tint =
-					absent ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f} : colour;
+					look.Absent ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f} : colour;
 				uniforms.BaseColour = glm::vec4{tint[0], tint[1], tint[2], tint[3]};
 				uniforms.Surface = glm::vec4{
-					sampled != nullptr ? 1.0f : 0.0f,
+					look.Colour != nullptr ? 1.0f : 0.0f,
 					0.0f,
 					height != nullptr || (packedPbr != nullptr && SlotPackedPbrChannels[slot].z < 4.0f)
 						? 1.0f
@@ -546,13 +1042,13 @@ namespace engine::render {
 					0.04f,
 				};
 				uniforms.Material = glm::vec4{
-					normal != nullptr ? 1.0f : 0.0f,
-					roughness != nullptr ? 1.0f : 0.0f,
-					occlusion != nullptr ? 1.0f : 0.0f,
-					emissive != nullptr ? 1.0f : 0.0f,
+					look.Normal != nullptr ? 1.0f : 0.0f,
+					look.Roughness != nullptr ? 1.0f : 0.0f,
+					look.Occlusion != nullptr ? 1.0f : 0.0f,
+					look.Emissive != nullptr ? 1.0f : 0.0f,
 				};
 				uniforms.MaterialExtra = glm::vec4{
-					metalness != nullptr ? 1.0f : 0.0f,
+					look.Metalness != nullptr ? 1.0f : 0.0f,
 					packedPbr != nullptr ? 1.0f : 0.0f,
 					SlotSpecularFactor[slot],
 					SlotTransmissionFactor[slot]
@@ -562,16 +1058,23 @@ namespace engine::render {
 				std::memcpy(uniforms.Parameters, materialValues.Values, sizeof(materialValues.Values));
 				uniforms.ParameterState = glm::vec4{
 					static_cast<float>(materialValues.Mask),
-					material0 != nullptr ? 1.0f : 0.0f,
-					material1 != nullptr ? 1.0f : 0.0f,
-					0.0f
+					look.Material0 != nullptr ? 1.0f : 0.0f,
+					look.Material1 != nullptr ? 1.0f : 0.0f,
+					pieces != nullptr || coatBlurred ? 1.0f : 0.0f
 				};
 				uniforms.Transmission = glm::vec4{
 					SlotIndexOfRefraction[slot],
 					SlotThickness[slot],
-					RefractionGuardTexture != nullptr ? 1.0f : 0.0f,
-					0.0f
+					RefractionGuardTexture == nullptr ? 0.0f
+					: RefractionGuardTraced			  ? 2.0f
+													  : 1.0f,
+					RefractionTexture == nullptr ? 1.0f
+					: takes != nullptr && !StandsForMany(*this, slot)
+						? (HazeBefore != nullptr ? -2.0f : -1.0f)
+					: look.Colour == Textures.Default() ? 0.25f
+														: 0.0f
 				};
+				uniforms.Scatter = glm::vec4{SlotScatter[slot], scatterMap != nullptr ? 1.0f : 0.0f};
 				if (rain != nullptr) {
 					uniforms.RainMapX = rain->Rows[0];
 					uniforms.RainMapY = rain->Rows[1];
@@ -588,9 +1091,14 @@ namespace engine::render {
 					uniforms.Wetness = glm::vec4{
 						wetness->Settings.Porosity,
 						wetness->Settings.Bead,
-						1.0f,
+						1.0f + wetness->Settings.AgeTime,
 						static_cast<float>(wetness->Width / std::max(wetness->Height, 1u))
 					};
+					const auto fluid = [](const core::Color3 &color, float gloss) {
+						return glm::vec4{color.R, color.G, color.B, gloss};
+					};
+					uniforms.FreshFluid = fluid(wetness->Settings.Color, wetness->Settings.Gloss);
+					uniforms.AgedFluid = fluid(wetness->Settings.AgedColor, wetness->Settings.AgedGloss);
 				}
 
 				// **The cell is per draw, not per instance**, which is the whole
@@ -599,8 +1107,8 @@ namespace engine::render {
 				// the same frame. A per-instance phase is a real feature and is a
 				// different one - `effects::FlipbookLayout` already has it for
 				// particles, where the cell is a function of a particle's age.
-				const FlipbookCell cell = Textures.CellOf(texture, AnimationSeconds, textureOwner);
-				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, udimTile};
+				uniforms.Flipbook =
+					glm::vec4{look.Cell.Scale, look.Cell.OffsetU, look.Cell.OffsetV, udimTile};
 
 				// **The clock is stamped here and the effect arrives from the
 				// caller.** Which effect is a fact about the surface being
@@ -617,7 +1125,13 @@ namespace engine::render {
 				// Depth only, with the colour map bound so a clipped surface casts
 				// its authored silhouette. Needs only the compact shadow block
 				// rather than all lighting.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				const core::Name textureOwner = TextureContentOwnerWithFallback(
+					texture,
+					SlotContentOwner[slot],
+					SlotImageGraphWorld[slot],
+					SlotImageGraphFallbackWorld[slot]
+				);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
@@ -626,8 +1140,9 @@ namespace engine::render {
 																				   : Textures.Default();
 				const SDL_GPUTextureSamplerBinding sampler{
 					sampled != nullptr ? sampled : FallbackTexture,
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
-																				: Textures.Sampler(),
+					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated
+						? Textures.PixelSampler()
+						: Textures.SamplerFor(sampled),
 				};
 				encoder.FragmentSamplers(0, &sampler, 1);
 
@@ -639,36 +1154,141 @@ namespace engine::render {
 				shadowUniformsDirty = true;
 			}
 
-			if (forcedArguments != nullptr) {
-				encoder.Indirect(
-					forcedArguments,
-					forcedArgument * static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-					1
-				);
-				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
-					RecordVisibilityCandidate(slot, run);
-			} else if (indirect != nullptr) {
-				// The counts live on the GPU. `run` here is the phase's upper
-				// bound, so the triangle tally can only overcount what the
-				// cull discarded - an estimate is honest for a number whose
-				// exact value never comes back to the CPU.
-				encoder.Indirect(
-					indirect->Arguments,
-					(indirect->FirstArgument + argument) *
-						static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-					1
-				);
+			const auto issue = [&] {
+				if (forcedArguments != nullptr) {
+					encoder.Indirect(
+						forcedArguments,
+						forcedArgument * static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+						1
+					);
+				} else if (indirect != nullptr) {
+					// The counts live on the GPU. `run` here is the phase's upper
+					// bound, so the triangle tally can only overcount what the
+					// cull discarded - an estimate is honest for a number whose
+					// exact value never comes back to the CPU.
+					encoder.Indirect(
+						indirect->Arguments,
+						(indirect->FirstArgument + argument) *
+							static_cast<uint32_t>(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+						1
+					);
+				} else {
+					encoder.Indexed(
+						range.IndexCount,
+						run,
+						range.FirstIndex,
+						range.VertexOffset,
+						gathered ? finInstance : rowAt(slot)
+					);
+				}
+				calls++;
+				if (tallyTriangles) triangles += static_cast<uint64_t>(range.IndexCount / 3) * run;
+			};
+			// Outermost layer first, so each one spares the pixels under it, and the skin
+			// last. Blended layers go over one another the other way round.
+			const auto layers = static_cast<uint32_t>(std::ceil(shellLayers));
+			const auto skin = [&] {
+				if (layers != 0) pushVertexValues(0.0f);
+				issue();
+			};
+			if (pieceShader != nullptr) {
+				// One draw for each kind of piece, tallest first, with all its slices.
+				const TargetPipeline &pipeline =
+					ActiveFamily == PipelineFamily::GBuffer ? pieceShader->FinGBuffer : pieceShader->Fin;
+				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
+				SDL_GPUBuffer *const rows[] = {pieces->Points, Meshes.Indices()};
+				encoder.VertexStorage(6, rows, 2);
+				// A slice every pixel and a half: closer ones are not told apart.
+				constexpr float SPACING = 1.5f;
+				PieceValues values{.Values = vertexValues};
+				values.Values.View.w = 0.0f;
+				values.Sight = {
+					pieceHeight * FocalPixels / SPACING, pieceLayers, 0.0f, std::exp2(2.0f * layerCurve)
+				};
+				for (uint32_t kind = 0; kind < pieces->Stack.Pieces; ++kind) {
+					const uint32_t first = kind == 0 ? 0 : pieces->Ends[kind - 1];
+					const uint32_t many = pieces->Ends[kind] - first;
+					// `ScatterSeen` in engine-scatter.glsl says when the ground shows it instead.
+					values.Sight.z =
+						SCATTER_TOLD_APART * pieces->Stack.Feature[kind] * pieceSize * FocalPixels;
+					// None are there, or all of them would fold up.
+					if (sheets[kind] == nullptr) continue;
+					const SDL_GPUTextureSamplerBinding shown[2]{
+						{(*sheets[kind])[sheetsFirst ? 0 : 1], Textures.Sampler()},
+						{(*sheets[kind])[sheetsFirst ? 1 : 0], Textures.Sampler()},
+					};
+					encoder.FragmentSamplers(11, shown, 2);
+					const float slabs = std::ceil(
+						std::clamp(
+							piecePixels * pieces->Stack.Tall[kind] / SPACING,
+							1.0f,
+							std::max(pieceLayers * pieces->Stack.Tall[kind], 4.0f)
+						) /
+						float(ScatterShapes::SLICES)
+					);
+					values.Pieces = {float(first), float(many), slabs, pieceRound};
+					const glm::vec3 &coat = pieces->Stack.Surface[kind];
+					values.Coat = {pieceHeight, coat.x, coat.y, coat.z};
+					// The stage for plain vertices, whatever the mesh is.
+					encoder.VertexUniform(1, &values, sizeof(values));
+					const uint32_t quads = many * (uint32_t(slabs) + (fins != nullptr ? 1u : 0u));
+					encoder.Corners(quads * 6, run, finInstance);
+					calls++;
+					if (tallyTriangles) triangles += uint64_t(quads) * 2 * run;
+				}
+				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
+				encoder.FragmentSamplers(11, own, 2);
+				if (slotFourPacked) encoder.VertexUniform(1, &packedDescriptor, sizeof(packedDescriptor));
+				// The other materials of the mesh have the skin alone, as the pieces stand already.
+				shellLayers = 0.0f;
+				fins = nullptr;
+				pieceShader = nullptr;
+				pushVertexValues(0.0f);
+				issue();
 			} else {
-				encoder.Indexed(range.IndexCount, run, range.FirstIndex, range.VertexOffset, slot);
-				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
-					RecordVisibilityDraw(slot, run);
+				if (blended) skin();
+				for (uint32_t index = 0; index < layers; ++index) {
+					const uint32_t layer = blended ? index + 1 : layers - index;
+					const auto stands = [&](uint32_t which) {
+						return scene::StrandLayer(layerCurve, static_cast<float>(which) / shellLayers);
+					};
+					pushVertexValues(stands(layer), layer < layers ? stands(layer + 1) : 2.0f);
+					issue();
+				}
+				if (!blended) skin();
 			}
-			calls++;
-			if (tallyTriangles) {
-				triangles += static_cast<uint64_t>(range.IndexCount / 3) * run;
+			if (fins != nullptr) {
+				const TargetPipeline &pipeline =
+					ActiveFamily == PipelineFamily::GBuffer
+						? (slotFourPacked ? fins->PackedFinGBuffer : fins->FinGBuffer)
+						: (slotFourPacked ? fins->PackedFin : fins->Fin);
+				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
+				SDL_GPUBuffer *const mesh[] = {Meshes.Vertices(), Meshes.Indices()};
+				encoder.VertexStorage(6, mesh, 2);
+				vertexValues.ParameterState.y = static_cast<float>(range.FirstIndex & 0xFFFFu);
+				vertexValues.ParameterState.z = static_cast<float>(range.FirstIndex >> 16u);
+				vertexValues.ParameterState.w = static_cast<float>(range.VertexOffset);
+				vertexValues.View.w = finValues;
+				const PieceValues values{.Values = vertexValues};
+				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
+				// Three edges of two triangles for each triangle of the mesh.
+				encoder.Corners(range.IndexCount * 6, run, finInstance);
+				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
+				calls++;
+				if (tallyTriangles) triangles += static_cast<uint64_t>(range.IndexCount * 2) * run;
+			}
+			// Gathered parts are no neighbours, and have been counted one by one.
+			if (firstTile && !gathered && visibilityPass == VisibilityPass::MainCamera) {
+				if (forcedArguments != nullptr)
+					RecordVisibilityCandidate(slot, run);
+				else if (indirect == nullptr)
+					noteShown(slot, run);
 			}
 		};
 
+		// The names last found to hold no set of tiles. Neighbouring runs mostly share them, and
+		// asking reads the text of each.
+		SlotNames untiled;
 		// Expands UDIM sets into one emitOne per tile; a plain slot is one draw.
 		const auto emit = [&](const MeshRange &range,
 							  const core::Name &texture,
@@ -691,25 +1311,12 @@ namespace engine::render {
 				SlotPackedPbrMap[slot],
 				SlotMaterialTexture0[slot],
 				SlotMaterialTexture1[slot],
+				SlotScatterMap[slot],
 			};
 			const auto finish = [&] {
 				if (forcedArguments == nullptr && indirect != nullptr) argument++;
 			};
-			const std::array<const core::Name *, 10> fields{
-				&plain.Colour,
-				&plain.Normal,
-				&plain.Roughness,
-				&plain.Occlusion,
-				&plain.Height,
-				&plain.Metalness,
-				&plain.Emissive,
-				&plain.PackedPbr,
-				&plain.Material0,
-				&plain.Material1
-			};
-			if (std::none_of(fields.begin(), fields.end(), [](const core::Name *name) {
-					return scene::IsTileSet(name->Text());
-				})) {
+			const auto emitPlain = [&] {
 				emitOne(
 					range,
 					plain,
@@ -725,9 +1332,28 @@ namespace engine::render {
 					tallyTriangles
 				);
 				finish();
-				return;
+			};
+			if (plain == untiled) return emitPlain();
+			const std::array<const core::Name *, 11> fields{
+				&plain.Colour,
+				&plain.Normal,
+				&plain.Roughness,
+				&plain.Occlusion,
+				&plain.Height,
+				&plain.Metalness,
+				&plain.Emissive,
+				&plain.PackedPbr,
+				&plain.Material0,
+				&plain.Material1,
+				&plain.Scatter
+			};
+			if (std::none_of(fields.begin(), fields.end(), [](const core::Name *name) {
+					return scene::IsTileSet(name->Text());
+				})) {
+				untiled = plain;
+				return emitPlain();
 			}
-			std::array<const std::vector<scene::UdimTile> *, 10> sets{};
+			std::array<const std::vector<scene::UdimTile> *, 11> sets{};
 			for (size_t field = 0; field < fields.size(); ++field)
 				sets[field] = &TileSetOf(*fields[field]);
 			// A tile's name in one slot: the set's entry, nothing for a set lacking
@@ -749,7 +1375,8 @@ namespace engine::render {
 					tileName(6, tile),
 					tileName(7, tile),
 					tileName(8, tile),
-					tileName(9, tile)
+					tileName(9, tile),
+					tileName(10, tile)
 				};
 			};
 			// Tiles any set names, so a prefix set's probe of 1001..1020 draws only real
@@ -809,8 +1436,112 @@ namespace engine::render {
 		const std::span<const uint8_t> mask =
 			indirect == nullptr ? SecondarySlotMask : std::span<const uint8_t>{};
 		const auto selected = [&](uint32_t candidate) {
-			return candidate >= mask.size() || mask[candidate] != 0;
+			return (candidate >= mask.size() || mask[candidate] != 0) && rowsOf(candidate, 1) != 0;
 		};
+		// Whether the pass bound shows a coat in layers. Shadows and masks take the skin.
+		const bool layered = lighting != nullptr && (blended || ActiveFamily == PipelineFamily::Opaque ||
+													 ActiveFamily == PipelineFamily::HdrOpaque ||
+													 ActiveFamily == PipelineFamily::GBuffer);
+		// The variant that stands quads on a slot's skin, or null where the pass has none.
+		const auto finsOf = [&](uint32_t at) -> const ShaderVariant * {
+			if (!layered || blended || DrawPacketCapture != nullptr) return nullptr;
+			const auto found = ShaderVariants.find(ShaderVariantKey(SlotShader[at], SlotShaderOwner[at]));
+			if (found == ShaderVariants.end()) return nullptr;
+			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
+			return (gbuffer ? found->second.FinGBuffer : found->second.Fin) != nullptr ? &found->second
+																					   : nullptr;
+		};
+		// Sets what `emitOne` draws of a slot's coat, after `bindMesh`.
+		const auto dress = [&](const CoatLook &coat, uint32_t at, const CoatSeen &seen) {
+			shellLayers = 0.0f;
+			fins = nullptr;
+			pieces = nullptr;
+			pieceShader = nullptr;
+			pieceHeight = 0.0f;
+			coatBlurred = seen.Blurred;
+			if (!layered || coat.Shells == nullptr || vertexValuesSlot < 0) return;
+			shellLayers = seen.Layers;
+			const scene::StrandStyle *const style = coat.Style;
+			layerCurve = style != nullptr ? style->LayerCurve : 0.0f;
+			// Where hair lies down the UVs an edge is one strand, and a fin of one strand is a plate. With a
+			// picture of its way it lies in locks, which end along an edge.
+			const bool plates = style != nullptr && style->Lying >= 0.5f && !coat.Pictured;
+			const float reach = style == nullptr ? 1.0f : plates ? 0.0f : style->Fins;
+			const float round = std::round(reach * 63.0f);
+			finValues = round * 4.0f + 1.0f + (style != nullptr ? style->Accent : 0.0f);
+			// Below this the layers stand closer than a fin could show.
+			constexpr float LEAST_FIN_PIXELS = 6.0f;
+			const ShaderVariant *const variant = finsOf(at);
+			if (variant == nullptr) return;
+			pieces = static_cast<const ScatterPoints::Set *>(seen.Pieces);
+			if (pieces != nullptr) {
+				pieceShader = variant;
+				const auto &values = SlotMaterialValues[at];
+				pieceHeight = coat.Height;
+				pieceSize = coat.Shells->PointSize(&values.Values[0], static_cast<uint32_t>(values.Mask));
+				piecePixels = seen.Pixels;
+				pieceNearest = pieceHeight * FocalPixels / piecePixels;
+				pieceRound = round / 63.0f;
+				pieceLayers = coat.Most;
+			}
+			// The fins of a surface with pieces know nothing but pieces.
+			if (round > 0.0f && seen.Pixels >= LEAST_FIN_PIXELS &&
+				(!coat.Shells->Points || pieces != nullptr))
+				fins = variant;
+		};
+		// Draws all of a mesh for `instances` rows that look like the slot `at`.
+		const auto emitMesh = [&](const MeshEntry &mesh,
+								  const core::Name &texture,
+								  uint32_t at,
+								  uint32_t instances,
+								  bool simpleShadow,
+								  uint32_t materialSamplerCount) {
+			if (mesh.DrawnWhole()) {
+				emit(
+					placesOnly && !deforms && mesh.Corners.IndexCount != 0 ? mesh.Corners : mesh.Whole,
+					texture,
+					{1.0f, 1.0f, 1.0f, 1.0f},
+					at,
+					instances,
+					simpleShadow,
+					materialSamplerCount,
+					nullptr,
+					0,
+					true
+				);
+				return;
+			}
+			for (size_t index = 0; index < mesh.Runs.size(); index++) {
+				// **The instance's texture wins when it has one.** That is
+				// what a `Material`'s `ColorMap` means: an imported mesh's own
+				// per-material sheets are the default, and a part may
+				// replace all of them at once.
+				emit(
+					mesh.Runs[index],
+					texture.IsValid() ? texture : mesh.Textures[index],
+					mesh.Colours[index],
+					at,
+					instances,
+					simpleShadow,
+					materialSamplerCount,
+					nullptr,
+					0,
+					true
+				);
+			}
+		};
+		// Coated parts are gathered on the way and drawn when all plain ones are. Blended ones have
+		// to stay in their order.
+		const bool gathers = layered && !blended && indirect == nullptr && DrawPacketCapture == nullptr;
+		Coats.Clear();
+		CoatedLooks.clear();
+		CoatedLookOf.clear();
+		LodRuns.clear();
+		LodRunOf.clear();
+		LodParts.clear();
+		// The maps of the sun are drawn before the levels are chosen. The occlusion plan has counted
+		// parts with levels one by one.
+		const bool finest = indirect == nullptr && !Lod.Ready;
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
 			// list is not re-ordered for it: the order is shared by every view
@@ -819,14 +1550,17 @@ namespace engine::render {
 			// instead of the world. The cost is a run break wherever an excluded
 			// instance sits between two included ones, which is a draw call and
 			// not a wrong picture.
+			if (const uint32_t drawn = nextDrawn(slot); drawn != slot) {
+				slot = drawn;
+				continue;
+			}
 			if (!scene::MatchesTags(SlotTags[slot], tagFilter) || !selected(slot)) {
 				slot++;
 				continue;
 			}
 
-			const uint32_t lodIndex = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
-			const bool lod =
-				Lod.Ready && lodIndex < LodFrame.Draws.size() && LodFrame.Draws[lodIndex].Slot == slot;
+			const LodDraw *const levels = LevelsAt(slot);
+			const bool lod = levels != nullptr;
 			if (const BodyDevice::Carrier *const bodies = Bodies ? Bodies->CarrierAt(slot) : nullptr) {
 				// Counts come from the device, so like a level of detail these wait
 				// until both occlusion phases are done.
@@ -844,8 +1578,9 @@ namespace engine::render {
 				const bool camera = slot >= SceneInstances.size();
 				for (uint32_t level = 0; level < BODY_DRAW_LEVELS; ++level) {
 					const MeshEntry &mesh = bodies->Field->DrawMesh(*this, bodies->Shape, level);
-					uint32_t materialSamplerCount = 11;
-					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false)) continue;
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false, lighting == nullptr))
+						continue;
 					emit(
 						mesh.Whole,
 						SlotTexture[slot],
@@ -863,7 +1598,68 @@ namespace engine::render {
 				slot++;
 				continue;
 			}
-			if (selection == SlotSelection::LodOnly && !lod) {
+			if (const GroupDevice::Carrier *const group = Groups ? Groups->CarrierAt(slot) : nullptr) {
+				// As bodies do, these wait until both occlusion phases are done.
+				if (indirect != nullptr) {
+					argument += DrawArgumentCount(*SlotMesh[slot]);
+					slotRun++;
+					slot++;
+					continue;
+				}
+				const InstanceGroupField &field = *group->Field;
+				const InstanceGroupField::Kind &kind = field.KindAt(group->Kind);
+				const core::Name shader = SlotShader[slot], owner = SlotShaderOwner[slot];
+				bool elsewhere = ActiveFamily == PipelineFamily::DepthPeel && shader.IsValid();
+				if (ActiveFamily == PipelineFamily::GBuffer && shader.IsValid() && !SlotMesh[slot]->Packed) {
+					const auto authored = ShaderVariants.find(ShaderVariantKey(shader, owner));
+					elsewhere = authored != ShaderVariants.end() && authored->second.DrawnAhead();
+				}
+				// An eye nobody listed for sees every point there is.
+				GroupEye eye = slot >= SceneInstances.size() ? GroupEye::Camera
+							   : picks != nullptr			 ? GroupEye(picks->Eye)
+															 : Groups->SceneEye;
+				if (!Groups->Has(eye)) eye = GroupEye::All;
+				if (elsewhere || !Groups->Has(eye)) {
+					slot++;
+					continue;
+				}
+				const TargetPipeline variant = WireframeMode ? TargetPipeline{} : VariantFor(shader, owner);
+				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
+				BindInstanceBuffers(pass, Groups->Lists[size_t(eye)].Buffer, Groups->Rows[0], Groups->Skins);
+				for (uint32_t level = 0; level < kind.LevelCount; ++level) {
+					const MeshEntry &mesh = *kind.Levels[level].Mesh;
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(
+							mesh,
+							variant != nullptr ? variant : base,
+							shader,
+							owner,
+							materialSamplerCount,
+							SlotTwoSided[slot],
+							simpleShadow
+						))
+						continue;
+					const bool whole = mesh.DrawnWhole();
+					const size_t runs = whole ? 1 : mesh.Runs.size();
+					for (size_t run = 0; run < runs; ++run)
+						emit(
+							whole ? mesh.Whole : mesh.Runs[run],
+							whole || SlotTexture[slot].IsValid() ? SlotTexture[slot] : mesh.Textures[run],
+							whole ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f} : mesh.Colours[run],
+							slot,
+							1,
+							simpleShadow,
+							materialSamplerCount,
+							Groups->Arguments.Buffer,
+							Groups->ArgumentAt(eye, field, kind.Levels[level].FirstDraw + uint32_t(run)),
+							false
+						);
+				}
+				BindInstanceBuffers(pass);
+				slot++;
+				continue;
+			}
+			if (selection == SlotSelection::Direct && !lod && ShellsOf(slot) == nullptr) {
 				slot++;
 				continue;
 			}
@@ -899,24 +1695,53 @@ namespace engine::render {
 					WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
 				const TargetPipeline native = wanted != nullptr ? wanted : base;
 
-				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
-				const LodDraw &draw = LodFrame.Draws[lodIndex];
+				const LodDraw &draw = *levels;
+				const uint32_t lodIndex = SlotLod[slot];
 				const uint32_t selectedLevel =
 					lodIndex < Lod.SelectedLevels.size() ? Lod.SelectedLevels[lodIndex] : 0;
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
+				const scene::SurfaceShells *const shells = layered ? ShellsOf(slot) : nullptr;
+				// A mesh of many clusters is worth asking the device which of them are in the picture,
+				// for each part by itself. Others share a draw of the level they chose.
+				constexpr uint32_t MOST_CLUSTERS = 16;
+				const LodDrawLevel &chosen = draw.Levels[selectedLevel];
+				if (!blended && shells == nullptr && DrawPacketCapture == nullptr &&
+					chosen.ArgumentCount <= MOST_CLUSTERS) {
+					GatherLod(slot, chosen, simpleShadow);
+					if (visibilityPass == VisibilityPass::MainCamera) RecordVisibilityCandidate(slot, 1);
+					slot++;
+					continue;
+				}
+				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
+				const CoatLook coat = shells != nullptr ? CoatLookOf(*shells, slot) : CoatLook{};
+				const CoatSeen seen =
+					shells != nullptr
+						? CoatSeenOf(coat, slot, glm::vec3(lighting->Eye), finsOf(slot) != nullptr)
+						: CoatSeen{};
 				for (uint32_t level = 0; level < draw.LevelCount; ++level) {
 					const LodDrawLevel &levelDraw = draw.Levels[level];
 					const MeshEntry &mesh = *levelDraw.Mesh;
-					uint32_t materialSamplerCount = 11;
+					uint32_t materialSamplerCount = 12;
 					if (!bindMesh(
 							mesh,
 							native,
 							shader,
 							SlotShaderOwner[slot],
 							materialSamplerCount,
-							SlotTwoSided[slot]
+							SlotTwoSided[slot],
+							simpleShadow
 						))
 						continue;
+					dress(coat, slot, levelDraw.Billboard ? CoatSeen{} : seen);
+					// Fins have no arguments of the device's, so the level this side picked has them.
+					if (level != selectedLevel || levelDraw.Billboard) {
+						fins = nullptr;
+						// Pieces stand on the finest mesh, once, whichever level is under them.
+						if (pieces != nullptr) shellLayers = 0.0f;
+						pieces = nullptr;
+						pieceShader = nullptr;
+					}
+					finInstance = levelDraw.Row;
 					uint32_t lodArgument = levelDraw.FirstArgument;
 					const auto issue = [&](const LodDrawRange &cluster) {
 						const MeshRange &range = cluster.Range;
@@ -944,7 +1769,7 @@ namespace engine::render {
 							level == selectedLevel
 						);
 					};
-					for (const LodDrawRange &cluster : draw.Clusters[level]) {
+					for (const LodDrawRange &cluster : LodFrame.RangesOf(levelDraw)) {
 						issue(cluster);
 					}
 				}
@@ -952,13 +1777,7 @@ namespace engine::render {
 				slot++;
 				continue;
 			}
-			if (selection == SlotSelection::LodOnly) {
-				slot++;
-				continue;
-			}
-
 			const MeshEntry *const mesh = SlotMesh[slot];
-			const core::Name texture = SlotTexture[slot];
 
 			// **The shader joins what ends a run, because it is a pipeline.** A
 			// pipeline bind is per draw at best, so two instances drawn through
@@ -975,19 +1794,42 @@ namespace engine::render {
 			}
 
 			uint32_t run = 1;
+			// The last slot of the run that draws something.
+			uint32_t previous = slot;
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
-			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
-									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
-			while (slot + run < first + count && scene::MatchesTags(SlotTags[slot + run], tagFilter) &&
-				   selected(slot + run)) {
+			const bool plainShadow = simpleShadow && base == ShadowPipeline && indirect == nullptr &&
+									 !shader.IsValid() && (finest || SlotLod[slot] == NO_LOD_DRAW);
+			if (mask.empty() && tagFilter == 0 && !plainShadow) {
+				if (picks == nullptr)
+					run = SlotsAlikeFrom(slot, count - (slot - first), lighting == nullptr, simpleShadow);
+				else
+					run = LastPickAlike(
+							  picks->Slots.subspan(picksBefore(slot)),
+							  first + count,
+							  lighting == nullptr,
+							  simpleShadow
+						  ) -
+						  slot + 1;
+				previous = slot + run - 1;
+			}
+			while (slot + run < first + count) {
 				const uint32_t next = slot + run;
-				const bool samePlainShadow = plainShadow && SlotShadowDetail[next] == 0 &&
-											 !SlotShader[next].IsValid() && SlotLod[next] == NO_LOD_DRAW &&
-											 SlotMesh[next] == mesh &&
-											 SlotContentOwner[next] == SlotContentOwner[slot];
-				if (!samePlainShadow && !SlotsShareRun(slot, next)) {
+				// A slot with no row in the stream draws nothing, so it ends no run.
+				if (const uint32_t drawn = nextDrawn(next); drawn != next) {
+					run = drawn - slot;
+					continue;
+				}
+				if (!scene::MatchesTags(SlotTags[next], tagFilter) || !selected(next)) break;
+				const bool samePlainShadow =
+					plainShadow && SlotShadowDetail[next] == 0 && SlotCarries[next] == 0 &&
+					!SlotShader[next].IsValid() && (finest || SlotLod[next] == NO_LOD_DRAW) &&
+					SlotMesh[next] == mesh && SlotContentOwner[next] == SlotContentOwner[slot];
+				// Plain shadows run on over slots that look different, so only the first of
+				// them says what the run binds.
+				if (!samePlainShadow && !SlotsShareRun(plainShadow ? slot : previous, next, finest)) {
 					break;
 				}
+				previous = next;
 				simpleShadow = simpleShadow && SlotShadowDetail[slot + run] == 0;
 				run++;
 			}
@@ -999,14 +1841,30 @@ namespace engine::render {
 			const uint32_t phaseInstances =
 				indirect != nullptr
 					? (slotRun < indirect->RunDraws->size() ? (*indirect->RunDraws)[slotRun] : 0u)
-					: run;
+					: rowsOf(slot, run);
 			bool resolvedBeforeGBuffer = false;
 			if (!mesh->Packed && ActiveFamily == PipelineFamily::GBuffer && shader.IsValid()) {
 				const auto authored = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
 				resolvedBeforeGBuffer = authored != ShaderVariants.end() && authored->second.DrawnAhead();
 			}
-			if (resolvedBeforeGBuffer || (indirect != nullptr && phaseInstances == 0)) {
+			const scene::SurfaceShells *const shells = ShellsOf(slot);
+			// A coat waits until both occlusion phases are done, as a level of detail does.
+			if (resolvedBeforeGBuffer ||
+				(indirect != nullptr && (phaseInstances == 0 || shells != nullptr))) {
 				argument += DrawArgumentCount(*mesh);
+				slotRun++;
+				slot += run;
+				continue;
+			}
+
+			if (gathers && shells != nullptr) {
+				const uint32_t look = CoatedLookFor(slot, *shells, finsOf(slot) != nullptr);
+				const CoatedLook &coated = CoatedLooks[look];
+				const glm::vec3 eye(lighting->Eye);
+				for (uint32_t part = slot; part < slot + run; ++part)
+					if (rowsOf(part, 1) != 0)
+						Coats.Add(look, part, CoatSeenOf(coated.Coat, part, eye, coated.Pointed));
+				if (visibilityPass == VisibilityPass::MainCamera) noteShown(slot, run);
 				slotRun++;
 				slot += run;
 				continue;
@@ -1018,53 +1876,142 @@ namespace engine::render {
 			const TargetPipeline wanted =
 				WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
 			const TargetPipeline native = wanted != nullptr ? wanted : base;
-			uint32_t materialSamplerCount = 11;
+			uint32_t materialSamplerCount = 12;
 			if (!bindMesh(
-					*mesh, native, shader, SlotShaderOwner[slot], materialSamplerCount, SlotTwoSided[slot]
+					*mesh,
+					native,
+					shader,
+					SlotShaderOwner[slot],
+					materialSamplerCount,
+					SlotTwoSided[slot],
+					simpleShadow
 				)) {
 				slotRun++;
 				slot += run;
 				continue;
 			}
 
-			if (mesh->Runs.empty()) {
-				// A mesh with no materials of its own - every built-in.
-				emit(
-					mesh->Whole,
-					texture,
-					{1.0f, 1.0f, 1.0f, 1.0f},
-					slot,
-					phaseInstances,
-					simpleShadow,
-					materialSamplerCount,
-					nullptr,
-					0,
-					true
-				);
-			} else {
-				for (size_t index = 0; index < mesh->Runs.size(); index++) {
-					// **The instance's texture wins when it has one.** That is
-					// what a `Material`'s `ColorMap` means: an imported mesh's own
-					// per-material sheets are the default, and a part may
-					// replace all of them at once.
-					emit(
-						mesh->Runs[index],
-						texture.IsValid() ? texture : mesh->Textures[index],
-						mesh->Colours[index],
-						slot,
-						phaseInstances,
-						simpleShadow,
-						materialSamplerCount,
-						nullptr,
-						0,
-						true
-					);
+			// A run is cut where the coat changes: parts of one size share their pieces, and parts
+			// about as far away the number of layers.
+			const bool coated = layered && shells != nullptr;
+			const CoatLook coat = coated ? CoatLookOf(*shells, slot) : CoatLook{};
+			const bool pointed = coated && finsOf(slot) != nullptr;
+			const auto seenFrom = [&](uint32_t at) {
+				return coated ? CoatSeenOf(coat, at, glm::vec3(lighting->Eye), pointed) : CoatSeen{};
+			};
+			CoatSeen next = seenFrom(slot);
+			for (uint32_t part = slot; part < slot + run;) {
+				uint32_t members = slot + run - part;
+				if (coated) {
+					CoatSeen seen = next;
+					for (members = 1; part + members < slot + run; ++members) {
+						// A slot with no row draws nothing, so it cuts nothing.
+						if (rowsOf(part + members, 1) == 0) continue;
+						next = seenFrom(part + members);
+						if (!seen.Joins(next)) break;
+						seen.Take(next);
+					}
+					dress(coat, part, seen);
 				}
+				const uint32_t instances =
+					indirect != nullptr || shells == nullptr ? phaseInstances : rowsOf(part, members);
+				if (instances == 0) {
+					part += members;
+					continue;
+				}
+				finInstance = rowAt(part);
+				emitMesh(*mesh, SlotTexture[part], part, instances, simpleShadow, materialSamplerCount);
+				dress({}, part, {});
+				part += members;
 			}
 
 			slotRun++;
 			slot += run;
 		}
+
+		if (!LodParts.empty()) {
+			// By run, each in the order its parts came.
+			uint32_t next = 0;
+			LodStarts.clear();
+			for (const LodRun &run : LodRuns) {
+				LodStarts.push_back(next);
+				next += run.Count;
+			}
+			GatheredRows.resize(next);
+			for (const auto &[run, row] : LodParts)
+				GatheredRows[LodStarts[run]++] = row;
+			if (SDL_GPUBuffer *const rows = LodRows.Send(Device, GatheredRows)) {
+				BindInstanceBuffers(pass, rows, Lod.Instances, Lod.SkinOffsets);
+				gathered = true;
+				for (size_t index = 0; index < LodRuns.size(); ++index) {
+					const LodRun &run = LodRuns[index];
+					const core::Name shader = SlotShader[run.Slot], owner = SlotShaderOwner[run.Slot];
+					const TargetPipeline variant =
+						WireframeMode ? TargetPipeline{} : VariantFor(shader, owner);
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(
+							*run.Level.Mesh,
+							variant != nullptr ? variant : base,
+							shader,
+							owner,
+							materialSamplerCount,
+							SlotTwoSided[run.Slot],
+							run.SimpleShadow
+						))
+						continue;
+					// Each start has moved on to the end of its run.
+					finInstance = LodStarts[index] - run.Count;
+					emitMesh(
+						*run.Level.Mesh,
+						run.Level.Texture.IsValid() ? run.Level.Texture : SlotTexture[run.Slot],
+						run.Slot,
+						run.Count,
+						run.SimpleShadow,
+						materialSamplerCount
+					);
+				}
+				gathered = false;
+				BindInstanceBuffers(pass);
+			}
+		}
+		if (!Coats.Empty()) {
+			const std::span<const CoatDraws::Draw> draws = Coats.Sort();
+			const std::vector<uint32_t> &residents = SlotAt(ActiveSlot).InstanceIndices;
+			GatheredRows.clear();
+			for (const uint32_t coated : Coats.Slots())
+				GatheredRows.push_back(coated < residents.size() ? residents[coated] : 0);
+			if (SDL_GPUBuffer *const rows = CoatRows.Send(Device, GatheredRows)) {
+				BindInstanceBuffers(pass, rows);
+				gathered = true;
+				for (const CoatDraws::Draw &draw : draws) {
+					const CoatedLook &look = CoatedLooks[draw.Look];
+					const core::Name shader = SlotShader[look.Slot], owner = SlotShaderOwner[look.Slot];
+					const MeshEntry &mesh = *SlotMesh[look.Slot];
+					const TargetPipeline variant = VariantFor(shader, owner);
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(
+							mesh,
+							variant != nullptr ? variant : base,
+							shader,
+							owner,
+							materialSamplerCount,
+							SlotTwoSided[look.Slot],
+							false
+						))
+						continue;
+					dress(look.Coat, look.Slot, draw.Seen);
+					finInstance = draw.First;
+					emitMesh(
+						mesh, SlotTexture[look.Slot], look.Slot, draw.Count, false, materialSamplerCount
+					);
+					dress({}, look.Slot, {});
+				}
+				gathered = false;
+				BindInstanceBuffers(pass);
+			}
+		}
+
+		RecordVisibilityDraw(shownFirst, shownEnd - shownFirst);
 
 		// Put the pass's own pipeline back - see `base` above - unless the
 		// caller holds it for the next call.
@@ -1106,11 +2053,24 @@ namespace engine::render {
 			}
 		}
 
-		// One texel, and the transfer buffer is temporary because nothing
-		// rewrites it.
+		// A window of no size, the shape and one texel.
+		constexpr uint32_t NO_CROWNS_BYTES = sizeof(CrownFrame) + sizeof(glm::vec4) * 2;
+		{
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+			info.size = NO_CROWNS_BYTES;
+			NoCrowns = gpu::CreateBuffer(Device, &info);
+			if (NoCrowns == nullptr) {
+				ENGINE_ERROR("no crowns buffer: {}", SDL_GetError());
+				return false;
+			}
+		}
+
+		// One texel and the empty rows, and the transfer buffer is temporary because
+		// nothing rewrites them.
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = OverlayImage::BYTES_PER_PIXEL;
+		transferInfo.size = NO_CROWNS_BYTES + OverlayImage::BYTES_PER_PIXEL;
 
 		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
 		if (!transfer) {
@@ -1125,7 +2085,8 @@ namespace engine::render {
 		constexpr uint8_t FALLBACK_TEXEL[OverlayImage::BYTES_PER_PIXEL] = {255, 255, 255, 255};
 
 		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
-		std::memcpy(mapped, FALLBACK_TEXEL, sizeof(FALLBACK_TEXEL));
+		std::memset(mapped, 0, NO_CROWNS_BYTES);
+		std::memcpy(mapped + NO_CROWNS_BYTES, FALLBACK_TEXEL, sizeof(FALLBACK_TEXEL));
 		SDL_UnmapGPUTransferBuffer(Device, transfer);
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
@@ -1133,7 +2094,7 @@ namespace engine::render {
 
 		SDL_GPUTextureTransferInfo texel{};
 		texel.transfer_buffer = transfer;
-		texel.offset = 0;
+		texel.offset = NO_CROWNS_BYTES;
 		texel.pixels_per_row = 1;
 		texel.rows_per_layer = 1;
 
@@ -1143,6 +2104,9 @@ namespace engine::render {
 		texelTarget.h = 1;
 		texelTarget.d = 1;
 		gpu::UploadTexture(copy, &texel, &texelTarget, false, sizeof(FALLBACK_TEXEL), "fallback texture");
+		const SDL_GPUTransferBufferLocation empty{transfer, 0};
+		const SDL_GPUBufferRegion rows{NoCrowns, 0, NO_CROWNS_BYTES};
+		gpu::UploadBuffer(copy, &empty, &rows, false, "no crowns");
 
 		SDL_EndGPUCopyPass(copy);
 		SDL_SubmitGPUCommandBuffer(command);
@@ -1317,9 +2281,7 @@ namespace engine::render {
 		info.width = width;
 		info.height = height;
 		info.layer_count_or_depth = static_cast<Uint32>(layers.size());
-		info.num_levels = 1;
-		for (uint32_t side = std::max(width, height); side > 1; side /= 2)
-			++info.num_levels;
+		info.num_levels = GeneratedLevels(width, height);
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
 		if (texture == nullptr) return nullptr;
@@ -1329,6 +2291,7 @@ namespace engine::render {
 			gpu::ReleaseTexture(Device, texture);
 			return nullptr;
 		}
+		SubmissionRange timing(Device, command, "gpu layered texture");
 		for (size_t index = 0; index < sources.size(); ++index)
 			if (!DrawTexture(
 					command,
@@ -1340,6 +2303,7 @@ namespace engine::render {
 				return nullptr;
 			}
 		if (info.num_levels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		if (entry.Texture != nullptr) gpu::ReleaseTexture(Device, entry.Texture);
 		entry.Texture = texture;

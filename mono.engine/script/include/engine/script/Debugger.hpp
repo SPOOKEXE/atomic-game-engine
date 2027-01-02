@@ -1,6 +1,6 @@
 #pragma once
 
-// Breakpoints, and what was on the stack when one was reached.
+// Breakpoints, and what each one saw every time it was reached.
 //
 // ## What this is, and what it deliberately is not
 //
@@ -21,24 +21,30 @@
 //     stop-the-world breakpoint in a single-threaded editor is a frozen window
 //     with the answer trapped inside it.
 //
-// A stepping debugger wants the VM on a thread of its own with the interface on
-// another, which is a different program and a decision v0.11 can take
-// deliberately. Until then this answers "what was true when that line ran",
-// which is the question most breakpoints are actually asked.
+// ## History
+//
+// Every breakpoint keeps its own ring of iterations, so a line that runs ten
+// thousand times a tick cannot push out what a quiet one saw. The rings share
+// one byte limit, and the breakpoint holding the most gives up its oldest
+// iteration first. `BreakHistory.hpp` reads change over time out of a ring.
 //
 // ## What it costs when nothing is armed
 //
-// Nothing. Luau's single-step mode is switched on only while at least one
-// breakpoint exists and off again when the last one goes, so a runtime nobody
-// is debugging runs exactly as it did before this file existed. That is the
-// property worth protecting in any change here - a debugger that costs
-// something when unused is one that gets compiled out and then rots.
+// Nothing. The VM patches the instruction a breakpoint stands on and restores
+// it when the breakpoint goes, so a runtime nobody is debugging runs exactly as
+// it did before this file existed. That is the property worth protecting in any
+// change here - a debugger that costs something when unused is one that gets
+// compiled out and then rots.
 //
 // @tier L9 · shared
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/script/BreakProfile.hpp>
 
 #include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -46,13 +52,16 @@
 
 namespace engine::script {
 
-	// What a breakpoint does when its line runs.
+	// What a breakpoint does when its line runs. The values combine with `|`.
 	//
 	// @since v0.10
 	enum class BreakAction : uint8_t {
+		// Nothing. `Debugger::Add` reads it as `Capture`.
+		None = 0,
+
 		// Record the stack and carry on. The script finishes; the panel shows
 		// what was true as it went past.
-		Capture,
+		Capture = 1,
 
 		// Record the stack and raise, which ends this script's run.
 		//
@@ -60,7 +69,40 @@ namespace engine::script {
 		// knows what to do with one - it is logged, the remaining scripts still
 		// run, and `LastError` names it - so stopping needs no new path through
 		// the runtime and cannot leave the VM somewhere nothing expects.
-		Stop,
+		Stop = 2,
+
+		// Measure what runs from this hit to the next one, or to the end line of
+		// a span. Alone it records no stack, which keeps a hot line cheap.
+		//
+		// @since v0.28
+		Profile = 4,
+	};
+
+	// Joins two actions.
+	constexpr BreakAction operator|(BreakAction left, BreakAction right) {
+		return static_cast<BreakAction>(static_cast<uint8_t>(left) | static_cast<uint8_t>(right));
+	}
+
+	// Whether an action holds every bit of `wanted`.
+	constexpr bool Has(BreakAction action, BreakAction wanted) {
+		return (static_cast<uint8_t>(action) & static_cast<uint8_t>(wanted)) == static_cast<uint8_t>(wanted);
+	}
+
+	// Which of a line's hits a breakpoint acts on. Every hit is still counted.
+	//
+	// @since v0.28
+	struct HitFilter {
+		// Hits to ignore before the first one acted on.
+		uint64_t Skip = 0;
+		// Act on every Nth hit after that. Zero reads as one.
+		uint64_t Every = 1;
+		// Stop acting after this many. Zero means no limit.
+		uint64_t Limit = 0;
+
+		bool operator==(const HitFilter &) const = default;
+
+		// Whether the `hit`th hit, counted from one, is acted on.
+		bool Accepts(uint64_t hit) const;
 	};
 
 	// A place execution should be reported from.
@@ -76,8 +118,17 @@ namespace engine::script {
 		// The 1-based line.
 		int Line = 0;
 
+		// The line that ends a span, or zero for a breakpoint. The end line
+		// itself is not measured. Both lines should be reached by one call.
+		//
+		// @since v0.28
+		int EndLine = 0;
+
 		// What happens when it is reached.
 		BreakAction Action = BreakAction::Capture;
+
+		// Which hits it acts on.
+		HitFilter Filter{};
 
 		// Whether it is armed. Kept rather than removed when switched off, so
 		// somebody narrowing down a problem does not retype the line number.
@@ -85,6 +136,41 @@ namespace engine::script {
 
 		// How many times it has been reached since it was added.
 		uint64_t Hits = 0;
+
+		// How many loaded functions carry it. Zero while its script is loaded
+		// means the line holds no code. An editor's master list leaves this zero.
+		//
+		// @since v0.28
+		uint32_t Places = 0;
+
+		// Process-local identity, given by `Debugger::Add` and never serialized.
+		//
+		// @since v0.28
+		uint64_t Id = 0;
+
+		// Whether this measures a pair of lines.
+		bool IsSpan() const {
+			return EndLine != 0;
+		}
+
+		// Whether it stands at a place. A breakpoint and a span may share a line.
+		bool At(std::string_view source, int line, int endLine) const {
+			return Line == line && EndLine == endLine && Source == source;
+		}
+	};
+
+	// What a captured value is, for comparing and plotting it.
+	//
+	// @since v0.28
+	enum class DebugValueKind : uint8_t {
+		Nil,
+		Boolean,
+		Number,
+		String,
+		Table,
+		Function,
+		// A vector, an instance or any other engine value, as its text.
+		Other,
 	};
 
 	// One named value in scope at a captured frame.
@@ -96,8 +182,28 @@ namespace engine::script {
 
 		// Its value, rendered the way `print` would render it - so an instance
 		// reads as its name and a Vector3 as its components rather than as an
-		// address.
+		// address. A table reads as its first entries. At most
+		// `MAXIMUM_TEXT` bytes.
 		std::string Value;
+
+		// What it is.
+		DebugValueKind Kind = DebugValueKind::Other;
+
+		// The value of a number.
+		double Number = 0.0;
+
+		// Whether text or entries were left out.
+		bool Truncated = false;
+
+		// A table's entries, sorted by key, to a bounded depth.
+		std::vector<DebugLocal> Entries;
+
+		// Longest text kept for one value.
+		static constexpr size_t MAXIMUM_TEXT = 256;
+		// Most entries kept for one table.
+		static constexpr size_t MAXIMUM_ENTRIES = 16;
+		// How deep nested tables are expanded.
+		static constexpr int MAXIMUM_DEPTH = 2;
 	};
 
 	// One activation record, innermost first.
@@ -135,9 +241,12 @@ namespace engine::script {
 		//
 		// @since v0.12
 		std::vector<DebugLocal> Upvalues;
+
+		// Most locals, and most upvalues, one frame keeps.
+		static constexpr size_t MAXIMUM_VALUES = 32;
 	};
 
-	// What was true when a breakpoint was reached.
+	// What was true when a breakpoint was reached: one iteration of its line.
 	//
 	// @since v0.10
 	struct DebugHit {
@@ -153,8 +262,43 @@ namespace engine::script {
 		// The stack, innermost frame first.
 		std::vector<DebugFrame> Frames;
 
+		// Frames beyond `MAXIMUM_FRAMES`, which are left out.
+		uint32_t FramesDropped = 0;
+
 		// Process-local capture identity, assigned by Debugger::Record and never serialized.
 		uint64_t CaptureId = 0;
+
+		// Which hit of the breakpoint this is, counted from one with the hits a
+		// filter ignored.
+		//
+		// @since v0.28
+		uint64_t HitIndex = 0;
+
+		// The world's tick.
+		//
+		// @since v0.28
+		uint64_t Tick = 0;
+
+		// Clock seconds since the debugger's first record. For reading only: no
+		// simulation sees it.
+		//
+		// @since v0.28
+		double Seconds = 0.0;
+
+		// Which script thread ran the line, numbered from one in the order the
+		// debugger met them.
+		//
+		// @since v0.28
+		uint32_t Thread = 0;
+
+		// Most frames one hit keeps.
+		static constexpr size_t MAXIMUM_FRAMES = 32;
+
+		// Measures the memory this hit holds.
+		size_t Bytes() const;
+
+		// What `Debugger::Record` counted against the byte limit for it.
+		size_t HeldBytes = 0;
 	};
 
 	// Why this engine cannot break inside a chunk, or empty when it can.
@@ -184,6 +328,32 @@ namespace engine::script {
 	// @since v0.12
 	std::string_view BreakpointsRefused(std::string_view source);
 
+	// Everything one breakpoint has seen in one runtime.
+	//
+	// @since v0.28
+	struct BreakHistory {
+		// Captured iterations, oldest first.
+		std::deque<DebugHit> Captures;
+		// Captures the limits pushed out.
+		uint64_t CapturesDropped = 0;
+		// Hits past `Debugger::MAXIMUM_CAPTURES_PER_BEAT`, counted and not captured.
+		uint64_t CapturesSkipped = 0;
+
+		// Measured iterations, oldest first.
+		std::deque<ProfiledIteration> Profiles;
+		// Measured iterations the limits pushed out. `Totals` still holds them.
+		uint64_t ProfilesDropped = 0;
+		// Every iteration's costs, dropped ones included.
+		ProfileTotals Totals;
+		// Every iteration's flame tree in one.
+		FlameTree Merged;
+		// The iteration with the most compute time, kept after the ring drops it.
+		std::optional<ProfiledIteration> Worst;
+
+		// Memory the two rings hold.
+		size_t Bytes = 0;
+	};
+
 	// The breakpoints a runtime honours, and what they caught.
 	//
 	// **One per runtime, reached through `Runtime::Debug`.** Not a global: two
@@ -194,15 +364,44 @@ namespace engine::script {
 	// @since v0.10
 	class Debugger {
 	  public:
+		// Most breakpoints and spans one debugger holds. Each may also keep a
+		// merged tree and a worst iteration outside `MAXIMUM_BYTES`, about
+		// 30 KiB between them.
+		static constexpr size_t MAXIMUM_BREAKPOINTS = 1024;
+
+		// Most captures one breakpoint keeps.
+		static constexpr size_t MAXIMUM_CAPTURES = 256;
+
+		// Most measured iterations one breakpoint keeps.
+		static constexpr size_t MAXIMUM_PROFILES = 512;
+
+		// Most bytes every history of one debugger holds together.
+		static constexpr size_t MAXIMUM_BYTES = 16u * 1024u * 1024u;
+
+		// Most captures one breakpoint makes in one beat, or in one chunk run. A
+		// capture costs far more than the line it stands on, and a loop of a
+		// million turns would otherwise hold the tick for seconds to keep its
+		// last few hundred.
+		static constexpr uint64_t MAXIMUM_CAPTURES_PER_BEAT = 4096;
+
 		// Adds a breakpoint, replacing any at the same place.
 		//
 		// Replacing rather than appending, because two breakpoints on one line
-		// is two reports of one event and no way to tell which is which.
+		// is two reports of one event and no way to tell which is which. The
+		// hit count and the history stay.
 		//
 		// **Refused for a chunk this engine cannot break inside**, which is
 		// what stops a dead breakpoint reaching the list through any path at
 		// all - the service, the gutter, the panel and `Adopt` all arrive here.
 		// A caller wanting to say *why* asks `BreakpointsRefused`.
+		//
+		// @param point The place, action, filter and enabled flag. A span
+		//              always profiles. The counts and identity are ignored.
+		// @return `false` when the chunk cannot carry one, a line is below one,
+		//         a span ends where it starts or the list is full.
+		bool Add(Breakpoint point);
+
+		// Adds a breakpoint on one line.
 		//
 		// @param source The chunk name, matched as a suffix.
 		// @param line   The 1-based line.
@@ -210,22 +409,24 @@ namespace engine::script {
 		// @return `false` when the chunk cannot carry one.
 		bool Add(std::string source, int line, BreakAction action = BreakAction::Capture);
 
-		// Removes the breakpoint at a place.
+		// Removes the breakpoint at a place, and its history.
 		//
-		// @param source The chunk name.
-		// @param line   The line.
+		// @param source  The chunk name.
+		// @param line    The line.
+		// @param endLine The end line of a span, or zero.
 		// @return `true` when one was there.
-		bool Remove(std::string_view source, int line);
+		bool Remove(std::string_view source, int line, int endLine = 0);
 
 		// Switches one on or off without forgetting it.
 		//
 		// @param source  The chunk name.
 		// @param line    The line.
 		// @param enabled Whether it should fire.
+		// @param endLine The end line of a span, or zero.
 		// @return `true` when one was there.
-		bool Enable(std::string_view source, int line, bool enabled);
+		bool Enable(std::string_view source, int line, bool enabled, int endLine = 0);
 
-		// Forgets every breakpoint.
+		// Forgets every breakpoint and every history.
 		void Clear();
 
 		// Takes another debugger's breakpoints, keeping none of its hits.
@@ -250,48 +451,137 @@ namespace engine::script {
 			return Points;
 		}
 
+		// The breakpoint at exactly this place, or null.
+		const Breakpoint *Find(std::string_view source, int line, int endLine = 0) const;
+
+		// The breakpoint with an identity, or null.
+		//@{
+		const Breakpoint *Find(uint64_t id) const;
+		Breakpoint *FindMutable(uint64_t id);
+		//@}
+
 		// Whether anything would fire.
-		//
-		// **What decides whether single-step mode is on.** A runtime with no
-		// enabled breakpoint runs at full speed, which is what keeps this
-		// feature free when it is not in use.
 		//
 		// @return `true` when at least one breakpoint is enabled.
 		bool Armed() const;
 
-		// The breakpoint covering a place, or null.
+		// How a chunk has to be compiled for its breakpoints to hold.
 		//
+		// @since v0.28
+		enum class ChunkNeeds : uint8_t {
+			// No enabled breakpoint names this chunk.
+			Nothing,
+			// Only measured, so it keeps the shipped optimisation level and its
+			// numbers stay close to a run nobody is debugging.
+			Lines,
+			// Captured, so every line and every local has to survive the
+			// compiler.
+			EveryLine,
+		};
+
+		// What the enabled breakpoints need of a chunk.
+		//
+		// @param source The chunk name the VM will report, without a role suffix.
+		ChunkNeeds NeedsOf(std::string_view source) const;
+
+		// Whether an enabled breakpoint names a chunk.
+		//
+		// @param point  The breakpoint.
 		// @param source The chunk name reported by the VM.
-		// @param line   The line being executed.
-		// @return The breakpoint, or null when execution should carry on.
-		Breakpoint *Match(std::string_view source, int line);
+		static bool Names(const Breakpoint &point, std::string_view source);
 
-		// What has been caught, oldest first.
+		// Moves whenever the set of places to break at may have changed, so a VM
+		// knows when to patch its code again.
 		//
-		// @return The hits, valid until the next `Record` or `ClearHits`.
-		std::span<const DebugHit> Hits() const {
-			return Caught;
+		// @since v0.28
+		uint64_t Revision() const {
+			return Changes;
 		}
 
-		// Records a hit, dropping the oldest when the log is full.
+		// Records how many functions carry each breakpoint. For the VM adapter.
+		void SetPlaces(uint64_t id, uint32_t places);
+
+		// Every history by its breakpoint's identity, which is the order they were
+		// added in.
 		//
-		// **Bounded, because a breakpoint inside a loop is the ordinary case.**
-		// A line that runs ten thousand times a tick would otherwise fill memory
-		// with stack captures faster than anybody could read one.
+		// @since v0.28
+		const std::map<uint64_t, BreakHistory> &Histories() const {
+			return Seen;
+		}
+
+		// What one breakpoint has seen, or null when it has seen nothing.
 		//
+		// @since v0.28
+		const BreakHistory *HistoryOf(uint64_t id) const;
+
+		// The newest captures of every breakpoint, oldest first.
+		//
+		// @param limit The most to return.
+		// @return Borrowed captures, valid until the next record or clear.
+		// @since v0.28
+		std::vector<const DebugHit *> Latest(size_t limit = 64) const;
+
+		// Whether anything has been captured.
+		bool HasCaptures() const;
+
+		// Records a captured hit, dropping older ones past the limits.
+		//
+		// @param id  The breakpoint that was reached. Unknown ones are ignored.
 		// @param hit What was true.
-		void Record(DebugHit hit);
+		void Record(uint64_t id, DebugHit hit);
 
-		// Forgets every hit, leaving the breakpoints alone.
-		void ClearHits() {
-			Caught.clear();
+		// Counts a hit that was reached and not captured, to keep the beat short.
+		void SkipCapture(uint64_t id);
+
+		// Records a measured iteration, dropping older ones past the limits.
+		void Record(uint64_t id, ProfiledIteration iteration);
+
+		// Counts an iteration that could not be measured.
+		void RefuseProfile(uint64_t id);
+
+		// Forgets every history, leaving the breakpoints alone.
+		void ClearHits();
+
+		// Forgets one breakpoint's history.
+		//
+		// @since v0.28
+		void ClearHits(uint64_t id);
+
+		// The places every flame tree here names.
+		//
+		// @since v0.28
+		//@{
+		const FlameSymbols &Symbols() const {
+			return Places;
+		}
+		FlameSymbols &Symbols() {
+			return Places;
+		}
+		//@}
+
+		// Bytes every history holds, never above `MAXIMUM_BYTES` for long: a
+		// single record is kept whole.
+		size_t HistoryBytes() const {
+			return Held;
 		}
 
-		// The most hits kept at once.
-		static constexpr size_t MAXIMUM_HITS = 64;
+		// Clock seconds since this was first asked.
+		double RunSeconds();
 
 	  private:
+		Breakpoint *FindPlace(std::string_view source, int line, int endLine);
+		// The history of a breakpoint, made on first use, or null for an identity
+		// this list does not hold.
+		BreakHistory *Recording(uint64_t id);
+		void DropOldest(BreakHistory &history);
+		void Trim();
+
 		std::vector<Breakpoint> Points;
-		std::vector<DebugHit> Caught;
+		// A map, so a record that somebody reads stays where it is.
+		std::map<uint64_t, BreakHistory> Seen;
+		FlameSymbols Places;
+		size_t Held = 0;
+		uint64_t Changes = 0;
+		double Started = -1.0;
 	};
 }

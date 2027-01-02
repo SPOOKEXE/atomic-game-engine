@@ -34,36 +34,12 @@ namespace studio {
 		Shader,
 	};
 
-	// A source document copied out of its world for editing.
-	//
-	// @since v0.21
-	struct SourceDocument {
-		// Which storage receives the edited text.
-		SourceDocumentKind Kind = SourceDocumentKind::Program;
-
-		// The program's asset-relative path. Invalid for a shader, whose instance
-		// is its identity.
-		engine::core::Name Path;
-
-		// The editable source text.
-		std::string Text;
-	};
-
 	// Reports which source document an instance carries.
 	//
 	// @return The kind, or nothing when the instance is not editable source.
 	// @since v0.21
 	std::optional<SourceDocumentKind>
 	SourceDocumentKindOf(const engine::ecs::Store &store, engine::ecs::Entity instance);
-
-	// Copies an instance's active source into an editor document.
-	//
-	// A program whose path is missing, or whose file does not exist yet, is an
-	// empty legal document. A shader's text comes directly from its component.
-	//
-	// @return The document, or nothing when the instance is not editable source.
-	// @since v0.21
-	std::optional<SourceDocument> ReadSourceDocument(engine::ecs::Store &store, engine::ecs::Entity instance);
 
 	// Writes an edited document back through its storage owner's setter.
 	//

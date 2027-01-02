@@ -66,7 +66,9 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/gui/Document.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/scene/terrain/TerrainVolume.hpp>
 #include <engine/spatial/CollisionGroups.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/world/Universe.hpp>
@@ -156,6 +158,14 @@ namespace studio {
 		// The world's collision groups, surfaces or contact rules changed. Local
 		// to this editor and not part of the peer protocol.
 		WorldPhysics,
+
+		// The plants of one `FoliageField` changed. Local to this editor and not
+		// part of the peer protocol.
+		Foliage,
+
+		// Bricks of a world's smooth ground changed. Local to this editor and not
+		// part of the peer protocol.
+		Terrain,
 	};
 
 	// A world's collision groups, surfaces and contact rules, as one value.
@@ -367,6 +377,25 @@ namespace studio {
 		// Set for `WorldPhysics` only.
 		std::shared_ptr<const PhysicsEdit> Physics;
 
+		// `Foliage`: the field's batches on each side. Batches share their plants,
+		// so a stroke over a forest keeps the tiles it changed and no others.
+		struct FoliageEdit {
+			std::vector<engine::scene::FoliageBatch> Before;
+			std::vector<engine::scene::FoliageBatch> After;
+		};
+		// Set for `Foliage` only.
+		std::shared_ptr<const FoliageEdit> Plants;
+
+		// `Terrain`: the bricks that changed, on each side. Null is ground as it
+		// grew.
+		struct GroundEdit {
+			std::vector<engine::scene::TerrainPlacedBrick> Before;
+			std::vector<engine::scene::TerrainPlacedBrick> After;
+			engine::scene::TerrainMatter Matter = engine::scene::TerrainMatter::Ground;
+		};
+		// Set for `Terrain` only.
+		std::shared_ptr<const GroundEdit> Ground;
+
 		// The world name before the rename.
 		engine::core::Name WorldNameBefore;
 		// The world name after the rename.
@@ -491,7 +520,7 @@ namespace studio {
 		//
 		// **What an arriving `Create` needs.** A foreign create rebuilds a
 		// subtree that does not exist here, so there is no entity to `Track` -
-		// the id has to exist first and `ApplyForeign` binds it to whatever the
+		// the id has to exist first and applying binds it to whatever the
 		// rebuild produced. Minting one for a command that is then dropped
 		// costs a number, and the numbers are 64 bits wide.
 		//
@@ -675,6 +704,30 @@ namespace studio {
 			engine::world::WorldId world,
 			std::string description,
 			const std::function<void(engine::ecs::Store &)> &edit
+		);
+
+		// Records that the plants of a `FoliageField` changed. The caller has made
+		// the change; this reads what is there now.
+		//
+		// @return False, recording nothing, when they are the same.
+		bool RecordFoliage(
+			const engine::ecs::Store &store,
+			engine::world::WorldId world,
+			engine::ecs::Entity field,
+			std::vector<engine::scene::FoliageBatch> before,
+			std::string description
+		);
+
+		// Records that a world's smooth ground, or its painted water, changed from `before`
+		// to what it is now.
+		//
+		// @return How many bricks differ. Zero records nothing.
+		size_t RecordTerrain(
+			engine::ecs::Store &store,
+			engine::world::WorldId world,
+			const engine::scene::TerrainVolume &before,
+			std::string description,
+			engine::scene::TerrainMatter matter = engine::scene::TerrainMatter::Ground
 		);
 
 		// Records one canonical procedural authority replacement. Empty before
@@ -866,26 +919,8 @@ namespace studio {
 			Listener = std::move(watcher);
 		}
 
-		// Points an id at a local instance.
-		//
-		// **What makes a foreign command applicable at all.** An `EditId` is
-		// this log's own name for an instance, so a command that arrived from
-		// another editor names ids this log has never issued. Before applying
-		// one, whoever carries it resolves each id to a local instance - by
-		// path, which is the only identity two editors share - and says so
-		// here.
-		//
-		// A `Create` binds its own subject as a side effect of rebuilding, so
-		// only the ids a command *reads* have to be adopted: the parent it
-		// hangs under, and the subject of anything that is not a create.
-		//
-		// @param id       The foreign id.
-		// @param world    Which local scene it lives in.
-		// @param instance What it names here.
-		// @since v0.13
-		void Adopt(EditId id, engine::world::WorldId world, engine::ecs::Entity instance);
-
-		// Records commands that arrived from somewhere else.
+		// Applies one foreign command outside undo, keeping in `command` what
+		// reversing it needs.
 		//
 		// **The other end of `Watcher::Committed`, and it must not enter the
 		// undo stack.** Somebody else's edit is not a step in *this* author's
@@ -894,20 +929,8 @@ namespace studio {
 		// would be an editor nobody could work in. Roblox's team create makes
 		// the same split and it is the right one.
 		//
-		// The ids in the commands are the sender's, so they are resolved
-		// through this log's own table by the same `Track`/`Rebind` mechanism
-		// an undo uses - a peer that has never seen the instance creates it
-		// from the document and binds the id.
-		//
-		// @param commands One waypoint's worth, in the order they were made.
-		// @return How many landed. A command whose subject does not resolve is
-		//         dropped and counted out rather than applied to whatever now
-		//         occupies the row.
-		// @since v0.13
-		size_t ApplyForeign(std::span<const Command> commands);
-
-		// Applies one foreign command outside undo, keeping in `command` what
-		// reversing it needs.
+		// Every id in the command is this log's own, from `Track` or `Mint`. The
+		// sender's ids name nothing here. `studio/EditStream.hpp` says why.
 		//
 		// @param command The command, updated as `Apply` captures its reverse.
 		// @return Whether it landed.
@@ -1200,7 +1223,7 @@ namespace studio {
 		// Whether anything is recorded at all. See `SetEnabled`.
 		bool Recording_ = true;
 
-		// Set while `Undo`, `Redo` or `ApplyForeign` is writing, so the writes
+		// Set while an undo, a redo or a foreign command is writing, so the writes
 		// they make are not themselves recorded.
 		//
 		// **The one flag in this class, and it earns its place.** Undo applies
@@ -1300,4 +1323,17 @@ namespace studio {
 
 		uint64_t NextId = 1;
 	};
+
+	// Writes one property as an author would, and records it.
+	//
+	// @return False when it holds that already or will not take it.
+	bool RecordPropertyWrite(
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		engine::ecs::Entity instance,
+		std::string_view name,
+		const engine::game::PropertyValue &after,
+		const char *description,
+		CommandLog &commands
+	);
 }

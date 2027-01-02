@@ -6,10 +6,14 @@
 //
 // @tier L12 · client
 
+#include <engine/effects/InterfaceParticles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/render/presentation/Media.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/render/weather/WeatherEffects.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
@@ -17,6 +21,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -24,16 +29,20 @@
 namespace engine::render {
 	class ShaderLibrary;
 	class InterfacePass;
+	enum class ShaderEdits : uint8_t;
 
 	// Prepares one world's demanded programs on the render owner thread.
 	// The library may be shared by every view using this renderer. Returns damage.
+	// `edits` says whether shaders are waited for, as they are by default. Behind, the engine's
+	// own stand in until they are there, so whoever draws goes on calling.
 	bool PrepareWorldShaders(
 		ecs::Store &store,
 		core::Name owner,
 		ShaderLibrary &library,
 		Renderer &renderer,
 		InterfacePass *interface = nullptr,
-		bool postProcessing = true
+		bool postProcessing = true,
+		ShaderEdits edits = {}
 	);
 
 	// Routes world-space UI to the displayed world and screen UI to the player.
@@ -66,6 +75,8 @@ namespace engine::render {
 			const WorldInterfaceCapture &capture, bool alwaysOnTop, WorldColourTarget target, uint32_t &draws
 		) override;
 		bool AffectsScene() const override;
+		std::optional<uint64_t> WorldContent(const InterfaceSight *sight) override;
+		uint64_t CameraPictures(const InterfaceSight *sight) override;
 		void Record(void *commandBuffer, void *pass) override;
 		// Records screen-space GUI and reports its completion.
 		OverlayRecordStatus RecordChecked(void *commandBuffer, void *pass) override;
@@ -140,6 +151,8 @@ namespace engine::render {
 		// The source list's `DrawList::RowsRevision` folded with the surface
 		// slot assignment applied to this copy, for `View::InstanceRevision`.
 		uint64_t InstanceRevision = 0;
+		// `DrawList::Written` for this copy.
+		WrittenRows Written;
 		// Object labels for capture output.
 		std::vector<DataCaptureObjectLabel> ObjectLabels;
 		// Semantic labels for capture output.
@@ -167,13 +180,23 @@ namespace engine::render {
 		scene::MeshDeformRows MeshDeformers;
 		// Detached particle data owned by this packet.
 		ParticleFrame Particles;
+		// The world's projected decals.
+		effects::DecalFrame Decals;
 		// Device-local generic particles. This is a copied request and field,
 		// never a borrowed ECS row.
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// The world's fields of device bodies, copied the same way.
 		std::vector<GpuBodyFieldView> Bodies;
+		// The world's groups of points, as handles to blocks that never change.
+		std::vector<InstanceGroupView> Groups;
 		// The colliders those fields meet.
 		GpuBodyObstacles BodyObstacles;
+		// The world's plants, as handles to batches that never change.
+		std::vector<FoliageFieldView> Foliage;
+		std::vector<FoliageBender> FoliageBenders;
+		scene::TrampleTrail Trampled;
+		// The world's smooth ground, as handles to bricks that never change.
+		std::optional<TerrainView> Terrain;
 		// Bytes this packet has copied out of the store since it was made. A quiet
 		// collection adds none.
 		//@{
@@ -193,6 +216,13 @@ namespace engine::render {
 		size_t VolumeCount = 0;
 		// Lights selected for this camera.
 		std::vector<SceneLight> Lights;
+		// What they are ordered by.
+		LightReceivers Receivers;
+		// What the lights over that selection scatter in `Volumes`.
+		//@{
+		LampGlowField GlowField;
+		std::shared_ptr<const LampGlow> Glow;
+		//@}
 		// Surface views demanded by this camera.
 		std::vector<SurfaceView> Surfaces;
 		// Camera-facing ribbon geometry.
@@ -203,6 +233,8 @@ namespace engine::render {
 		gui::DrawList SpatialCommands;
 		// Collectors that own spatial interface resources.
 		std::vector<SpatialCollector> SpatialCollectors;
+		// Particles of the emitters in `SpatialCommands`.
+		effects::InterfaceParticleFrame InterfaceParticles;
 	};
 
 	// The live presentation owner authorizes a retained packet by name and store identity.
@@ -244,11 +276,20 @@ namespace engine::render {
 	struct DrawRowSink {
 		// Room for exactly `rows` rows beside `joints` joint frames, or an
 		// empty span to keep the packet's own copy.
-		std::function<std::span<scene::DrawInstance>(size_t rows, size_t joints)> Open;
+		std::function<std::span<scene::DrawInstance>(size_t rows, size_t joints)> Open{};
 		// Copied rows that name no source world take this one, and a skin range
 		// past the joints is dropped, as `client::Compositor::Publish` does. Must
 		// be the collect's `owner`, or the sink is not used.
 		core::Name SourceWorld;
+		// The rows the sink took last, when those are `rows` rows beside `joints` joint
+		// frames of this nonzero `WorldViewFrame::InstanceRevision`. Nothing is copied then.
+		// Empty when it has others. Unset for a sink that keeps none.
+		std::function<std::span<scene::DrawInstance>(uint64_t revision, size_t rows, size_t joints)> Held{};
+		// What was written since the rows that still stand in what `Open` just gave, up to
+		// the last `WorldViewFrame::InstanceRevision` the sink took. Only that and what the
+		// list says it wrote since is copied then. Null when nobody knows what stands there,
+		// and unset for a sink that never does.
+		std::function<const WrittenRows *()> Missed{};
 	};
 
 	// `CollectWorldView` copying the rows into `sink` when it has room.
@@ -279,13 +320,16 @@ namespace engine::render {
 	// Only spatial collectors enter the packet; the player's screen UI has its
 	// own owner. The world must already have completed its presentation phase.
 	// A frozen capture compiles camera-dependent GUI in a copied store so its
-	// retained source snapshot stays byte-identical.
+	// retained source snapshot stays byte-identical. `fonts` is the package of the
+	// pass that draws it, see `InterfacePass::FontPackageForCompile`; without one
+	// text is drawn unshaped and in Latin letters only.
 	void CollectWorldCamera(
 		ecs::Store &store,
 		const View &view,
 		const core::Vector2 &extent,
 		WorldCameraFrame &frame,
-		bool frozen = false
+		bool frozen = false,
+		const gui::FontPackage *fonts = nullptr
 	);
 
 }

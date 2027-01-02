@@ -42,10 +42,14 @@ def main() -> None:
             if os.name == "nt"
             else "project [with] ?and* spaces"
         )
+        # What Git for Windows does by itself: CRLF line ends in a working tree.
+        windows_git = base / "gitconfig"
+        windows_git.write_text("[core]\n\tautocrlf = true\n\teol = crlf\n")
+        env["GIT_CONFIG_GLOBAL"] = str(windows_git)
         upstream.mkdir()
         root.mkdir()
         run(["git", "init", "-q"], upstream, env)
-        for name in ("imgui.h", "imgui_widgets.cpp"):
+        for name in (".gitattributes", "imgui.h", "imgui_widgets.cpp"):
             shutil.copy(REPOSITORY / "mono.vendor/imgui" / name, upstream / name)
         run(["git", "add", "."], upstream, env)
         run(["git", "commit", "-qm", "fixture"], upstream, env)
@@ -99,6 +103,7 @@ def main() -> None:
         assert "ImGuiInputTextFlags_CallbackBeforeInput" in (
             entries[0] / "imgui.h"
         ).read_text(encoding="utf-8")
+        assert b"\r\n" not in (entries[0] / "imgui.h").read_bytes()
         vendor = root / "mono.vendor/imgui"
         run(["git", "checkout", "--detach", "-q"], vendor, env)
         module = MODULE.as_posix()

@@ -1,0 +1,470 @@
+title = "Parts, meshes and materials"
+order = 2
+summary = "Parts, models, meshes, materials, decals and surface masks."
+
+[classes.BasePart]
+summary = "The base of all parts that have a size and a place in the world."
+details = """
+Set `Anchored`, `Size`, `CFrame`, `Color` and `Transparency` here. The velocity, impulse and force methods need a simulated part. A client script can only move or change its own local parts.
+
+`Part.Material` is a surface name for physics and draws nothing. For a look, add a `Material` instance.
+"""
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md", "skills/atomic-physics/SKILL.md"]
+[classes.BasePart.members]
+SetNetworkOwner = "Gives the simulation of an unanchored part and its whole assembly to `player`. `nil` gives it back to the server. Raises when the part is anchored and `player` is not `nil`, or when the value is not a player. Call it on the server."
+GetNetworkOwner = "Returns the player who simulates the part, or `nil` when the server does."
+GetLinearVelocity = "Returns the linear velocity in metres per second. A sleeping or unsimulated body answers zero."
+GetAngularVelocity = "Returns the angular velocity in radians per second. A sleeping or unsimulated body answers zero."
+GetGravity = "Returns what pulls the part where it is, in metres per second squared. A `GravityController` over it counts."
+GetGravityUp = "Returns the way its feet should point away from, of length one. +Y in a flat world with no `GravityController` over it."
+GetAppliedForce = "Returns the steady force that `SetAppliedForce` set, in newtons, world space."
+GetAppliedTorque = "Returns the steady torque that `SetAppliedTorque` set, in newton metres, world space."
+SetLinearVelocity = "Sets the linear velocity in metres per second. Raises when the part is not a simulated, non-static part in a physics world. A client script can only use it on its own local parts."
+SetAngularVelocity = "Sets the angular velocity in radians per second. Raises when the part is not a simulated, non-static part in a physics world. A client script can only use it on its own local parts."
+ApplyImpulse = "Pushes the part once through its centre of mass. The impulse is in newton seconds. Raises when the part is not a simulated dynamic part. A client script can only use it on its own local parts."
+ApplyImpulseAtPosition = "Pushes the part once at a world position, so it can also spin. A character root takes only the linear push. Raises when the part is not a simulated dynamic part."
+ApplyAngularImpulse = "Spins the part once. The impulse is in newton metre seconds. Raises on a character root and on a part that is not simulated and dynamic."
+SetAppliedForce = "Sets a steady force in newtons, world space. It stays until you replace it. Raises when the part is not a simulated dynamic part."
+SetAppliedTorque = "Sets a steady torque in newton metres, world space. It stays until you replace it. Raises when the part is not a simulated dynamic part."
+SetLocalTransparency = "Sets `LocalTransparency` on this machine only. A client can use it on any part, for example to fade its own character. Read the value from the `LocalTransparency` property. Raises on other instances."
+GetPortalTransit = "Returns a serial number, a transform and a scale for all the portals the part went through. A part that never crossed one answers 0, identity and 1. Compare the serial to see a new crossing."
+SetMaterialParameter = "Sets one value that the shader declares with `#pragma parameter`, on this part. `nil` restores the default. Raises when the part has no `Material` with a shader, when the shader has no such parameter, or when the value has the wrong size."
+SetMaterialTexture = "Sets one texture that the shader declares with `#pragma texture`: a content id, a tile table from 1001 to 1100, or a list for an array texture. `nil` clears it. Raises when the shader has no such texture."
+Touched = "Fires when another part starts to touch this part. The handler gets the other part."
+TouchEnded = "Fires when another part stops touching this part. The handler gets the other part."
+GetWaterContact = "Returns the water that holds the part: `Body`, `Submerged`, `SurfaceHeight` and `Impact`. Returns `nil` when the part is not in water. Raises when the instance has no collider."
+SetMorphWeight = "Sets the weight of one morph target of the mesh. `nil` clears the weight. Raises when the part draws no mesh, or past 256 targets."
+GetMorphWeight = "Returns the shown weight of a morph target. With no set weight it returns the target's default weight, or 0 for an unknown name."
+GetMorphTargets = "Returns the names of the mesh's morph targets."
+
+[classes.Part]
+summary = "A simple solid: a block, ball, cylinder, wedge or corner wedge, chosen with `Shape`."
+details = """
+Sizes are in metres. A new part weighs 1 kg at any size unless `CustomPhysicalProperties` is true.
+"""
+example = '''
+local ball = Instance.new("Part")
+ball.Shape = Enum.PartType.Ball
+ball.Size = Vector3.new(2, 2, 2)
+ball.Position = Vector3.new(0, 10, 0)
+ball.Color = Color3.fromRGB(230, 140, 40)
+ball.Parent = workspace
+ball:ApplyImpulse(Vector3.new(3, 0, 0))
+'''
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md"]
+
+[classes.SpawnLocation]
+summary = "A part where players start."
+details = """
+`Enabled`, `Neutral`, `TeamColor` and `Forced` say who can spawn there.
+"""
+
+[classes.Model]
+summary = "A group of instances with a place of its own, which you move with `PivotTo`."
+details = """
+A `Model` has no `PrimaryPart`, `GetBoundingBox` or `ScaleTo`. Use `GetPivot`, `PivotTo` and `PivotOffset`. It also holds the level of detail settings for the parts below it.
+"""
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md"]
+
+[classes.MeshPart]
+summary = "A part whose shape is a mesh, named by `MeshId`."
+details = """
+The mesh bounds stretch to `Size` and centre on `Position`. The triangles collide in the same place. Built-in meshes are `engine.Cube`, `engine.Sphere`, `engine.Cylinder`, `engine.Wedge`, `engine.CornerWedge` and `engine.Plane`.
+"""
+example = '''
+local rock = Instance.new("MeshPart")
+rock.MeshId = "engine.Sphere"
+rock.Size = Vector3.new(4, 2, 3)
+rock.Anchored = true
+rock.Position = Vector3.new(0, 1, -8)
+rock.Parent = workspace
+'''
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md"]
+[classes.MeshPart.members]
+GetDeformedPositionsAsync = "Returns the deformed vertex positions that the machine last read back. Before the first read it returns a CPU evaluation. Each call asks for a new read. Raises when the part draws no mesh."
+GetDeformedAttributesAsync = "Returns four numbers for each vertex from attribute channel 0 to 3 of the deformed mesh. Raises on another channel, or when the part draws no mesh."
+GetDeformedReadTime = "Returns the world time of the last deformation read, or a negative number before the first one. A call also keeps the reads going."
+RaycastMesh = "Casts a ray against the triangles of the mesh as it is posed now. Returns the hit (`Triangle`, barycentric `A`, `B`, `C`, `Distance`, `Position`, `Normal`, `U`, `V`, `Color`), or `nil`. `limit` is the longest distance."
+GetVertexPosition = "Returns the posed position of a vertex, counted from 0, or `nil` when the vertex does not exist or the mesh has no geometry here."
+GetVertexPositions = "Returns all posed vertex positions. The list is empty when the mesh has no geometry here."
+GetTriangleVertices = "Returns the three vertex numbers of a triangle, counted from 0, or `nil` when the triangle does not exist."
+
+[classes.SkinnedMeshPart]
+summary = "A mesh part with joints, for a rig that a script builds."
+[classes.SkinnedMeshPart.members]
+SetBones = "Binds the mesh joints to these bones, in order. Raises when the list is not accepted."
+
+[classes.Material]
+summary = "The surface look of parts: maps, colours and an optional shader."
+details = """
+Parent it to a part, or assign it to `MaterialInstance`. One material in `ReplicatedStorage` can dress many parts. `MaterialId` names a cooked `.amat` asset. Properties on the instance win over the asset.
+"""
+example = '''
+local material = Instance.new("Material")
+material.Shader = "engine.Hologram"
+material.Parent = game:GetService("ReplicatedStorage")
+
+local part = Instance.new("Part")
+part.Anchored = true
+part.MaterialInstance = material
+part.Parent = workspace
+'''
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md", "docs/engine/MATERIAL_GRAPHS.md"]
+[classes.Material.members]
+SetTileTextures = "Writes a UDIM tile set (`{[1001] = contentId}`, tiles 1001 to 1100) into a texture slot such as `ColorMap` or `NormalMap`. `nil` or an empty table clears the slot. Raises on a part: call it on its `Material`."
+SetMaterialParameter = "Sets a shader parameter on the material. A part's own value wins over it."
+SetMaterialTexture = "Sets a shader texture on the material. A part's own texture wins over it."
+
+[classes.Attachment]
+summary = "A point and direction fixed to a part."
+details = """
+`CFrame` is local to the parent part. `WorldCFrame` is computed once each frame. Constraints, sounds and effects use it as their place.
+"""
+
+[classes.EditableMesh]
+summary = "A mesh that a script builds and changes at run time."
+details = """
+Set `part.MeshId = mesh.ContentId` to show it. An edit on the server reaches clients only for content in a replicated place such as `ReplicatedStorage`. For live animation, build the mesh on each client. A client script can only change its own local instances.
+"""
+example = '''
+local mesh = Instance.new("EditableMesh")
+mesh.Parent = game:GetService("ReplicatedStorage")
+local a = mesh:AddVertex(Vector3.new(-1, 0, 0))
+local b = mesh:AddVertex(Vector3.new(1, 0, 0))
+local c = mesh:AddVertex(Vector3.new(0, 2, 0))
+mesh:AddTriangle(a, b, c)
+mesh:RecalculateNormals()
+
+local part = Instance.new("MeshPart")
+part.Anchored = true
+part.MeshId = mesh.ContentId
+part.Parent = workspace
+'''
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md", "docs/engine/SKINNED_EDITABLE_MESH.md"]
+[classes.EditableMesh.members]
+AddVertex = "Adds a vertex and returns its id. The normal points up and the UV is zero when you leave them out."
+AddTriangle = "Adds a triangle from three vertex ids and returns its id, or `nil` for a bad vertex id. Faces point to the side where the vertices turn counter-clockwise."
+RemoveTriangle = "Removes a triangle. Returns false when the id is out of range. The ids of other triangles can change, so remove from the highest id down."
+SetVertexPosition = "Moves a vertex. Returns false when the vertex does not exist."
+SetVertexNormal = "Sets the normal of a vertex. Returns false when the vertex does not exist."
+SetVertexUV = "Sets the texture coordinate of a vertex. Returns false when the vertex does not exist."
+SetVertexColor = "Sets the colour of a vertex. `alpha` is a transparency and is 0 (opaque) by default. Returns false when the vertex does not exist."
+SetGeometry = "Replaces the whole mesh from a list of vertex records and a list of indices. It can yield while the engine prepares the mesh."
+SetGeometryFromBuffer = "Replaces the whole mesh from a vertex buffer and an index buffer that `layout` describes. It raises when the layout or the buffers do not agree. It can yield."
+SetGeometryFromMesh = "Replaces the mesh with `Positions` and `Indices` lists, such as `math.mesh` builds. It computes the normals. UVs are zero and vertices are white. Raises on a bad index."
+SetGeometryFromFields = "Builds the vertex buffer from the fields of one or more source buffers, converts the number types, then works like `SetGeometryFromBuffer`. Takes at most 256 fields. It can yield."
+SetVertexSkin = "Sets up to four joints and weights for a vertex. Returns false for a joint number past the limit or a missing vertex."
+GetVertexSkin = "Returns the four `Joints` and `Weights` of a vertex, or `nil` when the vertex does not exist."
+SetVertexAttribute = "Sets up to four numbers in attribute channel 0 to 3 of a vertex. Returns false when the vertex does not exist."
+SetVertexStreamFromBuffer = "Rewrites one vertex stream from a packed buffer, without a new mesh. `first` and `count` pick a vertex range. Returns false and changes nothing when the range or length does not match."
+RecalculateNormals = "Computes normals again for all vertices, or for `count` vertices from `first`."
+Clear = "Removes all vertices and triangles. Returns whether it changed something."
+SetMorphTarget = "Sets a morph target by name. `positions` and `normals` are changes from the base vertex, one for each entry in `vertices`. Raises when the list sizes differ."
+ToGltf = "Returns the mesh, with its skin, as a binary `.glb` buffer, or `nil` when it has no triangles."
+FromGltf = "Replaces the mesh with mesh number `mesh` (from 0) of a binary `.glb`. Returns false when the data or the mesh number is bad, or a joint is past the limit."
+RaycastMesh = "Casts a ray against the triangles of the mesh as it is posed now. Returns the hit (`Triangle`, barycentric `A`, `B`, `C`, `Distance`, `Position`, `Normal`, `U`, `V`, `Color`), or `nil`. `limit` is the longest distance."
+GetVertexPosition = "Returns the posed position of a vertex, counted from 0, or `nil` when the vertex does not exist or the mesh has no geometry here."
+GetVertexPositions = "Returns all posed vertex positions. The list is empty when the mesh has no geometry here."
+GetTriangleVertices = "Returns the three vertex numbers of a triangle, counted from 0, or `nil` when the triangle does not exist."
+
+[classes.EditableImage]
+summary = "A picture that a script paints and uses as a texture."
+details = """
+It starts at 256 by 256 pixels, RGBA8. Give `ContentId` to any texture property. A client script can only change its own local instances.
+"""
+example = '''
+local image = Instance.new("EditableImage")
+image.Parent = game:GetService("ReplicatedStorage")
+image:Resize(64, 64)
+image:DrawRectangle(Vector2.new(0, 0), Vector2.new(64, 64), Color3.fromRGB(40, 40, 44))
+image:DrawCircle(Vector2.new(32, 32), 20, Color3.fromRGB(230, 140, 40))
+
+local material = Instance.new("Material")
+material.ColorMap = image.ContentId
+material.Parent = game:GetService("ReplicatedStorage")
+'''
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md"]
+[classes.EditableImage.members]
+Resize = "Changes the size in pixels and discards the picture. Returns false when a side is too large."
+FromBuffer = "Replaces all pixels from raw RGBA8 data. Returns false and keeps the picture when the length does not match the size."
+ToBuffer = "Returns the pixels as RGBA8, top row first."
+FromBase64 = "Imports a base64 `png`, `jpeg` or `rgba8` picture, at most 1920 by 1080. `rgba8` must have the present size. Returns false and keeps the picture on bad data."
+ToBase64 = "Returns the raw pixels as base64. Returns an empty string for a picture over 1920 by 1080."
+FromEncodedBuffer = "Imports PNG or JPEG bytes. Returns false and keeps the picture on bad data."
+ToEncodedBuffer = "Returns the picture as PNG bytes, or `nil` when it is empty or cannot be encoded. Raises for a format other than `png`."
+DrawRectangle = "Fills a rectangle. `position` is its top left corner and `size` is in pixels. `transparency` goes from 0 (opaque) to 1."
+DrawLine = "Draws a line between two pixel positions. `transparency` goes from 0 (opaque) to 1."
+DrawCircle = "Fills a circle. The centre and radius are in pixels. `transparency` goes from 0 (opaque) to 1."
+ReadImage = "Returns the RGBA8 pixels of the image."
+
+[classes.Fur]
+summary = "A material that grows fur, hair, wool or spikes, with a property for each number of its strands."
+details = """
+Put it in a part, or name it in `MaterialInstance` of many. In a `Model` it coats every part that wears no `Material` of its own. Choose what the hair is made of with `Drawn`. All but `Strands` need `Comb` above 0.
+
+`Style` holds all the strand properties as one line of text, which is what is saved and sent.
+"""
+example = '''
+local ball = Instance.new("Part")
+ball.Shape = Enum.PartType.Ball
+ball.Anchored = true
+ball.Parent = workspace
+
+local fur = Instance.new("Fur")
+fur.Size = 1
+fur.Height = 0.1
+fur.Drawn = Enum.StrandDrawing.Curves
+fur.Comb = 2
+fur.Clump = 0.5
+fur.Parent = ball
+'''
+guides = ["docs/engine/SHELLS.md"]
+
+[enums.StrandDrawing]
+summary = "What the hair of a `Fur` is made of."
+[enums.StrandDrawing.items]
+Strands = "Single strands and locks, cut by the layers."
+Streaks = "Soft lines along the way the hair lies, with no single hairs."
+Both = "Strands that stand on such lines."
+Curves = "Fine hairs in locks of eight around a curved guide."
+
+[classes.MaterialLayer]
+summary = "A layer of grime, wetness or pattern drawn over the material of its part."
+details = """
+Put it inside the part and name a `ShaderModule` in `Shader`. `Order`, `Opacity`, `Blend`, `Mask` and `Channels` control the mix. Up to 8 layers compose live. Lower ones are baked.
+"""
+
+[classes.MaterialGraph]
+summary = "A shader made from a node graph instead of GLSL."
+details = """
+Write the graph in `Source` or on the Studio canvas. Name it in `Material.Shader`. Read `CompileError` when it does not work.
+"""
+guides = ["docs/engine/MATERIAL_GRAPHS.md"]
+
+[classes.ShaderScript]
+summary = "Your own GLSL surface shader."
+details = """
+Define `Surface(SurfaceInput i, inout SurfaceOutput o)` in `Source`, and declare inputs with `#pragma parameter` and `#pragma texture`. Name the script in `Material.Shader`. Read `CompileError`.
+"""
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md"]
+
+[classes.ShaderModule]
+summary = "GLSL that other shaders include by the name of this instance."
+
+[classes.FaceInstance]
+summary = "The base of pictures on one face of a part."
+
+[classes.Decal]
+summary = "A picture on one face of a part."
+details = """
+`Face`, `Color3`, `Transparency` and `ZIndex` place and tint it.
+"""
+
+[classes.Texture]
+summary = "A picture that repeats on one face of a part."
+details = """
+`StudsPerTileU` and `OffsetStudsU` set the tile size and offset.
+"""
+
+[classes.ProjectedDecal]
+summary = "A mark that wraps any shape inside its box."
+details = """
+The picture lies in local X and Y, and `LookVector` points out of the surface. It is an `Attachment`, so it follows its parent part. `Stamp` copies it to other places. Stamps are local to the machine that made them, so stamp on each client.
+"""
+example = '''
+local mark = Instance.new("ProjectedDecal")
+mark.Size = Vector3.new(2, 2, 1)
+mark.Color = Color3.fromRGB(20, 20, 20)
+mark.MaxStamps = 16
+mark.Enabled = false
+mark.Parent = workspace
+
+local hit = workspace:Raycast(Vector3.new(0, 10, 0), Vector3.new(0, -20, 0))
+if hit then
+	mark:Stamp(CFrame.lookAt(hit.Position, hit.Position + hit.Normal), hit.Instance)
+end
+'''
+guides = ["docs/engine/PROJECTED_DECALS.md"]
+[classes.ProjectedDecal.members]
+Stamp = "Copies the decal to a world place. The stamp sticks to `part`, or stays in the world. Returns false when the decal allows no stamps or `part` has no place."
+Clear = "Removes all stamps of this decal. Returns whether there were any."
+
+[classes.MaskService]
+summary = "The service that paints named masks on parts and terrain."
+details = """
+Only the server paints. Cells are 0.5 m. Use `Scatter` to place things on painted areas.
+"""
+example = '''
+local MaskService = game:GetService("MaskService")
+
+local slab = Instance.new("Part")
+slab.Anchored = true
+slab.Size = Vector3.new(24, 1, 24)
+slab.Parent = workspace
+
+MaskService:Paint(slab, Vector3.new(0, 0.5, 0), 8, 1, "Moss", { Hardness = 0.8 })
+local points = MaskService:Scatter("Moss", { Spacing = 2, Seed = 7 })
+print(MaskService:GetArea(slab, "Moss"), #points)
+'''
+guides = ["docs/engine/SURFACE_MASKS.md"]
+[classes.MaskService.members]
+Clear = "Removes one mask from a part or the terrain, or all masks when you give none. Returns whether it changed something. Server only."
+Erase = "Lowers a mask inside a sphere and returns how many instances changed. Without an instance it works on all surfaces the brush reaches. Server only."
+Fill = "Sets the whole surface of one instance to a weight from 0 to 1 (default 1). `normal` limits it to faces in that direction. Returns whether it changed something. Server only."
+GetArea = "Returns the painted area of the mask on an instance, in square metres."
+GetMaskChangedSignal = "Returns a signal that fires when the mask changes. The handler gets the instance, or `nil` when it left `Workspace` or was destroyed."
+GetMaskColor = "Returns the colour that shows the mask."
+GetMasks = "Returns the mask names of the world, or of one instance."
+GetPainted = "Returns the instances that carry the mask."
+Paint = "Raises a mask inside a sphere. Radius is in metres and strength is 0 to 1. Returns how many instances changed. Raises on a client, a bad value, or a full instance."
+PaintStroke = "Paints at many positions in one edit, which costs much less than many `Paint` calls. Takes at most 65536 positions. Server only."
+Sample = "Returns the weight of a mask at a world position."
+SamplePoints = "Returns the weights at many positions as a buffer of 32-bit floats, one for each position."
+Scatter = "Returns points spread over the painted areas. The same seed gives the same points on every machine. Raises when `Spacing` is under 0.05 or the result is too large."
+ScatterBuffer = "Works like `Scatter` but returns `Count` and a buffer of seven 32-bit floats for each point: position, normal and weight."
+SetMaskColor = "Sets the colour that shows a mask. Server only."
+
+[classes.ContentService]
+summary = "The service that tells what meshes and textures this world has."
+details = """
+Most methods report what arrived in this world, so a headless server answers nothing. `GetPublishedMeshes` lists what exists.
+"""
+guides = ["skills/atomic-parts-meshes-materials/SKILL.md"]
+[classes.ContentService.members]
+GetBuiltInLensShaders = "Returns the built-in names that `ShaderLens.Shader` accepts."
+GetFlipbook = "Returns `Side`, `Frames` and `FrameRate` of a flipbook texture, or `nil` for a still image or one that this world does not know."
+GetMeshSize = "Returns the size of a mesh that this world received."
+GetMeshTextures = "Returns the texture name of each submesh in submesh order. A submesh with no texture gives an empty string."
+GetMeshes = "Returns the sorted names of the meshes that arrived in this world. A headless server answers an empty list."
+GetPublishedMeshes = "Returns the sorted names of all published meshes. Set one as a `MeshId` to fetch it."
+GetTextures = "Returns the sorted names of the textures that arrived in this world."
+GetTriangleCount = "Returns the number of triangles of a mesh, or 0 when this world does not know it."
+ReadMesh = "Returns the geometry, submeshes and skeleton of a received mesh, or `nil` before it arrives and on a headless server. `Vertices` and `Layout` feed `EditableMesh:SetGeometryFromBuffer`."
+
+[classes.ShaderLens]
+summary = "A sphere in the world that bends or changes the view behind it."
+details = """
+`Shader` names a lens program. `Radius`, `InnerRadius`, `Strength` and `Priority` shape the effect.
+"""
+
+[classes.SurfaceWetness]
+summary = "Water and other fluid on the surface of its parent part."
+details = """
+The renderer keeps film, soak and drops in a picture over the UVs of the part, fed by rain, `Splash` and `Wipe`. The picture does not save or replicate.
+"""
+[classes.SurfaceWetness.members]
+GetWetness = "Returns `Film`, `Soak`, `Drops`, `Covered` and `Readings` from the last reading: the mean, or the value at a UV or a world point. All are zero before a reading. Raises when a point needs a parent mesh that this world does not hold."
+SetDrops = "Sets drops from a buffer with five 32-bit floats for each drop."
+Splash = "Adds fluid in a sphere. `amount` goes from 0 to 1 (default 1). `radius` is in metres."
+Wipe = "Removes fluid in a sphere of `radius` metres."
+
+[enums.AlphaMode]
+summary = "What the alpha channel of the colour map means."
+[enums.AlphaMode.items]
+Overlay = "Alpha shows the part colour under the map."
+Transparency = "Alpha controls opacity."
+TintMask = "Alpha controls how much `Color` tints the map."
+Opaque = "The engine ignores alpha and the surface is solid."
+
+[enums.AuthoredAffordanceKind]
+summary = "What an author says a thing is for, as the data scene export reports it. The engine never guesses it from shape."
+
+[enums.AutoMeshLODStrategy]
+summary = "How automatic coarse levels of a mesh are made."
+[enums.AutoMeshLODStrategy.items]
+Decimated = "Each level has fewer triangles than the one above."
+Reduced = "Fewer triangles, and the silhouette is kept."
+
+[enums.CollisionDetection]
+summary = "How a fast body is kept from passing through things."
+[enums.CollisionDetection.items]
+Swept = "Stops at the first hit and continues next step. The default."
+Discrete = "Looks only at the end of the step. The cheapest, and fast bodies can pass thin walls."
+Continuous = "Solves the hit when it happens and continues in the same step. For small fast bodies."
+
+[enums.DecalReceivers]
+summary = "Which surfaces a projected decal paints."
+[enums.DecalReceivers.items]
+Scenery = "All except characters."
+Everything = "All surfaces."
+Characters = "Characters only."
+ParentOnly = "Only the part that the decal or stamp is on, or the smooth ground."
+
+[enums.DecalShape]
+summary = "The outline that cuts the picture of a decal."
+[enums.DecalShape.items]
+Ellipse = "The ellipse that fills the box in X and Y."
+
+[enums.LayerBlend]
+summary = "How a material layer meets the surface under it."
+[enums.LayerBlend.items]
+Height = "The higher of the two shows, by height and opacity."
+
+[enums.LensShape]
+summary = "The shape of a shader lens. `Sphere` is the only one."
+
+[enums.Material]
+summary = "The surface name of a part, used for physics. It draws nothing."
+
+[enums.PartType]
+summary = "The shape of a `Part`."
+
+[enums.ShapeKind]
+summary = "The collision shape of a part."
+[enums.ShapeKind.items]
+Hull = "A baked convex hull."
+Mesh = "A baked triangle mesh. It is a surface with no inside, so keep it static."
+PreciseConvexDecomposition = "A shape made of several convex pieces."
+
+[classes.InstanceGroup]
+summary = "Draws ordinary parts at a great many places from one instance."
+details = """
+A group holds packed points: a place, a turn, a size, a color and which mesh. Its `InstanceMesh` children say what stands there.
+
+- It is a picture and nothing else. Its points do not collide, and no query finds them.
+- A group has at most 32 meshes and 1,048,576 points.
+- A client can change only a group that it made itself.
+"""
+example = '''
+--!strict
+local stone = Instance.new("Part")
+stone.Size = Vector3.new(1, 0.6, 0.8)
+stone.Anchored = true
+
+local group = Instance.new("InstanceGroup")
+local mesh = Instance.new("InstanceMesh")
+mesh.Template = stone
+mesh.MinimumScale, mesh.MaximumScale = 0.5, 1.5
+mesh.Parent = group
+stone.Parent = game:GetService("ReplicatedStorage")
+
+local places: { CFrame } = {}
+for index = 1, 2000 do
+	places[index] = CFrame.new(math.random(-60, 60), 0.3, math.random(-60, 60))
+end
+group:SetFrames(places)
+group.Parent = workspace
+'''
+guides = ["mono.engine/scene/docs/InstanceGroup.md", "skills/atomic-parts-meshes-materials/SKILL.md"]
+[classes.InstanceGroup.members]
+AddFrames = "Adds a point at each `CFrame`. `mesh` is the `Index` of an `InstanceMesh`; without it the weights decide. Returns `false` and changes nothing for bad data."
+GetPointCount = "Returns how many points the group has."
+GetPoints = "Returns the points as a buffer of 48 bytes each."
+SetFrames = "Replaces every point by one at each `CFrame`. `mesh` is the `Index` of an `InstanceMesh`; without it the weights decide. Returns `false` and changes nothing for bad data."
+SetPoints = "Replaces every point by those of a buffer, 48 bytes each. This is the fast way for points that move each frame. Returns `false` and changes nothing for bad data."
+WritePoints = "Writes over the points from number `first` on, counted from 0, and adds what goes past the end. Returns `false` and changes nothing for bad data."
+
+[classes.InstanceMesh]
+summary = "One thing that an `InstanceGroup` draws, with its share of the points."
+details = """
+Parent it to an `InstanceGroup` and set `Template` to a part. The template can wait in `ReplicatedStorage`, where it is not drawn itself.
+"""
+guides = ["mono.engine/scene/docs/InstanceGroup.md"]
+
+[types]
+EditableMeshBufferField = "Where a vertex field starts in a buffer. The table form also gives the step to the next vertex."
+MaskBrushOptions = "Options of a paint brush: `Hardness`, `Normal`, `AllSides` and `Erase`."
+MaskScatterOptions = "Options of `MaskService:Scatter`: spacing, seed, slope range, point limit, bounds and frame."
+MaskPoint = "One scattered point with its position, normal, weight, key and instance."
+MeshReadout = "The geometry, submeshes and skeleton of a mesh, as `ContentService:ReadMesh` returns it."
+EditableMeshBufferLayout = "Where each vertex field sits in a vertex buffer."

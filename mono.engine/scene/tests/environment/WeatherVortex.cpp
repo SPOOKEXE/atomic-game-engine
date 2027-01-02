@@ -84,6 +84,84 @@ TEST_CASE("a vortex publishes the reference wind, damage, pressure and lifecycle
 	CHECK(scene::PrepareVortex(vortex, 22.5).CentreMetres == core::Vector3{40, 0, 15});
 }
 
+TEST_CASE(
+	"a funnel comes down out of its cloud as the storm grows and snakes as it goes", "[scene][weather]"
+) {
+	scene::WeatherVortex vortex;
+	vortex.CloudBaseMetres = 300;
+	vortex.TopHeightMetres = 380;
+	vortex.TranslationMetresPerSecond = {};
+	vortex.UpperWindMetresPerSecond = {};
+	const auto at = [&](float energy, core::Vector3 position) {
+		vortex.Energy = energy;
+		return scene::SampleVortex(scene::PrepareVortex(vortex, 5), position);
+	};
+	// The lowest cloud in the middle of the column, in metres.
+	const auto tip = [&](float energy) {
+		for (float height = 0; height < 300; height += 2)
+			if (at(energy, {0, height, 0}).Condensation > 0.1f) return height;
+		return 300.0f;
+	};
+	float before = 300;
+	for (const float energy : {0.1f, 0.2f, 0.3f, 0.4f}) {
+		CHECK(tip(energy) < before);
+		CHECK(tip(energy) > 20);
+		before = tip(energy);
+	}
+	CHECK(tip(0.8f) == 0);
+	// The wind picks dust up before the tip gets there, and the funnel is a cone.
+	CHECK(at(0.3f, {34, 2, 0}).Debris > 0.2f);
+	CHECK(at(0.3f, {0, 60, 0}).Condensation < 0.001f);
+	const auto width = [&](float height) {
+		float radius = 0;
+		while (radius < 200 && at(0.8f, {radius, height, 0}).Condensation > 0.1f)
+			radius += 1;
+		return radius;
+	};
+	CHECK(width(280) > width(200));
+	CHECK(width(200) > width(60));
+
+	// Without a flare it is a pipe, and dust may go up all round it.
+	vortex.FunnelFlare = 0;
+	CHECK(width(180) < 1.2f * width(60));
+	vortex.FunnelFlare = 1;
+	const float low = at(0.8f, {34, 90, 0}).Debris;
+	vortex.DebrisHeightMetres = 120;
+	CHECK(at(0.8f, {34, 90, 0}).Debris > 5 * low);
+	vortex.DebrisHeightMetres = 0;
+
+	// Small whirls reach the ground from a funnel that does not, somewhere round the foot.
+	const auto lowest = [&] {
+		float most = 0;
+		for (int step = 0; step < 720; step++) {
+			const float angle = float(step) * 0.00872665f;
+			most =
+				std::max(most, at(0.35f, {std::cos(angle) * 30.6f, 6, std::sin(angle) * 30.6f}).Condensation);
+		}
+		return most;
+	};
+	CHECK(lowest() == 0);
+	vortex.SuctionVortices = 4;
+	vortex.SuctionStrength = 1;
+	CHECK(lowest() > 0.1f);
+
+	// The column leans and snakes between a foot that stays and a top that stays over its place.
+	vortex.LeanMetres = {80, 5, 0};
+	vortex.SwayMetres = 25;
+	const auto bent = scene::PrepareVortex(vortex, 5);
+	CHECK(scene::VortexCentreline(bent, 0) == core::Vector3{});
+	CHECK((scene::VortexCentreline(bent, 380) - core::Vector3{80, 0, 0}).Magnitude() < 0.001f);
+	CHECK(
+		(scene::VortexCentreline(bent, 190) - scene::VortexCentreline(scene::PrepareVortex(vortex, 6.5), 190))
+			.Magnitude() > 5
+	);
+	const auto middle = scene::VortexCentreline(bent, 100);
+	CHECK(
+		scene::SampleVortex(bent, middle + core::Vector3{0, 100, 0}).PressureDeficitHectopascals ==
+		Approx(bent.PressureDeficit).epsilon(0.02)
+	);
+}
+
 TEST_CASE("authored vortex controls stay usable whatever they are set to", "[scene][weather]") {
 	constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
 	scene::WeatherVortex broken;
@@ -95,8 +173,14 @@ TEST_CASE("authored vortex controls stay usable whatever they are set to", "[sce
 	broken.TangentialMetresPerSecond = NOT_A_NUMBER;
 	broken.UpperWindMetresPerSecond = {};
 	broken.OriginMetres = {NOT_A_NUMBER, 0, 0};
+	broken.CloudBaseMetres = NOT_A_NUMBER;
+	broken.LeanMetres = {NOT_A_NUMBER, 0, 40};
+	broken.SwayMetres = -3;
+	broken.FunnelFlare = 7;
+	broken.SuctionVortices = 99;
 	const auto held = scene::ClampedWeatherVortex(broken);
 	CHECK(held.Energy == scene::WeatherVortex{}.Energy);
+	CHECK(held.SuctionVortices == scene::MAX_SUCTION_VORTICES);
 	CHECK(held.InfluenceRadiusMetres > held.CoreRadiusMetres);
 	CHECK(scene::ClampedWeatherVortex(held) == held);
 	const auto field = scene::PrepareVortex(broken, 1.0e7);
@@ -140,7 +224,7 @@ TEST_CASE(
 	CHECK(scene::CollectVortices(store, layer, 0, fields) == 1);
 	CHECK(fields[0].CentreMetres.X == Approx(100));
 
-	const auto funnel = store.CreateInstance(ecs::Classes::Find(core::Name("Volume")), "Volume");
+	const auto funnel = store.CreateInstance(ecs::Classes::Find(core::Name("FogVolume")), "Volume");
 	store.Set(funnel, scene::Transform{core::CFrame{core::Vector3{0, 180, 0}}});
 	store.Set(funnel, scene::VolumeSource{tornado, 2.0f, scene::VolumeChannel::Condensate});
 	const float density = store.Get<scene::Volume>(funnel)->Density;

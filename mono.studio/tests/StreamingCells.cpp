@@ -1,12 +1,16 @@
 #include "StreamingCells.hpp"
 
+#include "StreamedWorlds.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
+#include <engine/game/CellProxies.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Teams.hpp>
@@ -21,6 +25,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <string>
@@ -591,4 +596,148 @@ TEST_CASE("the panel knows regions and groups", "[studio][streaming][region]") {
 		CHECK(says("Boot: it is in 'Car', which streams itself") == 1);
 		CHECK(says("Dungeon:") == 0);
 	});
+}
+
+TEST_CASE("the panel bakes proxies, previews them, and undo is exact", "[studio][streaming][proxy]") {
+	StreamingJobs jobs;
+	engine::game::RegisterGameClasses();
+	engine::world::Universe universe;
+	const auto world = universe.Create({.Name = Name("Town")});
+	studio::CommandLog commands(universe);
+	std::vector<Entity> houses;
+	universe.Enter(world, [&](Store &store) {
+		const Entity workspace = BuildStreamed(store, {16.0f, 16.0f, 16.0f}, 15.0f);
+		for (int x = 0; x < 6; x++) {
+			houses.push_back(
+				Make(store, "Part", "House", workspace, {static_cast<float>(x) * 16.0f + 8.0f, 8.0f, 8.0f})
+			);
+			Set(store, houses.back(), "Size", Vector3{8.0f, 8.0f, 8.0f});
+			Set(store, houses.back(), "Anchored", true);
+		}
+		(void)engine::scene::DeclareCells(store);
+	});
+	const std::filesystem::path baked = std::filesystem::temp_directory_path() / "studio-cell-proxies";
+	std::filesystem::remove_all(baked);
+	const auto bake = [&] {
+		std::string error;
+		studio::WorldProxyBake running;
+		universe.Enter(world, [&](Store &store) {
+			running = studio::BeginProxyBake(store, "Town", commands.HistoryRevision(), baked, false);
+			auto step = studio::WorldBakeStep::Working;
+			while (step == studio::WorldBakeStep::Working)
+				step = studio::StepProxyBake(running, store, commands.HistoryRevision(), baked, 0.0, error);
+			INFO(error);
+			REQUIRE(step == studio::WorldBakeStep::Done);
+		});
+		REQUIRE(Record(universe, world, commands, [&](Store &store) {
+			const bool placed = studio::FinishProxyBake(running, store, world, commands, error);
+			INFO(error);
+			CHECK(placed);
+			return placed;
+		}));
+		return running.Baker->Report();
+	};
+	const auto proxies = [&] {
+		std::vector<std::string> out;
+		universe.Enter(world, [&](Store &store) {
+			std::vector<studio::StreamingCellRow> rows;
+			studio::StreamingCounters counters;
+			studio::ReadStreamingCells(store, rows, counters);
+			for (const auto &row : rows)
+				out.push_back(row.Proxy);
+		});
+		return out;
+	};
+	const auto says = [&](std::string_view part) {
+		bool found = false;
+		universe.Enter(world, [&](Store &store) {
+			// As the panel's check does.
+			(void)engine::scene::AssignCells(store);
+			for (const std::string &issue : studio::ValidateStreaming(store, {}, [&](std::string_view name) {
+					 return std::filesystem::exists(baked / name);
+				 }))
+				if (issue.find(part) != std::string::npos) {
+					UNSCOPED_INFO(issue);
+					found = true;
+				}
+		});
+		return found;
+	};
+	const std::vector<std::string> none(6, "-");
+	const std::vector<std::string> all(6, "cell, block");
+	CHECK(proxies() == none);
+	CHECK_FALSE(says("proxy"));
+	const auto first = bake();
+	CHECK(first.Baked.size() == 8);
+	CHECK(std::filesystem::exists(baked / first.Baked[0].MeshContent));
+	CHECK(proxies() == all);
+	CHECK_FALSE(says("proxy"));
+	REQUIRE(commands.Undo());
+	CHECK(proxies() == none);
+	REQUIRE(commands.Redo());
+	CHECK(proxies() == all);
+
+	// A bake of a world edited meanwhile puts nothing in it.
+	universe.Enter(world, [&](Store &store) {
+		studio::WorldProxyBake late =
+			studio::BeginProxyBake(store, "Town", commands.HistoryRevision(), baked, true);
+		std::string error;
+		CHECK(
+			studio::StepProxyBake(late, store, commands.HistoryRevision() + 1, baked, 1.0, error) ==
+			studio::WorldBakeStep::Failed
+		);
+		CHECK(error.find("edited") != std::string::npos);
+	});
+
+	// A house that moves inside its cell is named, and baking again makes its two.
+	universe.Enter(world, [&](Store &store) {
+		Set(store, houses[2], "Position", Vector3{40.0f, 9.0f, 8.0f});
+	});
+	CHECK(says("1 cell(s) have a proxy that is out of date"));
+	CHECK(bake().Baked.size() == 2);
+	CHECK_FALSE(says("proxy"));
+
+	// The files from before the move are still there for an undo, and one that is
+	// lost is named and made again.
+	CHECK(std::ranges::all_of(first.Baked, [&](const engine::game::BakedProxy &proxy) {
+		return std::filesystem::exists(baked / proxy.MeshContent) &&
+			   std::filesystem::exists(baked / proxy.PictureContent);
+	}));
+	std::filesystem::remove(baked / first.Baked[0].PictureContent);
+	CHECK(says("1 file(s) of the proxies are not in the content store"));
+	CHECK(bake().Baked.size() == 1);
+	CHECK_FALSE(says("prox"));
+
+	// Each view draws every cell once and leaves nothing behind.
+	const auto drawn = [&](studio::StandInPreview preview) {
+		std::pair<size_t, size_t> out;
+		universe.Enter(world, [&](Store &store) {
+			studio::ShowStandIns(store, preview);
+			for (const Entity house : houses)
+				out.first += engine::scene::LocalTransparencyOf(store, house) == 0.0f;
+			out.second = store.CountMatching<engine::scene::LocalReveal>();
+		});
+		return out;
+	};
+	CHECK(drawn(studio::StandInPreview::Near) == std::pair<size_t, size_t>{0, 6});
+	CHECK(drawn(studio::StandInPreview::Far) == std::pair<size_t, size_t>{0, 2});
+	CHECK(drawn(studio::StandInPreview::Cells) == std::pair<size_t, size_t>{6, 0});
+
+	// Proxies are of cells of one size, so another size takes them away, and undo
+	// brings them back with every cell pointing at its own.
+	bool had = false;
+	REQUIRE(Record(universe, world, commands, [&](Store &store) {
+		const studio::ResizedCells resized = studio::ResizeStreamingCells(store, world, false, commands);
+		had = resized.HadProxies;
+		return resized.Refused.empty();
+	}));
+	CHECK(had);
+	CHECK(proxies() == std::vector<std::string>(3, "-"));
+	universe.Enter(world, [&](Store &store) {
+		CHECK(engine::game::CellProxyFolder(store) == engine::ecs::NULL_ENTITY);
+	});
+	REQUIRE(commands.Undo());
+	CHECK(proxies() == all);
+	CHECK_FALSE(says("proxy"));
+	std::filesystem::remove_all(baked);
 }

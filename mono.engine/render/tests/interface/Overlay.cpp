@@ -5,6 +5,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <string_view>
 
 TEST_SUITE_ID("engine.render.overlay")
@@ -377,4 +379,49 @@ TEST_CASE("text near an edge takes the clipped path and draws the same pixels", 
 	DebugText::Draw(image, 500, 0, "RIGHT", 255, 255, 255, 1);
 	REQUIRE(image.GetByteCount() == 16u * 16u * OverlayImage::BYTES_PER_PIXEL);
 	REQUIRE(AnyPixelSet(image));
+}
+
+TEST_CASE("a blend rounds every channel to the nearest value, alpha too", "[overlay]") {
+	// An odd width, so that whole groups of pixels and the rest of a row are both there.
+	constexpr int WIDTH = 256 + 3;
+	OverlayImage image;
+	size_t wrong = 0;
+	for (uint32_t alpha = 1; alpha <= 255; alpha++)
+		for (uint32_t colour = 0; colour <= 255; colour += 51) {
+			image.Resize(0, 0);
+			image.Resize(WIDTH, 1);
+			image.Fill(0, 0, WIDTH, 1, 0, 0, 0, 255);
+			for (int x = 0; x < WIDTH; x++)
+				image.WriteOpaqueRun(x, 0, 1, uint8_t(x), uint8_t(255 - x), 0);
+			image.Blend(0, 0, WIDTH, 1, uint8_t(colour), 40, uint8_t(255 - colour), uint8_t(alpha));
+			for (int x = 0; x < WIDTH; x++) {
+				const std::array<uint32_t, 4> under{uint8_t(x), uint8_t(255 - x), 0, 255};
+				const std::array<uint32_t, 4> over{colour, 40, 255 - colour, 255};
+				for (size_t channel = 0; channel < 4; channel++) {
+					const uint32_t sum = over[channel] * alpha + under[channel] * (255 - alpha);
+					wrong += image.GetPixels()[size_t(x) * 4 + channel] != (sum + 127) / 255;
+				}
+			}
+		}
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("a clear leaves out only what it was told to keep", "[overlay]") {
+	OverlayImage image;
+	image.Resize(12, 10);
+	image.Fill(1, 1, 10, 8, 200, 100, 50, 255);
+	image.MarkUploaded();
+	// Reaches over the painted part on the right, where nothing is to be touched.
+	image.Clear({4, 3, 20, 4});
+	for (int y = 0; y < 10; y++)
+		for (int x = 0; x < 12; x++) {
+			const bool painted = x >= 1 && x < 11 && y >= 1 && y < 9;
+			const bool kept = painted && x >= 4 && y >= 3 && y < 7;
+			INFO(x << ", " << y);
+			CHECK((image.GetPixels()[size_t(y * 12 + x) * 4 + 3] != 0) == kept);
+		}
+	// The texture still shows all of it until the next upload.
+	const auto region = image.UploadRegion();
+	CHECK(region.Width == 10);
+	CHECK(region.Height == 8);
 }

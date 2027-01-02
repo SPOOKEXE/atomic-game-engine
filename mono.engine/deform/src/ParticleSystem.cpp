@@ -184,6 +184,7 @@ namespace engine::deform {
 				  settings.TearStretch,
 				  settings.SweepLimit,
 				  settings.StretchLimit,
+				  settings.StretchRoom,
 				  settings.MaxSpeed})
 				key = Fold(key, value);
 			for (const int value : {settings.Substeps, settings.Iterations})
@@ -1011,10 +1012,15 @@ namespace engine::deform {
 		const float grow = settings.Thickness;
 		const FrameMath start = Standing(collider, SubstepTurns, c, from);
 		const float reach = detail::ShapeReach(collider.Shape, collider.Size, grow);
+		// Most particles are far from a shape, and turning one into its frame
+		// keeps its distance but for the rounding this leaves room for.
+		const float far = reach * reach * 1.01f;
 		float deepest = 0.0f;
 		for (size_t i = 0; i < Positions.size(); ++i) {
 			if (i < Collides.size() && !Collides[i]) continue;
-			const Vector3 local = start.PointToObjectSpace(Positions[i] - SubstepShoves[c]);
+			const Vector3 at = Positions[i] - SubstepShoves[c];
+			if ((at - start.Position).MagnitudeSquared() > far) continue;
+			const Vector3 local = start.PointToObjectSpace(at);
 			if (local.MagnitudeSquared() > reach * reach) continue;
 			Vector3 surface, normal;
 			float depth = 0.0f;
@@ -1087,7 +1093,7 @@ namespace engine::deform {
 		// one only past half the speed it may keep of the last: at a dip's
 		// bottom gravity may start it a hair back in just after the push sent
 		// it out, and taken as its way in that hair would leave the loss
-		// acting sideways (cloth-remake.md S22).
+		// acting sideways.
 		Vector3 &approach = Approaches[c];
 		const Vector3 in = (carried + own) / h;
 		const float keep = std::min(collider.Bounce, 1.0f);
@@ -1129,11 +1135,15 @@ namespace engine::deform {
 			// substep, before the limit put any of it back.
 			const FrameMath end = Standing(collider, ColliderTurns, c, to);
 			const float reach = detail::ShapeReach(collider.Shape, collider.Size, grow * 1.5f);
+			// As in `Overlap`.
+			const float far = reach * reach * 1.01f;
 			float cloth = 0.0f;
 			uint32_t touching = 0;
 			for (size_t i = 0; i < Positions.size(); ++i) {
 				if (i < Collides.size() && !Collides[i]) continue;
-				const Vector3 local = end.PointToObjectSpace(Positions[i] - ColliderShoves[c]);
+				const Vector3 at = Positions[i] - ColliderShoves[c];
+				if ((at - end.Position).MagnitudeSquared() > far) continue;
+				const Vector3 local = end.PointToObjectSpace(at);
 				if (local.MagnitudeSquared() > reach * reach) continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
@@ -1417,7 +1427,7 @@ namespace engine::deform {
 		}
 	}
 
-	void ParticleSystem::LimitStretch(float limit) {
+	void ParticleSystem::LimitStretch(float limit, float room) {
 		const PhaseTimer timer(Profile, StepPhase::Limit);
 		// Over-relaxed passes in link order, which carry a pull from a dent to
 		// the held edges of a sheet in about as many passes as it has rows.
@@ -1430,7 +1440,7 @@ namespace engine::deform {
 		constexpr float RELAX = 1.85f, TOLERANCE = 0.002f;
 		if (Order->Limited.Ready(Weights)) {
 			detail::ToPlaces(Positions, Order->Places);
-			Order->Limited.BeginLimit(limit);
+			Order->Limited.BeginLimit(limit, room);
 			for (int pass = 0; pass < PASSES; ++pass) {
 				if (Profile != nullptr) [[unlikely]]
 					++Profile->Counts.LimitPasses;
@@ -1442,7 +1452,7 @@ namespace engine::deform {
 		Limited.clear();
 		for (const Link &link : Links)
 			if (!link.Torn && link.Kind == LinkKind::Stretch && Weights[link.A] + Weights[link.B] > 0.0f)
-				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit), 0.0f});
+				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit) + room, 0.0f});
 		for (int pass = 0; pass < PASSES; ++pass) {
 			bool settled = true;
 			if (Profile != nullptr) [[unlikely]]
@@ -1521,7 +1531,7 @@ namespace engine::deform {
 	void ParticleSystem::HoldLimits(
 		const Settings &settings, std::span<const Collider> colliders, float from, float to
 	) {
-		LimitStretch(settings.StretchLimit);
+		LimitStretch(settings.StretchLimit, settings.StretchRoom);
 		ClothHeld = true;
 		// What this pushes is rubbed with here, on top of what the solver did.
 		Pushes.assign(Positions.size() * colliders.size(), 0.0f);
@@ -2366,7 +2376,7 @@ namespace engine::deform {
 				if (Grid->Linked(i, j)) return false;
 				// Pairs built close together are a surface's own neighbours
 				// while one piece holds them; two pieces meet wherever they
-				// were built (cloth-pieces.md PS6).
+				// were built.
 				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum &&
 					(Pieces.empty() || Pieces[i] == Pieces[j]))
 					return false;

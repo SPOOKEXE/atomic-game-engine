@@ -15,6 +15,7 @@
 // `TabLabel` are about imgui's own state, and `DrawBrowseDialogs` exists for
 // where on the id stack a popup is opened. `launcher/AGENTS.md` has the rule.
 
+#include <engine/core/Clock.hpp>
 #include <engine/ui/Fields.hpp>
 #include <engine/ui/Icons.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -26,6 +27,7 @@
 #include <imgui.h>
 #include <launcher/Launcher.hpp>
 #include <launcher/Programs.hpp>
+#include <network/Presence.hpp>
 
 namespace launcher {
 
@@ -522,6 +524,89 @@ namespace launcher {
 		}
 	}
 
+	void Launcher::DrawServerBrowser() {
+		if (ImGui::BeginChild("##server-browser", ImVec2(0.0f, Scaled(190.0f)), ImGuiChildFlags_Borders)) {
+			ImGui::TextUnformatted("Servers on this network");
+			ImGui::SameLine();
+			if (ImGui::Button("Refresh", ImVec2(Scaled(90.0f), 0.0f))) {
+				if (Browser != nullptr) {
+					// Drop what is listed; the next announcements repopulate
+					// it, and a stale row should not survive a refresh.
+					Browser->Seen().Clear();
+					Browser->Pump(engine::core::Clock::Seconds());
+				}
+			}
+
+			if (Browser == nullptr || !Browser->Discovering()) {
+				Muted("Discovery is unavailable. Type an address below, or in the form.");
+			} else if (Browser->Seen().Listings().empty()) {
+				Muted("No servers announcing on this subnet yet. Start one with Host, or refresh.");
+			} else {
+				for (const network::Listing &listing : Browser->Seen().Listings()) {
+					const engine::net::Endpoint dial = listing.Dial();
+					const std::string label =
+						listing.Session.Name.empty() ? std::string("unnamed server") : listing.Session.Name;
+					if (!listing.Joinable() || !dial.IsValid()) {
+						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+						ImGui::Text(
+							"%s - %s",
+							label.c_str(),
+							listing.Session.IsFull() ? "full" : "private (needs a session key)"
+						);
+						ImGui::PopStyleColor();
+						continue;
+					}
+					if (ImGui::Button((label + "##" + dial.Text()).c_str())) {
+						SetConnect(dial.Text());
+					}
+					ImGui::SameLine();
+					Muted(dial.Text().c_str());
+					if (!listing.Session.Detail.empty()) {
+						ImGui::SameLine();
+						Muted(listing.Session.Detail.c_str());
+					}
+				}
+			}
+
+			ImGui::Separator();
+			ImGui::TextUnformatted("Address book");
+			for (size_t index = 0; index < Book.Entries().size(); ++index) {
+				const AddressEntry &entry = Book.Entries()[index];
+				const std::string label = entry.Name.empty() ? entry.Address : entry.Name;
+				if (ImGui::Button((label + "##book" + std::to_string(index)).c_str())) {
+					SetConnect(entry.Address);
+				}
+				ImGui::SameLine();
+				Muted(entry.Address.c_str());
+				ImGui::SameLine();
+				if (ImGui::Button(("Remove##book" + std::to_string(index)).c_str())) {
+					if (Book.Remove(index) && !BookPath.empty()) {
+						Book.Save(BookPath);
+					}
+				}
+			}
+
+			ImGui::SetNextItemWidth(Scaled(160.0f));
+			engine::ui::TextField("##book-name", BookName, "name (optional)");
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(Scaled(220.0f));
+			engine::ui::TextField("##book-address", BookAddress, "address:port");
+			ImGui::SameLine();
+			if (ImGui::Button("Add", ImVec2(Scaled(70.0f), 0.0f))) {
+				if (Book.Add(BookName, BookAddress)) {
+					if (!BookPath.empty()) {
+						Book.Save(BookPath);
+					}
+					BookName.clear();
+					BookAddress.clear();
+				} else {
+					Failure = "That is not an address and a port. The book takes host:port, not a name.";
+				}
+			}
+		}
+		ImGui::EndChild();
+	}
+
 	void Launcher::DrawForm() {
 		// **Read and committed before anything can return early.** The two
 		// values decide whether a header's state is overridden this frame, and
@@ -593,8 +678,13 @@ namespace launcher {
 			return;
 		}
 
+		const bool browser = mode->Id == "join";
+		if (browser) {
+			DrawServerBrowser();
+		}
+
 		const float footer = Scaled(112.0f);
-		if (ImGui::BeginChild("##options", ImVec2(0.0f, -footer))) {
+		if (ImGui::BeginChild("##options", ImVec2(0.0f, -footer - (browser ? Scaled(190.0f) : 0.0f)))) {
 			if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_None)) {
 				// **The hit count is on the tab rather than only inside it**,
 				// because a search that emptied the page you were looking at,
@@ -685,7 +775,7 @@ namespace launcher {
 			return;
 		}
 
-		const std::filesystem::path program = ProgramPath(Stage, mode->Program);
+		const std::filesystem::path program = Programs.Path(mode->Program);
 		const std::string line = DisplayCommandLine(program, form->second, *description);
 
 		ImGui::Separator();

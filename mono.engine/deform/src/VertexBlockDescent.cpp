@@ -874,8 +874,8 @@ namespace engine::deform {
 						const float margin = 2.0f * thickness;
 						Vector3 extent;
 						float widest = 0.0f;
-						for (const auto &[point, radius] : points) {
-							widest = std::max(widest, radius);
+						for (const auto &[point, pointRadius] : points) {
+							widest = std::max(widest, pointRadius);
 							extent = Vector3(
 								std::max(extent.X, std::abs(point.X)),
 								std::max(extent.Y, std::abs(point.Y)),
@@ -928,7 +928,7 @@ namespace engine::deform {
 							);
 							for (uint32_t k = 0; k < points.size(); ++k) {
 								if (!(near >> k & 1u)) continue;
-								const auto &[point, radius] = points[k];
+								const auto &[point, pointRadius] = points[k];
 								// Inside the face's prism only: its edges and corners are
 								// the links' and particles' own contacts.
 								const Vector3 v2 = point - p[0];
@@ -938,7 +938,7 @@ namespace engine::deform {
 								const float weights[3] = {1.0f - v - u, v, u};
 								if (weights[0] <= 0.0f || weights[1] <= 0.0f || weights[2] <= 0.0f) continue;
 								const float height = (point - p[0]).Dot(normal);
-								const float wanted = radius + thickness;
+								const float wanted = pointRadius + thickness;
 								float side = (point - q[0]).Dot(was);
 								if (std::abs(side) < 1e-12f) side = height;
 								const float sign = side >= 0.0f ? 1.0f : -1.0f;

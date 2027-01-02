@@ -155,7 +155,7 @@ namespace engine::render {
 			clear.clear_color = {0, 0, 0, 1};
 			clear.load_op = SDL_GPU_LOADOP_CLEAR;
 			clear.store_op = SDL_GPU_STOREOP_STORE;
-			clear.cycle = true;
+			clear.cycle = CyclesTargets();
 			auto *pass = SDL_BeginGPURenderPass(command, &clear, 1, nullptr);
 			if (pass == nullptr) return false;
 			SDL_EndGPURenderPass(pass);
@@ -324,6 +324,8 @@ namespace engine::render {
 			signature = scene::MixSignature(signature, opaqueSkySource);
 		}
 		if (modes.Clouds != 0) {
+			// A low sun tints the cloud. The signature of a sky made here has it already.
+			if (!linkedSky) signature = Fold(signature, Sun);
 			signature = Fold(signature, environment.CloudLayer);
 			signature = Fold(signature, cloudCompute);
 			signature = scene::MixSignature(signature, static_cast<uint64_t>(environment.CloudEffect));
@@ -357,7 +359,7 @@ namespace engine::render {
 			SDL_GPUTextureLocation from{}, to{};
 			from.texture = source;
 			to.texture = destinationTexture;
-			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, true);
+			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, CyclesTargets());
 			SDL_EndGPUCopyPass(copy);
 			cache->Cloud.Stage(signature, command);
 			Count(RenderCounter::IdentityEnvironmentCopyCommands, 1);
@@ -369,7 +371,10 @@ namespace engine::render {
 		}
 		auto cloudColour = Colour(clouds.Colour);
 		glm::vec4 cloudCoverage{clouds.Cover, clouds.Density, clouds.WindDirection.X, clouds.WindDirection.Y};
-		glm::vec4 motion{clouds.WindSpeed, static_cast<float>(environment.CloudTime), 0, 0};
+		// xy: the wind's speed and time. z: how far light spreads through the cloud.
+		glm::vec4 motion{
+			clouds.WindSpeed, static_cast<float>(environment.CloudTime), cloudCompute.Scattering, 0
+		};
 		if (environment.HasWeatherCompute && modes.Clouds != 0) {
 			const float sunLength = std::sqrt(Sun.x * Sun.x + Sun.y * Sun.y + Sun.z * Sun.z);
 			const float sunlight =
@@ -457,7 +462,7 @@ namespace engine::render {
 	) const {
 		if (texture == nullptr) return false;
 		const EnvironmentUniformModes modes = EnvironmentModesOf(environment);
-		if (modes.Skybox != 0 || modes.Atmosphere != 0 || modes.Clouds != 0) return false;
+		if (modes.Skybox != 0 || modes.Atmosphere != 0 || modes.Clouds != 0 || modes.Planet) return false;
 
 		const uint64_t skySignature = BlackSkySignature(ActiveContentOwner);
 		for (const EnvironmentTarget &sky : Environments) {
@@ -473,11 +478,22 @@ namespace engine::render {
 		return false;
 	}
 
+	uint64_t Renderer::Impl::EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const {
+		if (texture == nullptr) return 0;
+		for (const EnvironmentTarget &target : Environments) {
+			if (target.CloudTarget == texture) return target.Cloud.SignatureFor(command);
+			if (target.SkyTarget == texture) return target.Sky.SignatureFor(command);
+		}
+		return 0;
+	}
+
 	void Renderer::Impl::ForgetEnvironmentTexture(SDL_GPUTexture *texture) {
 		if (texture == nullptr) return;
 		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {
 			return target.SkyTarget == texture || target.CloudTarget == texture;
 		});
+		for (EnvironmentTarget &target : Environments)
+			if (target.Space == texture) target.Space = nullptr;
 	}
 
 	void Renderer::Impl::ReleaseEnvironments() {
@@ -494,12 +510,15 @@ namespace engine::render {
 		WeatherGenerations.clear();
 	}
 
-	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
+	void Renderer::Impl::ForgetWeatherTemporalPipeline(core::Name pipeline) {
 		std::erase_if(WeatherTemporalTargets, [this, pipeline](auto &target) {
 			if (target.Pipeline != pipeline) return false;
 			ReleaseWeatherTemporalHistory(Device, target.History);
 			return true;
 		});
+	}
+
+	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
 		std::erase_if(WeatherGenerations, [this, pipeline](WeatherGpuGeneration &generation) {
 			if (generation.Pipeline != pipeline) return false;
 			ReleaseWeatherGpuClock(Device, generation.Clock);
@@ -567,14 +586,18 @@ namespace engine::render {
 		}
 		WeatherGenerations.clear();
 		ReleaseWeatherBake(Device, WeatherFallbackBake);
+		PlanetWeather.Release(Device);
 		ReleaseWeatherTemporalHistories();
 	}
 
 	void Renderer::Impl::CommitEnvironmentWrites(SDL_GPUCommandBuffer *command) {
 		CommitWeatherTemporalWrites(command);
+		PlanetWeather.Commit(command);
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			CommitWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Commit(command);
+			for (WeatherShadowCache &map : generation.OtherShadows)
+				map.Commit(command);
 			generation.Bake.Commit(command);
 			generation.Residency.Commit(command);
 			if (generation.Field.Pending && generation.Field.PendingCommand == GpuCommandIdentity(command) &&
@@ -621,9 +644,12 @@ namespace engine::render {
 
 	void Renderer::Impl::DiscardEnvironmentWrites(SDL_GPUCommandBuffer *command) {
 		DiscardWeatherTemporalWrites(command);
+		PlanetWeather.Discard(command);
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			DiscardWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Discard(command);
+			for (WeatherShadowCache &map : generation.OtherShadows)
+				map.Discard(command);
 			generation.Bake.Discard(command);
 			for (auto *content : {&generation.Residency, &generation.Field, &generation.Summary}) {
 				if (content->Pending &&

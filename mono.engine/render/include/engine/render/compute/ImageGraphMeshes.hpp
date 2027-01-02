@@ -50,8 +50,9 @@ namespace engine::render {
 		static constexpr size_t BUDGET = size_t(2048) * 1024 * 1024;
 		// Bytes of a large tile uploaded per call.
 		static constexpr size_t BAND_BYTES = size_t(16) * 1024 * 1024;
-		// Largest tile rasterized inside Provide rather than on a worker.
-		static constexpr size_t INLINE_PIXELS = size_t(512) * 512;
+		// Largest tile rasterized inside Provide rather than on a worker: under a millisecond of a
+		// frame that has other work to do.
+		static constexpr size_t INLINE_PIXELS = size_t(128) * 128;
 
 		// Inside the owning world. Rewrites every mesh-reading node of a resolved graph
 		// as a data source in owner's namespace and appends its content-addressed binding.

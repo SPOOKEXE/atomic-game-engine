@@ -3,7 +3,7 @@
 // Where a datagram came from, and where one is going.
 //
 // This is the transport's half of an address and nothing more. It is a value:
-// copyable, comparable, hashable, and carrying no handle to anything. A
+// copyable, comparable, and carrying no handle to anything. A
 // `Transport` hands one back with every datagram it receives, and takes one with
 // every datagram it sends.
 //
@@ -34,12 +34,10 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
-// For std::hash. Specialising it without the primary template in scope is a
-// wall of errors pointing at the standard library rather than at this file.
-#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::net {
 
@@ -58,12 +56,6 @@ namespace engine::net {
 		// All sixteen address bytes.
 		IPv6,
 	};
-
-	// Returns a stable, human-readable name for an address family.
-	//
-	// @param family The family to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(AddressFamily family);
 
 	// One peer's address and port, as a value with no socket behind it.
 	//
@@ -95,6 +87,22 @@ namespace engine::net {
 		bool IsValid() const {
 			return Family != AddressFamily::None;
 		}
+
+		// Whether this address is reachable from the public internet, so dialling
+		// it discloses nothing about the machine or network doing the dialling.
+		//
+		// **For an address somebody else chose.** A game server or a package
+		// that names an endpoint picks where this machine connects from inside
+		// its own network, so loopback, private, link-local (cloud metadata),
+		// carrier NAT, multicast and reserved ranges all answer false. A v6 form
+		// that carries a v4 address is judged by the v4 address it reaches.
+		//
+		// Nothing in this module resolves a name, so the endpoint tested is the
+		// endpoint dialled and there is no second lookup to rebind.
+		//
+		// @return `true` only for a globally routable unicast address.
+		// @since v0.28
+		bool IsPublic() const;
 
 		// Whether two endpoints name the same address and port.
 		bool operator==(const Endpoint &other) const = default;
@@ -152,6 +160,21 @@ namespace engine::net {
 		// @since v0.13
 		static Endpoint BroadcastIPv4(uint16_t port);
 
+		// Every address this machine can be reached on, one per interface
+		// address, with port zero: the address part of where a listener is
+		// reachable, to be paired with the port it bound.
+		//
+		// Loopback is included. A server on this machine is a server on the
+		// local network too, and this list is what a startup banner prints so a
+		// player knows what to type into a client. Multicast and unspecified
+		// addresses are not listed - nobody dials them - and an address held
+		// on two interfaces is listed once. Empty when the operating system
+		// declines to say.
+		//
+		// @return The addresses, in the order the operating system reported them.
+		// @since v0.29
+		static std::vector<Endpoint> LocalAddresses();
+
 		// Parses what Text produced, refusing anything else.
 		//
 		// **The text is hostile.** It arrives from a command line, a
@@ -164,19 +187,5 @@ namespace engine::net {
 		// @param text An address and port, as `127.0.0.1:7777` or `[::1]:7777`.
 		// @return The endpoint, or nothing when the text is not one.
 		static std::optional<Endpoint> Parse(std::string_view text);
-	};
-}
-
-namespace std {
-
-	// Hashing, so an Endpoint keys an unordered container.
-	//
-	// Over the whole value rather than the address alone: two peers behind one
-	// NAT differ only in their port, and a hash that ignored the port would put
-	// every player at a LAN party in one bucket.
-	template <> struct hash<engine::net::Endpoint> {
-		// @param endpoint The endpoint to hash.
-		// @return Its hash.
-		size_t operator()(const engine::net::Endpoint &endpoint) const noexcept;
 	};
 }

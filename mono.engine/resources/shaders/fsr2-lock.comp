@@ -1,0 +1,23 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// FSR 2's fourth pass: which drawn pixels hold a line too thin to be drawn every
+// frame, so the next one keeps it.
+
+#define FSR2_LOCK_LUMA 0
+#include "fsr2-callbacks.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, r32f) uniform writeonly image2D locks;
+
+void StoreNewLocks(ivec2 pixel, float lock) {}
+void SetReconstructedDepth(ivec2 pixel, uint value) {}
+
+#include "fidelityfx/ffx_fsr2_lock.h"
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, RenderSize()))) return;
+	imageStore(locks, pixel, vec4(ComputeThinFeatureConfidence(pixel) ? 1.0 : 0.0));
+}

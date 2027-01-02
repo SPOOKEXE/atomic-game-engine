@@ -720,6 +720,11 @@ TEST_CASE("request diagnostics separate settled records from active delivery", "
 	REQUIRE(fetching->Take(ready).has_value());
 	CHECK(fetching->Diagnostics().Ready == 0);
 	CHECK(fetching->Diagnostics().Failed == 1);
+
+	// A failure stays until its caller has read it and lets go of it.
+	CHECK_FALSE(fetching->Cancel(failed));
+	CHECK(fetching->Diagnostics().Failed == 0);
+	CHECK(fetching->Outstanding() == 0);
 }
 
 TEST_CASE("completed directory bundle is not read again on the next pump", "[delivery][direct]") {

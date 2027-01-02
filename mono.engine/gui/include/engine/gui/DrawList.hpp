@@ -56,7 +56,31 @@ namespace engine::gui {
 
 		// A run of text inside `Bounds`, aligned by the two alignment fields.
 		Text,
+
+		// The place in paint order of the particles whose emitter is `Source`.
+		// They move every frame and the list does not, so a painter that draws
+		// them is handed them beside it. One with no particles draws nothing.
+		// `Bounds`, `Rotation` and `CornerRadius` are the parent's.
+		//
+		// @since v0.28
+		Particles,
+
+		// Many small squares on a regular grid, as the marks behind a node
+		// canvas are. `Bounds` holds all of them edge to edge, `Thickness` is
+		// the side of one and `Tile` the step from one to the next. A command
+		// for each would be thousands that every pass over the list walks.
+		// The pointer goes through them. `MarksOf` and `MarkAt` say where they are.
+		//
+		// @since v0.28
+		Marks,
 	};
+
+	// Whether the pointer can land on a command, or goes through to what is under it.
+	//
+	// @since v0.28
+	constexpr bool TakesPointer(DrawKind kind) {
+		return kind != DrawKind::Particles && kind != DrawKind::Marks;
+	}
 
 	// Structural paint boundaries. They describe work which must be isolated by
 	// a presentation adapter, while DrawCommand remains the flat primitive list.

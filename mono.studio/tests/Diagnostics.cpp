@@ -1,15 +1,19 @@
 #include "FrameGraphSampler.hpp"
 #include "FrameGraphSnapshot.hpp"
+#include "GpuGraphFrames.hpp"
 #include "PhysicsProfiler.hpp"
 #include "ProfilerFlame.hpp"
 #include "TimelineBar.hpp"
 
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
@@ -19,10 +23,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <optional>
+#include <set>
 #include <string>
 #include <studio/Diagnostics.hpp>
 #include <vector>
@@ -36,7 +42,9 @@ using engine::core::FrameGraph;
 using engine::core::FrameSpan;
 using studio::AccumulateDiagnosticSpans;
 using studio::AppendUnaccountedDiagnosticSpans;
+using studio::DescribeDeviceSpan;
 using studio::DescribeDiagnosticSpan;
+using studio::DescribeHeldFrames;
 using studio::DiagnosticAggregation;
 using studio::DiagnosticSpan;
 using studio::FilterDiagnosticSpans;
@@ -391,24 +399,21 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 		CHECK(captured.front().Milliseconds == prior.front().Milliseconds);
 	}
 
-	SECTION("assigned join tooltip lists each reported world once") {
+	SECTION("the tooltip of a join lists its workers, each with its worlds") {
 		const std::vector<DiagnosticSpan> spans{
-			{.Name = "tick exchange input", .Depth = 0},
+			{.Name = "jobs.assigned", .Depth = 0},
 			{.Name = "jobs.join.assigned", .Depth = 1, .Parent = 0, .Milliseconds = 8.0f},
-			{.Name = "exchange worlds (pinned workers)",
-			 .Depth = 1,
-			 .Parent = 0,
-			 .Milliseconds = 12.0f,
-			 .Reported = true},
+			{.Name = "worker 0", .Depth = 1, .Parent = 0, .Milliseconds = 7.5f, .Reported = true},
 			{.Name = "server", .Depth = 2, .Parent = 2, .Milliseconds = 7.0f, .Reported = true},
 			{.Name = "ecs.systems", .Depth = 3, .Parent = 3, .Milliseconds = 6.0f, .Reported = true},
-			{.Name = "client", .Depth = 2, .Parent = 2, .Milliseconds = 5.0f, .Reported = true},
+			{.Name = "worker 1", .Depth = 1, .Parent = 0, .Milliseconds = 5.5f, .Reported = true},
+			{.Name = "client", .Depth = 2, .Parent = 5, .Milliseconds = 5.0f, .Reported = true},
+			{.Name = "jobs.assigned", .Depth = 0},
+			{.Name = "worker 0", .Depth = 1, .Parent = 7, .Milliseconds = 1.0f, .Reported = true},
 		};
-		const auto worlds = studio::AssignedJoinWorlds(spans, 1);
-		REQUIRE(worlds.size() == 2);
-		CHECK(worlds[0].Name == "server");
-		CHECK(worlds[1].Name == "client");
-		CHECK(studio::AssignedJoinWorlds(spans, 0).empty());
+		CHECK(studio::JoinedWorkerSpans(spans, 1) == std::vector<uint32_t>{2, 3, 5, 6});
+		CHECK(studio::JoinedWorkerSpans(spans, 0).empty());
+		CHECK(studio::JoinedWorkerSpans(spans, spans.size()).empty());
 	}
 
 	SECTION("studio profiling macros submit studio ownership") {
@@ -475,7 +480,84 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 			DescribeDiagnosticSpan("unaccounted", engine::core::ProfileCategory::Engine, false)
 				.find("not covered") != std::string_view::npos
 		);
+		CHECK(
+			DescribeDiagnosticSpan(engine::core::CORE_WAIT_SPAN, engine::core::ProfileCategory::Idle, false)
+				.find("every core was busy") != std::string_view::npos
+		);
+		// A pass on the GPU is no CPU work.
+		for (const std::string_view pass : {"gpu some-authored-node", "gpu frame", "unaccounted"}) {
+			CHECK(DescribeDeviceSpan(pass).find("GPU") != std::string_view::npos);
+			CHECK_FALSE(DescribeDeviceSpan(pass).starts_with("CPU"));
+		}
 	}
+
+	SECTION("a pass and a known scope are told apart by what they do") {
+		using engine::core::ProfileCategory;
+		const std::string_view generic = DescribeDeviceSpan("gpu some-authored-node");
+		std::set<std::string_view> told;
+		// Nodes, parts of nodes, and device work beside the graph.
+		for (const std::string_view pass :
+			 {"gpu gbuffer",
+			  "gpu shadow",
+			  "gpu shadow.far",
+			  "gpu ray-trace.denoise",
+			  "gpu transparent-passes",
+			  "gpu terrain-prepare",
+			  "gpu group-cull",
+			  "gpu mesh deform",
+			  "gpu device bodies",
+			  "gpu texture upload",
+			  "gpu imagegraph Clock"}) {
+			INFO(pass);
+			CHECK(DescribeDeviceSpan(pass) != generic);
+			CHECK(told.insert(DescribeDeviceSpan(pass)).second);
+			CHECK(DescribeDeviceSpan(pass).find("**") == std::string_view::npos);
+		}
+		// Every kind of node that an author can place.
+		engine::graph::RegisterRenderNodeKinds();
+		for (const engine::graph::NodeKindSpec &kind : engine::graph::NodeCatalogue::All()) {
+			INFO(kind.Kind.Text());
+			const std::string_view text = DescribeDeviceSpan("gpu " + std::string(kind.Kind.Text()));
+			CHECK(text != generic);
+			CHECK(text.size() <= 400);
+			CHECK(text.find("**") == std::string_view::npos);
+			CHECK_FALSE(DescribeDiagnosticSpan(kind.Kind.Text(), ProfileCategory::Render, false).empty());
+		}
+		CHECK(
+			DescribeDiagnosticSpan("physics.solve", ProfileCategory::Physics, false) !=
+			DescribeDiagnosticSpan("physics.rope", ProfileCategory::Physics, false)
+		);
+		// A name that means a pass to the renderer means nothing of the kind elsewhere.
+		CHECK(
+			DescribeDiagnosticSpan("camera", ProfileCategory::Engine, false) ==
+			DescribeDiagnosticSpan("some scope", ProfileCategory::Engine, false)
+		);
+	}
+
+	SECTION("a paused graph says whose frames it holds and how old they are") {
+		CHECK(DescribeHeldFrames("Tuft", "Tuft", 12.9) == "Tuft, 12 s ago");
+		CHECK(DescribeHeldFrames("Tuft", "Space Demo", 200.0) == "Tuft, 3 min ago, not Space Demo");
+		CHECK(DescribeHeldFrames("Tuft", "", 7300.0) == "Tuft, 2 h ago, not what is shown now");
+		CHECK(DescribeHeldFrames("", "", -1.0) == "no world, 0 s ago");
+	}
+}
+
+TEST_CASE("a still world is drawn a few times for the GPU graph and then rests", "[studio][diagnostics]") {
+	studio::GpuGraphFrames wants;
+	const auto drawn = [&](bool recording, bool precise, size_t viewport) {
+		uint32_t frames = 0;
+		for (uint32_t frame = 0; frame < studio::GpuGraphFrames::FRAMES_ASKED * 2; frame++)
+			frames += wants.Next(recording, precise, viewport) ? 1 : 0;
+		return frames;
+	};
+	CHECK(drawn(false, false, 0) == 0);
+	CHECK(drawn(true, false, 0) == studio::GpuGraphFrames::FRAMES_ASKED);
+	CHECK(drawn(true, false, 0) == 0);
+	// Another range per pass, another viewport, and a pause that ended.
+	CHECK(drawn(true, true, 0) == studio::GpuGraphFrames::FRAMES_ASKED);
+	CHECK(drawn(true, true, 2) == studio::GpuGraphFrames::FRAMES_ASKED);
+	CHECK(drawn(false, true, 2) == 0);
+	CHECK(drawn(true, true, 2) == studio::GpuGraphFrames::FRAMES_ASKED);
 }
 
 TEST_CASE("averaging frames merges matching rows and keeps the rest", "[studio][diagnostics]") {
@@ -930,6 +1012,176 @@ TEST_CASE("reported worker trees fit inside measured wall time", "[studio][diagn
 	}
 }
 
+TEST_CASE("workers' lanes are drawn one below the other under the join", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	using studio::DiagnosticTimeline;
+	// Two workers under one join. The second one's world waits a moment in the middle.
+	const std::vector<DiagnosticSpan> recorded{
+		{.Name = "tick", .Depth = 0, .Milliseconds = 10.0f, .SelfMilliseconds = 2.0f},
+		{.Name = "jobs.assigned", .Depth = 1, .Parent = 0, .StartMilliseconds = 1.0f, .Milliseconds = 8.0f},
+		{.Name = "jobs.join.assigned",
+		 .Depth = 2,
+		 .Parent = 1,
+		 .StartMilliseconds = 1.0f,
+		 .Milliseconds = 8.0f,
+		 .SelfMilliseconds = 8.0f,
+		 .IdleMilliseconds = 8.0f,
+		 .Category = ProfileCategory::Idle},
+		{.Name = "worker 0",
+		 .Depth = 2,
+		 .Parent = 1,
+		 .StartMilliseconds = 1.5f,
+		 .Milliseconds = 3.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "Reef",
+		 .Depth = 3,
+		 .Parent = 3,
+		 .StartMilliseconds = 1.5f,
+		 .Milliseconds = 3.0f,
+		 .SelfMilliseconds = 1.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "physics",
+		 .Depth = 4,
+		 .Parent = 4,
+		 .StartMilliseconds = 2.5f,
+		 .Milliseconds = 2.0f,
+		 .SelfMilliseconds = 2.0f,
+		 .Category = ProfileCategory::Physics,
+		 .Reported = true},
+		{.Name = "worker 1",
+		 .Depth = 2,
+		 .Parent = 1,
+		 .StartMilliseconds = 2.0f,
+		 .Milliseconds = 7.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "Fur",
+		 .Depth = 3,
+		 .Parent = 6,
+		 .StartMilliseconds = 2.0f,
+		 .Milliseconds = 7.0f,
+		 .SelfMilliseconds = 1.0f,
+		 .Reported = true,
+		 .Summary = true},
+		{.Name = "physics",
+		 .Depth = 4,
+		 .Parent = 7,
+		 .StartMilliseconds = 2.0f,
+		 .Milliseconds = 4.0f,
+		 .SelfMilliseconds = 4.0f,
+		 .Category = ProfileCategory::Physics,
+		 .Reported = true},
+		{.Name = "script",
+		 .Depth = 4,
+		 .Parent = 7,
+		 .StartMilliseconds = 7.0f,
+		 .Milliseconds = 2.0f,
+		 .SelfMilliseconds = 2.0f,
+		 .Category = ProfileCategory::Script,
+		 .Reported = true},
+	};
+	const auto checkInside = [](const std::vector<DiagnosticSpan> &spans) {
+		for (size_t index = 0; index < spans.size(); index++) {
+			INFO(spans[index].Name << " " << index);
+			if (spans[index].Parent >= index) continue;
+			const DiagnosticSpan &parent = spans[spans[index].Parent];
+			CHECK(spans[index].StartMilliseconds >= parent.StartMilliseconds - 1.0e-4f);
+			CHECK(
+				spans[index].StartMilliseconds + spans[index].Milliseconds <=
+				parent.StartMilliseconds + parent.Milliseconds + 1.0e-4f
+			);
+		}
+	};
+	// No row holds work of two workers, and the join is above them all.
+	const auto checkRows = [](const std::vector<DiagnosticSpan> &spans) {
+		std::vector<uint32_t> rows;
+		LayoutDiagnosticRows(spans, rows);
+		const auto isUnder = [&](uint32_t index, std::string_view name) {
+			for (; index < spans.size(); index = spans[index].Parent)
+				if (spans[index].Name == name) return true;
+			return false;
+		};
+		uint32_t firstDeepest = 0, secondHighest = UINT32_MAX, join = 0;
+		for (uint32_t index = 0; index < spans.size(); index++) {
+			if (isUnder(index, "worker 0")) firstDeepest = std::max(firstDeepest, rows[index]);
+			if (isUnder(index, "worker 1")) secondHighest = std::min(secondHighest, rows[index]);
+			if (spans[index].Name == "jobs.join.assigned") join = rows[index];
+		}
+		CHECK(join < firstDeepest);
+		CHECK(firstDeepest < secondHighest);
+	};
+
+	SECTION("a frame as it was recorded keeps every time") {
+		std::vector<DiagnosticSpan> spans = recorded;
+		FitReportedDiagnosticTimeline(spans, 10.0f);
+		for (size_t index = 0; index < recorded.size(); index++) {
+			INFO(recorded[index].Name);
+			CHECK(spans[index].StartMilliseconds == recorded[index].StartMilliseconds);
+			CHECK(spans[index].Milliseconds == recorded[index].Milliseconds);
+		}
+		AppendUnaccountedDiagnosticSpans(spans);
+		// The gap in the second world is found like one on the frame's own thread, and
+		// lanes do not hide what their dispatch or the join leaves open.
+		const auto gap = std::ranges::find_if(spans, [](const DiagnosticSpan &span) {
+			return span.Name == "unaccounted" && span.Parent == 7;
+		});
+		REQUIRE(gap != spans.end());
+		CHECK(gap->StartMilliseconds == 6.0f);
+		CHECK(gap->Milliseconds == 1.0f);
+		CHECK(gap->Reported);
+		checkInside(spans);
+		checkRows(spans);
+	}
+
+	SECTION("a laid out window moves the lanes with their dispatch") {
+		std::vector<DiagnosticSpan> spans = recorded;
+		// Something before the dispatch is longer in the window than in the last frame.
+		spans.insert(
+			spans.begin() + 1, DiagnosticSpan{.Name = "before", .Depth = 1, .Parent = 0, .Milliseconds = 4.0f}
+		);
+		for (size_t index = 2; index < spans.size(); index++)
+			if (spans[index].Parent > 0) spans[index].Parent++;
+		// So is the second world's script, and the join a little shorter.
+		spans[10].Milliseconds = 4.0f;
+		spans[3].Milliseconds = 7.0f;
+		const float whole = studio::NestDiagnosticTimeline(spans, 10.0f, DiagnosticTimeline::ByPlace);
+		FitReportedDiagnosticTimeline(spans, whole);
+		CHECK(spans[2].StartMilliseconds >= 4.0f);
+		CHECK(spans[4].StartMilliseconds == Catch::Approx(spans[2].StartMilliseconds + 0.5f));
+		CHECK(spans[7].StartMilliseconds == Catch::Approx(spans[2].StartMilliseconds + 1.0f));
+		CHECK(spans[7].Milliseconds == Catch::Approx(8.0f));
+		CHECK(spans[10].Milliseconds == Catch::Approx(4.0f));
+		checkInside(spans);
+		checkRows(spans);
+	}
+
+	SECTION("a category taken out closes up inside its lane alone") {
+		studio::FrameGraphDisplay display;
+		display.Spans = recorded;
+		display.FrameMilliseconds = 10.0f;
+		display.HiddenCategories = 1u << static_cast<uint32_t>(ProfileCategory::Physics);
+		studio::BuildFrameGraphDisplay(display);
+		const std::vector<DiagnosticSpan> &spans = display.DisplaySpans;
+		const auto named = [&](std::string_view name) {
+			return std::ranges::find(spans, name, &DiagnosticSpan::Name);
+		};
+		REQUIRE(named("script") != spans.end());
+		CHECK(named("Fur")->StartMilliseconds == Catch::Approx(2.0f));
+		CHECK(named("Fur")->Milliseconds == Catch::Approx(3.0f));
+		CHECK(named("script")->Milliseconds == Catch::Approx(2.0f));
+		CHECK(named("jobs.join.assigned")->Milliseconds == Catch::Approx(8.0f));
+		checkInside(spans);
+		checkRows(spans);
+	}
+
+	CHECK(
+		studio::DescribeDiagnosticSpan("worker 3", ProfileCategory::Engine, true).find("worker thread") !=
+		std::string_view::npos
+	);
+}
+
 TEST_CASE("the timeline lays CPU, GPU and overlapping rows out in their lanes", "[studio][diagnostics]") {
 	SECTION("CPU fine clipping bounds glyphs without per-label draw commands") {
 		IMGUI_CHECKVERSION();
@@ -1324,6 +1576,252 @@ TEST_CASE("hiding a category takes its time out of the frame and closes the gap"
 	);
 }
 
+TEST_CASE("the frame graph shows one bar to a system or all that is inside", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	constexpr uint32_t ROOT = FrameGraph::NO_PARENT;
+	studio::FrameGraphDisplay display;
+	display.FrameMilliseconds = 12;
+	display.Spans = {
+		Measured("tick", 0, ROOT, 0, 10, 1, ProfileCategory::Simulation),
+		Measured("ecs.systems", 1, 0, 1, 9, 0, ProfileCategory::ECS),
+		Measured("Simulation", 2, 1, 1, 9, 1, ProfileCategory::ECS),
+		Measured("Physics", 3, 2, 1, 8, 1, ProfileCategory::Physics),
+		Measured("solver", 4, 3, 2, 7, 4, ProfileCategory::Physics),
+		Measured("contacts", 5, 4, 2, 3, 3, ProfileCategory::Physics),
+	};
+	studio::BuildFrameGraphDisplay(display);
+	CHECK(display.Selected().size() == 6);
+
+	display.Precise = false;
+	studio::BuildFrameGraphDisplay(display);
+	REQUIRE(display.Selected().size() == 4);
+	const DiagnosticSpan &physics = display.Selected().back();
+	CHECK(physics.Name == "Physics");
+	CHECK(physics.Milliseconds == Catch::Approx(8));
+	CHECK(physics.SelfMilliseconds == Catch::Approx(8));
+	// What was left out on purpose is not drawn as work nobody marked.
+	CHECK(display.DisplaySpans.size() == 4);
+	CHECK(display.DisplayRows == 4);
+	// The reading is whole, so the switch goes back without another frame.
+	CHECK(display.Spans.size() == 6);
+
+	// Hidden work inside a system is not in its bar.
+	display.Spans[5].Category = ProfileCategory::Script;
+	display.HiddenCategories = Bit(ProfileCategory::Script);
+	studio::BuildFrameGraphDisplay(display);
+	REQUIRE(display.Selected().size() == 4);
+	CHECK(display.Selected().back().Milliseconds == Catch::Approx(5));
+	CHECK(display.Selected().back().SelfMilliseconds == Catch::Approx(5));
+}
+
+namespace {
+	// What holds for a tree drawn from figures of several frames.
+	void CheckNested(const std::vector<DiagnosticSpan> &spans, float whole) {
+		for (size_t index = 0; index < spans.size(); index++) {
+			const DiagnosticSpan &span = spans[index];
+			INFO(span.Name << " " << index);
+			const float end = span.StartMilliseconds + span.Milliseconds;
+			if (span.Parent < index) {
+				const DiagnosticSpan &parent = spans[span.Parent];
+				CHECK(span.StartMilliseconds >= parent.StartMilliseconds - 0.0001f);
+				CHECK(end <= parent.StartMilliseconds + parent.Milliseconds + 0.0001f);
+			} else {
+				CHECK(span.StartMilliseconds >= 0.0f);
+				CHECK(end <= whole + 0.0001f);
+			}
+			if (span.Reported) continue;
+			for (size_t other = index + 1; other < spans.size(); other++) {
+				if (spans[other].Parent != span.Parent || spans[other].Reported) continue;
+				const float otherEnd = spans[other].StartMilliseconds + spans[other].Milliseconds;
+				CHECK(
+					(spans[other].StartMilliseconds >= end - 0.0001f ||
+					 otherEnd <= span.StartMilliseconds + 0.0001f)
+				);
+			}
+		}
+	}
+}
+
+TEST_CASE("figures of several frames are drawn as one tree", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	using studio::DiagnosticTimeline;
+	constexpr uint32_t ROOT = FrameGraph::NO_PARENT;
+	// Each figure from its own frame: the children of `tick` cost more than it does,
+	// their starts overlap, and so do those of the children of `shores`.
+	const std::vector<DiagnosticSpan> picked{
+		Measured("tick", 0, ROOT, 0, 6, 1, ProfileCategory::Simulation),
+		Measured("physics", 1, 0, 0.5f, 4, 4, ProfileCategory::Physics),
+		Measured("shores", 1, 0, 2, 5, 0.5f, ProfileCategory::Weather),
+		Measured("trace", 2, 2, 2.2f, 3, 3, ProfileCategory::Weather),
+		Measured("mask", 2, 2, 2.5f, 1.5f, 1.5f, ProfileCategory::Weather),
+		Measured("draw", 0, ROOT, 5, 3, 0, ProfileCategory::Render),
+		Measured("clouds", 1, 5, 5, 1, 1, ProfileCategory::Render),
+		Measured("fog", 1, 5, 5.2f, 2, 2, ProfileCategory::Render),
+	};
+
+	SECTION("children stay inside a parent as wide as they are, one row for each depth") {
+		for (const DiagnosticTimeline timeline : {DiagnosticTimeline::ByPlace, DiagnosticTimeline::ByStart}) {
+			studio::FrameGraphDisplay display;
+			display.Spans = picked;
+			display.FrameMilliseconds = 9;
+			display.Timeline = timeline;
+			studio::BuildFrameGraphDisplay(display);
+
+			CHECK(display.TimelineMilliseconds == Catch::Approx(12));
+			CheckNested(display.DisplaySpans, display.TimelineMilliseconds);
+			REQUIRE(display.Rows.size() == display.DisplaySpans.size());
+			for (size_t index = 0; index < display.Rows.size(); index++)
+				CHECK(display.Rows[index] == display.DisplaySpans[index].Depth);
+			CHECK(display.DisplayRows == 3);
+			CHECK_FALSE(display.Flame.HasOverlap);
+			CHECK(display.DisplaySpans[0].Milliseconds == Catch::Approx(9));
+			for (const size_t index : {size_t{1}, size_t{2}, size_t{3}, size_t{4}, size_t{6}, size_t{7}})
+				CHECK(display.DisplaySpans[index].Milliseconds == Catch::Approx(picked[index].Milliseconds));
+			// The table keeps the figures.
+			CHECK(display.Selected()[0].Milliseconds == 6);
+		}
+	}
+	SECTION("a change of cost does not change the order") {
+		for (const float cost : {0.1f, 1.0f, 8.0f, 0.0f}) {
+			std::vector<DiagnosticSpan> spans = picked;
+			spans[1].Milliseconds = cost;
+			spans[7].StartMilliseconds = 0.0f;
+			const float whole = studio::NestDiagnosticTimeline(spans, 9, DiagnosticTimeline::ByPlace);
+			CheckNested(spans, whole);
+			CHECK(spans[1].StartMilliseconds <= spans[2].StartMilliseconds);
+			CHECK(spans[3].StartMilliseconds < spans[4].StartMilliseconds);
+			CHECK(spans[6].StartMilliseconds < spans[7].StartMilliseconds);
+		}
+	}
+	SECTION("a span keeps its place where there is room") {
+		std::vector<DiagnosticSpan> spans{
+			Measured("tick", 0, ROOT, 1, 8, 5, ProfileCategory::Simulation),
+			Measured("late", 1, 0, 6, 2, 2, ProfileCategory::Physics),
+		};
+		CHECK(studio::NestDiagnosticTimeline(spans, 10, DiagnosticTimeline::ByPlace) == 10);
+		CHECK(spans[0].StartMilliseconds == 1);
+		CHECK(spans[0].Milliseconds == 8);
+		CHECK(spans[1].StartMilliseconds == 6);
+	}
+	SECTION("a mean puts a span that ran late in the list where it began") {
+		std::vector<DiagnosticSpan> spans{
+			Measured("tick", 0, ROOT, 0, 8, 0, ProfileCategory::Simulation),
+			Measured("last", 1, 0, 5, 3, 3, ProfileCategory::Physics),
+			Measured("seldom", 1, 0, 1, 1, 1, ProfileCategory::Physics),
+		};
+		const float whole = studio::NestDiagnosticTimeline(spans, 8, DiagnosticTimeline::ByStart);
+		CheckNested(spans, whole);
+		CHECK(spans[2].StartMilliseconds == 1);
+		CHECK(spans[1].StartMilliseconds == 5);
+	}
+	SECTION("the sampler asks for it in the modes that mix frames, and in no other") {
+		studio::FrameGraphSampler sampler;
+		studio::FrameGraphDisplay shown;
+		bool dirty = false;
+		std::optional<engine::core::FrameTriggerHit> fired;
+		double now = 1.0;
+		for (const auto &[mode, timeline] :
+			 {std::pair{DiagnosticAggregation::RecentMaximum, DiagnosticTimeline::ByPlace},
+			  std::pair{DiagnosticAggregation::Average, DiagnosticTimeline::ByStart},
+			  std::pair{DiagnosticAggregation::Latest, DiagnosticTimeline::Measured}}) {
+			sampler.Configure({.Active = true, .Interval = 0.5, .Mode = mode});
+			for (int frame = 0; frame < 10; frame++) {
+				// The two halves of a frame trade their cost.
+				const float first = frame % 2 == 0 ? 7.0f : 1.0f;
+				const std::array spans{
+					FrameSpan{.Name = "frame", .Parent = ROOT, .Milliseconds = 8},
+					FrameSpan{.Name = "one", .Depth = 1, .Parent = 0, .Milliseconds = first},
+					FrameSpan{
+						.Name = "two",
+						.Depth = 1,
+						.Parent = 0,
+						.StartMilliseconds = first,
+						.Milliseconds = 8 - first
+					},
+				};
+				sampler.Add({.Spans = spans, .Counts = {}, .Seconds = now += 1.0, .Milliseconds = 8});
+			}
+			REQUIRE(sampler.Take(shown, dirty, fired));
+			CHECK(shown.Timeline == timeline);
+			CheckNested(shown.DisplaySpans, shown.TimelineMilliseconds);
+			CHECK(shown.DisplayRows == 2);
+			CHECK(
+				shown.TimelineMilliseconds ==
+				Catch::Approx(mode == DiagnosticAggregation::RecentMaximum ? 14 : 8)
+			);
+		}
+	}
+	SECTION("passes that meet at a rounded moment share a row") {
+		const float seam = 1.2345678f;
+		const std::array spans{
+			Measured("gpu frame", 0, ROOT, 0, 4, 0, ProfileCategory::Render),
+			Measured("gpu clouds-compute", 1, 0, 0, std::nextafter(seam, 2.0f), 0, ProfileCategory::Render),
+			Measured("gpu fog", 1, 0, seam, 1, 0, ProfileCategory::Render),
+			Measured("gpu async", 1, 0, 2, 1, 0, ProfileCategory::Render),
+		};
+		std::vector<uint32_t> rows;
+		LayoutDiagnosticRows(spans, rows);
+		CHECK(rows == std::vector<uint32_t>{0, 1, 1, 2});
+	}
+}
+
+TEST_CASE("lost time and helping threads are named for what they are", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	constexpr uint32_t ROOT = FrameGraph::NO_PARENT;
+	const auto total = [](const std::vector<DiagnosticSpan> &spans, std::string_view name) {
+		float milliseconds = 0.0f;
+		for (const DiagnosticSpan &span : spans)
+			if (span.Name == name) milliseconds += span.Milliseconds;
+		return milliseconds;
+	};
+
+	SECTION("dropped spans are apart from what nobody marked") {
+		std::vector<DiagnosticSpan> spans{
+			Measured("script", 0, ROOT, 0, 10, 6, ProfileCategory::Script),
+			Measured("call", 1, 0, 1, 4, 4, ProfileCategory::Script),
+			Measured("deep", 0, ROOT, 10, 3, 3, ProfileCategory::Script),
+		};
+		spans[0].DroppedMilliseconds = 4;
+		spans[2].DroppedMilliseconds = 2;
+		AppendUnaccountedDiagnosticSpans(spans);
+		CHECK(total(spans, "unaccounted") == Catch::Approx(2));
+		CHECK(total(spans, "dropped spans") == Catch::Approx(6));
+		CheckNested(spans, 13);
+		CHECK(
+			DescribeDiagnosticSpan("dropped spans", ProfileCategory::Engine, false) !=
+			DescribeDiagnosticSpan("unaccounted", ProfileCategory::Engine, false)
+		);
+	}
+	SECTION("helpers lie under the loop they helped and say what it was") {
+		// The parent's own code is wider than the loop, which is where the helpers
+		// used to be put, with the parent's unaccounted time under them.
+		std::vector<DiagnosticSpan> spans{
+			Measured("water.shores", 0, ROOT, 0, 10, 7, ProfileCategory::Weather),
+			Measured("jobs.drain", 1, 0, 1, 2, 2, ProfileCategory::Weather),
+			Measured("jobs.join", 1, 0, 3, 1, 1, ProfileCategory::Idle),
+			Measured("jobs.helpers", 1, 0, 4, 20, 20, ProfileCategory::Weather),
+		};
+		spans[3].Reported = true;
+		std::string storage;
+		CHECK(studio::LabelDiagnosticSpan(spans, 3, storage) == "jobs.helpers: water.shores");
+		CHECK(studio::LabelDiagnosticSpan(spans, 1, storage) == "jobs.drain");
+
+		studio::FrameGraphDisplay display;
+		display.Spans = spans;
+		display.FrameMilliseconds = 10;
+		studio::BuildFrameGraphDisplay(display);
+		CHECK(display.DisplaySpans[3].StartMilliseconds == Catch::Approx(1));
+		CHECK(display.DisplaySpans[3].Milliseconds == Catch::Approx(3));
+		CHECK(display.Selected()[3].Milliseconds == 20);
+		CHECK(display.Rows[1] == 1);
+		CHECK(display.Rows[2] == 1);
+		CHECK(display.Rows[3] == 2);
+		CHECK(total(display.DisplaySpans, "unaccounted") == Catch::Approx(7));
+		for (size_t index = spans.size(); index < display.DisplaySpans.size(); index++)
+			CHECK(display.Rows[index] == 1);
+	}
+}
+
 TEST_CASE("the sampler builds readings from finished frames", "[studio][diagnostics]") {
 	using engine::core::AnalysedFrame;
 	using engine::core::FrameCount;
@@ -1382,6 +1880,56 @@ TEST_CASE("the sampler builds readings from finished frames", "[studio][diagnost
 		REQUIRE(sampler.Take(shown, dirty, fired));
 		CHECK(shown.FrameMilliseconds == Catch::Approx(9));
 	}
+	SECTION("the last ten frames give q50, q90 and max at any interval") {
+		controls.Interval = 0.0;
+		const std::pair<DiagnosticAggregation, float> wanted[]{
+			{DiagnosticAggregation::RecentMedian, 7},
+			{DiagnosticAggregation::RecentNinetieth, 11},
+			{DiagnosticAggregation::RecentMaximum, 12},
+		};
+		double now = 10.0;
+		for (const auto &[mode, milliseconds] : wanted) {
+			controls.Mode = mode;
+			sampler.Configure(controls);
+			for (int frame = 1; frame <= 12; frame++)
+				add(now += 1.0, static_cast<float>(frame));
+			REQUIRE(sampler.Take(shown, dirty, fired));
+			CHECK(shown.PublishedFrames == 10);
+			CHECK(shown.FrameMilliseconds == milliseconds);
+			REQUIRE(shown.Spans.size() == 1);
+			CHECK(shown.Spans[0].Name == "work");
+			CHECK(shown.Spans[0].Milliseconds == milliseconds);
+			REQUIRE(shown.Counts.size() == 1);
+			CHECK(shown.Counts[0].Value == milliseconds);
+		}
+
+		// No more often than the panel can use.
+		add(now += studio::FrameGraphSampler::RECENT_INTERVAL / 2, 1);
+		CHECK_FALSE(sampler.Take(shown, dirty, fired));
+
+		// A pause keeps them, and starting again does not mix two runs.
+		controls.Active = false;
+		sampler.Configure(controls);
+		add(now += 1.0, 90);
+		REQUIRE(sampler.ReadRecent(engine::core::FrameStatistic::Raw, shown));
+		CHECK(shown.FrameMilliseconds == 1);
+		REQUIRE(sampler.ReadRecent(engine::core::FrameStatistic::Maximum, shown));
+		CHECK(shown.FrameMilliseconds == 12);
+		CHECK(sampler.CopyRecent().Frames() == 10);
+		sampler.Restart(true);
+		CHECK_FALSE(sampler.ReadRecent(engine::core::FrameStatistic::Raw, shown));
+	}
+	SECTION("a mode and the statistic it shows name each other") {
+		using engine::core::FrameStatistic;
+		for (const FrameStatistic statistic :
+			 {FrameStatistic::Raw,
+			  FrameStatistic::Median,
+			  FrameStatistic::Ninetieth,
+			  FrameStatistic::Maximum})
+			CHECK(studio::RecentStatisticOf(studio::ModeShowing(statistic)) == statistic);
+		CHECK(studio::RecentStatisticOf(DiagnosticAggregation::Average) == FrameStatistic::Raw);
+		CHECK(studio::RecentStatisticOf(DiagnosticAggregation::Maximum) == FrameStatistic::Raw);
+	}
 	SECTION("a frame that met a rule is shown alone and stops the sampling") {
 		sampler.Configure(controls);
 		sampler.Restart(false);
@@ -1402,5 +1950,14 @@ TEST_CASE("the sampler builds readings from finished frames", "[studio][diagnost
 		REQUIRE(sampler.Take(shown, dirty, fired));
 		CHECK(dirty);
 		CHECK(shown.HiddenCategories == Bit(ProfileCategory::Cloth));
+
+		// So does one built with everything in it, after the panel went over to systems.
+		shown.HiddenCategories = 0;
+		sampler.Restart(true);
+		add(11.0, 2);
+		shown.Precise = false;
+		REQUIRE(sampler.Take(shown, dirty, fired));
+		CHECK(dirty);
+		CHECK_FALSE(shown.Precise);
 	}
 }

@@ -103,7 +103,7 @@ namespace engine::ang {
 		std::vector<Value> Outputs{};
 	};
 
-	// Optional callbacks. An empty hook costs one branch: `just ang-bench` (bench
+	// Optional callbacks. An empty hook costs one branch: `just bench suite.engine.ang.bench.runner` (bench
 	// preset, 2026-11-22) measured 144 ns per cached visit without hooks and 145
 	// with four empty-body hooks set, 247 vs 250 ns per evaluated visit.
 	//
@@ -208,7 +208,7 @@ namespace engine::ang {
 		size_t MaximumAsync = 1024;
 		// Parallel nodes in one wave below this count run inline. Dispatch is not
 		// free: a trivial node costs about 250 ns serial and 500 ns through
-		// Jobs::For at 8, 64 and 512 nodes per wave (`just ang-bench`, bench
+		// Jobs::For at 8, 64 and 512 nodes per wave (`just bench suite.engine.ang.bench.runner`, bench
 		// preset, 23 workers). Mark a node Parallel only when its own work is
 		// well above that.
 		size_t ParallelMinimum = 2;

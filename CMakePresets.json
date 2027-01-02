@@ -46,6 +46,7 @@
         "MONO_LOG_LEVEL": "debug",
         "MONO_ASSERTS": "OFF",
         "MONO_DEBUG_INFO": "line-tables",
+        "MONO_SINGLE_FILE": "ON",
         "MONO_UNITY_BUILD": "ON"
       }
     },
@@ -108,6 +109,7 @@
       "inherits": "release",
       "displayName": "bench \u2014 release, plus the benchmark binaries and nothing that only slows them down",
       "cacheVariables": {
+        "MONO_SINGLE_FILE": "OFF",
         "MONO_BUILD_BENCH": "ON",
         "MONO_BUILD_TESTS": "OFF",
         "MONO_BUILD_CDN": "OFF",
@@ -193,6 +195,44 @@
         "MONO_VENDORED_GLSLC": "OFF",
         "MONO_GLSLC": "${sourceDir}/.cache/build/release/mono.vendor/shaderc/glslc/glslc"
       }
+    },
+    {
+      "name": "windows-msvc",
+      "inherits": "release",
+      "displayName": "windows-msvc: release, compiled by MSVC under wine on Linux",
+      "toolchainFile": "${sourceDir}/mono.build/Toolchain-msvc-wine.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MONO_HEAP_PROFILE": "OFF",
+        "MONO_CCACHE": "OFF",
+        "MONO_VENDORED_GLSLC": "OFF",
+        "MONO_GLSLC": "${sourceDir}/.cache/build/release/mono.vendor/shaderc/glslc/glslc"
+      }
+    },
+    {
+      "name": "browser",
+      "inherits": "base",
+      "displayName": "browser: the client as WebAssembly, for the page in mono.browserclient",
+      "toolchainFile": "${sourceDir}/mono.build/Toolchain-emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MONO_BUILD_CLIENT": "ON",
+        "MONO_BUILD_SERVER": "OFF",
+        "MONO_BUILD_CDN": "OFF",
+        "MONO_BUILD_TESTS": "OFF",
+        "MONO_TRACY": "OFF",
+        "MONO_OPTIMISE": "ON",
+        "MONO_OPTIMISE_LEVEL": "2",
+        "MONO_HEAP_PROFILE": "OFF",
+        "MONO_TEST_HOOKS": "OFF",
+        "MONO_LOG_LEVEL": "debug",
+        "MONO_ASSERTS": "OFF",
+        "MONO_DEBUG_INFO": "line-tables",
+        "MONO_UNITY_BUILD": "ON",
+        "MONO_CCACHE": "ON",
+        "MONO_SDL_VULKAN_QUEUES": "OFF",
+        "MONO_VENDORED_GLSLC": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -259,6 +299,14 @@
     {
       "name": "windows-cross",
       "configurePreset": "windows-cross"
+    },
+    {
+      "name": "windows-msvc",
+      "configurePreset": "windows-msvc"
+    },
+    {
+      "name": "browser",
+      "configurePreset": "browser"
     }
   ],
   "testPresets": [

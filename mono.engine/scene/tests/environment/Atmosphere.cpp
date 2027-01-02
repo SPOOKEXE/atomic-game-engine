@@ -2,6 +2,7 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Part.hpp>
@@ -14,8 +15,16 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.atmosphere")
 
@@ -28,9 +37,7 @@ using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::scene::Atmosphere;
 using engine::scene::AtmosphereClass;
-using engine::scene::AtmosphereOf;
 using engine::scene::Clouds;
-using engine::scene::CloudsOf;
 using engine::scene::Environment;
 using engine::scene::EnvironmentOf;
 using engine::scene::InstallServices;
@@ -64,8 +71,8 @@ TEST_CASE(
 
 	// Not the struct's own defaults, which describe a hazy day: a place that
 	// never asked for haze must not acquire it on load.
-	CHECK(AtmosphereOf(store).Density == Approx(0.0f));
-	CHECK_FALSE(CloudsOf(store).Enabled);
+	CHECK(EnvironmentOf(store).Air.Density == Approx(0.0f));
+	CHECK_FALSE(EnvironmentOf(store).CloudLayer.Enabled);
 
 	// A descendant walk rather than a child lookup, so a cloud layer under the
 	// atmosphere resolves too.
@@ -77,13 +84,13 @@ TEST_CASE(
 	Clouds layer;
 	layer.Cover = 0.75f;
 	store.Set(clouds, layer);
-	CHECK(CloudsOf(store).Cover == Approx(0.75f));
+	CHECK(EnvironmentOf(store).CloudLayer.Cover == Approx(0.75f));
 
 	// This module's fixture rule: found by class and never by name, so a script
 	// renaming `Lighting` cannot make the sky disappear.
 	REQUIRE(store.SetInstanceName(store.FindFirstRoot("Lighting"), "Weather"));
-	CHECK(AtmosphereOf(store).Density == Approx(0.6f));
-	CHECK(CloudsOf(store).Cover == Approx(0.75f));
+	CHECK(EnvironmentOf(store).Air.Density == Approx(0.6f));
+	CHECK(EnvironmentOf(store).CloudLayer.Cover == Approx(0.75f));
 }
 
 TEST_CASE("the resolved lighting carries the sky beside an undisturbed fog", "[scene][atmosphere]") {
@@ -127,6 +134,11 @@ TEST_CASE("the resolved lighting carries the sky beside an undisturbed fog", "[s
 	CHECK(resolved.EnvironmentState.CloudLayer.Cover == Approx(0.3f));
 	CHECK(resolved.EnvironmentState.CloudLayer.WindSpeed == Approx(12.0f));
 	CHECK(resolved.EnvironmentState.CloudLayer.WindDirection == Vector2{-2.0f, 3.0f});
+	const engine::core::Vector3 breeze = BreezeOf(resolved.EnvironmentState.CloudLayer);
+	CHECK(breeze.X == Approx(-12.0 / std::sqrt(13.0)));
+	CHECK(breeze.Y == 0.0f);
+	CHECK(breeze.Z == Approx(18.0 / std::sqrt(13.0)));
+	CHECK(BreezeOf(Clouds{.WindDirection = {}}) == engine::core::Vector3{});
 	CHECK_FALSE(resolved.EnvironmentState.HasAtmosphereCompute);
 	CHECK(resolved.EnvironmentState.HasClouds);
 }
@@ -333,7 +345,7 @@ TEST_CASE("authored values out of range are clamped on resolve", "[scene][atmosp
 	air.Haze = -2.0f;
 	AddAtmosphere(store, air);
 
-	const Atmosphere resolved = AtmosphereOf(store);
+	const Atmosphere resolved = EnvironmentOf(store).Air;
 	CHECK(resolved.Density == Approx(1.0f));
 	CHECK(resolved.Offset == Approx(-1.0f));
 	CHECK(resolved.Glare == Approx(10.0f));
@@ -345,16 +357,38 @@ TEST_CASE("authored values out of range are clamped on resolve", "[scene][atmosp
 	shape.Steps = 500;
 	shape.Thickness = 0.0f;
 	shape.CellSize = -1.0f;
+	shape.Scattering = 3.0f;
 	store.Set(cloud, shape);
 
 	const Environment environment = EnvironmentOf(store);
 	CHECK(environment.CloudVolume.Steps == 64);
 	CHECK(environment.CloudVolume.Thickness == Approx(0.001f));
 	CHECK(environment.CloudVolume.CellSize == Approx(0.001f));
+	CHECK(environment.CloudVolume.Scattering == 1.0f);
+
+	// A row keeps how far light spreads, and one saved before that reads as none.
+	const auto &type =
+		engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::scene::CloudCompute>());
+	engine::core::ByteWriter row;
+	shape.Scattering = 0.6f;
+	type.Write(row, &shape, 1);
+	engine::scene::CloudCompute read;
+	engine::core::ByteReader input(row.Bytes());
+	type.Read(input, &read, 1);
+	CHECK(input.Remaining() == 0);
+	CHECK(read.Scattering == 0.6f);
+	CHECK(read.CellSize == -1.0f);
+	engine::core::ByteReader old(row.Bytes().subspan(4, row.Bytes().size() - 8));
+	type.Read(old, &read, 1);
+	CHECK_FALSE(old.Failed());
+	CHECK(old.Remaining() == 0);
+	CHECK(read.Scattering == 0.0f);
+	CHECK(read.CellSize == -1.0f);
+	CHECK(read.Steps == 500);
 }
 
 TEST_CASE(
-	"a cloud with a weather source draws that weather and shadows from its child",
+	"a cloud with a weather source draws that weather with its own shadow settings",
 	"[scene][atmosphere][weather]"
 ) {
 	RegisterSceneClasses();
@@ -384,18 +418,35 @@ TEST_CASE(
 	CHECK(environment.CloudLayer.Cover == Approx(0.4f));
 	CHECK(environment.Weather.ShadowStrength == Approx(0.3f));
 
-	// A `CloudShadows` child replaces the weather's shadow settings.
-	const Entity shadows = store.CreateInstance(Classes::Find(Name("CloudShadows")), "CloudShadows");
-	REQUIRE(store.SetParent(shadows, cloud));
-	engine::scene::CloudShadows settings;
-	settings.Strength = 0.9f;
-	settings.Enabled = false;
-	store.Set(shadows, settings);
+	// The cloud reads what a new one would have, and the first write gives it settings
+	// of its own, which replace the weather's.
+	const auto number = [&](Entity on, const char *name) {
+		float value = 0.0f;
+		REQUIRE(store.GetProperty(on, Name(name), &value, sizeof(value)));
+		return value;
+	};
+	CHECK(number(cloud, "ShadowStrength") == Approx(0.7f));
+	CHECK(number(weather, "ShadowStrength") == Approx(0.3f));
+	CHECK_FALSE(store.Has<engine::scene::CloudShadows>(cloud));
+	const float strength = 0.9f, wild = 7.0f, none = std::numeric_limits<float>::quiet_NaN();
+	const bool off = false;
+	const int32_t negative = -1, cascades = 2;
+	CHECK_FALSE(store.SetProperty(cloud, Name("ShadowStrength"), &none, sizeof(none)));
+	REQUIRE(store.SetProperty(cloud, Name("ShadowStrength"), &wild, sizeof(wild)));
+	CHECK(number(cloud, "ShadowStrength") == Approx(1.0f));
+	REQUIRE(store.SetProperty(cloud, Name("ShadowStrength"), &strength, sizeof(strength)));
+	REQUIRE(store.SetProperty(cloud, Name("ShadowsEnabled"), &off, sizeof(off)));
+	CHECK_FALSE(store.SetProperty(cloud, Name("ShadowCascades"), &negative, sizeof(negative)));
+	REQUIRE(store.SetProperty(cloud, Name("ShadowCascades"), &cascades, sizeof(cascades)));
+	// The weather's own property of that name is still the weather's.
+	REQUIRE(store.SetProperty(weather, Name("ShadowCascades"), &cascades, sizeof(cascades)));
+	CHECK_FALSE(store.Has<engine::scene::CloudShadows>(weather));
+	CHECK(EnvironmentOf(store).Weather.ShadowCascades == 2);
 	environment = EnvironmentOf(store);
 	CHECK(environment.Weather.ShadowStrength == Approx(0.9f));
 	CHECK_FALSE(environment.Weather.ShadowsEnabled);
 
-	// A saved world keeps the link and the shadow child.
+	// A saved world keeps the link and the shadows.
 	engine::core::ByteWriter saved;
 	REQUIRE(store.Save(saved));
 	Store loaded("atmosphere_test.cloud_source_loaded");
@@ -412,7 +463,7 @@ TEST_CASE(
 	CHECK(environment.CloudProvider == weather);
 	CHECK(environment.CloudLayer.Cover != Approx(0.4f));
 
-	// With no weather to draw, the cloud keeps the settings of its shadow child.
+	// With no weather to draw, the cloud keeps its own settings.
 	store.Destroy(weather);
 	environment = EnvironmentOf(store);
 	CHECK(environment.HasClouds);
@@ -420,4 +471,118 @@ TEST_CASE(
 	CHECK_FALSE(environment.Weather.Enabled);
 	CHECK(environment.Weather.ShadowStrength == Approx(0.9f));
 	CHECK_FALSE(environment.Weather.ShadowsEnabled);
+}
+
+TEST_CASE("a retired CloudShadows instance still sets its cloud's shadows", "[scene][atmosphere][weather]") {
+	RegisterSceneClasses();
+	const auto retiredClass = Classes::Find(Name("CloudShadows"));
+	const auto described = Classes::Describe(retiredClass);
+	CHECK_FALSE(described.StudioVisible);
+	CHECK(described.Creatable);
+	// The note names properties the cloud has.
+	const auto cloudProperties = Classes::Describe(Classes::Find(Name("CloudCompute"))).Properties;
+	size_t named = 0;
+	for (const auto &property : cloudProperties)
+		named += property.Name.Text().starts_with("Shadow") &&
+				 described.Retired.find(property.Name.Text()) != std::string_view::npos;
+	CHECK(named == 6);
+	const std::string parentClass = GENERATE(std::string("CloudCompute"), std::string("WeatherCompute"));
+	Store store("atmosphere_test.retired_shadows");
+	const Entity cloud = store.CreateInstance(Classes::Find(Name(parentClass)), "Clouds");
+	REQUIRE(store.SetParent(cloud, Lighting(store)));
+
+	// As a script does it: made, written, put under the cloud, and written again.
+	const Entity shadows = store.CreateInstance(retiredClass, "Shadows");
+	const auto write = [&](const char *name, auto value) {
+		REQUIRE(store.SetProperty(shadows, Name(name), &value, sizeof(value)));
+	};
+	write("Strength", 0.4f);
+	engine::scene::FoldCloudShadows(store);
+	CHECK(EnvironmentOf(store).Weather.ShadowStrength == Approx(0.7f));
+	REQUIRE(store.SetParent(shadows, cloud));
+	engine::scene::FoldCloudShadows(store);
+	Environment environment = EnvironmentOf(store);
+	CHECK(environment.Weather.ShadowStrength == Approx(0.4f));
+	CHECK(environment.Weather.ShadowsEnabled);
+	write("Enabled", false);
+	write("DistanceMetres", 512.0f);
+	engine::scene::FoldCloudShadows(store);
+	environment = EnvironmentOf(store);
+	CHECK_FALSE(environment.Weather.ShadowsEnabled);
+	CHECK(environment.Weather.ShadowDistanceMetres == Approx(512.0f));
+	CHECK(store.Has<engine::scene::CloudShadows>(cloud) == (parentClass == "CloudCompute"));
+
+	// One that has not changed writes nothing.
+	store.Observe<engine::scene::CloudShadows>();
+	store.Observe<engine::scene::WeatherCompute>();
+	const uint64_t settled = store.ComponentChangeVersion<engine::scene::CloudShadows>() +
+							 store.ComponentChangeVersion<engine::scene::WeatherCompute>();
+	engine::scene::FoldCloudShadows(store);
+	CHECK(
+		store.ComponentChangeVersion<engine::scene::CloudShadows>() +
+			store.ComponentChangeVersion<engine::scene::WeatherCompute>() ==
+		settled
+	);
+	// Nor does one that hangs under something else.
+	REQUIRE(store.SetParent(shadows, Lighting(store)));
+	CHECK_FALSE(engine::scene::FoldCloudShadows(store, shadows));
+}
+
+TEST_CASE("cloud shadows out of a file or off the wire are in range", "[scene][atmosphere][weather]") {
+	RegisterSceneClasses();
+	const float broken[]{
+		std::numeric_limits<float>::quiet_NaN(),
+		std::numeric_limits<float>::infinity(),
+		-std::numeric_limits<float>::infinity()
+	};
+	const engine::scene::CloudShadows plain;
+	const auto &type =
+		engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::scene::CloudShadows>());
+	const auto crossed = [&](const engine::scene::CloudShadows &sent) {
+		engine::core::ByteWriter bytes;
+		type.Write(bytes, &sent, 1);
+		std::vector<std::byte> row(bytes.Bytes().begin(), bytes.Bytes().end());
+		// The bool is last, and any byte that is not zero means true.
+		if (sent.Enabled) row.back() = std::byte{200};
+		engine::core::ByteReader reader(row);
+		engine::scene::CloudShadows read;
+		type.Read(reader, &read, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(reader.Remaining() == 0);
+		uint8_t stored = 0;
+		std::memcpy(&stored, &read.Enabled, 1);
+		CHECK(stored == (sent.Enabled ? 1 : 0));
+		return read;
+	};
+	engine::scene::CloudShadows good;
+	good.Strength = 0.25f;
+	good.DistanceMetres = 100.0f;
+	good.Resolution = 512;
+	good.Cascades = 3;
+	good.UpdateSeconds = 0.5f;
+	good.Enabled = false;
+	CHECK(crossed(good) == good);
+
+	for (const float value : broken) {
+		engine::scene::CloudShadows bad;
+		bad.Strength = bad.DistanceMetres = bad.UpdateSeconds = value;
+		CHECK(crossed(bad) == plain);
+	}
+	engine::scene::CloudShadows wild;
+	wild.Strength = wild.DistanceMetres = wild.UpdateSeconds = -3.0f;
+	wild.Resolution = wild.Cascades = 0;
+	engine::scene::CloudShadows read = crossed(wild);
+	CHECK(read.Strength == 0.0f);
+	CHECK(read.DistanceMetres == 0.0f);
+	CHECK(read.UpdateSeconds == 0.01f);
+	CHECK(read.Resolution == 32);
+	CHECK(read.Cascades == 1);
+	wild.Strength = wild.DistanceMetres = wild.UpdateSeconds = std::numeric_limits<float>::max();
+	wild.Resolution = wild.Cascades = std::numeric_limits<uint32_t>::max();
+	read = crossed(wild);
+	CHECK(read.Strength == 1.0f);
+	CHECK(read.DistanceMetres == 1048576.0f);
+	CHECK(read.UpdateSeconds == 30.0f);
+	CHECK(read.Resolution == 2048);
+	CHECK(read.Cascades == 4);
 }

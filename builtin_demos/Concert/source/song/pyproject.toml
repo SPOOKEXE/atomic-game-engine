@@ -1,0 +1,13 @@
+[project]
+name="concertsong"
+version="0"
+requires-python=">=3.11,<3.13"
+dependencies=["numpy","scipy","soundfile","pyworld","kokoro>=0.9","torch==2.6.0","setuptools<81"]
+[tool.uv]
+package=false
+[[tool.uv.index]]
+name="cpu"
+url="https://download.pytorch.org/whl/cpu"
+explicit=true
+[tool.uv.sources]
+torch={index="cpu"}

@@ -202,9 +202,10 @@ TEST_CASE("a world whose host dies goes on from its copy on a host that joins la
 	CHECK(fleet.Where("arena").Host == Name("third"));
 	CHECK(fleet.Where("arena").Losses == 1);
 
-	// From the copy: not from nothing, and not from later than it was lost.
+	// From the copy: not from nothing, and not from later than it was lost. A copy
+	// holds the beat it was taken on, whose message may have died with the host.
 	CHECK(fleet.Heard("arena", "Resumed") > 0);
-	CHECK(fleet.Heard("arena", "Resumed") <= before);
+	CHECK(fleet.Heard("arena", "Resumed") <= before + 1);
 	CHECK(fleet.Heard("arena", "Markers") == 1);
 
 	// The world that kept its host never noticed.

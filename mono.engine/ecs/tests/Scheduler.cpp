@@ -1,4 +1,8 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/core/SystemScope.hpp>
+#include <engine/core/SystemSpans.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -293,6 +297,39 @@ TEST_CASE("parallel system timings are reported on the frame owner", "[scheduler
 	REQUIRE(second != spans.end());
 	CHECK(first->Reported);
 	CHECK(second->Reported);
+}
+
+TEST_CASE("the coarse frame graph keeps the systems a real tick ran", "[scheduler]") {
+	Store store("test");
+	Scheduler scheduler;
+	const auto work = [] { ENGINE_PROFILE_CAT("inside", engine::core::ProfileCategory::Physics); };
+	std::vector<engine::core::ProfileCategory> seen;
+	scheduler.Add("first", Phase::Simulation, [&](Store &) {
+		seen.push_back(engine::core::CurrentSystem());
+		work();
+	});
+	scheduler.SetCategory("first", engine::core::ProfileCategory::Physics);
+	scheduler.Add("second", Phase::PostSimulation, [&](Store &) { work(); });
+
+	FrameGraph::SetEnabled(true);
+	FrameGraph::BeginFrame();
+	scheduler.Tick(store, 0.016f);
+	FrameGraph::EndFrame();
+	std::vector<engine::core::FrameSpan> folded;
+	engine::core::FoldToSystems(FrameGraph::Spans(), folded);
+	FrameGraph::SetEnabled(false);
+
+	const auto count = [&](std::string_view name) {
+		return std::count_if(folded.begin(), folded.end(), [&](const auto &span) {
+			return span.Name == name;
+		});
+	};
+	CHECK(seen == std::vector{engine::core::ProfileCategory::Physics});
+	CHECK(count(engine::core::SCHEDULER_SPAN) == 1);
+	CHECK(count("first") == 1);
+	CHECK(count("second") == 1);
+	// Physics inside the physics system says nothing new. Inside the other it does.
+	CHECK(count("inside") == 1);
 }
 
 // Phase order is fixed and does not need a named edge.
@@ -1147,6 +1184,105 @@ TEST_CASE("parallel self replacement keeps the running callable alive", "[schedu
 	CHECK_FALSE(destroyedDuringCall.load());
 	CHECK(scheduler.SystemRevision("self-0") == 2);
 	CHECK(scheduler.SystemRevision("self-1") == 2);
+}
+
+TEST_CASE("the delta profiler tells systems that write from those that only work", "[ecs][scheduler]") {
+	using engine::core::DeltaProfile;
+	struct Moved {
+		int Value = 0;
+	};
+	Store store("updates");
+	store.Observe<Moved>();
+	const Entity entity = store.Create();
+	store.Set(entity, Moved{});
+	store.ClearChanges();
+
+	Scheduler scheduler;
+	scheduler.Add("writes", Phase::Simulation, [entity](Store &world) {
+		world.GetMutable<Moved>(entity)->Value++;
+		world.GetMutable<Moved>(entity)->Value++;
+	});
+	// Waits longer than a look takes, and finds nothing to do.
+	scheduler.Add("searches", Phase::Simulation, [](Store &) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+		while (std::chrono::steady_clock::now() < until) {}
+	});
+	DeltaProfile::SetEnabled(true);
+	DeltaProfile::Reset();
+	for (int tick = 0; tick < 3; tick++) {
+		scheduler.Tick(store, 0.1f);
+		store.ClearChanges();
+		DeltaProfile::EndFrame();
+	}
+	// The same value written again is a write and nothing new.
+	store.GetMutable<Moved>(entity);
+	store.ClearChanges();
+	DeltaProfile::EndFrame();
+	// A row that goes to another table and back.
+	struct Tag {};
+	store.Set(entity, Tag{});
+	store.Remove<Tag>(entity);
+	store.ClearChanges();
+	DeltaProfile::EndFrame();
+	// A tick in which nobody writes leaves no row of its own.
+	store.ClearChanges();
+	DeltaProfile::EndFrame();
+	engine::core::DeltaSample sample;
+	DeltaProfile::Read(sample);
+	DeltaProfile::SetEnabled(false);
+
+	const auto total = [&sample](std::string_view name) {
+		for (const engine::core::DeltaSource &source : sample.Sources)
+			if (source.Name == name) return source.Total;
+		return engine::core::DeltaCount{};
+	};
+	CHECK(total("system.writes") == engine::core::DeltaCount{3, 3, 3});
+	CHECK(total("system.searches") == engine::core::DeltaCount{3, 3, 0});
+	CHECK(total("ecs.rows.moved") == engine::core::DeltaCount{1, 2, 2});
+	engine::core::DeltaCount written;
+	for (const engine::core::DeltaSource &source : sample.Sources)
+		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Moved")) written = source.Total;
+	// Two writes a tick to one entity, and then the empty one.
+	CHECK(written == engine::core::DeltaCount{4, 7, 3});
+	CHECK(sample.Frames.back() == engine::core::DeltaCount{});
+}
+
+TEST_CASE("the delta profiler tells new values from old ones among many rows", "[ecs][scheduler]") {
+	using engine::core::DeltaProfile;
+	struct Placed {
+		uint64_t Value = 0;
+	};
+	Store store("updates.many");
+	store.Observe<Placed>();
+	constexpr size_t MANY = 10'000;
+	std::vector<Entity> rows;
+	for (size_t at = 0; at < MANY; at++) {
+		// A client has both kinds in one world.
+		rows.push_back(at % 2 == 0 ? store.Create() : store.CreatePredicted());
+		store.Set(rows.back(), Placed{at});
+	}
+	const auto writeAll = [&](size_t changed) {
+		for (size_t at = 0; at < MANY; at++) {
+			Placed *value = store.GetMutable<Placed>(rows[at]);
+			if (at < changed) value->Value += MANY;
+		}
+		store.ClearChanges();
+		DeltaProfile::EndFrame();
+	};
+	DeltaProfile::SetEnabled(true);
+	DeltaProfile::Reset();
+	writeAll(0);
+	DeltaProfile::Reset();
+	writeAll(0);
+	writeAll(123);
+	engine::core::DeltaSample sample;
+	DeltaProfile::Read(sample);
+	DeltaProfile::SetEnabled(false);
+	engine::core::DeltaCount written;
+	for (const engine::core::DeltaSource &source : sample.Sources)
+		if (source.Name.starts_with("ecs.written.") && source.Name.ends_with("Placed"))
+			written = source.Total;
+	CHECK(written == engine::core::DeltaCount{2, 2 * MANY, 123});
 }
 
 TEST_CASE("scheduler registration witness tracks edits and assignment", "[ecs][scheduler]") {

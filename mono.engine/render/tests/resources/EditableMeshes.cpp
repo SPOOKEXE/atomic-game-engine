@@ -1,8 +1,13 @@
 // Host conversion and device upload checks for editable resource ownership.
 
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "resources/EditableConversions.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/Renderer.hpp>
@@ -10,16 +15,24 @@
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
 #include <array>
 #include <chrono>
+#include <cstring>
+#include <limits>
+#include <memory>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -85,6 +98,183 @@ TEST_CASE(
 		CHECK(trianglesFrom(world) > 0);
 		// Another world's view never reaches it, even though the name is the same.
 		CHECK(trianglesFrom(core::Name("editable.other-world")) == 0);
+	}
+
+	// Ground that only stops things takes no room on the device until it is shown.
+	{
+		ecs::Store store("editable.ground");
+		const auto ground = store.CreateInstance(scene::EditableMeshClass(), "ground");
+		REQUIRE(scene::AddVertex(store, ground, {-1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {0, 0, 1}));
+		REQUIRE(scene::AddTriangle(store, ground, 0, 2, 1));
+		store.Set(ground, scene::TerrainChunk{});
+		scene::Visual visual;
+		visual.Visible = false;
+		store.Set(ground, visual);
+		const core::Name owner("editable:ground"), name = scene::EditableMeshContentName(store, ground);
+		render::EditableMeshUploader uploader;
+		core::Vector3 extent;
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK_FALSE(fixture.Render.MeshExtentOf(name, extent, owner));
+		visual.Visible = true;
+		store.Set(ground, visual);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		CHECK(fixture.Render.MeshExtentOf(name, extent, owner));
+	}
+
+	// A world whose meshes stand still is not walked again, whatever else moves, and
+	// each way a mesh can change is still seen.
+	{
+		ecs::Store store("editable.still");
+		store.Observe<scene::EditableMesh>();
+		store.Observe<scene::Visual>();
+		const core::Name owner("editable:still");
+		render::EditableMeshUploader uploader;
+		std::vector<ecs::Entity> meshes;
+		for (int count = 0; count < 20; ++count) {
+			const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "still");
+			REQUIRE(scene::AddVertex(store, mesh, {-1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {0, float(count), 1}));
+			REQUIRE(scene::AddTriangle(store, mesh, 0, 2, 1));
+			meshes.push_back(mesh);
+		}
+		const auto still = [&] {
+			CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+			CHECK(uploader.Looked() == 0);
+		};
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 20);
+		CHECK(uploader.Looked() == 20);
+		still();
+		store.ClearChanges();
+		still();
+		store.Set(store.Create(), scene::Visual{});
+		still();
+		// Cleared before anybody looked.
+		REQUIRE(scene::AddVertex(store, meshes[3], {0, 0, 5}));
+		store.ClearChanges();
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		still();
+		// Ground nobody sees counts as done, until somebody sees it.
+		scene::Visual visual;
+		visual.Visible = false;
+		const auto ground = store.CreateInstance(scene::EditableMeshClass(), "ground");
+		REQUIRE(scene::AddVertex(store, ground, {-1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {0, 0, 1}));
+		REQUIRE(scene::AddTriangle(store, ground, 0, 2, 1));
+		store.Set(ground, scene::TerrainChunk{});
+		store.Set(ground, visual);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		still();
+		visual.Visible = true;
+		store.Set(ground, visual);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		still();
+		// One that goes is let go two refreshes later, as without all this.
+		const core::Name gone = scene::EditableMeshContentName(store, meshes[5]);
+		core::Vector3 extent;
+		store.DestroyInstance(meshes[5]);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK_FALSE(fixture.Render.MeshExtentOf(gone, extent, owner));
+		still();
+		// Another owner has seen none of them.
+		CHECK(uploader.Refresh(store, fixture.Render, core::Name("editable:still-too")) == 20);
+	}
+
+	// A mesh leaves the device with its entity, unless something still draws it.
+	{
+		ecs::Store store("editable.gone");
+		const core::Name owner("editable:gone");
+		render::EditableMeshUploader uploader;
+		const auto make = [&](const char *called) {
+			const auto mesh = store.CreateInstance(scene::EditableMeshClass(), called);
+			REQUIRE(scene::AddVertex(store, mesh, {-1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {0, 0, 1}));
+			REQUIRE(scene::AddTriangle(store, mesh, 0, 2, 1));
+			return mesh;
+		};
+		const auto resident = [&](core::Name name) {
+			core::Vector3 extent;
+			return fixture.Render.MeshExtentOf(name, extent, owner);
+		};
+		const auto refresh = [&](int times) {
+			for (int time = 0; time < times; ++time)
+				(void)uploader.Refresh(store, fixture.Render, owner);
+		};
+		const auto left = make("left"), kept = make("kept"), plant = make("plant"), alone = make("alone");
+		const core::Name leftName = scene::EditableMeshContentName(store, left),
+						 keptName = scene::EditableMeshContentName(store, kept),
+						 plantName = scene::EditableMeshContentName(store, plant),
+						 aloneName = scene::EditableMeshContentName(store, alone);
+		const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "part");
+		scene::Visual visual;
+		visual.Mesh = keptName;
+		store.Set(part, visual);
+		const ecs::Entity grower = store.Create();
+		scene::FoliageSpecies species;
+		species.Meshes[1] = plantName;
+		store.Set(grower, species);
+		refresh(1);
+		REQUIRE(resident(leftName));
+		REQUIRE(resident(aloneName));
+
+		// Held by a script with no parent, and drawn by nobody: it is still there.
+		REQUIRE(store.SetParent(alone, ecs::NULL_ENTITY));
+		store.DestroyInstance(left);
+		store.DestroyInstance(kept);
+		store.DestroyInstance(plant);
+		refresh(1);
+		// The view of that frame may have been collected before.
+		CHECK(resident(leftName));
+		refresh(3);
+		CHECK_FALSE(resident(leftName));
+		CHECK(resident(keptName));
+		CHECK(resident(plantName));
+		CHECK(resident(aloneName));
+
+		// The last row that draws one takes it along, whichever kind of row it is.
+		visual.Mesh = aloneName;
+		store.Set(part, visual);
+		refresh(2);
+		CHECK_FALSE(resident(keptName));
+		CHECK(resident(plantName));
+		species.Meshes[1] = {};
+		store.Set(grower, species);
+		refresh(2);
+		CHECK_FALSE(resident(plantName));
+
+		// Given up and taken up by a part in one frame, it never leaves.
+		const auto late = make("late");
+		const core::Name lateName = scene::EditableMeshContentName(store, late);
+		refresh(1);
+		store.DestroyInstance(late);
+		visual.Mesh = lateName;
+		store.Set(part, visual);
+		refresh(4);
+		CHECK(resident(lateName));
+		CHECK(resident(aloneName));
+		// And the renderer takes a name back in the frame it let it go.
+		assets::MeshData again = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		REQUIRE(fixture.Render.DropMesh(lateName, owner));
+		REQUIRE(fixture.Render.AddMesh(lateName, again, owner));
+		CHECK(resident(lateName));
+
+		// Travelling: what comes in takes the place of what went.
+		const size_t before = render::RendererAccess::State(fixture.Render)->Meshes.Count();
+		std::vector<ecs::Entity> chunks;
+		for (int step = 0; step < 40; ++step) {
+			chunks.push_back(make("chunk"));
+			if (chunks.size() > 4) {
+				store.DestroyInstance(chunks.front());
+				chunks.erase(chunks.begin());
+			}
+			refresh(1);
+		}
+		CHECK(render::RendererAccess::State(fixture.Render)->Meshes.Count() <= before + 6);
 	}
 
 	// Two stores whose entity handles collide upload under their own owners.
@@ -375,6 +565,22 @@ TEST_CASE("face colours become flat submesh runs", "[render][editablemeshes]") {
 	CHECK(built.Submeshes[1].FirstIndex == 3);
 	CHECK(built.Submeshes[1].IndexCount == 3);
 	CHECK(built.Indices.size() == 6);
+	// The vertices bring their own colours too, as the mesh is opaque and has two.
+	const auto paintOf = [](const engine::assets::MeshData &data) {
+		return data.Attributes[engine::assets::MeshData::PAINT];
+	};
+	REQUIRE(paintOf(built).size() == 6);
+	CHECK(paintOf(built)[2] == std::array{1.0f, 0.0f, 0.0f, 1.0f});
+	CHECK(paintOf(built)[3] == std::array{0.0f, 0.0f, 1.0f, 1.0f});
+	CHECK(engine::render::DeriveMesh(built).Clusters.size() == 1);
+	EditableMesh clear = mesh;
+	clear.Alphas.assign(6, 0.5f);
+	CHECK(paintOf(engine::render::BuildMeshData(clear)).empty());
+	EditableMesh packed = mesh;
+	packed.Packing.Attributes = static_cast<uint8_t>(engine::scene::EditablePackingAttribute::Position);
+	packed.Packing.Format = engine::scene::EditablePackingFormat::Unsigned16;
+	REQUIRE(packed.Packing.Enabled());
+	CHECK(paintOf(engine::render::BuildMeshData(packed)).empty());
 
 	// Two colours a display cannot tell apart do not cost two draw runs.
 	mesh.Colours.assign(3, Color3{0.5f, 0.5f, 0.5f});
@@ -382,6 +588,7 @@ TEST_CASE("face colours become flat submesh runs", "[render][editablemeshes]") {
 	const engine::assets::MeshData merged = engine::render::BuildMeshData(mesh);
 	REQUIRE(merged.Submeshes.size() == 1);
 	CHECK(merged.Submeshes.front().IndexCount == 6);
+	CHECK(paintOf(merged).empty());
 }
 
 namespace {
@@ -442,5 +649,300 @@ TEST_CASE("every packed editable attribute and codec has an explicit result", "[
 		REQUIRE(packed.IsValid());
 		CHECK(packed.Streams[0].ByteCount == expected);
 		CHECK(packed.Vertices.size() < mesh.Positions.size() * sizeof(engine::assets::MeshVertex));
+	}
+}
+
+namespace {
+	// The warnings logged while it lives.
+	struct Warnings {
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink =
+			std::make_shared<spdlog::sinks::callback_sink_mt>([this](const spdlog::details::log_msg &entry) {
+				if (entry.level == spdlog::level::warn)
+					Lines.emplace_back(entry.payload.data(), entry.payload.size());
+			});
+
+		Warnings() {
+			engine::core::Log::Logger().sinks().push_back(Sink);
+		}
+		~Warnings() {
+			std::erase(engine::core::Log::Logger().sinks(), Sink);
+		}
+	};
+}
+
+TEST_CASE("a mesh with a broken number says so once and not while it is built", "[render][editablemeshes]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	const Warnings warnings;
+	// Without a device: the refusal comes before one is asked for.
+	render::Renderer renderer;
+	render::EditableMeshUploader uploader;
+	ecs::Store store("editable.broken");
+	const auto part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "Bed");
+	const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "Frost");
+	REQUIRE(store.SetParent(mesh, part));
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const auto refresh = [&] { (void)uploader.Refresh(store, renderer, core::Name("broken")); };
+
+	REQUIRE(scene::AddVertex(store, mesh, {-1, -1, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {1, nan, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {0, 1, 0}, {0, nan, 0}));
+	refresh();
+	CHECK(warnings.Lines.empty());
+
+	REQUIRE(scene::AddTriangle(store, mesh, 0, 1, 2));
+	refresh();
+	refresh();
+	REQUIRE(warnings.Lines.size() == 1);
+	CHECK(warnings.Lines[0].find("'Frost' in 'Bed'") != std::string::npos);
+	CHECK(warnings.Lines[0].find("2 of 3 vertices") != std::string::npos);
+	CHECK(warnings.Lines[0].find("position of vertex 1") != std::string::npos);
+
+	// An edit that leaves one of them broken is not said again.
+	REQUIRE(scene::SetVertexPosition(store, mesh, 1, {1, -1, 0}));
+	refresh();
+	CHECK(warnings.Lines.size() == 1);
+}
+
+namespace {
+	// A strip of `cells` squares with a slope in it, so its bytes differ by `lift`.
+	engine::ecs::Entity Strip(engine::ecs::Store &store, uint32_t cells, float lift) {
+		using namespace engine;
+		scene::EditableMeshGeometry geometry;
+		for (uint32_t x = 0; x <= cells; ++x)
+			for (uint32_t side = 0; side < 2; ++side) {
+				geometry.Positions.push_back({float(x), lift * float(x), float(side)});
+				geometry.Normals.push_back({0, 1, 0});
+				geometry.UVs.push_back({float(x) / float(cells), float(side)});
+				geometry.Colours.push_back(x % 2 == 0 ? Color3{1, 0, 0} : Color3{0, 0.5f, 1});
+				geometry.Alphas.push_back(0.0f);
+			}
+		for (uint32_t x = 0; x < cells; ++x) {
+			const uint32_t a = x * 2;
+			geometry.Indices.insert(geometry.Indices.end(), {a, a + 1, a + 2, a + 2, a + 1, a + 3});
+		}
+		const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "strip");
+		REQUIRE(
+			scene::ReplaceEditableMesh(store, mesh, std::move(geometry)) == scene::EditableMeshCommit::Applied
+		);
+		return mesh;
+	}
+
+	void DrawAt(engine::ecs::Store &store, engine::ecs::Entity mesh, float distance) {
+		using namespace engine;
+		const auto part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "part");
+		scene::Visual visual;
+		visual.Mesh = scene::EditableMeshContentName(store, mesh);
+		store.Set(part, visual);
+		store.Set(part, scene::Transform{core::CFrame(Vector3{0, 0, -distance})});
+	}
+
+	bool SameMesh(const engine::assets::MeshData &left, const engine::assets::MeshData &right) {
+		return left.Indices == right.Indices && left.Submeshes.size() == right.Submeshes.size() &&
+			   left.Vertices.size() == right.Vertices.size() && left.Minimum == right.Minimum &&
+			   left.Maximum == right.Maximum &&
+			   std::memcmp(
+				   left.Vertices.data(),
+				   right.Vertices.data(),
+				   left.Vertices.size() * sizeof(engine::assets::MeshVertex)
+			   ) == 0;
+	}
+}
+
+TEST_CASE("a conversion on a worker is the conversion made here", "[render][editablemeshes]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	ecs::Store store("editable.workers");
+	const auto plain = Strip(store, 300, 0.25f), packed = Strip(store, 40, 0.5f);
+	scene::EditablePacking packing;
+	packing.Attributes = static_cast<uint8_t>(scene::EditablePackingAttribute::Normal);
+	packing.Format = scene::EditablePackingFormat::Float16;
+	REQUIRE(scene::SetEditableMeshPacking(store, packed, packing));
+
+	render::EditableConversions conversions;
+	for (const auto entity : {plain, packed}) {
+		const EditableMesh &mesh = *store.Get<EditableMesh>(entity);
+		const auto conversion = conversions.Want(render::EditableSourceOf(store, entity, mesh));
+		conversions.Start(conversion);
+		// The same bytes again are the same conversion, whoever asks.
+		CHECK(conversions.Want(render::EditableSourceOf(store, entity, mesh)) == conversion);
+		conversions.Finish(std::array{conversion});
+		REQUIRE(conversion->Finished.Ready());
+		const render::ConvertedMesh &made = *conversion->Finished.Value();
+		const assets::MeshData here = render::BuildMeshData(mesh);
+		REQUIRE(made.Valid);
+		CHECK(SameMesh(*made.Built, here));
+		CHECK(made.UsesPacked == (entity == packed));
+		if (made.UsesPacked) {
+			const render::PackedMeshData bytes = render::BuildPackedMeshData(mesh);
+			CHECK(made.Packed.Vertices == bytes.Vertices);
+			CHECK(made.Packed.Indices == bytes.Indices);
+		} else {
+			const render::MeshDerived derived = render::DeriveMesh(here);
+			CHECK(made.Derived.Content == derived.Content);
+			CHECK(made.Derived.Clusters.size() == derived.Clusters.size());
+			CHECK(made.Derived.UvDensity == derived.UvDensity);
+			CHECK(made.Derived.RunUvDensity == derived.RunUvDensity);
+		}
+	}
+	CHECK(conversions.Made() == 2);
+
+	// One number of another mesh, and it is another mesh.
+	const auto other = Strip(store, 300, 0.25f);
+	REQUIRE(scene::SetVertexUV(store, other, 301, {9, 9}));
+	const auto conversion =
+		conversions.Want(render::EditableSourceOf(store, other, *store.Get<EditableMesh>(other)));
+	CHECK_FALSE(conversion->Started);
+}
+
+TEST_CASE("an unchanged mesh is converted once for all its worlds", "[render][editablemeshes]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	// Without a device nothing is ever accepted, which is the hardest case: the finished
+	// mesh is offered again and again and must not be made again.
+	render::Renderer renderer;
+	render::EditableMeshUploader uploader;
+	render::EditableMeshPacing pacing;
+	pacing.KeptBytes = size_t{1} << 20;
+	pacing.Eye = Vector3{};
+	ecs::Store server("editable.once.server"), client("editable.once.client");
+	const auto original = Strip(server, 20, 0.5f), copy = Strip(client, 20, 0.5f);
+	DrawAt(server, original, 5);
+	DrawAt(client, copy, 5);
+	const auto refresh = [&](int times) {
+		for (int time = 0; time < times; ++time) {
+			CHECK(uploader.Refresh(server, renderer, core::Name("once.server"), &pacing) == 0);
+			CHECK(uploader.Refresh(client, renderer, core::Name("once.client"), &pacing) == 0);
+		}
+	};
+	refresh(200);
+	CHECK(uploader.Converted() == 1);
+	CHECK(uploader.Waiting() == 2);
+	// Nor when the picture is one that somebody asked for.
+	for (int time = 0; time < 100; ++time)
+		CHECK(uploader.Refresh(server, renderer, core::Name("once.server")) == 0);
+	CHECK(uploader.Converted() == 1);
+
+	REQUIRE(scene::AddTriangle(client, copy, 0, 3, 5));
+	refresh(200);
+	CHECK(uploader.Converted() == 2);
+
+	client.DestroyInstance(copy);
+	refresh(1);
+	CHECK(uploader.Waiting() == 1);
+}
+
+TEST_CASE("a mesh nothing draws waits until it stands still", "[render][editablemeshes]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::Renderer renderer;
+	render::EditableMeshUploader uploader;
+	const render::EditableMeshPacing pacing;
+	ecs::Store store("editable.unseen");
+	const auto belt = Strip(store, 8, 0.5f);
+	const auto refresh = [&] { (void)uploader.Refresh(store, renderer, core::Name("unseen"), &pacing); };
+	// One that a script rewrites for an image graph is read out of the world, never drawn.
+	for (int time = 0; time < 200; ++time) {
+		REQUIRE(scene::AddTriangle(store, belt, 0, 1, 2 + time % 8));
+		refresh();
+	}
+	CHECK(uploader.Converted() == 0);
+	SECTION("a part that draws it takes it at once") {
+		DrawAt(store, belt, 5);
+		refresh();
+		CHECK(uploader.Converted() == 1);
+	}
+	SECTION("and one left alone is there for whoever names it") {
+		for (int time = 0; time < 100; ++time)
+			refresh();
+		CHECK(uploader.Converted() == 1);
+	}
+}
+
+TEST_CASE("paced uploads bring in a world a piece at a time", "[render][gpu][editablemeshes][.]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	constexpr size_t MESHES = 30;
+	ecs::Store store("editable.paced");
+	store.Observe<EditableMesh>();
+	store.Observe<scene::Visual>();
+	const core::Name owner("editable:paced");
+	std::vector<ecs::Entity> meshes;
+	for (size_t count = 0; count < MESHES; ++count) {
+		meshes.push_back(Strip(store, 20, 0.01f * float(count)));
+		DrawAt(store, meshes.back(), 5.0f + float(count));
+	}
+	render::EditableMeshUploader uploader;
+	render::EditableMeshPacing pacing;
+	pacing.UploadBytes = 1;
+	pacing.Eye = Vector3{};
+	size_t uploaded = 0;
+	for (size_t attempt = 0; attempt < BUILD_POLLS && uploaded < MESHES; ++attempt) {
+		const size_t now = uploader.Refresh(store, fixture.Render, owner, &pacing);
+		REQUIRE(now <= 1);
+		uploaded += now;
+		if (now == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(uploaded == MESHES);
+	CHECK(uploader.Converted() == MESHES);
+	CHECK(uploader.Waiting() == 0);
+	CHECK(uploader.Refresh(store, fixture.Render, owner, &pacing) == 0);
+	CHECK(uploader.Looked() == 0);
+
+	// What is on the device is what an upload without pacing puts there.
+	const core::Name whole("editable:whole");
+	render::EditableMeshUploader serial;
+	CHECK(serial.Refresh(store, fixture.Render, whole) == MESHES);
+	for (const auto mesh : meshes) {
+		const core::Name name = scene::EditableMeshContentName(store, mesh);
+		assets::MeshData paced, direct;
+		REQUIRE(fixture.Render.CopyMesh(name, paced, 4096, 16384, owner) == render::MeshCopyStatus::Copied);
+		REQUIRE(fixture.Render.CopyMesh(name, direct, 4096, 16384, whole) == render::MeshCopyStatus::Copied);
+		CHECK(SameMesh(paced, direct));
+	}
+
+	// A small edit of what is drawn shows in the same call, also one that is no patch.
+	const uint64_t before =
+		fixture.Render.MeshRevision(scene::EditableMeshContentName(store, meshes[7]), owner);
+	REQUIRE(scene::AddTriangle(store, meshes[7], 0, 3, 5));
+	CHECK(uploader.Refresh(store, fixture.Render, owner, &pacing) == 1);
+	CHECK(fixture.Render.MeshRevision(scene::EditableMeshContentName(store, meshes[7]), owner) > before);
+	CHECK(uploader.Converted() == MESHES + 1);
+}
+
+TEST_CASE(
+	"a mesh that breaks while it is drawn keeps its last good shape", "[render][gpu][editablemeshes][.]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	const Warnings warnings;
+	render::EditableMeshUploader uploader;
+	ecs::Store store("editable.breaks");
+	const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "Cloth");
+	REQUIRE(scene::AddVertex(store, mesh, {-1, -1, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {1, -1, 0}));
+	REQUIRE(scene::AddVertex(store, mesh, {0, 1, 0}));
+	REQUIRE(scene::AddTriangle(store, mesh, 0, 1, 2));
+	const core::Name owner("breaks");
+	const core::Name name = scene::EditableMeshContentName(store, mesh);
+	REQUIRE(uploader.Refresh(store, fixture.Render, owner) == 1);
+	CHECK(warnings.Lines.empty());
+
+	// These edits go the short way, a patch of what is on the device.
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	for (size_t round = 1; round <= 2; ++round) {
+		const uint64_t drawn = fixture.Render.MeshRevision(name, owner);
+		REQUIRE(scene::SetVertexPosition(store, mesh, 0, {nan, -1, 0}));
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK(warnings.Lines.size() == round);
+		CHECK(fixture.Render.MeshRevision(name, owner) == drawn);
+		REQUIRE(scene::SetVertexPosition(store, mesh, 0, {-1, -2, 0}));
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		CHECK(warnings.Lines.size() == round);
 	}
 }

@@ -8,22 +8,35 @@
 // suite that holds that line.
 
 #include "DisplayColour.hpp"
+#include "RenderSettings.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "pipeline/StartupPipelines.hpp"
+#include "resources/BuiltInShaders.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "upscale/TemporalViews.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/core/Assert.hpp>
+#include <engine/core/Clock.hpp>
+#include <engine/core/Config.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
@@ -55,21 +68,9 @@ namespace engine::render {
 		uint32_t uniformBuffers,
 		uint32_t storageBuffers
 	) const {
-		// Staged under the owning module's name, so that two modules cannot
-		// collide on a common file name like fullscreen.vert. The built-in GLSL
-		// is `Engine::resources`, which is what that name is.
-		//
-		// The form comes from the device: the build stages a `.spv` and a `.msl`
-		// for every shader, and which of them SDL will accept is what
-		// `SDL_GetGPUShaderFormats` answered.
 		if (Compilation) Compilation->Operation(name);
-		const auto path = resources::Shader(name, Binary.Form);
-
-		const auto code = ReadFile(path);
-		if (code.empty()) {
-			ENGINE_ERROR("shader not found or empty: {}", path.string());
-			return nullptr;
-		}
+		const std::vector<uint8_t> code = BuiltInShaderCode(name);
+		if (code.empty()) return nullptr;
 
 		SDL_GPUShaderCreateInfo info{};
 		info.code = code.data();
@@ -81,7 +82,7 @@ namespace engine::render {
 		info.num_uniform_buffers = uniformBuffers;
 		info.num_storage_buffers = storageBuffers;
 
-		SDL_GPUShader *shader = SDL_CreateGPUShader(Device, &info);
+		SDL_GPUShader *shader = CreateDeviceShader(Device, info);
 		if (!shader) {
 			ENGINE_ERROR("SDL_CreateGPUShader failed for {}: {}", name, SDL_GetError());
 		}
@@ -107,31 +108,94 @@ namespace engine::render {
 		uint32_t threadsY,
 		uint32_t uniformBuffers
 	) const {
-		if (Compilation) Compilation->Operation(name);
-		const auto path = resources::Shader(name, Binary.Form);
-		const auto code = ReadFile(path);
-		if (code.empty()) {
-			ENGINE_ERROR("shader not found or empty: {}", path.string());
+		return LoadComputePipeline(
+			{name,
+			 samplers,
+			 readStorageBuffers,
+			 writeStorageTextures,
+			 writeStorageBuffers,
+			 threadsX,
+			 threadsY,
+			 uniformBuffers}
+		);
+	}
+
+	SDL_GPUComputePipeline *Renderer::Impl::LoadComputePipeline(const ComputeShape &shape) const {
+		if (Ahead != nullptr)
+			if (SDL_GPUComputePipeline *const made = Ahead->Take(shape); made != nullptr) return made;
+		return MakeComputePipeline(shape);
+	}
+
+	void Renderer::Impl::ReadyAhead() {
+		if (std::exchange(AheadTried, true) || !Caps.HasCompute || parallel::Jobs::WorkerCount() == 0) return;
+		Ahead = std::make_unique<AheadPipelines>(
+			Device, AheadPipelines::Slowest(), [this](const ComputeShape &shape) {
+				return MakeComputePipeline(shape);
+			}
+		);
+		AheadHeldAt = core::Clock::Seconds();
+	}
+
+	bool Renderer::Impl::MakesBehind() const {
+		return Ahead != nullptr;
+	}
+
+	void Renderer::Impl::HoldAhead() {
+		AheadGoes = false;
+		AheadHeldAt = core::Clock::Seconds();
+		if (Ahead != nullptr) Ahead->Hold();
+	}
+
+	void Renderer::Impl::LookAhead() {
+		// Seconds without a wait after which no more of a new world's shaders are expected.
+		constexpr double CALM = 0.5;
+		if (Ahead != nullptr && !AheadGoes && core::Clock::Seconds() - AheadHeldAt >= CALM) StartAhead();
+	}
+
+	void Renderer::Impl::StartAhead() {
+		AheadGoes = true;
+		Ahead->Resume();
+		if (std::exchange(WaterTried, true) || (Water != nullptr && Water->PipelinesTried)) return;
+		WaterAhead = std::make_shared<WaterBuild>(*this);
+		ShaderBuild::RunBehind(Ahead->Tasks(), {WaterAhead, &WaterAhead->Build});
+	}
+
+	void Renderer::Impl::EndAhead() {
+		Ahead.reset();
+		WaterAhead.reset();
+		AheadTried = WaterTried = AheadGoes = false;
+	}
+
+	SDL_GPUComputePipeline *Renderer::Impl::MakeComputePipeline(const ComputeShape &shape) const {
+		// `RecordRayLighting` leaves the rasteriser's own light where a program that traces is missing. Only
+		// there: the programs around these have nothing to stand in for them.
+		if (std::string_view(shape.Name).starts_with("ray-lighting-") &&
+			!core::Config::Read(settings::TRACED_LIGHT).Boolean)
 			return nullptr;
-		}
+		const std::vector<uint8_t> code = BuiltInShaderCode(shape.Name);
+		if (code.empty()) return nullptr;
 
 		SDL_GPUComputePipelineCreateInfo info{};
 		info.code = code.data();
 		info.code_size = code.size();
 		info.entrypoint = Binary.EntryPoint;
 		info.format = Binary.Format;
-		info.num_samplers = samplers;
-		info.num_readonly_storage_buffers = readStorageBuffers;
-		info.num_readwrite_storage_textures = writeStorageTextures;
-		info.num_readwrite_storage_buffers = writeStorageBuffers;
-		info.num_uniform_buffers = uniformBuffers;
-		info.threadcount_x = threadsX;
-		info.threadcount_y = threadsY;
+		info.num_samplers = shape.Samplers;
+		info.num_readonly_storage_buffers = shape.ReadBuffers;
+		info.num_readwrite_storage_textures = shape.WriteImages;
+		info.num_readwrite_storage_buffers = shape.WriteBuffers;
+		info.num_uniform_buffers = shape.Uniforms;
+		info.threadcount_x = shape.ThreadsX;
+		info.threadcount_y = shape.ThreadsY;
 		info.threadcount_z = 1;
 
-		SDL_GPUComputePipeline *pipeline = SDL_CreateGPUComputePipeline(Device, &info);
+		SDL_GPUComputePipeline *pipeline = CreateDeviceCompute(Device, info);
 		if (!pipeline) {
-			ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", name, SDL_GetError());
+			// The page's driver says so of a program that needs more storage than the device allows.
+			if (const std::string_view why = SDL_GetError(); why.starts_with("not supported here"))
+				ENGINE_INFO("{} is {}", shape.Name, why);
+			else
+				ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", shape.Name, why);
 		}
 		return pipeline;
 	}
@@ -189,6 +253,7 @@ namespace engine::render {
 		if (pending.Attempted) return pending.Pipeline;
 		pending.Attempted = true;
 		ENGINE_PROFILE_CAT("renderer.create deferred pipeline", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.pipelines.create");
 		pending.Info.vertex_input_state.vertex_buffer_descriptions = pending.Buffers.data();
 		pending.Info.vertex_input_state.vertex_attributes = pending.Attributes.data();
 		pending.Info.target_info.color_target_descriptions = pending.Targets.data();
@@ -225,58 +290,6 @@ namespace engine::render {
 
 	bool Renderer::Impl::CreatePipelines(SDL_GPUTextureFormat swapchainFormat) {
 		ENGINE_PROFILE_CAT("Renderer startup pipelines", core::ProfileCategory::Render);
-		enum class ShaderGroup {
-			Modules,
-			Opaque,
-			Wireframe,
-			Deferred,
-			Shadow,
-			Transparent,
-			PackedMesh,
-			Particle,
-			ParticleField,
-			Ribbon,
-			Image,
-			Overlay,
-			VisibilityCompute,
-			ParticleCompute,
-			EnvironmentCompute,
-			WeatherCompute
-		};
-		struct Group {
-			ShaderGroup Id;
-			bool Enabled;
-		};
-		const auto groups = std::to_array<Group>({
-			{ShaderGroup::Modules, true},
-			{ShaderGroup::Opaque, true},
-			{ShaderGroup::Wireframe, true},
-			{ShaderGroup::Deferred, true},
-			{ShaderGroup::Shadow, true},
-			{ShaderGroup::Transparent, true},
-			{ShaderGroup::PackedMesh, true},
-			{ShaderGroup::Particle, true},
-			{ShaderGroup::ParticleField, true},
-			{ShaderGroup::Ribbon, true},
-			{ShaderGroup::Image, true},
-			{ShaderGroup::Overlay, true},
-			{ShaderGroup::VisibilityCompute, Caps.HasCompute},
-			{ShaderGroup::ParticleCompute, Caps.HasCompute},
-			{ShaderGroup::EnvironmentCompute, Caps.HasCompute},
-			{ShaderGroup::WeatherCompute, Caps.HasCompute},
-		});
-		if (Compilation)
-			Compilation->Plan(std::count_if(std::begin(groups), std::end(groups), [](auto group) {
-				return group.Enabled;
-			}));
-		const auto beginGroup = [&](ShaderGroup id) {
-			if (!Compilation) return;
-			const auto group = std::find_if(std::begin(groups), std::end(groups), [&](auto planned) {
-				return planned.Id == id;
-			});
-			if (group != std::end(groups) && group->Enabled) Compilation->BeginGroup();
-		};
-
 		std::vector<SDL_GPUShader *> temporaryShaders;
 		temporaryShaders.reserve(64);
 		StartupShaders = &temporaryShaders;
@@ -289,17 +302,10 @@ namespace engine::render {
 					State.Graphics.ReleaseShader(shader);
 			}
 		} cleanup{*this, temporaryShaders};
-		const auto releaseShader = [&](SDL_GPUShader *shader) {
-			if (!shader) return;
-			std::erase(temporaryShaders, shader);
-			Graphics.ReleaseShader(shader);
-		};
-		const auto graphics = [&](std::string_view name, const SDL_GPUGraphicsPipelineCreateInfo *info) {
-			if (Compilation) Compilation->Operation(name);
-			return Graphics.Create(*info);
-		};
 
-		beginGroup(ShaderGroup::Modules);
+		// Asked for below, and built together at the end.
+		StartupPipelines startup(Graphics, Device, Compilation);
+
 		SDL_GPUShader *opaqueVertex = LoadShader("opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *packedOpaqueVertex =
 			LoadShader("packed-opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
@@ -317,19 +323,22 @@ namespace engine::render {
 			// count above records.
 			"opaque.frag",
 			SDL_GPU_SHADERSTAGE_FRAGMENT,
-			SURFACE_FRAGMENT_SAMPLERS,
-			3
+			SURFACE_FRAGMENT_SLOTS.Samplers,
+			SURFACE_FRAGMENT_SLOTS.Uniforms,
+			SURFACE_FRAGMENT_SLOTS.StorageBuffers
 		);
 
 		SDL_GPUShader *shadowVertex = LoadShader("shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 		SDL_GPUShader *packedShadowVertex =
 			LoadShader("packed-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 		SDL_GPUShader *shadowFragment = LoadShader("shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		SDL_GPUShader *solidShadowFragment =
+			LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 		SDL_GPUShader *bakeVertex = LoadShader("bake.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 5);
 		SDL_GPUShader *overlayVertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		SDL_GPUShader *imageFragment = LoadShader("image.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		SDL_GPUShader *overlayFragment = LoadShader("overlay.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0);
-		SDL_GPUShader *gbufferFragment = LoadShader("gbuffer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 1);
+		SDL_GPUShader *gbufferFragment = LoadShader("gbuffer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 12, 3);
 		SDL_GPUShader *depthPeelFragment = LoadShader("depth-peel.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 2);
 		SDL_GPUShader *depthLinearFragment =
 			LoadShader("depth-linearise.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
@@ -343,12 +352,12 @@ namespace engine::render {
 		// Eleven samplers include G-buffer inputs, solid/portal shadows and
 		// the independent weather optical-depth atlas.
 		SDL_GPUShader *deferredLightingFragment =
-			LoadShader("deferred-lighting.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 4);
+			LoadShader("deferred-lighting.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4);
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
 			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 3);
-		// Depth and the local shadow atlas; the cloud nodes are the storage buffer.
-		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 4, 1);
+		// Depth, the local shadow atlas and the weather. The buffers are the cloud nodes and the lamp glow.
+		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 4, 2);
 		// The half-size media image, the lit image and depth.
 		SDL_GPUShader *volumeCompositeFragment =
 			LoadShader("volume-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
@@ -357,13 +366,14 @@ namespace engine::render {
 		SDL_GPUShader *godRaysFragment = LoadShader("god-rays.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *tonemapFragment = LoadShader("tonemap.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		// Scene colour, linear depth, both mouths' cube strips and the lens table.
-		SDL_GPUShader *wormholeFragment = LoadShader("wormhole.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 1);
+		SDL_GPUShader *wormholeFragment = LoadShader("wormhole.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 1);
 		// Scene colour, linear depth and the far mouth's cube strip.
 		SDL_GPUShader *wormholeAmbientFragment =
 			LoadShader("wormhole-ambient.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-		// Linear depth, the world drawn through the doorway and the environment.
+		// Linear depth, the world drawn through the doorway, the environment and four images
+		// of what rays saw there.
 		SDL_GPUShader *wormholeDoorwayFragment =
-			LoadShader("wormhole-doorway.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+			LoadShader("wormhole-doorway.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 1);
 		for (auto *shader :
 			 {opaqueVertex,
 			  packedOpaqueVertex,
@@ -371,6 +381,7 @@ namespace engine::render {
 			  shadowVertex,
 			  packedShadowVertex,
 			  shadowFragment,
+			  solidShadowFragment,
 			  bakeVertex,
 			  gbufferFragment,
 			  depthPeelFragment}) {
@@ -381,15 +392,60 @@ namespace engine::render {
 		}
 
 		if (!opaqueVertex || !packedOpaqueVertex || !opaqueFragment || !shadowVertex || !packedShadowVertex ||
-			!shadowFragment || !overlayVertex || !imageFragment || !overlayFragment || !gbufferFragment ||
-			!depthPeelFragment || !depthLinearFragment || !cameraMotionFragment || !ssaoFragment ||
-			!ssaoUpsampleFragment || !packChannelsFragment || !deferredLightingFragment || !skyFragment ||
-			!volumeFragment || !volumeCompositeFragment || !bloomFragment || !depthOfFieldFragment ||
-			!godRaysFragment || !tonemapFragment) {
+			!shadowFragment || !solidShadowFragment || !overlayVertex || !imageFragment || !overlayFragment ||
+			!gbufferFragment || !depthPeelFragment || !depthLinearFragment || !cameraMotionFragment ||
+			!ssaoFragment || !ssaoUpsampleFragment || !packChannelsFragment || !deferredLightingFragment ||
+			!skyFragment || !volumeFragment || !volumeCompositeFragment || !bloomFragment ||
+			!depthOfFieldFragment || !godRaysFragment || !tonemapFragment) {
 			return false;
 		}
 
-		beginGroup(ShaderGroup::Opaque);
+		// --- compute --------------------------------------------------------
+		//
+		// Asked for first: the clouds take 1.35 s with a cold driver cache, longer
+		// than any other pipeline and so as long as the whole batch.
+		//
+		// None is in the conjunction at the end but the level selection, for the
+		// particle pipelines' reason: a build these failed on still draws a world, and
+		// the validation path refuses `culling = "occlusion"` documents with the
+		// failure named rather than the client dying here.
+		if (Caps.HasCompute) {
+			const auto compute =
+				[&]<class... Shape>(SDL_GPUComputePipeline *&slot, std::string_view name, Shape... shape) {
+					startup.Add(name, [this, &slot, name, shape...] {
+						slot = LoadComputePipeline(name, static_cast<uint32_t>(shape)...);
+					});
+				};
+			compute(WeatherRaysCompute, "weather-clouds.comp", 7, 5, 2, 0, 8, 8, 3);
+			compute(WeatherPrecipitationCompute, "weather-precipitation.comp", 0, 4, 0, 1, 64, 1);
+			compute(WeatherFieldCompute, "weather-generate.comp", 0, 2, 0, 1, 64, 1);
+			compute(WeatherEvolutionCompute, "weather-evolve.comp", 0, 7, 0, 6, 64, 1);
+			compute(WeatherBakeCompute, "weather-bake.comp", 0, 5, 1, 0, 8, 8);
+			compute(WeatherSummaryCompute, "weather-summary.comp", 0, 3, 0, 1, 64, 1);
+			compute(WeatherClockCompute, "weather-clock.comp", 0, 0, 0, 1, 1, 1);
+			compute(WeatherDetailCompute, "weather-detail.comp", 1, 0, 1, 0, 8, 8);
+			compute(WeatherTemporalCompute, "weather-temporal.comp", 4, 0, 1, 0, 8, 8);
+			compute(WeatherReconstructCompute, "weather-reconstruct.comp", 4, 0, 1, 0, 8, 8);
+			compute(EnvironmentSkyCompute, "environment.comp", 6, 0, 1, 0, 8, 8);
+			compute(EnvironmentCloudCompute, "environment-clouds.comp", 1, 0, 1, 0, 8, 8);
+
+			compute(Lod.Select, "lod-select.comp", 0, 2, 0, 1, 64, 1);
+			compute(Occlusion.Seed, "hzb-seed.comp", 1, 0, 1, 0, 8, 8);
+			compute(Occlusion.Reduce, "hzb-reduce.comp", 1, 0, 1, 0, 8, 8);
+			compute(Occlusion.Cull, "occlusion-cull.comp", PYRAMID_LEVEL_LIMIT, 2, 0, 2, 64, 1);
+			compute(Occlusion.Args, "occlusion-args.comp", 0, 2, 0, 1, 64, 1);
+
+			// The particle simulation. Emission reads the resident work and parameter
+			// tables, then writes newborn state and per-emitter counters. Integration
+			// reads those plus curves and portal panes, then writes the state pool and
+			// instance stream. The scatter updates changed parameter or curve rows.
+			compute(ParticleStep, "particle-step.comp", 0, 4, 0, 2, 64, 1);
+			compute(ParticleEmit, "particle-emission.comp", 0, 3, 0, 2, 64, 1);
+			compute(ParticleScatter, "particle-scatter.comp", 0, 1, 0, 1, 64, 1);
+			compute(ParticleMove, "particle-move.comp", 0, 0, 0, 1, 64, 1);
+			compute(GpuParticleFieldStep, "gpu-particle-field.comp", 1, 2, 0, 2, 256, 1);
+		}
+
 		// --- opaque ---------------------------------------------------------
 
 		const SDL_GPUVertexBufferDescription vertexBuffers[] = {
@@ -440,37 +496,29 @@ namespace engine::render {
 		opaque.rasterizer_state.enable_depth_clip = true;
 		opaque.depth_stencil_state.enable_depth_test = true;
 		opaque.depth_stencil_state.enable_depth_write = true;
-		opaque.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		opaque.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		opaque.target_info.color_target_descriptions = &opaqueTarget;
 		opaque.target_info.num_color_targets = 1;
 		opaque.target_info.depth_stencil_format = DepthFormat;
 		opaque.target_info.has_depth_stencil_target = true;
 
-		OpaquePipeline = graphics("OpaquePipeline", &opaque);
+		startup.Add(OpaquePipeline, "OpaquePipeline", opaque);
 		// A surface's part is drawn from inside when the camera stands in it,
 		// which a pane with thickness allows. Culled, its far face vanishes and
 		// the world behind the pane shows through the hole.
 		const auto twoSided = [this](TargetPipeline &culled, SDL_GPUGraphicsPipelineCreateInfo info) {
-			if (!DeferredPipelineReady(culled) || info.rasterizer_state.cull_mode == SDL_GPU_CULLMODE_NONE)
-				return;
+			if (info.rasterizer_state.cull_mode == SDL_GPU_CULLMODE_NONE) return;
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			DeferPipeline(culled, info, "two-sided surface", true, true);
 		};
 		twoSided(OpaquePipeline, opaque);
-		if (!OpaquePipeline) {
-			ENGINE_ERROR("opaque pipeline: {}", SDL_GetError());
-		}
 		SDL_GPUColorTargetDescription forwardTarget{};
 		forwardTarget.format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
 		SDL_GPUGraphicsPipelineCreateInfo forward = opaque;
 		forward.target_info.color_target_descriptions = &forwardTarget;
-		ForwardPipeline = graphics("ForwardPipeline", &forward);
+		startup.Add(ForwardPipeline, "ForwardPipeline", forward);
 		twoSided(ForwardPipeline, forward);
-		if (ForwardPipeline == nullptr) {
-			ENGINE_ERROR("forward pipeline: {}", SDL_GetError());
-		}
 
-		beginGroup(ShaderGroup::Wireframe);
 		// --- wireframe view mode ----------------------------------------------
 		//
 		// **A second pipeline rather than a bindable state, because SDL_GPU has
@@ -509,7 +557,6 @@ namespace engine::render {
 		wireframeOpaque.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		DeferPipeline(WireframeOpaquePipeline, wireframeOpaque, "wireframe opaque", false, true);
 
-		beginGroup(ShaderGroup::Deferred);
 		// --- default PBR graph -----------------------------------------------
 		const auto hasFormat = [this](graph::ResourceFormat format) {
 			return std::find(Caps.Formats.begin(), Caps.Formats.end(), format) != Caps.Formats.end();
@@ -523,7 +570,7 @@ namespace engine::render {
 		if (hdrSupported) {
 			SDL_GPUGraphicsPipelineCreateInfo hdrOpaque = opaque;
 			hdrOpaque.target_info.color_target_descriptions = &hdrTarget;
-			HdrOpaquePipeline = graphics("HdrOpaquePipeline", &hdrOpaque);
+			startup.Add(HdrOpaquePipeline, "HdrOpaquePipeline", hdrOpaque);
 			twoSided(HdrOpaquePipeline, hdrOpaque);
 			hdrOpaque.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
 			hdrOpaque.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -544,7 +591,10 @@ namespace engine::render {
 			if (forceFailure) {
 				ENGINE_INFO("gbuffer pipeline probe forced unavailable for test");
 			} else {
-				GBufferPipeline = graphics("GBufferPipeline", &gbuffer);
+				// Built before the batch, because what else is asked for depends on it.
+				// It takes 42 ms with a cold driver cache.
+				if (Compilation) Compilation->Operation("GBufferPipeline");
+				GBufferPipeline = Graphics.Create(gbuffer);
 				twoSided(GBufferPipeline, gbuffer);
 			}
 			if (GBufferPipeline == nullptr) {
@@ -568,9 +618,7 @@ namespace engine::render {
 			SDL_GPUGraphicsPipelineCreateInfo transparentGBuffer = gbuffer;
 			transparentGBuffer.depth_stencil_state.enable_depth_write = false;
 			transparentGBuffer.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			GBufferTransparentPipeline = graphics("GBufferTransparentPipeline", &transparentGBuffer);
-			if (GBufferTransparentPipeline == nullptr)
-				ENGINE_ERROR("transparent G-buffer pipeline: {}", SDL_GetError());
+			startup.Add(GBufferTransparentPipeline, "GBufferTransparentPipeline", transparentGBuffer);
 		}
 		const bool packChannelsSupported = SDL_GPUTextureSupportsFormat(
 			Device,
@@ -587,14 +635,12 @@ namespace engine::render {
 		depthPeel.target_info.color_target_descriptions = depthPeelTargets;
 		depthPeel.target_info.num_color_targets = 2;
 		if (pbrSupported) {
-			DepthPeelPipeline = graphics("DepthPeelPipeline", &depthPeel);
+			startup.Add(DepthPeelPipeline, "DepthPeelPipeline", depthPeel);
 			twoSided(DepthPeelPipeline, depthPeel);
-			if (DepthPeelPipeline == nullptr) {
-				ENGINE_ERROR("depth peel pipeline: {}", SDL_GetError());
-			}
 		}
 
-		const auto fullscreen = [&](std::string_view name,
+		const auto fullscreen = [&](TargetPipeline &slot,
+									std::string_view name,
 									SDL_GPUShader *fragment,
 									SDL_GPUTextureFormat format,
 									const SDL_GPUColorTargetBlendState &blend = {}) {
@@ -610,121 +656,132 @@ namespace engine::render {
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			info.target_info.color_target_descriptions = &target;
 			info.target_info.num_color_targets = 1;
-			return graphics(name, &info);
+			startup.Add(slot, name, info);
 		};
 
 		if (pbrSupported) {
-			DepthLinearPipeline =
-				fullscreen("DepthLinearPipeline", depthLinearFragment, SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
-			DepthValidityPipeline =
-				fullscreen("DepthValidityPipeline", depthLinearFragment, SDL_GPU_TEXTUREFORMAT_R8_UNORM);
-			CameraMotionPipeline =
-				fullscreen("CameraMotionPipeline", cameraMotionFragment, SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT);
-			SsaoPipeline = fullscreen("SsaoPipeline", ssaoFragment, SDL_GPU_TEXTUREFORMAT_R8_UNORM);
-			SsaoUpsamplePipeline =
-				fullscreen("SsaoUpsamplePipeline", ssaoUpsampleFragment, SDL_GPU_TEXTUREFORMAT_R8_UNORM);
+			fullscreen(
+				DepthLinearPipeline,
+				"DepthLinearPipeline",
+				depthLinearFragment,
+				SDL_GPU_TEXTUREFORMAT_R32_FLOAT
+			);
+			fullscreen(
+				DepthValidityPipeline,
+				"DepthValidityPipeline",
+				depthLinearFragment,
+				SDL_GPU_TEXTUREFORMAT_R8_UNORM
+			);
+			fullscreen(
+				CameraMotionPipeline,
+				"CameraMotionPipeline",
+				cameraMotionFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT
+			);
+			fullscreen(SsaoPipeline, "SsaoPipeline", ssaoFragment, SDL_GPU_TEXTUREFORMAT_R8_UNORM);
+			fullscreen(
+				SsaoUpsamplePipeline,
+				"SsaoUpsamplePipeline",
+				ssaoUpsampleFragment,
+				SDL_GPU_TEXTUREFORMAT_R8_UNORM
+			);
 			if (packChannelsSupported)
-				PackChannelsPipeline = fullscreen(
-					"PackChannelsPipeline", packChannelsFragment, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
+				fullscreen(
+					PackChannelsPipeline,
+					"PackChannelsPipeline",
+					packChannelsFragment,
+					SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
 				);
-			DeferredLightingPipeline = fullscreen(
-				"DeferredLightingPipeline", deferredLightingFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			fullscreen(
+				DeferredLightingPipeline,
+				"DeferredLightingPipeline",
+				deferredLightingFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 			);
-			SkyPipeline = fullscreen("SkyPipeline", skyFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-			if (weatherFallbackFragment)
-				WeatherFallbackPipeline = fullscreen(
-					"WeatherFallbackPipeline",
-					weatherFallbackFragment,
-					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-				);
-			VolumePipeline =
-				fullscreen("VolumePipeline", volumeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-			VolumeCompositePipeline = fullscreen(
-				"VolumeCompositePipeline", volumeCompositeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			fullscreen(SkyPipeline, "SkyPipeline", skyFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+			fullscreen(
+				WeatherFallbackPipeline,
+				"WeatherFallbackPipeline",
+				weatherFallbackFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 			);
-			BloomPipeline =
-				fullscreen("BloomPipeline", bloomFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-			DepthOfFieldPipeline = fullscreen(
-				"DepthOfFieldPipeline", depthOfFieldFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			fullscreen(
+				VolumePipeline, "VolumePipeline", volumeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 			);
-			GodRaysPipeline =
-				fullscreen("GodRaysPipeline", godRaysFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-			TonemapPipeline = fullscreen("TonemapPipeline", tonemapFragment, swapchainFormat);
-			if (wormholeFragment) {
-				WormholePipeline = fullscreen(
-					"WormholePipeline", wormholeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-				);
-			}
-			if (WormholePipeline == nullptr) ENGINE_ERROR("wormhole pipeline: {}", SDL_GetError());
-			if (wormholeAmbientFragment) {
-				// Adds each mouth's light and keeps the target's alpha.
-				SDL_GPUColorTargetBlendState add{};
-				add.enable_blend = true;
-				add.color_blend_op = SDL_GPU_BLENDOP_ADD;
-				add.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-				add.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				add.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				add.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-				add.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				WormholeAmbientPipeline = fullscreen(
-					"WormholeAmbientPipeline",
-					wormholeAmbientFragment,
-					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-					add
-				);
-			}
-			if (WormholeAmbientPipeline == nullptr)
-				ENGINE_ERROR("wormhole ambient pipeline: {}", SDL_GetError());
-			if (wormholeDoorwayFragment) {
-				WormholeDoorwayPipeline = fullscreen(
-					"WormholeDoorwayPipeline",
-					wormholeDoorwayFragment,
-					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-				);
-			}
-			if (WormholeDoorwayPipeline == nullptr)
-				ENGINE_ERROR("wormhole doorway pipeline: {}", SDL_GetError());
-			if (DepthLinearPipeline == nullptr || DepthValidityPipeline == nullptr ||
-				CameraMotionPipeline == nullptr || SsaoPipeline == nullptr ||
-				SsaoUpsamplePipeline == nullptr || DeferredLightingPipeline == nullptr ||
-				SkyPipeline == nullptr || VolumePipeline == nullptr || VolumeCompositePipeline == nullptr ||
-				BloomPipeline == nullptr || DepthOfFieldPipeline == nullptr || GodRaysPipeline == nullptr ||
-				TonemapPipeline == nullptr) {
-				ENGINE_ERROR("default PBR fullscreen pipeline: {}", SDL_GetError());
-			}
+			fullscreen(
+				VolumeCompositePipeline,
+				"VolumeCompositePipeline",
+				volumeCompositeFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
+			fullscreen(
+				BloomPipeline, "BloomPipeline", bloomFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
+			fullscreen(
+				DepthOfFieldPipeline,
+				"DepthOfFieldPipeline",
+				depthOfFieldFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
+			fullscreen(
+				GodRaysPipeline, "GodRaysPipeline", godRaysFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
+			fullscreen(TonemapPipeline, "TonemapPipeline", tonemapFragment, swapchainFormat);
+			fullscreen(
+				WormholePipeline,
+				"WormholePipeline",
+				wormholeFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
+			// Adds each mouth's light and keeps the target's alpha.
+			SDL_GPUColorTargetBlendState add{};
+			add.enable_blend = true;
+			add.color_blend_op = SDL_GPU_BLENDOP_ADD;
+			add.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+			add.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			add.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			add.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			add.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+			fullscreen(
+				WormholeAmbientPipeline,
+				"WormholeAmbientPipeline",
+				wormholeAmbientFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+				add
+			);
+			fullscreen(
+				WormholeDoorwayPipeline,
+				"WormholeDoorwayPipeline",
+				wormholeDoorwayFragment,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
 		}
 
-		beginGroup(ShaderGroup::Shadow);
 		// --- shadow ---------------------------------------------------------
 		//
-		// The opaque pipeline with **no colour target at all** and the other
-		// face culled. Front-face culling is the classic trick: rendering back
-		// faces into the map moves the recorded depth to the far side of each
-		// object, which pushes self-shadowing acne behind the surface that would
-		// have shown it. It costs a little peter-panning on thin geometry, which
-		// the slope-scaled bias in the fragment shader is sized against.
+		// The opaque pipeline with **no colour target at all** and neither face
+		// culled, for the maps of the sun, lamps and the rain. The side towards the
+		// light counts: with the far side alone a wall and the roof it stands
+		// under meet at one depth, and a line of light runs along the joint. A
+		// lit surface meets its own depth, which `sun-margin.glsl` clears, and
+		// `LocalShadowMapVisibility` for lamps.
 		SDL_GPUGraphicsPipelineCreateInfo shadow = opaque;
 		shadow.vertex_shader = shadowVertex;
 		shadow.fragment_shader = shadowFragment;
-		shadow.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
+		shadow.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		// Depth clamp rather than clip: an eye-focused sun map starts its depth
 		// range near the eye, and a caster closer to the sun than that must
 		// still land in the map at depth zero instead of vanishing.
 		shadow.rasterizer_state.enable_depth_clip = false;
+		shadow.depth_stencil_state.compare_op = OwnDepth::NEARER;
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 
-		ShadowPipeline = graphics("ShadowPipeline", &shadow);
-		// The rain map draws both faces: there is no acne to hide in it, and a
-		// one-sided sheet or floor must still shelter what is under it.
-		SDL_GPUGraphicsPipelineCreateInfo rainCaster = shadow;
-		rainCaster.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		RainCasterPipeline = graphics("RainCasterPipeline", &rainCaster);
-		if (!ShadowPipeline) {
-			ENGINE_ERROR("shadow pipeline: {}", SDL_GetError());
-		}
+		startup.Add(ShadowPipeline, "ShadowPipeline", shadow);
+		SDL_GPUGraphicsPipelineCreateInfo solidShadow = shadow;
+		solidShadow.fragment_shader = solidShadowFragment;
+		startup.Add(SolidShadowPipeline, "SolidShadowPipeline", solidShadow);
 
-		beginGroup(ShaderGroup::Transparent);
 		// --- transparent ----------------------------------------------------
 		//
 		// The opaque pipeline with two changes, and each one is the whole
@@ -760,78 +817,56 @@ namespace engine::render {
 		// rather than as glass.
 		transparent.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 
-		TransparentPipeline = graphics("TransparentPipeline", &transparent);
-		if (!TransparentPipeline) {
-			ENGINE_ERROR("transparent pipeline: {}", SDL_GetError());
-		}
+		startup.Add(TransparentPipeline, "TransparentPipeline", transparent);
 		if (hdrSupported) {
 			SDL_GPUColorTargetDescription hdrBlended = blendedTarget;
 			hdrBlended.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			SDL_GPUGraphicsPipelineCreateInfo hdrTransparent = transparent;
 			hdrTransparent.target_info.color_target_descriptions = &hdrBlended;
-			HdrTransparentPipeline = graphics("HdrTransparentPipeline", &hdrTransparent);
+			startup.Add(HdrTransparentPipeline, "HdrTransparentPipeline", hdrTransparent);
 			hdrTransparent.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
 			DeferPipeline(
 				HdrWireframeTransparentPipeline, hdrTransparent, "wireframe HDR transparent", false, true
 			);
-			if (HdrOpaquePipeline == nullptr || HdrTransparentPipeline == nullptr) {
-				ENGINE_ERROR("HDR scene pipeline: {}", SDL_GetError());
-			}
 		}
 
 		// **The grid, which is the transparent state with no vertex input and
 		// no depth test.** It blends like a transparent surface and writes no
 		// depth, but draws over every opaque part. `grid.frag` carries why.
 		{
-			SDL_GPUShader *gridFragment = LoadShader("grid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
-			if (gridFragment == nullptr) {
-				ENGINE_WARN("ground grid unavailable: {}", SDL_GetError());
-			} else {
-				SDL_GPUGraphicsPipelineCreateInfo grid = transparent;
-				grid.vertex_shader = overlayVertex;
-				grid.fragment_shader = gridFragment;
-				grid.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			SDL_GPUGraphicsPipelineCreateInfo grid = transparent;
+			grid.vertex_shader = overlayVertex;
+			grid.fragment_shader = LoadShader("grid.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+			grid.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 
-				// No vertex buffer: the triangle is three indices, exactly as
-				// every other fullscreen pass in this file draws it.
-				grid.vertex_input_state = SDL_GPUVertexInputState{};
-				grid.depth_stencil_state.enable_depth_test = false;
-				grid.depth_stencil_state.enable_depth_write = false;
+			// No vertex buffer: the triangle is three indices, exactly as
+			// every other fullscreen pass in this file draws it.
+			grid.vertex_input_state = SDL_GPUVertexInputState{};
+			grid.depth_stencil_state.enable_depth_test = false;
+			grid.depth_stencil_state.enable_depth_write = false;
 
-				GridPipeline = graphics("GridPipeline", &grid);
-				if (GridPipeline == nullptr) {
-					ENGINE_WARN("ground grid pipeline unavailable: {}", SDL_GetError());
-				}
-				if (hdrSupported) {
-					SDL_GPUColorTargetDescription hdrGridTarget = blendedTarget;
-					hdrGridTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-					grid.target_info.color_target_descriptions = &hdrGridTarget;
-					HdrGridPipeline = graphics("HdrGridPipeline", &grid);
-					if (HdrGridPipeline == nullptr) {
-						ENGINE_WARN("HDR ground grid pipeline unavailable: {}", SDL_GetError());
-					}
-				}
-				releaseShader(gridFragment);
+			startup.Add(GridPipeline, "GridPipeline", grid, true);
+			if (hdrSupported) {
+				SDL_GPUColorTargetDescription hdrGridTarget = blendedTarget;
+				hdrGridTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+				grid.target_info.color_target_descriptions = &hdrGridTarget;
+				startup.Add(HdrGridPipeline, "HdrGridPipeline", grid, true);
 			}
 		}
 
 		// Grid-only tails blend into a new image without copying their input first.
 		if (hdrSupported) {
-			auto *fragment = LoadShader("grid-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-			if (fragment != nullptr) {
-				SDL_GPUColorTargetDescription target{};
-				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo composite = transparent;
-				composite.vertex_shader = overlayVertex;
-				composite.fragment_shader = fragment;
-				composite.vertex_input_state = {};
-				composite.depth_stencil_state = {};
-				composite.target_info.has_depth_stencil_target = false;
-				composite.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
-				composite.target_info.color_target_descriptions = &target;
-				HdrGridCompositePipeline = graphics("HdrGridCompositePipeline", &composite);
-				releaseShader(fragment);
-			}
+			SDL_GPUColorTargetDescription target{};
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUGraphicsPipelineCreateInfo composite = transparent;
+			composite.vertex_shader = overlayVertex;
+			composite.fragment_shader = LoadShader("grid-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+			composite.vertex_input_state = {};
+			composite.depth_stencil_state = {};
+			composite.target_info.has_depth_stencil_target = false;
+			composite.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			composite.target_info.color_target_descriptions = &target;
+			startup.Add(HdrGridCompositePipeline, "HdrGridCompositePipeline", composite);
 		}
 
 		// The wireframe twin, for `WireframeOpaquePipeline`'s own reason.
@@ -843,7 +878,6 @@ namespace engine::render {
 			WireframeTransparentPipeline, wireframeTransparent, "wireframe transparent", false, true
 		);
 
-		beginGroup(ShaderGroup::PackedMesh);
 		const auto packedPipeline = [&](TargetPipeline &slot,
 										SDL_GPUGraphicsPipelineCreateInfo info,
 										SDL_GPUShader *vertex,
@@ -870,6 +904,9 @@ namespace engine::render {
 			"PackedWireframeTransparentPipeline"
 		);
 		packedPipeline(PackedMeshShadowPipeline, shadow, packedShadowVertex, "PackedMeshShadowPipeline");
+		packedPipeline(
+			PackedMeshSolidShadowPipeline, solidShadow, packedShadowVertex, "PackedMeshSolidShadowPipeline"
+		);
 		if (hdrSupported) {
 			SDL_GPUGraphicsPipelineCreateInfo packedHdrOpaque = opaque;
 			packedHdrOpaque.target_info.color_target_descriptions = &hdrTarget;
@@ -927,6 +964,7 @@ namespace engine::render {
 		if (!DeferredPipelineReady(PackedOpaquePipeline) || !DeferredPipelineReady(PackedForwardPipeline) ||
 			!DeferredPipelineReady(PackedTransparentPipeline) ||
 			!DeferredPipelineReady(PackedMeshShadowPipeline) ||
+			!DeferredPipelineReady(PackedMeshSolidShadowPipeline) ||
 			(pbrSupported && (!DeferredPipelineReady(PackedGBufferPipeline) ||
 							  !DeferredPipelineReady(PackedGBufferTransparentPipeline) ||
 							  !DeferredPipelineReady(PackedDepthPeelPipeline))) ||
@@ -969,7 +1007,6 @@ namespace engine::render {
 		PackedOpaqueVertexShader = packedOpaqueVertex;
 		VariantsReady = true;
 
-		beginGroup(ShaderGroup::Particle);
 		// --- particles ------------------------------------------------------
 		//
 		// **No vertex buffer for the quad and no index buffer at all.** The
@@ -982,14 +1019,14 @@ namespace engine::render {
 		// name one buffer where the opaque pipeline names two.
 
 		SDL_GPUShader *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 3);
+		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
 
 		if (particleVertex != nullptr && particleFragment != nullptr) {
 			const SDL_GPUVertexBufferDescription particleBuffers[] = {
 				{0, sizeof(effects::ParticleInstance), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
 			};
 
-			// **Three of the four are unsigned integers rather than floats**,
+			// **Three of the five are unsigned integers rather than floats**,
 			// because that is what they are: a packed size, a packed rotation and
 			// cell, and an RGBA8 colour. Declaring them as floats would make the
 			// driver convert bits that are not a float, which is not a slow path -
@@ -1002,7 +1039,7 @@ namespace engine::render {
 				 SDL_GPU_VERTEXELEMENTFORMAT_UINT,
 				 offsetof(effects::ParticleInstance, RotationAndCell)},
 				{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
-				{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
+				{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(effects::ParticleInstance, Glow)},
 			};
 
 			SDL_GPUColorTargetDescription particleTarget{};
@@ -1037,16 +1074,13 @@ namespace engine::render {
 			// behind it.
 			particle.depth_stencil_state.enable_depth_test = true;
 			particle.depth_stencil_state.enable_depth_write = false;
-			particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+			particle.depth_stencil_state.compare_op = SceneDepth::NEARER;
 			particle.target_info.color_target_descriptions = &particleTarget;
 			particle.target_info.num_color_targets = 1;
 			particle.target_info.depth_stencil_format = DepthFormat;
 			particle.target_info.has_depth_stencil_target = true;
 
-			ParticlePipeline = graphics("ParticlePipeline", &particle);
-			if (ParticlePipeline == nullptr) {
-				ENGINE_ERROR("particle pipeline: {}", SDL_GetError());
-			}
+			startup.Add(ParticlePipeline, "ParticlePipeline", particle);
 
 			// The additive twin. **One destination factor apart**, and that one
 			// factor is what makes the blend commutative and therefore
@@ -1058,10 +1092,7 @@ namespace engine::render {
 			SDL_GPUGraphicsPipelineCreateInfo additive = particle;
 			additive.target_info.color_target_descriptions = &additiveTarget;
 
-			AdditiveParticlePipeline = graphics("AdditiveParticlePipeline", &additive);
-			if (AdditiveParticlePipeline == nullptr) {
-				ENGINE_ERROR("additive particle pipeline: {}", SDL_GetError());
-			}
+			startup.Add(AdditiveParticlePipeline, "AdditiveParticlePipeline", additive);
 
 			// Kept for content hook variants, which swap the fragment stage.
 			std::copy_n(particleBuffers, 1, ContentParticleBuffers);
@@ -1080,16 +1111,10 @@ namespace engine::render {
 
 			particleTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			additiveTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			HdrParticlePipeline = graphics("HdrParticlePipeline", &particle);
-			HdrAdditiveParticlePipeline = graphics("HdrAdditiveParticlePipeline", &additive);
-
-			releaseShader(particleFragment);
-		} else {
-			releaseShader(particleVertex);
-			releaseShader(particleFragment);
+			startup.Add(HdrParticlePipeline, "HdrParticlePipeline", particle);
+			startup.Add(HdrAdditiveParticlePipeline, "HdrAdditiveParticlePipeline", additive);
 		}
 
-		beginGroup(ShaderGroup::ParticleField);
 		// The analytical field uses its simulation row as the vertex stream. It
 		// deliberately has a separate vertex program: allocating the ordinary
 		// particle instance stream as well would double the 50M preset's memory.
@@ -1099,7 +1124,7 @@ namespace engine::render {
 			const SDL_GPUVertexBufferDescription buffers[] = {
 				{0, sizeof(glm::vec4) * 2, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0},
 			};
-			const SDL_GPUVertexAttribute attributes[] = {
+			const SDL_GPUVertexAttribute fieldAttributes[] = {
 				{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0},
 				{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, sizeof(glm::vec4)},
 			};
@@ -1118,21 +1143,21 @@ namespace engine::render {
 			field.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
 			field.vertex_input_state.vertex_buffer_descriptions = buffers;
 			field.vertex_input_state.num_vertex_buffers = 1;
-			field.vertex_input_state.vertex_attributes = attributes;
+			field.vertex_input_state.vertex_attributes = fieldAttributes;
 			field.vertex_input_state.num_vertex_attributes = 2;
 			field.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			field.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			field.depth_stencil_state.enable_depth_test = true;
 			field.depth_stencil_state.enable_depth_write = false;
-			field.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+			field.depth_stencil_state.compare_op = SceneDepth::NEARER;
 			field.target_info.color_target_descriptions = &colour;
 			field.target_info.num_color_targets = 1;
 			field.target_info.depth_stencil_format = DepthFormat;
 			field.target_info.has_depth_stencil_target = true;
-			GpuParticleFieldPipeline = graphics("GpuParticleFieldPipeline", &field);
+			startup.Add(GpuParticleFieldPipeline, "GpuParticleFieldPipeline", field, true);
 			// Kept for content hook variants, as the particle description is.
 			std::copy_n(buffers, 1, ContentFieldBuffers);
-			std::copy_n(attributes, 2, ContentFieldAttributes);
+			std::copy_n(fieldAttributes, 2, ContentFieldAttributes);
 			ContentFieldTarget = colour;
 			ContentFieldInfo = field;
 			ContentFieldInfo.vertex_input_state.vertex_buffer_descriptions = ContentFieldBuffers;
@@ -1143,17 +1168,10 @@ namespace engine::render {
 				PipelineShaders.end())
 				PipelineShaders.push_back(fieldVertex);
 			std::erase(temporaryShaders, fieldVertex);
-			fieldVertex = nullptr;
 			colour.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			HdrGpuParticleFieldPipeline = graphics("HdrGpuParticleFieldPipeline", &field);
-			if (GpuParticleFieldPipeline == nullptr || HdrGpuParticleFieldPipeline == nullptr) {
-				ENGINE_WARN("GPU particle field pipeline unavailable: {}", SDL_GetError());
-			}
+			startup.Add(HdrGpuParticleFieldPipeline, "HdrGpuParticleFieldPipeline", field, true);
 		}
-		releaseShader(fieldVertex);
-		releaseShader(fieldFragment);
 
-		beginGroup(ShaderGroup::Ribbon);
 		// --- ribbons --------------------------------------------------------
 		//
 		// A triangle strip over a real vertex buffer, where the particle pass has
@@ -1200,16 +1218,13 @@ namespace engine::render {
 			ribbon.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 			ribbon.depth_stencil_state.enable_depth_test = true;
 			ribbon.depth_stencil_state.enable_depth_write = false;
-			ribbon.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+			ribbon.depth_stencil_state.compare_op = SceneDepth::NEARER;
 			ribbon.target_info.color_target_descriptions = &ribbonTarget;
 			ribbon.target_info.num_color_targets = 1;
 			ribbon.target_info.depth_stencil_format = DepthFormat;
 			ribbon.target_info.has_depth_stencil_target = true;
 
-			RibbonPipeline = graphics("RibbonPipeline", &ribbon);
-			if (RibbonPipeline == nullptr) {
-				ENGINE_ERROR("ribbon pipeline: {}", SDL_GetError());
-			}
+			startup.Add(RibbonPipeline, "RibbonPipeline", ribbon);
 
 			SDL_GPUColorTargetDescription additiveRibbon = ribbonTarget;
 			additiveRibbon.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -1218,21 +1233,14 @@ namespace engine::render {
 			SDL_GPUGraphicsPipelineCreateInfo additive = ribbon;
 			additive.target_info.color_target_descriptions = &additiveRibbon;
 
-			AdditiveRibbonPipeline = graphics("AdditiveRibbonPipeline", &additive);
-			if (AdditiveRibbonPipeline == nullptr) {
-				ENGINE_ERROR("additive ribbon pipeline: {}", SDL_GetError());
-			}
+			startup.Add(AdditiveRibbonPipeline, "AdditiveRibbonPipeline", additive);
 
 			ribbonTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 			additiveRibbon.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			HdrRibbonPipeline = graphics("HdrRibbonPipeline", &ribbon);
-			HdrAdditiveRibbonPipeline = graphics("HdrAdditiveRibbonPipeline", &additive);
-
-			releaseShader(ribbonVertex);
-			releaseShader(ribbonFragment);
+			startup.Add(HdrRibbonPipeline, "HdrRibbonPipeline", ribbon);
+			startup.Add(HdrAdditiveRibbonPipeline, "HdrAdditiveRibbonPipeline", additive);
 		}
 
-		beginGroup(ShaderGroup::Image);
 		// --- image and overlay ----------------------------------------------
 
 		SDL_GPUColorTargetDescription imageTarget{};
@@ -1247,10 +1255,7 @@ namespace engine::render {
 		image.target_info.color_target_descriptions = &imageTarget;
 		image.target_info.num_color_targets = 1;
 
-		ImagePipeline = graphics("ImagePipeline", &image);
-		if (!ImagePipeline) {
-			ENGINE_ERROR("image pipeline: {}", SDL_GetError());
-		}
+		startup.Add(ImagePipeline, "ImagePipeline", image);
 
 		SDL_GPUColorTargetDescription overlayTarget{};
 		overlayTarget.format = swapchainFormat;
@@ -1264,7 +1269,6 @@ namespace engine::render {
 		overlayTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
 		overlayTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
 
-		beginGroup(ShaderGroup::Overlay);
 		SDL_GPUGraphicsPipelineCreateInfo overlay{};
 		overlay.vertex_shader = overlayVertex;
 		overlay.fragment_shader = overlayFragment;
@@ -1275,72 +1279,9 @@ namespace engine::render {
 		overlay.target_info.color_target_descriptions = &overlayTarget;
 		overlay.target_info.num_color_targets = 1;
 
-		OverlayPipeline = graphics("OverlayPipeline", &overlay);
-		if (!OverlayPipeline) {
-			ENGINE_ERROR("overlay pipeline: {}", SDL_GetError());
-		}
+		startup.Add(OverlayPipeline, "OverlayPipeline", overlay);
 
-		// Deferred states retain their shared shader stages until shutdown.
-		// Stages used only by eager pipelines can be released now.
-		releaseShader(depthLinearFragment);
-		releaseShader(cameraMotionFragment);
-		releaseShader(ssaoFragment);
-		releaseShader(ssaoUpsampleFragment);
-		releaseShader(packChannelsFragment);
-		releaseShader(deferredLightingFragment);
-		releaseShader(skyFragment);
-		releaseShader(weatherFallbackFragment);
-		releaseShader(volumeFragment);
-		releaseShader(volumeCompositeFragment);
-		releaseShader(bloomFragment);
-		releaseShader(depthOfFieldFragment);
-		releaseShader(godRaysFragment);
-		releaseShader(tonemapFragment);
-		releaseShader(wormholeFragment);
-		releaseShader(wormholeAmbientFragment);
-		releaseShader(wormholeDoorwayFragment);
-		releaseShader(overlayVertex);
-		releaseShader(imageFragment);
-		releaseShader(overlayFragment);
-
-		// The occlusion culling compute set. Not in the conjunction below for
-		// the particle pipelines' reason: a build these failed on still draws a
-		// world, and the validation path refuses `culling = "occlusion"`
-		// documents with the failure named rather than the client dying here.
-		if (Caps.HasCompute) {
-			beginGroup(ShaderGroup::VisibilityCompute);
-			Lod.Select = LoadComputePipeline("lod-select.comp", 0, 2, 0, 1, 64, 1);
-			Occlusion.Seed = LoadComputePipeline("hzb-seed.comp", 1, 0, 1, 0, 8, 8);
-			Occlusion.Reduce = LoadComputePipeline("hzb-reduce.comp", 1, 0, 1, 0, 8, 8);
-			Occlusion.Cull = LoadComputePipeline("occlusion-cull.comp", PYRAMID_LEVEL_LIMIT, 2, 0, 2, 64, 1);
-			Occlusion.Args = LoadComputePipeline("occlusion-args.comp", 0, 2, 0, 1, 64, 1);
-
-			// The particle simulation. Emission reads the resident work and parameter
-			// tables, then writes newborn state and per-emitter counters. Integration
-			// reads those plus curves and portal panes, then writes the state pool and
-			// instance stream. The scatter updates changed parameter or curve rows.
-			beginGroup(ShaderGroup::ParticleCompute);
-			ParticleStep = LoadComputePipeline("particle-step.comp", 0, 4, 0, 2, 64, 1);
-			ParticleEmit = LoadComputePipeline("particle-emission.comp", 0, 2, 0, 2, 64, 1);
-			ParticleScatter = LoadComputePipeline("particle-scatter.comp", 0, 1, 0, 1, 64, 1);
-			ParticleMove = LoadComputePipeline("particle-move.comp", 0, 0, 0, 1, 64, 1);
-			GpuParticleFieldStep = LoadComputePipeline("gpu-particle-field.comp", 1, 2, 0, 2, 256, 1);
-			beginGroup(ShaderGroup::EnvironmentCompute);
-			EnvironmentSkyCompute = LoadComputePipeline("environment.comp", 6, 0, 1, 0, 8, 8);
-			EnvironmentCloudCompute = LoadComputePipeline("environment-clouds.comp", 1, 0, 1, 0, 8, 8);
-			beginGroup(ShaderGroup::WeatherCompute);
-			WeatherClockCompute = LoadComputePipeline("weather-clock.comp", 0, 0, 0, 1, 1, 1);
-			WeatherFieldCompute = LoadComputePipeline("weather-generate.comp", 0, 2, 0, 1, 64, 1);
-			WeatherSummaryCompute = LoadComputePipeline("weather-summary.comp", 0, 3, 0, 1, 64, 1);
-			WeatherRaysCompute = LoadComputePipeline("weather-clouds.comp", 7, 5, 2, 0, 8, 8, 3);
-			WeatherBakeCompute = LoadComputePipeline("weather-bake.comp", 0, 5, 1, 0, 8, 8);
-			WeatherDetailCompute = LoadComputePipeline("weather-detail.comp", 1, 0, 1, 0, 8, 8);
-			WeatherTemporalCompute = LoadComputePipeline("weather-temporal.comp", 4, 0, 1, 0, 8, 8);
-			WeatherReconstructCompute = LoadComputePipeline("weather-reconstruct.comp", 4, 0, 1, 0, 8, 8);
-			WeatherEvolutionCompute = LoadComputePipeline("weather-evolve.comp", 0, 7, 0, 6, 64, 1);
-			WeatherPrecipitationCompute =
-				LoadComputePipeline("weather-precipitation.comp", 0, 4, 0, 1, 64, 1);
-		}
+		startup.Build(Binary.Form == resources::ShaderForm::Msl);
 
 		// **The particle pipelines are deliberately not in this conjunction.** A
 		// build whose particle shaders failed to compile still draws a world, and
@@ -1349,23 +1290,22 @@ namespace engine::render {
 		// and draws nothing, with the error already in the log above.
 		// Environment and weather compute are optional too: the sky handler uses
 		// the fragment approximation when those products cannot be published.
-		const bool ready =
-			OpaquePipeline != nullptr && ForwardPipeline != nullptr && TransparentPipeline != nullptr &&
-			DeferredPipelineReady(PackedOpaquePipeline) && DeferredPipelineReady(PackedForwardPipeline) &&
-			DeferredPipelineReady(PackedTransparentPipeline) &&
-			DeferredPipelineReady(PackedMeshShadowPipeline) &&
-			(!hdrSupported || (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr)) &&
-			ShadowPipeline != nullptr && ImagePipeline != nullptr && OverlayPipeline != nullptr &&
-			(!pbrSupported ||
-			 (GBufferPipeline != nullptr && GBufferTransparentPipeline != nullptr &&
-			  DepthPeelPipeline != nullptr && DepthLinearPipeline != nullptr &&
-			  DepthValidityPipeline != nullptr && CameraMotionPipeline != nullptr &&
-			  SsaoPipeline != nullptr && SsaoUpsamplePipeline != nullptr &&
-			  DeferredLightingPipeline != nullptr && SkyPipeline != nullptr && VolumePipeline != nullptr &&
-			  VolumeCompositePipeline != nullptr && TonemapPipeline != nullptr)) &&
-			(!Caps.HasCompute || Lod.Select != nullptr);
-		if (ready && Compilation) Compilation->Complete();
-		return ready;
+		return OpaquePipeline != nullptr && ForwardPipeline != nullptr && TransparentPipeline != nullptr &&
+			   DeferredPipelineReady(PackedOpaquePipeline) && DeferredPipelineReady(PackedForwardPipeline) &&
+			   DeferredPipelineReady(PackedTransparentPipeline) &&
+			   DeferredPipelineReady(PackedMeshShadowPipeline) &&
+			   DeferredPipelineReady(PackedMeshSolidShadowPipeline) &&
+			   (!hdrSupported || (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr)) &&
+			   ShadowPipeline != nullptr && SolidShadowPipeline != nullptr && ImagePipeline != nullptr &&
+			   OverlayPipeline != nullptr &&
+			   (!pbrSupported ||
+				(GBufferPipeline != nullptr && GBufferTransparentPipeline != nullptr &&
+				 DepthPeelPipeline != nullptr && DepthLinearPipeline != nullptr &&
+				 DepthValidityPipeline != nullptr && CameraMotionPipeline != nullptr &&
+				 SsaoPipeline != nullptr && SsaoUpsamplePipeline != nullptr &&
+				 DeferredLightingPipeline != nullptr && SkyPipeline != nullptr && VolumePipeline != nullptr &&
+				 VolumeCompositePipeline != nullptr && TonemapPipeline != nullptr)) &&
+			   (!Caps.HasCompute || Lod.Select != nullptr);
 	}
 
 	// The transparent layer's three particle pipelines over one fragment
@@ -1385,7 +1325,7 @@ namespace engine::render {
 			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Size)},
 			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, RotationAndCell)},
 			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Colour)},
-			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT, offsetof(effects::ParticleInstance, Slot)},
+			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(effects::ParticleInstance, Glow)},
 		};
 		SDL_GPUColorTargetDescription particleTarget{};
 		particleTarget.format = colour;
@@ -1401,7 +1341,7 @@ namespace engine::render {
 		particle.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		particle.depth_stencil_state.enable_depth_test = true;
 		particle.depth_stencil_state.enable_depth_write = true;
-		particle.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		particle.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		particle.target_info.color_target_descriptions = &particleTarget;
 		particle.target_info.num_color_targets = 1;
 		particle.target_info.depth_stencil_format = depth;
@@ -1432,7 +1372,7 @@ namespace engine::render {
 			AdditiveParticleLayerColourPipeline && RibbonLayerPipeline && RibbonLayerColourPipeline &&
 			AdditiveRibbonLayerColourPipeline)
 			return true;
-		auto *fragment = LoadShader("transparent-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 4);
+		auto *fragment = LoadShader("transparent-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 16, 4, 1);
 		auto *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		auto *particleFragment = LoadShader("particle-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 4);
 		auto *ribbonVertex = LoadShader("ribbon.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
@@ -1498,7 +1438,7 @@ namespace engine::render {
 		ribbon.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		ribbon.depth_stencil_state.enable_depth_test = true;
 		ribbon.depth_stencil_state.enable_depth_write = true;
-		ribbon.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+		ribbon.depth_stencil_state.compare_op = SceneDepth::NEARER;
 		ribbon.target_info.color_target_descriptions = &ribbonTarget;
 		ribbon.target_info.num_color_targets = 1;
 		ribbon.target_info.depth_stencil_format = depth;
@@ -1572,7 +1512,7 @@ namespace engine::render {
 			info.target_info.depth_stencil_format = depth;
 			info.depth_stencil_state.enable_depth_test = true;
 			info.depth_stencil_state.enable_depth_write = true;
-			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			nearest = Graphics.Create(info);
 			targets[0].blend_state = VariantBlendedTarget.blend_state;
 			targets[0].blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
@@ -1591,6 +1531,29 @@ namespace engine::render {
 		InterfaceLayerPipeline = nearest;
 		InterfaceLayerColourPipeline = blended;
 		return true;
+	}
+
+	bool Renderer::Impl::EnsureDepthFit(SDL_GPUTextureFormat depth) {
+		if (DepthFitPipeline) return true;
+		auto *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		auto *fragment = LoadShader("depth-fit.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+		if (vertex && fragment) {
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.target_info.has_depth_stencil_target = true;
+			info.target_info.depth_stencil_format = depth;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = true;
+			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_ALWAYS;
+			DepthFitPipeline = Graphics.Create(info);
+		}
+		Graphics.ReleaseShader(vertex);
+		Graphics.ReleaseShader(fragment);
+		return bool(DepthFitPipeline);
 	}
 
 	bool Renderer::Impl::EnsureFullscreen(
@@ -1667,232 +1630,175 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleaseVariant(ShaderVariant &variant) {
-		for (TargetPipeline *pipeline : variant.Pipelines())
-			Graphics.Release(*pipeline);
-		for (auto *shader : variant.Vertex)
-			Graphics.ReleaseShader(shader);
-		Graphics.ReleaseShader(variant.GBufferFragment);
-		Graphics.ReleaseShader(variant.Fragment);
+		if (variant.Users.use_count() <= 1)
+			for (TargetPipeline *pipeline : variant.Pipelines())
+				Graphics.Release(*pipeline);
 		variant = {};
 	}
 
-	bool Renderer::Impl::AddShaderVariant(
+	std::optional<ShaderBuild> Renderer::Impl::DescribeVariant(
+		ShaderVariant &variant,
 		const core::Name &name,
 		std::span<const uint32_t> spirv,
-		core::Name owner,
 		std::span<const uint32_t> gbufferWords,
-		std::span<const std::vector<uint32_t>> vertexWords
+		std::span<const std::vector<uint32_t>> vertexWords,
+		bool material
 	) {
 		if (!name.IsValid() || spirv.empty() || !VariantsReady || OpaqueVertexShader == nullptr ||
 			PackedOpaqueVertexShader == nullptr) {
-			return false;
+			return {};
 		}
+		// A `Vertex` hook replaces the engine's vertex stages. Each keeps the
+		// storage it reads and adds the material's values after its own uniforms.
+		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> UNIFORMS{2, 3, 2, 3, 2, 3, 2, 3};
+		// The full-format stages also read the post-skin stage's rows, the fins the mesh
+		// itself and the motion stages where everything was.
+		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> STORAGE{6, 5, 6, 5, 8, 8, 8, 8};
+		constexpr std::array<const char *, VERTEX_STAGE_COUNT> PROGRAMS{
+			" vertex stage",
+			" packed vertex stage",
+			" shadow vertex stage",
+			" packed shadow vertex stage",
+			" fin vertex stage",
+			" packed fin vertex stage",
+			" motion vertex stage",
+			" packed motion vertex stage"
+		};
+		const bool hookFits = vertexWords.empty() || (vertexWords.size() == PROGRAMS.size() &&
+													  Binary.Form != resources::ShaderForm::Msl);
 
 		// **The same counts `opaque.frag` declares, and they are the interface.**
-		// A shader object carries its sampler and uniform-buffer counts rather
-		// than the pipeline doing so, so a module declaring different ones binds
-		// and silently reads nothing - the trap `CreatePipelines` already records
-		// for the built-in fragment shader. That is why a `ShaderScript` is a
-		// fragment shader written against `opaque.frag`'s slots and not against
-		// a blank page.
-		// **The runtime half of the translation, and it is the half a build step
-		// cannot do.** A `ShaderScript` does not exist when the shaders are
-		// compiled, so a device that takes MSL gets nothing at all unless the
-		// engine can translate one while it runs. Same function as
-		// `mono.tools/shadercross` calls, so a script and a built-in land on the
-		// same Metal indices.
+		// That is why a `ShaderScript` is a fragment shader written against
+		// `opaque.frag`'s slots and not against a blank page.
 		//
 		// A failure is a log line and a refused variant rather than a fatal, for
 		// the reason `ShaderLibrary` gives about a compile failure: the part
 		// keeps the engine's own shader and the world keeps running.
-		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
-		const auto create = [&](std::span<const uint32_t> words) -> SDL_GPUShader * {
-			std::string translated;
-			if (toMsl) {
-				msl::Translation result = msl::Translate(words);
-				if (result.Failed) {
-					ENGINE_ERROR("shader '{}' cannot be translated to MSL: {}", name.Text(), result.Error);
-					return nullptr;
-				}
-				translated = std::move(result.Source);
-			}
-
-			SDL_GPUShaderCreateInfo info{};
-			// Metal's backend reads the source with `initWithBytes:length:`, so the
-			// length is the text and not the text plus its terminator.
-			info.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
-							  : reinterpret_cast<const Uint8 *>(words.data());
-			info.code_size = toMsl ? translated.size() : words.size() * sizeof(uint32_t);
-			info.entrypoint = Binary.EntryPoint;
-			info.format = Binary.Format;
-			info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			info.num_samplers = SURFACE_FRAGMENT_SAMPLERS;
-			info.num_uniform_buffers = 3;
-			SDL_GPUShader *shader = SDL_CreateGPUShader(Device, &info);
-			if (shader == nullptr) ENGINE_ERROR("shader '{}': {}", name.Text(), SDL_GetError());
-			return shader;
+		ShaderBuild made(Device, Binary, "shader '" + std::string(name.Text()) + "'");
+		const auto fragmentProgram = [&](std::span<const uint32_t> words, bool points = false) {
+			return made.AddProgram(
+				{.Words = words, .Slots = SURFACE_FRAGMENT_SLOTS, .Material = material, .Points = points}
+			);
 		};
-		SDL_GPUShader *fragment = create(spirv);
-		if (fragment == nullptr) return false;
-
-		// A `Vertex` hook replaces the engine's vertex stages. Each keeps the
-		// storage it reads and adds the material's values after its own uniforms.
-		ShaderVariant variant;
-		variant.Fragment = fragment;
-		if (!vertexWords.empty()) {
-			if (vertexWords.size() != variant.Vertex.size() || toMsl) {
-				ENGINE_ERROR("shader '{}': a Vertex hook needs all four SPIR-V stages", name.Text());
-				ReleaseVariant(variant);
-				return false;
-			}
-			constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
-			// The full-format stages also read the post-skin stage's rows.
-			constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
-			for (size_t stage = 0; stage < variant.Vertex.size(); ++stage) {
-				SDL_GPUShaderCreateInfo info{};
-				info.code = reinterpret_cast<const Uint8 *>(vertexWords[stage].data());
-				info.code_size = vertexWords[stage].size() * sizeof(uint32_t);
-				info.entrypoint = Binary.EntryPoint;
-				info.format = Binary.Format;
-				info.stage = SDL_GPU_SHADERSTAGE_VERTEX;
-				info.num_storage_buffers = STORAGE[stage];
-				info.num_uniform_buffers = UNIFORMS[stage];
-				variant.Vertex[stage] = SDL_CreateGPUShader(Device, &info);
-				if (variant.Vertex[stage] == nullptr) {
-					ENGINE_ERROR("shader '{}' vertex stage: {}", name.Text(), SDL_GetError());
-					ReleaseVariant(variant);
-					return false;
-				}
-			}
-		}
-		SDL_GPUShader *const opaqueVertex = variant.Deformed() ? variant.Vertex[0] : OpaqueVertexShader;
-		SDL_GPUShader *const packedVertex = variant.Deformed() ? variant.Vertex[1] : PackedOpaqueVertexShader;
-
-		// Every pipeline the variant needs is described first and created
-		// together below. The infos point at locals of this function.
-		struct PipelineBuild {
-			TargetPipeline *Slot = nullptr;
-			SDL_GPUGraphicsPipeline *Built = nullptr;
-			SDL_GPUGraphicsPipelineCreateInfo Info{};
-			std::string Error;
+		// What the fin stages draw with: the same text, or the program of the pieces alone, which
+		// takes a third of the time.
+		const auto finProgram = [&](std::span<const uint32_t> words, size_t whole) {
+			return variant.Shells.Points ? fragmentProgram(words, true) : whole;
 		};
-		std::vector<PipelineBuild> builds;
-		builds.reserve(12);
-		const auto build = [&](TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info) {
-			builds.push_back({&slot, nullptr, info, {}});
-		};
-
-		SDL_GPUGraphicsPipelineCreateInfo opaque = VariantOpaqueInfo;
-		opaque.vertex_shader = opaqueVertex;
-		opaque.fragment_shader = fragment;
-
-		SDL_GPUGraphicsPipelineCreateInfo blended = VariantBlendedInfo;
-		blended.vertex_shader = opaqueVertex;
-		blended.fragment_shader = fragment;
-
+		const size_t fragment = fragmentProgram(spirv);
 		variant.ArraySlots = MaterialArraySlots(spirv);
-		build(variant.Opaque, opaque);
-		build(variant.Transparent, blended);
-		SDL_GPUGraphicsPipelineCreateInfo packedOpaque = opaque;
-		packedOpaque.vertex_shader = packedVertex;
-		packedOpaque.vertex_input_state = SDL_GPUVertexInputState{};
-		SDL_GPUGraphicsPipelineCreateInfo packedBlended = blended;
-		packedBlended.vertex_shader = packedVertex;
-		packedBlended.vertex_input_state = SDL_GPUVertexInputState{};
-		build(variant.PackedOpaque, packedOpaque);
-		build(variant.PackedTransparent, packedBlended);
-		SDL_GPUColorTargetDescription hdrOpaque = VariantOpaqueTarget;
-		hdrOpaque.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		SDL_GPUColorTargetDescription hdrBlended = VariantBlendedTarget;
-		hdrBlended.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		if (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr) {
-			for (auto *info : {&opaque, &packedOpaque})
-				info->target_info.color_target_descriptions = &hdrOpaque;
-			for (auto *info : {&blended, &packedBlended})
-				info->target_info.color_target_descriptions = &hdrBlended;
-			build(variant.HdrOpaque, opaque);
-			build(variant.HdrTransparent, blended);
-			build(variant.PackedHdrOpaque, packedOpaque);
-			build(variant.PackedHdrTransparent, packedBlended);
-		}
+		variant.Moves = !vertexWords.empty();
+		constexpr auto MOTION = size_t(VertexStage::Velocity);
+		const bool moves = hookFits && variant.Moves && !vertexWords[MOTION].empty();
+		variant.Places = moves || !hookFits;
+		std::array<size_t, VERTEX_STAGE_COUNT> vertex{};
+		if (!hookFits) vertex.fill(made.AddProgram({.Error = "a Vertex hook needs all its SPIR-V stages"}));
+		const size_t stages = moves ? vertexWords.size() : hookFits && variant.Moves ? MOTION : 0;
+		const bool fins = stages != 0 && !vertexWords[size_t(VertexStage::Fin)].empty();
+		for (size_t stage = 0; stage < stages; ++stage)
+			if (!vertexWords[stage].empty())
+				vertex[stage] = made.AddProgram(
+					{.Words = vertexWords[stage],
+					 .Stage = ShaderStage::Vertex,
+					 .Slots = {.StorageBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]},
+					 .Suffix = PROGRAMS[stage]}
+				);
+		const auto engine = [&](SDL_GPUShader *shader) {
+			return made.AddProgram({.Shader = shader, .Shared = true});
+		};
+		const size_t opaqueVertex = variant.Moves ? vertex[0] : engine(OpaqueVertexShader);
+		const size_t packedVertex = variant.Moves ? vertex[1] : engine(PackedOpaqueVertexShader);
 
-		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
-			variant.GBufferFragment = create(gbufferWords);
-			if (variant.GBufferFragment != nullptr) {
-				SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
-				info.vertex_shader = opaqueVertex;
-				info.fragment_shader = variant.GBufferFragment;
-				info.target_info.color_target_descriptions = VariantGBufferTargets.data();
-				info.target_info.num_color_targets = static_cast<Uint32>(VariantGBufferTargets.size());
-				build(variant.GBuffer, info);
-				info.vertex_shader = packedVertex;
-				info.vertex_input_state = SDL_GPUVertexInputState{};
-				build(variant.PackedGBuffer, info);
-			}
-		}
-		if (variant.Deformed() && ShadowFragmentShader != nullptr) {
-			SDL_GPUGraphicsPipelineCreateInfo info = VariantShadowInfo;
-			info.vertex_shader = variant.Vertex[2];
-			info.fragment_shader = ShadowFragmentShader;
-			build(variant.Shadow, info);
-			info.vertex_shader = variant.Vertex[3];
+		// A pipeline and its twin for packed meshes, which reads no vertex input.
+		const auto add = [&](TargetPipeline &whole,
+							 TargetPipeline &packed,
+							 SDL_GPUGraphicsPipelineCreateInfo info,
+							 std::array<size_t, 2> vertices,
+							 size_t pixels) {
+			made.AddPipeline(whole, info, vertices[0], pixels);
 			info.vertex_input_state = SDL_GPUVertexInputState{};
-			build(variant.PackedShadow, info);
+			made.AddPipeline(packed, info, vertices[1], pixels);
+		};
+		const std::array drawn{opaqueVertex, packedVertex};
+		// A fin has two sides and reads the mesh as storage.
+		const auto addFins = [&](TargetPipeline &whole,
+								 TargetPipeline &packed,
+								 SDL_GPUGraphicsPipelineCreateInfo info,
+								 size_t pixels) {
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.vertex_input_state = SDL_GPUVertexInputState{};
+			made.AddPipeline(whole, info, vertex[size_t(VertexStage::Fin)], pixels);
+			made.AddPipeline(packed, info, vertex[size_t(VertexStage::PackedFin)], pixels);
+		};
+		if (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr) {
+			SDL_GPUColorTargetDescription target = VariantOpaqueTarget;
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
+			info.target_info.color_target_descriptions = &target;
+			add(variant.HdrOpaque, variant.PackedHdrOpaque, info, drawn, fragment);
+			if (fins) addFins(variant.Fin, variant.PackedFin, info, finProgram(spirv, fragment));
+			target = VariantBlendedTarget;
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			info = VariantBlendedInfo;
+			info.target_info.color_target_descriptions = &target;
+			add(variant.HdrTransparent, variant.PackedHdrTransparent, info, drawn, fragment);
+		} else {
+			add(variant.Opaque, variant.PackedOpaque, VariantOpaqueInfo, drawn, fragment);
+			if (fins) addFins(variant.Fin, variant.PackedFin, VariantOpaqueInfo, finProgram(spirv, fragment));
+			add(variant.Transparent, variant.PackedTransparent, VariantBlendedInfo, drawn, fragment);
 		}
-
-		// **Created side by side on the job pool.** Each one is a driver
-		// compile, so a cold driver cache costs one pipeline's wait instead of
-		// a dozen in a row. Vulkan pipeline creation is free-threaded and SDL
-		// locks the layout cache it shares; the Metal path keeps one thread.
-		// SDL's error string is per thread, so each failure keeps its own.
-		parallel::Jobs::For(
-			toMsl ? parallel::JobContext::Serial : parallel::JobContext::Threaded,
-			builds.size(),
-			1,
-			[&](size_t first, size_t last) {
-				for (size_t index = first; index < last; ++index) {
-					auto &pending = builds[index];
-					pending.Built = SDL_CreateGPUGraphicsPipeline(Device, &pending.Info);
-					if (pending.Built == nullptr) pending.Error = SDL_GetError();
-				}
-			},
-			2
-		);
-		std::string pipelineError;
-		for (const auto &pending : builds) {
-			*pending.Slot = Graphics.Keep(pending.Built, pending.Info);
-			if (pipelineError.empty()) pipelineError = pending.Error;
+		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
+			SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
+			info.target_info.color_target_descriptions = VariantGBufferTargets.data();
+			info.target_info.num_color_targets = static_cast<Uint32>(VariantGBufferTargets.size());
+			const size_t gbuffer = fragmentProgram(gbufferWords);
+			add(variant.GBuffer, variant.PackedGBuffer, info, drawn, gbuffer);
+			if (fins)
+				addFins(
+					variant.FinGBuffer, variant.PackedFinGBuffer, info, finProgram(gbufferWords, gbuffer)
+				);
 		}
-		if (pipelineError.empty()) pipelineError = SDL_GetError();
-		const bool shadowRefused =
-			variant.Deformed() && (variant.Shadow == nullptr || variant.PackedShadow == nullptr);
-		const bool gbufferRefused = !gbufferWords.empty() && GBufferPipeline != nullptr &&
-									(variant.GBuffer == nullptr || variant.PackedGBuffer == nullptr);
+		variant.Outlines = variant.Moves && (!hookFits || !vertexWords[size_t(VertexStage::Shadow)].empty());
+		if (variant.Outlines && ShadowFragmentShader != nullptr)
+			add(variant.Shadow,
+				variant.PackedShadow,
+				VariantShadowInfo,
+				{vertex[2], vertex[3]},
+				engine(ShadowFragmentShader));
+		if (moves) {
+			if (!Temporal) Temporal = std::make_shared<TemporalResources>(*this);
+			if (const SDL_GPUGraphicsPipelineCreateInfo *const rows = Temporal->RowsInfo())
+				add(variant.Velocity,
+					variant.PackedVelocity,
+					*rows,
+					{vertex[MOTION], vertex[MOTION + 1]},
+					engine(rows->fragment_shader));
+		}
+		AddTwins(made);
+		return made;
+	}
 
+	bool Renderer::Impl::InstallVariant(
+		Renderer &renderer, uint64_t key, ShaderVariant &variant, ShaderBuild &build
+	) {
 		// All supported families or none: a partial variant would change the
 		// material when it becomes transparent or appears through a portal.
-		if (variant.Opaque == nullptr || variant.Transparent == nullptr || variant.PackedOpaque == nullptr ||
-			variant.PackedTransparent == nullptr || gbufferRefused || shadowRefused ||
-			(HdrOpaquePipeline != nullptr &&
-			 (variant.HdrOpaque == nullptr || variant.HdrTransparent == nullptr ||
-			  variant.PackedHdrOpaque == nullptr || variant.PackedHdrTransparent == nullptr))) {
-			ENGINE_ERROR("shader '{}' pipeline: {}", name.Text(), pipelineError);
-			ReleaseVariant(variant);
-			return false;
-		}
-
-		// Replacing is the ordinary case: an author editing a `ShaderScript`
-		// bumps its revision every keystroke that lands, and the library hands
-		// the new words straight back here.
-		DropShaderVariant(name, owner);
-		// The same identity `Renderer::AddShader` compares against.
-		assets::Hasher hasher;
-		hasher.Update(std::as_bytes(spirv));
-		for (const auto &stage : vertexWords)
-			hasher.Update(std::as_bytes(std::span(stage)));
-		variant.CodeHash = vertexWords.empty() ? assets::Hasher::Of(std::as_bytes(spirv)) : hasher.Finish();
-		ShaderVariants[ShaderVariantKey(name, owner)] = variant;
+		if (!build.Take(Graphics)) return false;
+		PutVariant(renderer, key, std::move(variant));
 		return true;
+	}
+
+	void Renderer::Impl::PutVariant(Renderer &renderer, uint64_t key, ShaderVariant variant) {
+		// Replacing is the ordinary case: an author editing a `ShaderScript` bumps
+		// its revision every keystroke that lands. **A frame is waited for first**,
+		// because the one in flight may still draw through what is released.
+		if (const auto held = ShaderVariants.find(key); held != ShaderVariants.end()) {
+			(void)renderer.WaitForFrame();
+			ReleaseVariant(held->second);
+		}
+		ShaderVariants[key] = std::move(variant);
+		WarmInstalled();
+		++ResourceEpoch;
 	}
 
 	void Renderer::Impl::DropShaderVariant(const core::Name &name, core::Name owner) {
@@ -1910,6 +1816,10 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleaseShaderVariants() {
+		// What the pool still makes is waited for, and released with the rest.
+		ShaderTasks.reset();
+		for (ShaderEditTable &edits : ShaderEditTables)
+			edits.clear();
 		for (auto &[key, variant] : ShaderVariants)
 			ReleaseVariant(variant);
 		ShaderVariants.clear();
@@ -1924,7 +1834,7 @@ namespace engine::render {
 		ShadowFragmentShader = nullptr;
 		BakeVertexShader = nullptr;
 		for (auto &[key, bake] : BakePipelines)
-			if (bake.Pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, bake.Pipeline);
+			Graphics.Release(bake.Pipeline);
 		BakePipelines.clear();
 		VariantsReady = false;
 	}
@@ -1947,8 +1857,11 @@ namespace engine::render {
 
 		switch (ActiveFamily) {
 		case PipelineFamily::Opaque:
+			// The twin for the pass's formats, see `ShaderVariant::Opaque`.
+			if (!found->second.Opaque) return found->second.HdrOpaque;
 			return found->second.Opaque;
 		case PipelineFamily::Transparent:
+			if (!found->second.Transparent) return found->second.HdrTransparent;
 			return found->second.Transparent;
 		case PipelineFamily::HdrOpaque:
 			return found->second.HdrOpaque;
@@ -1959,6 +1872,8 @@ namespace engine::render {
 		case PipelineFamily::Shadow:
 			// Only a surface that moves its vertices casts with its own pipeline.
 			return found->second.Shadow;
+		case PipelineFamily::Velocity:
+			return found->second.Velocity;
 		case PipelineFamily::Other:
 		case PipelineFamily::DepthPeel:
 			break;
@@ -1972,8 +1887,10 @@ namespace engine::render {
 		if (found == ShaderVariants.end()) return {};
 		switch (ActiveFamily) {
 		case PipelineFamily::Opaque:
+			if (!found->second.PackedOpaque) return found->second.PackedHdrOpaque;
 			return found->second.PackedOpaque;
 		case PipelineFamily::Transparent:
+			if (!found->second.PackedTransparent) return found->second.PackedHdrTransparent;
 			return found->second.PackedTransparent;
 		case PipelineFamily::HdrOpaque:
 			return found->second.PackedHdrOpaque;
@@ -1983,6 +1900,8 @@ namespace engine::render {
 			return found->second.PackedGBuffer;
 		case PipelineFamily::Shadow:
 			return found->second.PackedShadow;
+		case PipelineFamily::Velocity:
+			return found->second.PackedVelocity;
 		case PipelineFamily::Other:
 		case PipelineFamily::DepthPeel:
 			return {};
@@ -1991,7 +1910,11 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::GraphShaderCode(
-		const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+		const graph::Node &node,
+		ShaderStage stage,
+		const ShaderSlots &slots,
+		std::vector<uint8_t> &bytes,
+		std::string &entryPoint
 	) const {
 		bytes.clear();
 		entryPoint = Binary.EntryPoint;
@@ -2014,27 +1937,27 @@ namespace engine::render {
 			if (const auto held = GraphShaders.find(std::string(shaderName)); held != GraphShaders.end()) {
 				for (const GraphShaderModule &module : held->second) {
 					if (module.Stage != stage) continue;
+					std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
+					std::memcpy(words.data(), module.SpirV.data(), words.size() * sizeof(uint32_t));
+					if (const auto refused = AdmitShaderSlots(words, stage, slots)) {
+						ENGINE_WARN("graph shader '{}' for '{}': {}", shaderName, node.Name.Text(), *refused);
+						return false;
+					}
 					if (Binary.Form == resources::ShaderForm::Msl) {
-						if (!module.Msl.empty()) {
-							bytes = module.Msl;
-						} else {
-							std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
-							std::memcpy(words.data(), module.SpirV.data(), words.size() * sizeof(uint32_t));
-							msl::Translation translated = msl::Translate(words);
-							if (translated.Failed) {
-								ENGINE_WARN(
-									"graph shader '{}' cannot be translated to MSL: {}",
-									shaderName,
-									translated.Error
-								);
-								return false;
-							}
-							bytes.assign(translated.Source.begin(), translated.Source.end());
+						msl::Translation translated = msl::Translate(words);
+						if (translated.Failed) {
+							ENGINE_WARN(
+								"graph shader '{}' cannot be translated to MSL: {}",
+								shaderName,
+								translated.Error
+							);
+							return false;
 						}
+						bytes.assign(translated.Source.begin(), translated.Source.end());
 					} else {
 						bytes = module.SpirV;
+						entryPoint = module.EntryPoint;
 					}
-					if (!module.EntryPoint.empty()) entryPoint = module.EntryPoint;
 					return !bytes.empty();
 				}
 				ENGINE_WARN(
@@ -2044,11 +1967,9 @@ namespace engine::render {
 				);
 				return false;
 			}
-			bytes = ReadFile(resources::Shader(shaderName, Binary.Form));
+			bytes = BuiltInShaderCode(shaderName);
 			if (bytes.empty()) {
-				ENGINE_WARN(
-					"'{}' names shader '{}' but no staged module exists", node.Name.Text(), shaderName
-				);
+				ENGINE_WARN("'{}' names shader '{}', which has no program", node.Name.Text(), shaderName);
 				return false;
 			}
 			return true;
@@ -2058,6 +1979,10 @@ namespace engine::render {
 		const ShaderCompilation compiled = compiler.Compile(*source, stage, node.Name.Text());
 		if (compiled.Failed) {
 			ENGINE_WARN("shader for '{}': {}", node.Name.Text(), compiled.Error);
+			return false;
+		}
+		if (const auto refused = AdmitShaderSlots(compiled.SpirV, stage, slots)) {
+			ENGINE_WARN("shader for '{}': {}", node.Name.Text(), *refused);
 			return false;
 		}
 
@@ -2104,16 +2029,17 @@ namespace engine::render {
 		std::vector<uint8_t> bytes;
 		std::string entryPoint;
 		SDL_GPUShader *fragment = nullptr;
-		if (GraphShaderCode(node, ShaderStage::Fragment, bytes, entryPoint)) {
+		const ShaderSlots slots{.Samplers = samplers, .Uniforms = 1};
+		if (GraphShaderCode(node, ShaderStage::Fragment, slots, bytes, entryPoint)) {
 			SDL_GPUShaderCreateInfo shader{};
 			shader.code = bytes.data();
 			shader.code_size = bytes.size();
 			shader.entrypoint = entryPoint.c_str();
 			shader.format = Binary.Format;
 			shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			shader.num_samplers = samplers;
-			shader.num_uniform_buffers = 1;
-			fragment = SDL_CreateGPUShader(Device, &shader);
+			shader.num_samplers = slots.Samplers;
+			shader.num_uniform_buffers = slots.Uniforms;
+			fragment = CreateDeviceShader(Device, shader);
 			if (fragment == nullptr) {
 				ENGINE_WARN("fragment shader for '{}': {}", node.Name.Text(), SDL_GetError());
 			}
@@ -2145,7 +2071,7 @@ namespace engine::render {
 			SDL_ReleaseGPUShader(Device, fragment);
 		}
 		GraphRasterPipelines.push_back(
-			{pipeline.Name, node.Name, std::vector(formats.begin(), formats.end()), samplers, built}
+			{pipeline.Name, node.Name, std::vector(formats.begin(), formats.end()), samplers, {built}}
 		);
 		return built;
 	}
@@ -2175,7 +2101,13 @@ namespace engine::render {
 		std::vector<uint8_t> bytes;
 		std::string entryPoint;
 		SDL_GPUComputePipeline *built = nullptr;
-		if (GraphShaderCode(node, ShaderStage::Compute, bytes, entryPoint)) {
+		const ShaderSlots slots{
+			.Samplers = samplers,
+			.StorageBuffers = readStorage,
+			.Uniforms = uniforms,
+			.WrittenImages = storage
+		};
+		if (GraphShaderCode(node, ShaderStage::Compute, slots, bytes, entryPoint)) {
 			SDL_GPUComputePipelineCreateInfo info{};
 			info.code = bytes.data();
 			info.code_size = bytes.size();
@@ -2188,7 +2120,7 @@ namespace engine::render {
 			info.threadcount_x = localX;
 			info.threadcount_y = localY;
 			info.threadcount_z = localZ;
-			built = SDL_CreateGPUComputePipeline(Device, &info);
+			built = CreateDeviceCompute(Device, info);
 			if (built == nullptr) {
 				ENGINE_WARN("compute pipeline for '{}': {}", node.Name.Text(), SDL_GetError());
 			}
@@ -2208,7 +2140,49 @@ namespace engine::render {
 		return built;
 	}
 
-	void Renderer::Impl::ReleaseGraphState(core::Name pipeline) {
+	Renderer::Impl::KeptGraphState
+	Renderer::Impl::KeptAcross(const InstalledPipeline &before, const InstalledPipeline &after) {
+		KeptGraphState kept;
+		const std::vector<core::Name> unchanged = graph::UnchangedResources(before.Graph, after.Graph);
+		std::unordered_set<uint32_t> same;
+		for (const core::Name name : unchanged)
+			same.insert(name.Id());
+
+		// The weather's world passes share one baked volume and one clock, so they are
+		// kept together or not at all.
+		std::unordered_set<uint32_t> weather;
+		bool field = false;
+		bool fieldSame = true;
+		for (uint32_t value = 1; value <= after.Graph.Count(); ++value) {
+			const graph::Node &node = *after.Graph.Find(graph::NodeId{value});
+			if (!node.Enabled || !node.Kind.Text().starts_with("weather-")) continue;
+			bool writesSame = true;
+			for (const graph::ResourceId written : node.Writes) {
+				const core::Name name = after.Graph.FindResourceDesc(written)->Name;
+				writesSame = writesSame && same.contains(name.Id());
+				if (node.Scope == graph::NodeScope::World) weather.insert(name.Id());
+			}
+			if (node.Scope == graph::NodeScope::World) {
+				field = true;
+				fieldSame = fieldSame && writesSame;
+			} else if (node.Kind == core::Name("weather-reconstruct")) {
+				kept.WeatherHistory = writesSame;
+			}
+		}
+		kept.WeatherField = field && fieldSame;
+		kept.WeatherHistory = kept.WeatherHistory && kept.WeatherField;
+		for (const core::Name name : unchanged) {
+			if (weather.contains(name.Id()) && !kept.WeatherField) continue;
+			for (uint32_t value = 1; value <= after.Graph.ResourceCount(); ++value) {
+				const graph::ResourceDesc &desc = *after.Graph.FindResourceDesc(graph::ResourceId{value});
+				if (desc.Name == name && desc.Lifetime == graph::ResourceLifetime::History)
+					kept.History.push_back(name);
+			}
+		}
+		return kept;
+	}
+
+	void Renderer::Impl::ReleaseGraphState(core::Name pipeline, const KeptGraphState &kept) {
 		for (auto &slot : SceneSlots) {
 			if (slot.ForwardWorking.Pipeline == pipeline) slot.ForwardWorking = {};
 			if (slot.ForwardPipeline != pipeline) continue;
@@ -2219,10 +2193,11 @@ namespace engine::render {
 		std::erase_if(GraphCaptureReceipts, [pipeline](const GraphCaptureReceipt &receipt) {
 			return receipt.Pipeline == pipeline;
 		});
-		ForgetWeatherPipeline(pipeline);
+		if (!kept.WeatherHistory) ForgetWeatherTemporalPipeline(pipeline);
+		if (!kept.WeatherField) ForgetWeatherPipeline(pipeline);
 		for (size_t index = GraphResources.Targets.size(); index > 0; index--) {
 			GraphTarget &target = GraphResources.Targets[index - 1];
-			if (target.Pipeline != pipeline) {
+			if (target.Pipeline != pipeline || kept.Keeps(target.Resource)) {
 				continue;
 			}
 			ForgetEnvironmentTexture(target.Texture);
@@ -2233,7 +2208,7 @@ namespace engine::render {
 		}
 		for (size_t index = GraphResources.Buffers.size(); index > 0; index--) {
 			GraphBuffer &buffer = GraphResources.Buffers[index - 1];
-			if (buffer.Pipeline != pipeline) continue;
+			if (buffer.Pipeline != pipeline || kept.Keeps(buffer.Resource)) continue;
 			if (buffer.Buffer != nullptr && Device != nullptr) gpu::ReleaseBuffer(Device, buffer.Buffer);
 			GraphResources.Buffers.erase(GraphResources.Buffers.begin() + static_cast<ptrdiff_t>(index - 1));
 		}
@@ -2294,16 +2269,22 @@ namespace engine::render {
 					return held.Stage == module.Stage;
 				}))
 				continue;
+			// Only the SPIR-V is taken. It can be checked, and a Metal device gets
+			// the engine's own translation of it: Metal source from an asset is
+			// text nothing here can vouch for.
 			for (const assets::ShaderPayload &payload : variant.Payloads) {
+				if (payload.Backend != "spirv") continue;
 				const auto *first = reinterpret_cast<const uint8_t *>(payload.Bytes.data());
-				if (payload.Backend == "spirv") {
-					module.SpirV.assign(first, first + payload.Bytes.size());
-					module.EntryPoint = payload.EntryPoint;
-				} else if (payload.Backend == "msl") {
-					module.Msl.assign(first, first + payload.Bytes.size());
-				}
+				module.SpirV.assign(first, first + payload.Bytes.size());
+				module.EntryPoint = payload.EntryPoint;
 			}
 			if (module.SpirV.empty() || module.SpirV.size() % sizeof(uint32_t) != 0) continue;
+			std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
+			std::memcpy(words.data(), module.SpirV.data(), module.SpirV.size());
+			if (const auto refused = AdmitShaderModule(words, module.Stage, module.EntryPoint)) {
+				failure = variant.Stage + " variant '" + variant.Name + "' " + *refused;
+				return false;
+			}
 			modules.push_back(std::move(module));
 		}
 		if (modules.empty()) {
@@ -2365,9 +2346,6 @@ namespace engine::render {
 	}
 
 	DataFactoryHookBind &Renderer::Hooks() {
-		return *HookBind;
-	}
-	const DataFactoryHookBind &Renderer::Hooks() const {
 		return *HookBind;
 	}
 }

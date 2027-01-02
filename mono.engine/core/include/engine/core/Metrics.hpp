@@ -48,6 +48,7 @@
 
 #include <engine/core/Name.hpp>
 
+#include <concepts>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -155,6 +156,11 @@ namespace engine::core {
 		// Adds `amount` and one sample to the counter named `name`.
 		static void Count(std::string_view name, double amount);
 
+		// The same for a whole number, which a `double` holds exactly up to 2^53.
+		template <std::integral Number> static void Count(std::string_view name, Number amount) {
+			Count(name, static_cast<double>(amount));
+		}
+
 		// Adds `nanoseconds` and one sample to a time counter named `name`.
 		static void CountTime(std::string_view name, uint64_t nanoseconds);
 
@@ -163,6 +169,11 @@ namespace engine::core {
 		// @param name  The gauge.
 		// @param value Its new level.
 		static void SetGauge(std::string_view name, double value);
+
+		// The same for a whole number, as `Count` has it.
+		template <std::integral Number> static void SetGauge(std::string_view name, Number value) {
+			SetGauge(name, static_cast<double>(value));
+		}
 
 		// Records one observation into the histogram named `name`.
 		//
@@ -206,6 +217,12 @@ namespace engine::core {
 		// every frame would leave a p99 taken over one frame's worth of
 		// readings.
 		static std::vector<Counter> Drain();
+
+		// Every counter as it stands, resetting nothing. For a reader that asks
+		// each frame and has no use for the percentiles `Snapshot` works out.
+		//
+		// @since v0.28
+		static std::vector<Counter> Counters();
 
 		// Everything in the sink, resetting nothing.
 		//

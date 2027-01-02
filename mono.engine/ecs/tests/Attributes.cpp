@@ -765,3 +765,18 @@ TEST_CASE("attribute changes are written since a revision and read back onto a r
 	ByteReader cut(std::span(partial.Bytes()).first(partial.Size() - 1));
 	CHECK_FALSE(ReadAttributeChanges(cut, nullptr, entity));
 }
+
+TEST_CASE("an attribute's curve holds no more keypoints than were sent", "[ecs][attributes][hostile]") {
+	for (const PropertyType type : {PropertyType::NumberSequence, PropertyType::ColorSequence}) {
+		INFO(static_cast<int>(type));
+		ByteWriter writer;
+		writer.WriteUInt16(1 << 1);
+		writer.WriteName(Name("Curve"));
+		writer.WriteUInt8(static_cast<uint8_t>(type));
+		writer.WriteUInt32(0xFFFFFFFFu);
+		AttributeTable table;
+		ByteReader reader(writer.Bytes());
+		CHECK_FALSE(ReadAttributeChanges(reader, &table, 1));
+		CHECK(table.Rows().empty());
+	}
+}

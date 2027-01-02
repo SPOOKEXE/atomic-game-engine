@@ -49,6 +49,9 @@ namespace engine::scene {
 			nextSequence = std::max(nextSequence, authority->NextSequence);
 		} else if (authority->Namespace != 0 && authority->NextSequence != 1) {
 			return false;
+		} else {
+			// A shard says where its sequence starts before anybody names a space.
+			nextSequence = std::max(nextSequence, authority->NextSequence);
 		}
 		authority->Namespace = nameSpace;
 		authority->NextSequence = nextSequence;

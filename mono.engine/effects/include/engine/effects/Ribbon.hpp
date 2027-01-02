@@ -26,6 +26,7 @@
 // @tier L8 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Sequence.hpp>
@@ -249,6 +250,10 @@ namespace engine::effects {
 
 		// How many points are recorded, up to `TRAIL_POINTS`.
 		uint32_t Recorded = 0;
+
+		// The cuts of the parts it hangs on, together, when the newest point was
+		// recorded. Points from before another cut are of another place.
+		uint32_t Cuts = 0;
 	};
 
 	// An image projected over one face of its parent BasePart.
@@ -339,6 +344,48 @@ namespace engine::effects {
 		bool FaceCamera = false;
 		// The owning beam's or trail's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
+
+		// What the ribbon stays inside of, whichever eye it is turned to, so that a view may
+		// leave it out. Everywhere for a run whose builder did not measure it.
+		core::AABB Box{{-1e30f, -1e30f, -1e30f}, {1e30f, 1e30f, 1e30f}};
+	};
+
+	// Finds the `Box` of a run whose vertices are there.
+	void MeasureRibbon(RibbonRun &run, std::span<const RibbonVertex> vertices);
+
+	// How many face images share one revision. An image that moves costs its
+	// readers this many of them again, and a view leaves this many out at once.
+	inline constexpr size_t FACE_IMAGE_CHUNK = 256;
+
+	// A chunk of the runs that are face images.
+	struct FaceRunChunk {
+		// What the runs are. Two chunks with one revision are the same bytes, in
+		// whichever buffer of this process they are.
+		uint64_t Revision = 0;
+
+		// What all of its runs stay inside of.
+		core::AABB Box;
+	};
+
+	// Which part of a stream is face images: `Decal` and `Texture` rows.
+	//
+	// They look the same from every eye and most never move, and a world can have
+	// a hundred thousand of them. So their vertices are the head of the stream,
+	// their runs are one stretch of the runs, and both say in chunks what they
+	// are. Who copies, signs or uploads them can leave out what it has already.
+	struct FaceImageStretch {
+		// How many vertices from the first on.
+		uint32_t Vertices = 0;
+
+		// Which runs. The ones before and behind it are no face images.
+		uint32_t FirstRun = 0;
+		uint32_t Runs = 0;
+
+		// One for each `FACE_IMAGE_CHUNK * 4` vertices, on `FaceRunChunk`'s terms.
+		std::vector<uint64_t> VertexRevisions;
+
+		// One for each `FACE_IMAGE_CHUNK` runs.
+		std::vector<FaceRunChunk> RunChunks;
 	};
 
 	// What a world's ribbons came out as.
@@ -346,13 +393,20 @@ namespace engine::effects {
 	// A resource, for `ParticleSystem`'s reason: there is one of it and nothing
 	// iterates it.
 	//
+	// **Give one world the same buffer again**, and only the face images that
+	// changed since are copied into it. Vertices and runs may be added behind
+	// what is there, and nothing in `Faces` may be written.
+	//
 	// @since v0.10
 	struct RibbonBuffer {
 		// The vertices, in strip order: top, bottom, top, bottom.
 		std::vector<RibbonVertex> Vertices;
 
-		// One per ribbon that produced anything.
+		// One per ribbon that produced anything, in the order they are drawn in.
 		std::vector<RibbonRun> Runs;
+
+		// Which of them are face images.
+		FaceImageStretch Faces;
 	};
 
 	// One derived beam sample, independent of the viewer and texture-scroll clock.
@@ -433,11 +487,21 @@ namespace engine::effects {
 	// Rows marked `scene::OutsideWorld` (in storage, not in Workspace) build
 	// nothing.
 	//
+	// Face images are kept by the world and made again only when they, their part
+	// or its place change. See `FaceImageStretch`.
+	//
 	// @param store   The world.
 	// @param eye     Where the view is, in world space.
 	// @param elapsed The world's clock, for texture scroll.
 	// @return How many ribbons produced vertices.
 	size_t BuildRibbons(ecs::Store &store, const core::Vector3 &eye, float elapsed);
+
+	// Gives a world all that `BuildRibbons` keeps in it, so that the first picture
+	// of a paused world adds nothing to its checkpoint. Does nothing the second
+	// time.
+	//
+	// @param store The world, when its presentation is installed.
+	void InstallRibbons(ecs::Store &store);
 
 	// Builds the same view-dependent geometry into caller-owned presentation
 	// storage. Leaves the world's retained ribbon buffer and camera untouched.
@@ -465,6 +529,13 @@ namespace engine::effects {
 	// @param store The world.
 	// @return The runs, empty when the world has no buffer.
 	std::span<const RibbonRun> RibbonRuns(const ecs::Store &store);
+
+	// Which part of the two is face images.
+	//
+	// @param store The world.
+	// @return The stretch, null when the world has no buffer. Good for as long
+	//         as the two spans are.
+	const FaceImageStretch *RibbonFaces(const ecs::Store &store);
 
 	// Serialisation for the two components, exported so `Registration.cpp` can
 	// name them without this file's internals.

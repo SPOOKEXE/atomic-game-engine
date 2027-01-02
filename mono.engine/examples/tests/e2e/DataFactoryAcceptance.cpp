@@ -61,7 +61,8 @@ namespace {
 			const Entity child = store.FindFirstChild(workspace, name);
 			if (child != engine::ecs::NULL_ENTITY) return child;
 		}
-		return store.FindFirstRoot(name);
+		// The labels are where every player gets them.
+		return store.FindFirstChild(store.FindFirstRoot("ReplicatedStorage"), name);
 	}
 
 	const engine::script::ScriptValue *

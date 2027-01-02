@@ -32,7 +32,9 @@ layout(set = 3, binding = 0) uniform Batch {
 	// The compiler limits `UIMask` nesting to eight. Keeping that same fixed
 	// limit here makes malformed lists unable to grow a fragment uniform block.
 	vec4 MaskBounds[8];
-	vec4 MaskData[8]; // x is the corner radius.
+	vec4 MaskData[8]; // x is the corner radius. Of the first, y says the draw multiplies
+					  // what is behind it and z that it has no texture: 1 is a
+					  // soft dot and 2 a square, whose edges are where the uv is 0 and 1.
 	vec4 MaskCount;	  // x is mask count; y is opacity; z restores sampled sRGB for screen UNORM;
 					  // w says the texture is a composited layer, its colour weighted by alpha.
 }
@@ -48,6 +50,11 @@ bool insideRoundedRect(vec2 point, vec4 bounds, float radius) {
 	return dot(point - nearest, point - nearest) <= capped * capped;
 }
 
+// How long each component's own gradient is.
+vec2 length2(vec2 across, vec2 down) {
+	return sqrt(across * across + down * down);
+}
+
 vec3 encodeSRGB(vec3 linear) {
 	return mix(
 		12.92 * linear,
@@ -56,9 +63,31 @@ vec3 encodeSRGB(vec3 linear) {
 	);
 }
 
+// What the texture has under a fragment that spans `across` and `down` of it. The atlas has no smaller
+// copies of itself, and a letter on a far sign that is read at one point a fragment is other noise in every
+// frame. Not wider than four texels, past which the next letter in the atlas would show.
+const float WIDEST = 4.0;
+vec4 textureUnder(vec2 uv, vec2 across, vec2 down) {
+	const vec2 size = vec2(textureSize(interfaceTexture, 0));
+	const float texels = max(length(across * size), length(down * size));
+	if (texels < 1.5) return textureLod(interfaceTexture, uv, 0.0);
+	const int taps = int(ceil(min(texels, WIDEST)));
+	const float span = min(texels, WIDEST) / texels / float(taps);
+	vec4 sum = vec4(0.0);
+	for (int row = 0; row < taps; row++) {
+		for (int column = 0; column < taps; column++) {
+			const vec2 at = (vec2(column, row) + 0.5 - 0.5 * float(taps)) * span;
+			sum += textureLod(interfaceTexture, uv + across * at.x + down * at.y, 0.0);
+		}
+	}
+	return sum / float(taps * taps);
+}
+
 void main() {
 	// Taken before any discard, where the neighbouring fragments still run.
+	const vec2 uvAcross = dFdx(inUv), uvDown = dFdy(inUv);
 	const float canvasPerFragment = length(vec2(dFdx(inInside), dFdy(inInside)));
+	const vec2 uvPerFragment = max(length2(uvAcross, uvDown), vec2(1e-6));
 	if (inCanvasPosition.x < batch.Clip.x || inCanvasPosition.y < batch.Clip.y ||
 		inCanvasPosition.x > batch.Clip.z || inCanvasPosition.y > batch.Clip.w ||
 		inCanvasPosition.x < inClip.x || inCanvasPosition.y < inClip.y || inCanvasPosition.x > inClip.z ||
@@ -70,7 +99,17 @@ void main() {
 			discard;
 		}
 	}
-	vec4 sampled = texture(interfaceTexture, inUv);
+	vec4 sampled = textureUnder(inUv, uvAcross, uvDown);
+	if (batch.MaskData[0].z == 2.0) {
+		// How much of this fragment lies between the edges, each way.
+		const vec2 from = clamp(inUv / uvPerFragment + 0.5, 0.0, 1.0);
+		const vec2 to = clamp((1.0 - inUv) / uvPerFragment + 0.5, 0.0, 1.0);
+		const vec2 covered = max(from + to - 1.0, 0.0);
+		sampled = vec4(1.0, 1.0, 1.0, covered.x * covered.y);
+	} else if (batch.MaskData[0].z != 0.0) {
+		// The dot of `particle.frag`.
+		sampled = vec4(1.0, 1.0, 1.0, 1.0 - smoothstep(0.42, 1.0, length(inUv - vec2(0.5)) * 2.0));
+	}
 	// Hardware sRGB sampling is correct for spatial lighting. Screen UNORM
 	// blending needs the image's encoded RGB, matching authored interface tints.
 	if (batch.MaskCount.z != 0.0) sampled.rgb = encodeSRGB(sampled.rgb);
@@ -100,4 +139,6 @@ void main() {
 	if (outColour.a <= 0.0) {
 		discard;
 	}
+	// The blend multiplies what is behind by this colour, so no alpha is white.
+	if (batch.MaskData[0].y != 0.0) outColour.rgb = mix(vec3(1.0), outColour.rgb, outColour.a);
 }

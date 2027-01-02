@@ -329,6 +329,8 @@ namespace engine::script {
 		size_t Remaining = 0;
 		// Whether an instance may be read, for RemoteEvent arguments only.
 		bool Instances = false;
+		// The longest string or key taken.
+		size_t LongestString = CODEC_MAX_BYTES;
 		// Refuses multiplication overflow and leaves the budget unchanged on refusal.
 		bool Charge(size_t count, size_t stride = 1) {
 			if (stride != 0 && count > Remaining / stride) return false;
@@ -340,6 +342,11 @@ namespace engine::script {
 	// Owned bytes one RemoteEvent argument may take while it is read: the wire
 	// limit's worth of one-byte values as tree nodes.
 	inline constexpr size_t REMOTE_VALUE_READ_BYTES = CODEC_MAX_BYTES * sizeof(ScriptValue);
+
+	// The same for a value that stays in this process, read when a caller names
+	// no budget. The tree is built outside the VM's memory cap, and a table that
+	// names one child many times over grows into a far larger tree than itself.
+	inline constexpr size_t LOCAL_VALUE_READ_BYTES = size_t(256) << 20;
 
 	// Puts one map's entries in the order the format writes them.
 	//

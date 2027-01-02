@@ -25,9 +25,6 @@ node_modules/
 bun.lock
 package-lock.json
 
-# What `just version-impact` measured, one file for each run on one machine.
-docs/version-impacts/
-
 # Nothing outside mono.vendor/ should ever be a third-party source tree.
 build/
 out/
@@ -36,7 +33,7 @@ __pycache__/
 *.pyc
 .opencode/
 *.aworld
-!mono.engine/examples/assets/worlds/*.aworld
+!builtin_demos/*/*.aworld
 
 imgui.ini
 

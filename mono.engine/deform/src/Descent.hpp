@@ -39,7 +39,7 @@ namespace engine::deform::detail {
 	// `a` and `b` as hard in a substep of h^2 = `h2`, its stretch taken out by
 	// a multiplier rather than left at what its compliance allows. The energy
 	// meter counts such a link as hard too: what it stores is the solve's
-	// leftover error (cloth-remake.md U11).
+	// leftover error.
 	inline bool HeldHard(float compliance, float a, float b, float h2) {
 		const float w = a + b;
 		const float mass = w > 0.0f ? 1.0f / w : 0.0f;
@@ -191,9 +191,8 @@ namespace engine::deform::detail {
 		// Contacts, and each particle's (in the same layout as links).
 		std::vector<Touch> Touches;
 		std::vector<Touch> Kept;
-		// The contacts sleepers had as they fell asleep (cloth-pieces.md
-		// PS13), unsolved until they wake, when the search that finds them
-		// again starts from what they had learned.
+		// The contacts sleepers had as they fell asleep, unsolved until they wake,
+		// when the search that finds them again starts from what they had learned.
 		std::vector<Touch> Dormant;
 		std::vector<uint32_t> TouchStart;
 		std::vector<uint32_t> TouchItems;
@@ -232,7 +231,6 @@ namespace engine::deform::detail {
 		std::vector<uint32_t> CellStart;
 		std::vector<uint32_t> CellItems;
 		std::vector<float> CellBoxes;
-		std::vector<uint32_t> CellKeys;
 		// What one share of a search found: each gap under the query it
 		// measured to a face or edge, and its contacts in their order. Shares
 		// are fixed runs of the search's items, so their union is the same at

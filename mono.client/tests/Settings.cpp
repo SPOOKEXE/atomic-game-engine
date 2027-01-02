@@ -1,3 +1,4 @@
+#include <engine/core/Arguments.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/parallel/Capture.hpp>
@@ -6,6 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <client/Settings.hpp>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("client.settings")
 TEST_DEPENDS("engine.core.flags")
@@ -29,6 +32,13 @@ TEST_CASE("client defaults remove presentation pacing while retaining the fixed 
 	CHECK(settings.Uncapped);
 	CHECK(settings.MaximumFrameRate == 0);
 	CHECK(settings.TickRate == 60.0);
+	CHECK_FALSE(settings.ShaderEditsBehind);
+	REQUIRE(
+		engine::core::Flags::Set(
+			"client.shader-edits-behind", "true", engine::core::FlagSource::CommandLine
+		) == engine::core::FlagStatus::Applied
+	);
+	CHECK(client::OptionsFromFlags().ShaderEditsBehind);
 }
 
 TEST_CASE("persisted frame pacing follows configuration precedence", "[client][settings]") {
@@ -49,6 +59,26 @@ TEST_CASE("persisted frame pacing follows configuration precedence", "[client][s
 	CHECK(Flags::Set("client.max-fps", "30", FlagSource::ConfigFile) == FlagStatus::Outranked);
 	CHECK(client::OptionsFromFlags().MaximumFrameRate == 240);
 	CHECK(client::OptionsFromFlags().TickRate == 60.0);
+}
+
+TEST_CASE("a timed run opens the frame graph only for somebody who sees it", "[client][settings]") {
+	client::Options options;
+	CHECK_FALSE(options.OpensFrameGraph());
+	options.ProfileSeconds = 5.0;
+	CHECK(options.OpensFrameGraph());
+	// Its spans are recorded for the file without the panel among them.
+	options.Headless = true;
+	options.ProfileSnapshot = "frame.txt";
+	CHECK_FALSE(options.OpensFrameGraph());
+	CHECK(options.RecordsSpans());
+	options.Headless = false;
+	options.BenchmarkReport = "report.json";
+	CHECK_FALSE(options.OpensFrameGraph());
+
+	client::Options page;
+	CHECK_FALSE(page.RecordsSpans());
+	page.DashboardPort = 0;
+	CHECK(page.RecordsSpans());
 }
 
 TEST_CASE(
@@ -86,4 +116,52 @@ TEST_CASE(
 		engine::core::FlagStatus::Applied
 	);
 	CHECK(client::OptionsFromFlags().Locale.empty());
+}
+
+TEST_CASE(
+	"upscaling comes from the settings, and the command line goes over them", "[client][settings][upscale]"
+) {
+	using engine::core::Flags;
+	using engine::core::FlagSource;
+	using engine::core::FlagStatus;
+	using engine::scene::Upscaler;
+	const FlagScope flags;
+	REQUIRE(client::DeclareFlags());
+	CHECK(client::OptionsFromFlags().Upscale == engine::scene::UpscaleOptions{});
+	REQUIRE(Flags::Set("client.upscaler", "fsr2", FlagSource::ConfigFile) == FlagStatus::Applied);
+	REQUIRE(Flags::Set("client.render-scale", "50%", FlagSource::ConfigFile) == FlagStatus::Applied);
+	REQUIRE(Flags::Set("client.upscale-target", "1440p", FlagSource::ConfigFile) == FlagStatus::Applied);
+	REQUIRE(Flags::Set("client.upscale-sharpness", "0.5", FlagSource::ConfigFile) == FlagStatus::Applied);
+	const engine::scene::UpscaleOptions configured = client::OptionsFromFlags().Upscale;
+	CHECK(configured.Method == Upscaler::FSR2);
+	CHECK(configured.RenderScale == 0.5f);
+	CHECK(configured.TargetLines == 1440);
+	CHECK(configured.Sharpness == 0.5f);
+
+	const auto read = [&](std::vector<std::string> words, engine::scene::UpscaleOptions &options) {
+		words.insert(words.begin(), "client");
+		std::vector<char *> argv;
+		for (std::string &word : words)
+			argv.push_back(word.data());
+		engine::core::Arguments arguments("client", "test");
+		client::DeclareUpscaleOptions(arguments);
+		REQUIRE(arguments.Parse(static_cast<int>(argv.size()), argv.data()).Ok);
+		std::string error;
+		const bool taken = client::ReadUpscaleOptions(arguments, options, error);
+		CHECK(taken == error.empty());
+		return error;
+	};
+	engine::scene::UpscaleOptions options = configured;
+	CHECK(read({}, options).empty());
+	CHECK(options == configured);
+	CHECK(read({"--upscaler", "FSR1", "--upscale-target", "window"}, options).empty());
+	CHECK(options.Method == Upscaler::FSR1);
+	CHECK(options.TargetLines == 0);
+	CHECK(options.RenderScale == 0.5f);
+	CHECK(read({"--upscaler", "xess"}, options).find("Default, None, Temporal") != std::string::npos);
+
+	// A settings file with a word nobody knows keeps the default and the rest of the file.
+	REQUIRE(Flags::Set("client.upscaler", "xess", FlagSource::Environment) == FlagStatus::Applied);
+	CHECK(client::OptionsFromFlags().Upscale.Method == Upscaler::Default);
+	CHECK(client::OptionsFromFlags().Upscale.TargetLines == 1440);
 }

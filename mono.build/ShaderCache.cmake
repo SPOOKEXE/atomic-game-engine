@@ -1,18 +1,25 @@
-# Cache SPIR-V across build trees. Shadercross still consumes the staged result.
+# Cache SPIR-V across build trees and checkouts. Shadercross still consumes the
+# staged result.
+#
+# Every path that reaches the key or the compiler is relative to
+# MONO_SHADER_ROOT, the checkout. An absolute one would give each worktree its own
+# entries, and `-g` would write it into the SPIR-V.
 cmake_minimum_required(VERSION 3.24)
 
-foreach(required IN ITEMS CACHE COMPILER SOURCE OUTPUT INCLUDE)
+foreach(required IN ITEMS ROOT CACHE COMPILER SOURCE OUTPUT INCLUDE)
 	if(NOT DEFINED MONO_SHADER_${required} OR MONO_SHADER_${required} STREQUAL "")
 		message(FATAL_ERROR "Set MONO_SHADER_${required}")
 	endif()
 endforeach()
-foreach(path IN ITEMS CACHE COMPILER SOURCE OUTPUT INCLUDE)
+foreach(path IN ITEMS ROOT CACHE COMPILER SOURCE OUTPUT INCLUDE)
 	get_filename_component(MONO_SHADER_${path} "${MONO_SHADER_${path}}" ABSOLUTE)
 endforeach()
-string(SHA256 sourceId "${MONO_SHADER_SOURCE}")
+file(RELATIVE_PATH sourceName "${MONO_SHADER_ROOT}" "${MONO_SHADER_SOURCE}")
+file(RELATIVE_PATH includeName "${MONO_SHADER_ROOT}" "${MONO_SHADER_INCLUDE}")
+string(SHA256 sourceId "${sourceName}")
 set(cacheDirectory "${MONO_SHADER_CACHE}/${sourceId}")
 file(MAKE_DIRECTORY "${cacheDirectory}")
-# One source owns both publication and eviction, including across parallel presets.
+# One source owns both publication and eviction, including across parallel presets and checkouts.
 file(LOCK "${cacheDirectory}/lock" GUARD PROCESS TIMEOUT 600)
 file(REMOVE "${cacheDirectory}/pending.spv" "${cacheDirectory}/pending.sha256")
 
@@ -56,7 +63,7 @@ function(shader_signature keyOutput stampOutput)
 		string(APPEND stamps ":${modified}")
 	endforeach()
 	# Hash arguments separately so boundaries and order are part of the key.
-	foreach(argument IN ITEMS "${MONO_SHADER_INCLUDE}" "${MONO_SHADER_SOURCE}")
+	foreach(argument IN ITEMS "${includeName}" "${sourceName}")
 		string(SHA256 argumentHash "${argument}")
 		string(APPEND signature ":${argumentHash}")
 	endforeach()
@@ -67,7 +74,8 @@ function(shader_signature keyOutput stampOutput)
 	foreach(header IN LISTS headers)
 		file(SHA256 "${header}" contentHash)
 		file(TIMESTAMP "${header}" modified "%s.%f" UTC)
-		string(SHA256 nameHash "${header}")
+		file(RELATIVE_PATH headerName "${MONO_SHADER_ROOT}" "${header}")
+		string(SHA256 nameHash "${headerName}")
 		string(APPEND signature ":header:${nameHash}:${contentHash}")
 		string(APPEND stamps ":${modified}")
 	endforeach()
@@ -96,7 +104,8 @@ foreach(attempt RANGE 1 3)
 	endif()
 	file(REMOVE "${cached}" "${cached}.sha256")
 	execute_process(COMMAND "${MONO_SHADER_COMPILER}" ${MONO_SHADER_FLAGS}
-		-I "${MONO_SHADER_INCLUDE}" "${MONO_SHADER_SOURCE}" -o "${cacheDirectory}/pending.spv"
+		-I "${includeName}" "${sourceName}" -o "${cacheDirectory}/pending.spv"
+		WORKING_DIRECTORY "${MONO_SHADER_ROOT}"
 		RESULT_VARIABLE compileStatus)
 	if(NOT compileStatus STREQUAL "0" OR NOT EXISTS "${cacheDirectory}/pending.spv")
 		file(REMOVE "${cacheDirectory}/pending.spv")
@@ -125,7 +134,9 @@ file(RENAME "${MONO_SHADER_OUTPUT}.cache-tmp" "${MONO_SHADER_OUTPUT}")
 # An identical restored file must still be newer than touched build dependencies.
 file(TOUCH "${MONO_SHADER_OUTPUT}" "${cached}")
 
-# Four variants retain recent flag/header edits without unbounded per-source growth.
+# Bounded per source: every shader depends on every `.glsl` of its module, so each
+# checkout on a different commit holds a variant of its own.
+set(maxOtherVariants 15)
 file(GLOB variants "${cacheDirectory}/*.spv")
 list(REMOVE_ITEM variants "${cached}")
 set(recentVariants)
@@ -136,8 +147,8 @@ foreach(variant IN LISTS variants)
 endforeach()
 list(SORT recentVariants ORDER DESCENDING)
 list(LENGTH recentVariants variantCount)
-if(variantCount GREATER 3)
-	list(SUBLIST recentVariants 3 -1 expiredVariants)
+if(variantCount GREATER maxOtherVariants)
+	list(SUBLIST recentVariants ${maxOtherVariants} -1 expiredVariants)
 	foreach(expired IN LISTS expiredVariants)
 		string(SUBSTRING "${expired}" 21 -1 variant)
 		file(REMOVE "${variant}" "${variant}.sha256")

@@ -33,7 +33,7 @@ namespace engine::core::math::streams {
 	}
 
 	bool WeightedAxpy(Bytes out, ConstBytes weights, ConstBytes x, uint32_t count, uint32_t stride) {
-		const uint64_t values = static_cast<uint64_t>(count) * stride;
+		const uint64_t values = Product(count, stride);
 		if (stride == 0 || !Fits(out.size(), Words(values)) || !Fits(x.size(), Words(values)) ||
 			!Fits(weights.size(), Words(count))) {
 			return false;
@@ -62,11 +62,13 @@ namespace engine::core::math::streams {
 		// element. `gather` picks which side the index stream addresses.
 		bool Remap(Bytes out, ConstBytes input, ConstBytes indices, uint32_t width, bool gather) {
 			if (width == 0 || indices.size() % 4 != 0) return false;
+			std::vector<std::byte> indexCopy;
+			indices = Unshared(indices, out, indexCopy);
 			const uint64_t elements = indices.size() / 4;
 			const uint64_t elementBytes = Words(width);
 			const ConstBytes dense = gather ? ConstBytes(out) : input;
 			const ConstBytes sparse = gather ? input : ConstBytes(out);
-			if (!Fits(dense.size(), elements * elementBytes)) return false;
+			if (!Fits(dense.size(), Product(elements, elementBytes))) return false;
 			const uint64_t sparseCount = sparse.size() / elementBytes;
 			std::vector<uint32_t> iScratch;
 			const uint32_t *index = View<uint32_t>(indices, elements, iScratch);
@@ -77,13 +79,7 @@ namespace engine::core::math::streams {
 			// A copy when the two overlap, so a slot read later is not one this
 			// call already wrote.
 			std::vector<std::byte> copy;
-			const std::byte *source = input.data();
-			const bool overlaps =
-				input.data() < out.data() + out.size() && out.data() < input.data() + input.size();
-			if (overlaps) {
-				copy.assign(input.begin(), input.end());
-				source = copy.data();
-			}
+			const std::byte *source = Unshared(input, out, copy).data();
 			for (size_t i = 0; i < elements; ++i) {
 				const uint64_t from = gather ? index[i] : i;
 				const uint64_t to = gather ? i : index[i];
@@ -176,11 +172,12 @@ namespace engine::core::math::streams {
 	) {
 		if (count == 0 || components == 0) return true;
 		const uint64_t toWidth = Width(to.Type), fromWidth = Width(from.Type);
-		const uint64_t lastRow = uint64_t(count) - 1;
-		if (!Fits(out.size(), to.Offset + lastRow * to.Stride + components * toWidth)) return false;
-		if (indices && !Fits(indices->size(), indexOffset + uint64_t(count) * 4)) return false;
+		if (!RecordsFit(out.size(), to.Offset, count, to.Stride, components * toWidth)) return false;
+		if (indices && !RecordsFit(indices->size(), indexOffset, count, 4, 4)) return false;
+		std::vector<std::byte> indexCopy;
+		if (indices) indices = Unshared(*indices, out, indexCopy);
 		// Every source row checked before anything is written.
-		uint64_t highest = lastRow;
+		uint64_t highest = uint64_t(count) - 1;
 		if (indices) {
 			highest = 0;
 			for (uint64_t r = 0; r < count; ++r) {
@@ -189,7 +186,8 @@ namespace engine::core::math::streams {
 				highest = std::max<uint64_t>(highest, index);
 			}
 		}
-		if (!Fits(input.size(), from.Offset + highest * from.Stride + components * fromWidth)) return false;
+		if (!RecordsFit(input.size(), from.Offset, highest + 1, from.Stride, components * fromWidth))
+			return false;
 		for (uint64_t r = 0; r < count; ++r) {
 			uint64_t row = r;
 			if (indices) {

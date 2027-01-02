@@ -1,6 +1,8 @@
+#include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Enums.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
@@ -10,6 +12,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/scene/Components.hpp>
@@ -22,10 +25,12 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/DeviceActions.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -48,16 +53,67 @@ namespace engine::examples {
 
 	}
 
+	namespace {
+		constexpr std::string_view ATTRIBUTES_FLAG = "demo.attributes";
+		constexpr std::array<core::FlagDescription, 1> DEMO_FLAGS{{
+			{ATTRIBUTES_FLAG,
+			 core::FlagKind::Text,
+			 "",
+			 "Attributes for the script of the demo that starts, as Scene=Courtyard,Panel=false"},
+		}};
+
+		ecs::AttributeValue AttributeOf(std::string_view text) {
+			ecs::AttributeValue value;
+			core::FlagValue read;
+			if (text == "true" || text == "false") {
+				value.Type = ecs::PropertyType::Bool;
+				value.Bool = text == "true";
+			} else if (core::ReadFlagValue(core::FlagKind::Number, text, read)) {
+				value.Type = ecs::PropertyType::Double;
+				value.Double = read.Number;
+			} else {
+				value.Type = ecs::PropertyType::String;
+				value.String = std::string(text);
+			}
+			return value;
+		}
+	}
+
+	bool DeclareFlags() {
+		return core::Flags::Declare(DEMO_FLAGS);
+	}
+
+	size_t SetDemoAttributes(Store &store, ecs::Entity script) {
+		if (!core::Flags::Has(ATTRIBUTES_FLAG)) return 0;
+		const std::string given(core::Flag(ATTRIBUTES_FLAG).Text());
+		size_t set = 0;
+		for (std::string_view rest = given; !rest.empty();) {
+			const size_t comma = rest.find(',');
+			const std::string_view one = rest.substr(0, comma);
+			rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			const size_t equals = one.find('=');
+			if (equals == 0 || equals == std::string_view::npos ||
+				!ecs::SetAttribute(
+					store, script, core::Name(one.substr(0, equals)), AttributeOf(one.substr(equals + 1))
+				)) {
+				ENGINE_WARN("{}: '{}' is no NAME=VALUE", ATTRIBUTES_FLAG, one);
+				continue;
+			}
+			++set;
+		}
+		return set;
+	}
+
 	ecs::Entity MountDemoCamera(Store &store, std::string_view builderPath) {
 		const std::filesystem::path builder(builderPath);
 		const std::string extension = script::LanguageOf(builder.string()) == script::Language::JavaScript
 										  ? ".client.js"
 										  : ".client.luau";
 		const std::string filename = builder.stem().string() + extension;
-		auto path = builder.parent_path() / "client" / "DemoCameras" / filename;
+		auto path = builder.parent_path() / filename;
 		std::error_code failure;
 		if (!std::filesystem::is_regular_file(path, failure)) {
-			path = DemosLoader().Directory(DemoKind::Script) / "client" / "DemoCameras" / filename;
+			path = DemosLoader().Folder(builder.stem().string()) / filename;
 			if (!std::filesystem::is_regular_file(path, failure)) return ecs::NULL_ENTITY;
 		}
 		const auto starter = store.FindFirstRoot("StarterPlayer");
@@ -66,10 +122,9 @@ namespace engine::examples {
 		const auto absolute = std::filesystem::absolute(path);
 		const auto relative = std::filesystem::relative(absolute, core::Paths::Assets(), failure);
 		const bool underAssets = !failure && !relative.empty() && *relative.begin() != "..";
-		const auto demoRelative =
-			std::filesystem::relative(absolute, DemosLoader().Directory(DemoKind::Script), failure);
+		const auto demoRelative = std::filesystem::relative(absolute, DemosLoader().Root(), failure);
 		const bool underDemos = !failure && !demoRelative.empty() && *demoRelative.begin() != "..";
-		const std::string source = underDemos ? "examples/scripts/" + demoRelative.generic_string()
+		const std::string source = underDemos ? "examples/" + demoRelative.generic_string()
 											  : (underAssets ? relative.generic_string() : absolute.string());
 		std::string text;
 		std::string error;
@@ -147,7 +202,7 @@ namespace engine::examples {
 				stem.erase(dot);
 			}
 
-			return DemosLoader().Directory(DemoKind::Script) / stem;
+			return DemosLoader().Folder(stem) / "libraries";
 		}
 	}
 
@@ -232,6 +287,8 @@ namespace engine::examples {
 		// only place a class tree can be registered once and be true for all of
 		// them.
 		effects::RegisterEffectClasses();
+		inputactions::RegisterInputActionClasses();
+		vegetation::RegisterVegetationClasses();
 
 		scene::RegisterSceneComponents();
 
@@ -279,11 +336,10 @@ namespace engine::examples {
 		// Idempotent by name - a world that already has the tree keeps it.
 
 		// **The scene's script is an instance in the scene**, which is what v0.6
-		// made structural. `RunFile` still exists and still works; what this
-		// buys is that the world now *contains* what animates it, so a save file
-		// could write the pair out together - and the chunk gets a `script`
-		// global naming itself, which is the difference between one file that
-		// builds a world and a game made of many.
+		// made structural. What this buys is that the world now *contains* what
+		// animates it, so a save file could write the pair out together - and the
+		// chunk gets a `script` global naming itself, which is the difference
+		// between one file that builds a world and a game made of many.
 		// **Relative to the assets root when it is under it, absolute when it is
 		// not.** `std::filesystem::relative` happily produces `../../../..` for a
 		// file outside the root, and re-joining that to the root works by
@@ -303,6 +359,7 @@ namespace engine::examples {
 		// Comparing components asks what the paragraph above says we are asking.
 		const bool underAssets = !relative.empty() && *relative.begin() != "..";
 
+		if (!underAssets) (void)script::HoldSourceFile(store, absolute);
 		const ecs::Entity program = script::MakeScript(
 			store, underAssets ? relative.string() : absolute.string(), absolute.stem().string()
 		);
@@ -318,6 +375,7 @@ namespace engine::examples {
 		// `script.MagicCore` - see `MountSceneLibraries` for why they hang off
 		// the script rather than off `ReplicatedStorage`.
 		(void)MountSceneLibraries(store, program, absolute.filename().string());
+		(void)SetDemoAttributes(store, program);
 		const auto mounted = MountDemoCamera(store, absolute.string());
 		if (camera != nullptr) *camera = mounted;
 		return true;
@@ -345,6 +403,11 @@ namespace engine::examples {
 		std::shared_ptr<script::Runtime> runtime =
 			limits != nullptr ? script::MakeRuntime(store, script::LanguageOf(path), *limits)
 							  : script::MakeRuntime(store, script::LanguageOf(path));
+		// As `game::StartWorldScripts` does, and before the scripts for the same reason.
+		if (runtime->Role().Client) {
+			inputactions::InstallInputActions(store, scheduler);
+			script::InstallDeviceActions(scheduler);
+		}
 
 		if (runtime->RunWorldScripts() == 0) {
 			error = runtime->LastError().empty() ? "the scene script did not run" : runtime->LastError();
@@ -460,7 +523,12 @@ namespace engine::examples {
 				ecs::SystemOrder{
 					{},
 					{},
-					{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+					{"resolve-materials",
+					 "sync-rendered",
+					 "aim-surface-cameras",
+					 "wormhole.camera",
+					 "collect-instances",
+					 "collect-replicated"},
 					{"replica-camera"}
 				},
 				ecs::SystemLifetime::WorldBound
@@ -480,14 +548,8 @@ namespace engine::examples {
 	std::string ExamplePath(const std::string &name) {
 		const DemosLoader demos;
 		const std::filesystem::path resolved = demos.Resolve(DemoKind::Script, name);
-		return (resolved.empty() ? demos.Directory(DemoKind::Script) / name : resolved).string();
-	}
-
-	std::vector<std::string> ExampleScenes() {
-		std::vector<std::string> found;
-		for (const DemoEntry &entry : DemosLoader().List(DemoKind::Script)) {
-			found.push_back(entry.Name);
-		}
-		return found;
+		return (resolved.empty() ? demos.Folder(std::filesystem::path(name).stem().string()) / name
+								 : resolved)
+			.string();
 	}
 }

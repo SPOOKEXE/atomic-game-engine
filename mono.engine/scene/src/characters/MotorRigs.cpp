@@ -120,7 +120,7 @@ namespace engine::scene {
 		// Gives a humanoid's root the capsule it stands on.
 		void
 		StandOnCapsule(ecs::Store &store, Entity root, Humanoid &humanoid, const std::vector<Entity> &limbs) {
-			Collider *collider = store.GetMutable<Collider>(root);
+			Collider *collider = store.GetMutableImmediate<Collider>(root);
 			const auto *bounds = store.Get<Bounds>(root);
 			const auto *placed = store.Get<Transform>(root);
 			if (collider == nullptr || bounds == nullptr || placed == nullptr) return;
@@ -184,7 +184,7 @@ namespace engine::scene {
 			}
 
 			if (holder != ecs::NULL_ENTITY) {
-				Humanoid *humanoid = store.GetMutable<Humanoid>(holder);
+				Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(holder);
 				if (humanoid->RootPart == ecs::NULL_ENTITY) humanoid->RootPart = root;
 				StandOnCapsule(store, root, *humanoid, limbs);
 			}
@@ -225,11 +225,6 @@ namespace engine::scene {
 			if (!SameFrame(limb->Offset, offset))
 				store.GetMutable<CharacterLimb>(link.Joint.Part1)->Offset = offset;
 		}
-	}
-
-	ecs::ClassId Motor6DClass() {
-		EnsureClassTree();
-		return ecs::Classes::Find(core::Name("Motor6D"));
 	}
 
 	bool MovesBone(const ecs::Store &store, ecs::Entity joint) {

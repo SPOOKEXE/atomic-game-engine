@@ -14,12 +14,15 @@
 // gates on that counter standing still - `Store::GetUnobserved` carries the
 // argument.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -99,6 +102,38 @@ TEST_CASE("an attachment on nothing keeps its local frame", "[scene][attachments
 	CHECK(store.Get<Attachment>(point)->WorldFrame.Position.Y == Approx(2.0f));
 }
 
+TEST_CASE("an attachment under others is placed by the part above them all", "[scene][attachments]") {
+	Store store = Fresh("attachments.nested");
+	Entity part = NULL_ENTITY;
+	const Entity point = Rig(store, Vector3{10.0f, 0.0f, -4.0f}, Vector3{0.0f, 6.0f, 0.0f}, part);
+	// A quarter turn about Y, so the order of the frames shows.
+	store.GetMutable<Attachment>(point)->Frame =
+		CFrame(Vector3{0.0f, 6.0f, 0.0f}) * CFrame::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, 1.57079633f);
+	const Entity tip = store.CreateInstance(engine::scene::AttachmentClass(), "Tip");
+	REQUIRE(store.SetParent(tip, point));
+	store.GetMutable<Attachment>(tip)->Frame = CFrame(Vector3{2.0f, 1.0f, 0.0f});
+	const auto placed = [&](const Vector3 &expected) {
+		ResolveAttachments(store);
+		const Vector3 at = store.Get<Attachment>(tip)->WorldFrame.Position;
+		CHECK((at - expected).Magnitude() < 1.0e-4f);
+		CHECK((ResolveAttachment(store, tip).Position - expected).Magnitude() < 1.0e-4f);
+	};
+	placed({10.0f, 7.0f, -6.0f});
+
+	// One pass is enough, whichever row it meets first.
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{});
+	placed({0.0f, 7.0f, -2.0f});
+	store.GetMutable<Attachment>(point)->Frame = CFrame(Vector3{1.0f, 0.0f, 0.0f});
+	placed({3.0f, 1.0f, 0.0f});
+
+	CFrame local;
+	CHECK(engine::scene::AttachmentPart(store, tip, local) == part);
+	CHECK(local.Position.X == Approx(3.0f));
+	REQUIRE(store.SetParent(point, NULL_ENTITY));
+	CHECK(engine::scene::AttachmentPart(store, tip, local) == NULL_ENTITY);
+	placed({3.0f, 1.0f, 0.0f});
+}
+
 // --- the signal ---------------------------------------------------------------
 
 TEST_CASE("resolving reports the attachments that moved", "[scene][attachments]") {
@@ -165,4 +200,128 @@ TEST_CASE("resolving a world that did not move reports nothing", "[scene][attach
 	CHECK(store.FlushSignals() == 0);
 	CHECK(heard.empty());
 	CHECK(store.ChangeVersion() == before);
+}
+
+// A pass leaves a world alone when no write was counted since the last one. So each way a point
+// moves has to be counted, or known to come without a count.
+TEST_CASE("a pass over a world at rest misses no kind of movement", "[scene][attachments]") {
+	Store store = Fresh("attachments-at-rest");
+	store.Observe<Attachment>();
+	store.Observe<Transform>();
+	Entity part, other;
+	const Entity point = Rig(store, {1.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, part);
+	(void)Rig(store, {5.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, other);
+	// So many that a pass goes by the names of what was written.
+	Entity still;
+	for (int index = 0; index < 60; index++)
+		(void)Rig(store, {float(index), 9.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, still);
+	const Entity camera = store.Create();
+	store.Set(camera, Transform{});
+	const auto check = [&] {
+		CHECK(ResolveAttachments(store) == 62);
+		store.Each<const Attachment>([&](Entity entity, const Attachment &row) {
+			CHECK(row.WorldFrame.Position == ResolveAttachment(store, entity).Position);
+		});
+		const uint64_t writes = store.ComponentChangeVersion<Attachment>();
+		store.GetMutable<Transform>(camera)->Frame.Position.X += 1.0f;
+		CHECK(ResolveAttachments(store) == 62);
+		CHECK(store.ComponentChangeVersion<Attachment>() == writes);
+	};
+	check();
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{2.0f, 0.0f, 0.0f});
+	check();
+	// Also when the write was cleared before the pass.
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{3.0f, 0.0f, 0.0f});
+	store.ClearChanges();
+	check();
+	store.GetMutable<Attachment>(point)->Frame = CFrame(Vector3{0.0f, 4.0f, 0.0f});
+	check();
+	// Two writes between two passes, the first of them cleared and the second not.
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{4.0f, 0.0f, 0.0f});
+	store.ClearChanges();
+	store.GetMutable<Transform>(other)->Frame = CFrame(Vector3{6.0f, 0.0f, 0.0f});
+	check();
+	REQUIRE(store.SetParent(point, other));
+	check();
+	REQUIRE(store.SetParent(point, part));
+	check();
+	// What hangs from an attachment moves with the part of that one.
+	const Entity end = store.CreateInstance(engine::scene::AttachmentClass(), "End");
+	REQUIRE(store.SetParent(end, point));
+	CHECK(ResolveAttachments(store) == 63);
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{8.0f, 0.0f, 0.0f});
+	CHECK(ResolveAttachments(store) == 63);
+	CHECK(store.Get<Attachment>(end)->WorldFrame.Position == ResolveAttachment(store, end).Position);
+	store.DestroyInstance(end);
+	check();
+
+	// A body steps and a limb is posed by a write through a query, which nobody counts.
+	const auto step = [&](float along) {
+		const uint64_t writes = store.ComponentChangeVersion<Transform>();
+		store.Each<Transform>([&](Entity entity, Transform &placed) {
+			if (entity == part) placed.Frame.Position.X += along;
+		});
+		CHECK(store.ComponentChangeVersion<Transform>() == writes);
+	};
+	store.Set(part, engine::scene::Motion{});
+	check();
+	store.AdvanceTick(1.0f / 60.0f);
+	step(1.0f);
+	check();
+	store.Remove<engine::scene::Motion>(part);
+	engine::scene::CharacterLimb limb;
+	limb.Root = other;
+	store.Set(part, limb);
+	check();
+	step(1.0f);
+	check();
+}
+
+TEST_CASE(
+	"a body that wakes or sleeps has neither attachments nor bones listed again", "[scene][attachments]"
+) {
+	using engine::core::DeltaProfile;
+	Store store = Fresh("attachments.sleepers");
+	Entity part = NULL_ENTITY;
+	const Entity point = Rig(store, Vector3{}, Vector3{0.0f, 1.0f, 0.0f}, part);
+	const Entity rig = store.CreateInstance(engine::scene::PartClass(), "Rig");
+	store.Set(rig, engine::scene::Skeleton{});
+	const Entity bone = store.CreateInstance(engine::scene::BoneClass(), "Bone");
+	REQUIRE(store.SetParent(bone, rig));
+
+	const auto lists = [&](std::string_view name) {
+		DeltaProfile::Reset();
+		DeltaProfile::SetEnabled(true);
+		ResolveAttachments(store);
+		engine::scene::ResolveBones(store);
+		DeltaProfile::EndFrame();
+		DeltaProfile::SetEnabled(false);
+		engine::core::DeltaSample sample;
+		DeltaProfile::Read(sample);
+		for (const engine::core::DeltaSource &source : sample.Sources)
+			if (source.Name == name) return source.Total.Hits;
+		return uint64_t{0};
+	};
+	constexpr std::string_view POINTS = "scene.attachments.points.list";
+	constexpr std::string_view RIGS = "scene.bones.rigs.gather";
+	CHECK(lists(POINTS) == 1);
+
+	for (const Entity sleeper : {part, rig, point, bone}) {
+		store.Set(sleeper, engine::scene::Simulated{});
+		CHECK(lists(POINTS) == 0);
+		store.Remove<engine::scene::Simulated>(sleeper);
+		CHECK(lists(RIGS) == 0);
+	}
+
+	// What they are listed by does count: another bone, one that moves to another rig, and
+	// a part that gets a body.
+	const Entity second = store.CreateInstance(engine::scene::BoneClass(), "Second");
+	CHECK(lists(RIGS) == 1);
+	REQUIRE(store.SetParent(second, bone));
+	CHECK(lists(RIGS) == 1);
+	store.Set(part, engine::scene::Motion{});
+	CHECK(lists(POINTS) == 1);
+	store.DestroyInstance(second);
+	CHECK(lists(RIGS) == 1);
+	CHECK(lists(RIGS) == 0);
 }

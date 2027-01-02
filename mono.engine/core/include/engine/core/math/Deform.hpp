@@ -21,13 +21,17 @@
 
 namespace engine::core::math::deform {
 
+	// The most passes one `SolveLinks` call makes, for the reason
+	// `mesh::MAX_SMOOTH_ITERATIONS` gives.
+	inline constexpr uint32_t MAX_LINK_ITERATIONS = 1024;
+
 	// XPBD distance links, Gauss-Seidel in link order.
 	//   positions  f64 x, y, z per particle (written)
 	//   weights    f64 inverse mass per particle (0 is pinned)
 	//   links      per link: u32 a, u32 b, f64 rest, f64 compliance,
 	//              f64 squashCompliance (used while shorter than rest);
 	//              both compliances already divided by the substep squared
-	// Passes over the links `iterations` times.
+	// Passes over the links `iterations` times, up to `MAX_LINK_ITERATIONS`.
 	bool SolveLinks(
 		Bytes positions, ConstBytes weights, ConstBytes links, uint32_t linkCount, uint32_t iterations
 	);

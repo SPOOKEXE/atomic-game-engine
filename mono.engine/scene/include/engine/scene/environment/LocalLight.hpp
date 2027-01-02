@@ -45,11 +45,19 @@ namespace engine::scene {
 		float ConeCosine = -1.0f;
 	};
 
+	// Which place of its parent a light takes: the one of the tick, for an export or
+	// a record of the world, or the one the parent is drawn at in this picture.
+	enum class LightPlace : uint8_t { AtTick, AsDrawn };
+
 	// Resolves a local light from its parent Transform or Attachment. The returned
 	// value says why an authored light cannot enter the renderer's source stage.
 	// A light marked `OutsideWorld` (see WorldMembership.hpp) lights nothing.
 	LocalLightRejection ResolveLocalLight(
-		const ecs::Store &store, ecs::Entity entity, const Light &light, ResolvedLocalLight &resolved
+		const ecs::Store &store,
+		ecs::Entity entity,
+		const Light &light,
+		ResolvedLocalLight &resolved,
+		LightPlace place = LightPlace::AtTick
 	);
 
 	// Returns a stable diagnostic name for a rejection reason.

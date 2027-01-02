@@ -3,7 +3,11 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Interpolation.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
+
+#include <cstring>
 
 namespace engine::scene::part_detail {
 
@@ -41,15 +45,23 @@ namespace engine::scene::part_detail {
 	// test said "interpolate" and every part drew at the origin.
 	// `studio::PresentationAlpha` combines the two halves.
 	//
+	// The one exception is a render step, see `PlacingForPicture`: what it
+	// writes is for the picture being made and not for a tick.
+	//
 	// @param store    The world.
 	// @param instance The entity.
 	// @param frame    Where it now is.
 	bool PlaceInstance(ecs::Store &store, ecs::Entity instance, const core::CFrame &frame) {
-		if (Transform *transform = store.GetMutable<Transform>(instance)) {
-			transform->Frame = frame;
-			return true;
+		const Transform *stands = store.Get<Transform>(instance);
+		if (stands == nullptr) return false;
+		// A script that holds a part where it already is does not have the part's
+		// bounds, contacts, rows and shadows worked out again.
+		if (std::memcmp(&stands->Frame, &frame, sizeof(frame)) != 0)
+			store.GetMutableImmediate<Transform>(instance)->Frame = frame;
+		if (PlacingForPicture::Open()) {
+			ecs::WriteField<&PreviousTransform::Frame>(store, instance, frame);
 		}
-		return false;
+		return true;
 	}
 
 	// CFrame: the placement itself.
@@ -193,8 +205,8 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Bounds *bounds = store.GetMutable<Bounds>(instance);
-			if (bounds == nullptr) {
+			const Bounds *held = store.Get<Bounds>(instance);
+			if (held == nullptr) {
 				return false;
 			}
 
@@ -202,13 +214,17 @@ namespace engine::scene::part_detail {
 			// in two places is where the two eventually disagree by a
 			// factor of two.
 			const core::Vector3 half = *static_cast<const core::Vector3 *>(value) * 0.5f;
-			bounds->HalfExtent = half;
 
-			// Absent on something that is drawn and not collided, which is
-			// legal - so this is not a failure.
-			if (Collider *collider = store.GetMutable<Collider>(instance)) {
-				collider->Extent = half;
-			}
+			// A size the part already has is no write: a marked `Collider`
+			// makes the static index look at the part again.
+			//
+			// `Collider` is absent on something that is drawn and not
+			// collided, which is legal - so this is not a failure.
+			const Collider *shape = store.Get<Collider>(instance);
+			const bool resized = !(held->HalfExtent == half);
+			if (shape != nullptr && !(shape->Extent == half))
+				store.GetMutableImmediate<Collider>(instance)->Extent = half;
+			if (resized) store.GetMutableImmediate<Bounds>(instance)->HalfExtent = half;
 			return true;
 		};
 
@@ -242,12 +258,7 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
-			collider->Trigger = !*static_cast<const bool *>(value);
-			return true;
+			return ecs::WriteField<&Collider::Trigger>(store, instance, !*static_cast<const bool *>(value));
 		};
 
 		return property;
@@ -274,12 +285,9 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
-			collider->TouchDisabled = !*static_cast<const bool *>(value);
-			return true;
+			return ecs::WriteField<&Collider::TouchDisabled>(
+				store, instance, !*static_cast<const bool *>(value)
+			);
 		};
 
 		return property;
@@ -347,8 +355,9 @@ namespace engine::scene::part_detail {
 				*static_cast<float *>(out) = 0.0f;
 				return true;
 			}
-			*static_cast<float *>(out) =
-				MassOf(*collider, *body, store.Get<PhysicsProperties>(instance), CollisionShapesOf(store));
+			*static_cast<float *>(out) = MassOf(
+				*collider, *body, store.Get<PhysicsProperties>(instance), ColliderShapes(store), instance
+			);
 			return true;
 		};
 
@@ -412,7 +421,8 @@ namespace engine::scene::part_detail {
 			if (*static_cast<const bool *>(value)) {
 				store.Remove<Simulated>(instance);
 				store.Remove<Motion>(instance);
-			} else {
+			} else if (!store.Has<Simulated>(instance)) {
+				// Only then: a body that is loose already keeps its speed, and one that sleeps sleeps on.
 				store.Set(instance, Simulated{});
 				store.Set(instance, Motion{});
 			}
@@ -456,19 +466,19 @@ namespace engine::scene::part_detail {
 		};
 
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			RigidBody *body = store.GetMutable<RigidBody>(instance);
+			const RigidBody *body = store.Get<RigidBody>(instance);
 			if (body == nullptr) {
 				return false;
 			}
-			if (*static_cast<const bool *>(value)) {
-				// Changing ownership starts with no velocity. A script can explicitly
-				// set one afterwards when it wants the integrator to advance it.
-				body->Kind = BodyKind::Kinematic;
-				store.Set(instance, Simulated{});
-				store.Set(instance, Motion{});
-			} else if (body->Kind == BodyKind::Kinematic) {
-				body->Kind = BodyKind::Dynamic;
-			}
+			const bool owned = body->Kind == BodyKind::Kinematic;
+			if (!*static_cast<const bool *>(value))
+				return !owned || ecs::WriteField<&RigidBody::Kind>(store, instance, BodyKind::Dynamic);
+			if (owned && store.Has<Simulated>(instance) && store.Has<Motion>(instance)) return true;
+			// Changing ownership starts with no velocity. A script can explicitly
+			// set one afterwards when it wants the integrator to advance it.
+			(void)ecs::WriteField<&RigidBody::Kind>(store, instance, BodyKind::Kinematic);
+			store.Set(instance, Simulated{});
+			store.Set(instance, Motion{});
 			return true;
 		};
 
@@ -503,13 +513,11 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const auto name = *static_cast<const core::Name *>(value);
 			if (!name.IsValid()) {
-				Collider *collider = store.GetMutable<Collider>(instance);
-				if (collider == nullptr) {
-					return false;
-				}
-				collider->Layer = spatial::LayerMask::None();
-				collider->Mask = spatial::LayerMask::None();
-				return true;
+				return ecs::EditComponent<Collider>(store, instance, [](Collider &collider) {
+					collider.Layer = spatial::LayerMask::None();
+					collider.Mask = spatial::LayerMask::None();
+					return true;
+				});
 			}
 
 			const spatial::CollisionGroups &groups = CollisionGroupsOf(store);
@@ -522,12 +530,9 @@ namespace engine::scene::part_detail {
 				return false;
 			}
 
-			Collider *collider = store.GetMutable<Collider>(instance);
-			if (collider == nullptr) {
-				return false;
-			}
-
-			return SetCollisionGroup(groups, *collider, name) == CollisionGroupStatus::Ok;
+			return ecs::EditComponent<Collider>(store, instance, [&](Collider &collider) {
+				return SetCollisionGroup(groups, collider, name) == CollisionGroupStatus::Ok;
+			});
 		};
 
 		// An instance document names the group of each part but carries no
@@ -602,12 +607,7 @@ namespace engine::scene::part_detail {
 			if (root != ecs::NULL_ENTITY && !store.Has<Transform>(root)) {
 				return false;
 			}
-			Humanoid *humanoid = store.GetMutable<Humanoid>(instance);
-			if (humanoid == nullptr) {
-				return false;
-			}
-			humanoid->RootPart = root;
-			return true;
+			return ecs::WriteField<&Humanoid::RootPart>(store, instance, root);
 		};
 		return property;
 	}
@@ -617,12 +617,7 @@ namespace engine::scene::part_detail {
 		if (target != ecs::NULL_ENTITY && !store.Has<Humanoid>(target) && !store.Has<Transform>(target)) {
 			return false;
 		}
-		CameraSubject *selection = store.GetMutable<CameraSubject>(camera);
-		if (selection == nullptr) {
-			return false;
-		}
-		selection->Target = target;
-		return true;
+		return ecs::WriteField<&CameraSubject::Target>(store, camera, target);
 	}
 
 	// Each camera owns its target, including before it becomes current.
@@ -663,8 +658,7 @@ namespace engine::scene::part_detail {
 			if (!RestoreCameraSubject(store, camera, value)) {
 				return false;
 			}
-			store.GetMutable<CameraSubject>(camera)->Automatic = false;
-			return true;
+			return ecs::WriteField<&CameraSubject::Automatic>(store, camera, false);
 		};
 		return property;
 	}
@@ -688,48 +682,56 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
-			if (!store.Has<CameraSubject>(camera)) return false;
-			const bool automatic = *static_cast<const bool *>(value);
-			if (store.Get<CameraSubject>(camera)->Automatic != automatic)
-				store.GetMutable<CameraSubject>(camera)->Automatic = automatic;
-			return true;
+			return ecs::WriteField<&CameraSubject::Automatic>(
+				store, camera, *static_cast<const bool *>(value)
+			);
 		};
 		return property;
+	}
+
+	namespace {
+		// One stored enum of a camera, read by name.
+		template <auto Member> PropertyDescriptor CameraEnumProperty(const char *name, const char *members) {
+			static const core::Name MEMBERS(members);
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.PredictedWritable = true;
+			property.Type = PropertyType::Enum;
+			property.EnumName = MEMBERS;
+			property.Kind = PropertyKind::Computed;
+			property.Size = sizeof(core::Name);
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
+				const Camera *lens = store.Get<Camera>(camera);
+				if (lens == nullptr) return false;
+				const core::Name member =
+					ecs::EnumTable::MemberAt(MEMBERS, static_cast<size_t>(lens->*Member));
+				if (!member.IsValid()) return false;
+				*static_cast<core::Name *>(out) = member;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
+				size_t ordinal = 0;
+				if (!store.Has<Camera>(camera) ||
+					!ecs::EnumTable::OrdinalOf(MEMBERS, *static_cast<const core::Name *>(value), ordinal))
+					return false;
+				const auto chosen =
+					static_cast<std::remove_cvref_t<decltype(std::declval<Camera &>().*Member)>>(ordinal);
+				return ecs::WriteField<Member>(store, camera, chosen);
+			};
+			return property;
+		}
 	}
 
 	// `Camera.CameraType`: a plain stored mode on the camera's lens, read by the
 	// camera script and by hosts that leave a `Scriptable` pose alone.
 	PropertyDescriptor CameraTypeProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("CameraType");
-		property.PredictedWritable = true;
-		property.Type = PropertyType::Enum;
-		property.EnumName = core::Name("CameraType");
-		property.Kind = PropertyKind::Computed;
-		property.Size = sizeof(core::Name);
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
-		property.Writes = property.Reads;
-		property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
-			const Camera *lens = store.Get<Camera>(camera);
-			if (lens == nullptr) return false;
-			const core::Name member =
-				ecs::EnumTable::MemberAt(core::Name("CameraType"), static_cast<size_t>(lens->Type));
-			if (!member.IsValid()) return false;
-			*static_cast<core::Name *>(out) = member;
-			return true;
-		};
-		property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
-			size_t ordinal = 0;
-			if (!store.Has<Camera>(camera) ||
-				!ecs::EnumTable::OrdinalOf(
-					core::Name("CameraType"), *static_cast<const core::Name *>(value), ordinal
-				))
-				return false;
-			const auto type = static_cast<CameraType>(ordinal);
-			if (store.Get<Camera>(camera)->Type != type) store.GetMutable<Camera>(camera)->Type = type;
-			return true;
-		};
-		return property;
+		return CameraEnumProperty<&Camera::Type>("CameraType", "CameraType");
+	}
+
+	PropertyDescriptor CameraProjectionProperty() {
+		return CameraEnumProperty<&Camera::Projection>("Projection", "CameraProjection");
 	}
 
 	// `Camera.ViewportSize`: the image this camera maps pointer pixels against,
@@ -753,39 +755,79 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// FieldOfView: the camera's vertical angle, in degrees.
-	//
-	// Degrees out, radians stored - Roblox's `Camera.FieldOfView` is
-	// degrees and every trigonometric consumer wants radians, so the
-	// conversion is exactly what a computed property is for. `Orientation`
-	// makes the same trade one file up.
+	namespace {
+		// One read-only number of `CameraGround`; a camera nothing drew yet reads that of a new one.
+		template <auto Member> PropertyDescriptor CameraGroundProperty(std::string_view name) {
+			using Value = std::remove_cvref_t<decltype(std::declval<CameraGround>().*Member)>;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Writable = false;
+			property.Type = std::is_same_v<Value, bool>	   ? PropertyType::Bool
+							: std::is_same_v<Value, float> ? PropertyType::Float
+														   : PropertyType::Int32;
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<CameraGround>()});
+			property.Writes = &ecs::ComponentSet::Intern({});
+			property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
+				const CameraGround *held = store.Get<CameraGround>(camera);
+				*static_cast<Value *>(out) = held == nullptr ? CameraGround{}.*Member : held->*Member;
+				return true;
+			};
+			return property;
+		}
+	}
+
+	PropertyDescriptor GroundReadyProperty() {
+		return CameraGroundProperty<&CameraGround::Whole>("GroundReady");
+	}
+
+	PropertyDescriptor GroundFineWithinProperty() {
+		return CameraGroundProperty<&CameraGround::FineWithin>("GroundFineWithin");
+	}
+
+	PropertyDescriptor GroundChunksProperty() {
+		return CameraGroundProperty<&CameraGround::Chunks>("GroundChunks");
+	}
+
+	PropertyDescriptor GroundChunksWaitingProperty() {
+		return CameraGroundProperty<&CameraGround::Waiting>("GroundChunksWaiting");
+	}
+
+	namespace {
+		// One angle of a camera, in degrees out and radians stored. Roblox's
+		// `Camera.FieldOfView` is degrees and every trigonometric consumer wants
+		// radians, so the conversion is what a computed property is for.
+		template <auto Member> PropertyDescriptor CameraAngleProperty(std::string_view name) {
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Camera *camera = store.Get<Camera>(instance);
+				if (camera == nullptr) return false;
+				*static_cast<float *>(out) = camera->*Member * DEGREES_PER_RADIAN;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				return ecs::EditComponent<Camera>(store, instance, [&](Camera &camera) {
+					camera.*Member = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
+					return true;
+				});
+			};
+			return property;
+		}
+	}
+
 	PropertyDescriptor FieldOfViewProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("FieldOfView");
-		property.Type = PropertyType::Float;
-		property.Size = sizeof(float);
-		property.Kind = PropertyKind::Computed;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
-		property.Writes = property.Reads;
+		return CameraAngleProperty<&Camera::FieldOfViewRadians>("FieldOfView");
+	}
 
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Camera *camera = store.Get<Camera>(instance);
-			if (camera == nullptr) {
-				return false;
-			}
-			*static_cast<float *>(out) = camera->FieldOfViewRadians * DEGREES_PER_RADIAN;
-			return true;
-		};
-
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Camera *camera = store.GetMutable<Camera>(instance);
-			if (camera == nullptr) {
-				return false;
-			}
-			camera->FieldOfViewRadians = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
-			return true;
-		};
-		return property;
+	PropertyDescriptor ObliqueAngleProperty() {
+		return CameraAngleProperty<&Camera::ObliqueAngleRadians>("ObliqueAngle");
 	}
 
 }

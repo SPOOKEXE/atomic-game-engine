@@ -14,11 +14,11 @@
 // Every tool here runs on the editor thread, called from `PumpControl` in the
 // frame loop, because `Universe::Enter` aborts on a foreign one.
 
+#include "AssetImportTools.hpp"
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 
-#include <engine/control/features/Script.hpp>
-#include <engine/control/features/Universe.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
@@ -62,23 +62,6 @@ namespace studio {
 			(void)SDL_GetWindowPosition(window, &x, &y);
 			(void)SDL_GetWindowSize(window, &width, &height);
 			return json{{"x", x}, {"y", y}, {"width", width}, {"height", height}};
-		}
-
-		std::filesystem::path ScreenshotDirectory(std::string &failure) {
-			std::error_code error;
-			const std::filesystem::path directory =
-				std::filesystem::temp_directory_path(error) / "atomic-game-engine" / "screenshots";
-			if (error) {
-				failure = "could not find the system temporary directory: " + error.message();
-				return {};
-			}
-
-			std::filesystem::create_directories(directory, error);
-			if (error) {
-				failure = "could not create the screenshot directory: " + error.message();
-				return {};
-			}
-			return directory;
 		}
 
 		json CameraPose(const engine::core::CFrame &frame) {
@@ -346,6 +329,9 @@ namespace studio {
 			}
 		);
 
+		for (Tool &tool : AssetImportTools(State->Imports, Content))
+			registration.Add(std::move(tool));
+
 		registration.Add(
 			Tool{
 				"selection_get",
@@ -528,8 +514,10 @@ namespace studio {
 		registration.Add(
 			Tool{
 				"screenshot",
-				"Queues BMP screenshots under the system temporary directory. `scene` captures visible "
-				"scene views separately, `studio` captures the complete Studio window, and `all` does both. "
+				"Queues BMP screenshots in a folder of this Studio's own under the system temporary "
+				"directory. The answer names each file, the next call writes over it and Studio removes "
+				"it as it closes, so copy what is to stay. `scene` captures visible scene views separately, "
+				"`studio` captures the complete Studio window, and `all` does both. "
 				"A whole window is large to view: crop to the panel or region in question and save that as "
 				"PNG, and view each image once.",
 				[] {
@@ -600,7 +588,7 @@ namespace studio {
 						}
 					}
 
-					const std::filesystem::path directory = ScreenshotDirectory(failure);
+					const std::filesystem::path directory = editor->State->Screenshots.Open(failure);
 					if (!failure.empty()) {
 						return nullptr;
 					}
@@ -613,6 +601,7 @@ namespace studio {
 
 					json captures = json::array();
 					for (const automation::ScreenshotTask &task : tasks) {
+						editor->State->Screenshots.Keep(task.Path);
 						editor->ControlScreenshots.push_back(
 							Editor::ControlScreenshot{task.Path, task.Slot, task.Studio}
 						);
@@ -629,6 +618,68 @@ namespace studio {
 						{"queued", true},
 						{"directory", directory.string()},
 						{"captures", std::move(captures)},
+					};
+				},
+			}
+		);
+
+		registration.Add(
+			Tool{
+				"bake_light_probes",
+				"Bakes the LightProbeVolumes and ReflectionProbes of an edited world, a little each frame "
+				"while a "
+				"viewport shows that world. `start` asks for all of them, `status` tells how far they are "
+				"and `cancel` stops. A finished one names its picture in Baked, as one undo step.",
+				[] {
+					return json{
+						{"type", "object"},
+						{"additionalProperties", false},
+						{"properties",
+						 json{
+							 {"action", json{{"type", "string"}, {"enum", {"start", "status", "cancel"}}}},
+							 {"world",
+							  json{
+								  {"type", "string"},
+								  {"description", "A world's name; default the active one."}
+							  }},
+						 }},
+					};
+				},
+				[editor](const json &arguments, std::string &failure) -> json {
+					LightProbeBaking &baking = editor->State->LightProbes;
+					const std::string action = arguments.value("action", "status");
+					WorldId world = editor->Active;
+					if (arguments.contains("world")) {
+						const engine::core::Name name(arguments["world"].get<std::string>());
+						world = {};
+						for (const WorldId id : editor->Universe->Worlds())
+							if (editor->Universe->NameOf(id) == name) world = id;
+					}
+					if (!world.IsValid() || editor->Universe->IsRemote(world)) {
+						failure = "no such world here";
+						return nullptr;
+					}
+					if (action == "cancel") baking.Cancel();
+					if (action == "start") {
+						if (editor->IsRunning(world)) {
+							failure = "stop the world first: a bake is of the world as it is edited";
+							return nullptr;
+						}
+						size_t volumes = 0;
+						editor->Universe->Enter(world, [&](engine::ecs::Store &store) {
+							volumes = baking.AskAll(world, store);
+						});
+						if (volumes == 0) {
+							failure = "the world has no LightProbeVolume and no ReflectionProbe";
+							return nullptr;
+						}
+					}
+					return json{
+						{"waiting", baking.Queue.size()},
+						{"progress", baking.Progress()},
+						{"finished", baking.Finished},
+						{"failed", baking.Failed},
+						{"status", baking.Status},
 					};
 				},
 			}

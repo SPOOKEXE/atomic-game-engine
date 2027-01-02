@@ -22,6 +22,7 @@
 
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/planets/Planets.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -47,6 +48,72 @@ namespace engine::scene {
 		core::Vector3 Acceleration{0.0f, -9.81f, 0.0f};
 	};
 
+	// How a thing is pulled where it is.
+	struct Weight {
+		// Metres per second squared. Zero where nothing pulls.
+		core::Vector3 Pull;
+		// Of length one: the way its feet point away from, also where nothing pulls.
+		core::Vector3 Up = core::Vector3::YAxis;
+
+		bool operator==(const Weight &) const = default;
+	};
+
+	// All that pulls in one world: its `Gravity`, or its round bodies.
+	//
+	// **The one place that says what falls which way.** Read it once a system and ask it for
+	// each row. What a `GravityController` changes for a single thing is `WeightOf`.
+	struct WorldGravity {
+		// What everything feels in a flat world. With a round body it is not used.
+		core::Vector3 Flat;
+		// With their middles relative to the world's origin, as a `Transform` is.
+		PlanetSet Bodies;
+
+		// Whether the pull depends on the place.
+		bool Round() const {
+			return Bodies.Any();
+		}
+		// @param local Relative to the world's origin.
+		//@{
+		core::Vector3 At(const core::Vector3 &local) const {
+			return Round() ? Bodies.GravityAt({local.X, local.Y, local.Z}, Flat) : Flat;
+		}
+		core::Vector3 UpAt(const core::Vector3 &local) const {
+			return Round() ? Bodies.UpAt({local.X, local.Y, local.Z}) : core::Vector3::YAxis;
+		}
+		//@}
+	};
+
+	// Nothing pulls in a world with neither a `Gravity` nor a round body.
+	WorldGravity WorldGravityOf(const ecs::Store &store);
+
+	// What pulls `body` at `local`: its `GravityController`, or the world.
+	//
+	// @param world Of this tick.
+	// @param body  A part, or a character's root.
+	// @param local Relative to the world's origin. A prediction asks for where it is going.
+	Weight WeightOf(
+		const ecs::Store &store, const WorldGravity &world, ecs::Entity body, const core::Vector3 &local
+	);
+
+	// Whether the up of `body` is its own to follow: on a round body, and under a
+	// `GravityController` or just let go by one. Everything else stands along +Y.
+	bool HasOwnUp(const ecs::Store &store, const WorldGravity &world, ecs::Entity body);
+
+	// An acceleration that was authored for ground that is level along +Y, such as the
+	// `Gravity` of a cloth, turned to the up of a place.
+	//
+	// @param near  What it hangs on. That or the nearest thing above it under a
+	//              `GravityController` has its up from there.
+	// @param local Relative to the world's origin.
+	// @return `authored` itself, to the bit, where up is +Y.
+	core::Vector3 TurnedGravity(
+		const ecs::Store &store,
+		const WorldGravity &world,
+		ecs::Entity near,
+		const core::Vector3 &local,
+		const core::Vector3 &authored
+	);
+
 	// The moving bodies physics leaves out of the tick under way.
 	//
 	// **They take no weight for it either.** A body parked for five ticks of six
@@ -62,6 +129,8 @@ namespace engine::scene {
 		std::vector<uint64_t> ActiveBits;
 		// The sorted ids of every body that moves, when `ActiveBits` is empty.
 		std::vector<uint64_t> Active;
+		// The tick whose weight the bodies carry; `TakeBackWeight` reads it.
+		uint64_t WeighedTick = UINT64_MAX;
 
 		// Whether `body` sits this tick out.
 		bool Parks(ecs::Entity body) const {
@@ -85,13 +154,27 @@ namespace engine::scene {
 	// whatever owns it, and accelerating it here would fight that owner. A body
 	// `ParkedMotion` holds back is passed over too.
 	//
-	// **Does nothing in a world with no `Gravity` resource**, so installing the
+	// **Does nothing in a flat world with no `Gravity` resource**, so installing the
 	// system and authoring the weight are two decisions. `PrepareGravity` sets
 	// the default.
+	//
+	// Round bodies pull each row to their middle, and a `GravityController` pulls what it
+	// is under its own way (`GravityController.hpp`).
 	//
 	// @param scheduler The scheduler to add to.
 	// @since v0.13
 	void RegisterGravitySystem(ecs::Scheduler &scheduler);
+
+	// Takes this tick's weight off every body the gravity step gave it to, because
+	// physics could not finish the tick. A body that is weighed each tick and moved
+	// in none would set off with all of that speed at once.
+	//
+	// Call it with the bodies where the step found them, before `ParkedMotion`
+	// changes. Does nothing in a tick nobody weighed, or the second time.
+	//
+	// @param store The world.
+	// @since v0.28
+	void TakeBackWeight(ecs::Store &store);
 
 	// Gives a world Earth's gravity, if it has none.
 	//

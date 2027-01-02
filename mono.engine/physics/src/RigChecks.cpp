@@ -9,6 +9,7 @@
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -225,6 +226,7 @@ namespace engine::physics {
 			StandingSearch search;
 			search.From = placed->Frame;
 			search.Ignore = ignored;
+			search.Up = scene::WeightOf(store, scene::WorldGravityOf(store), root, placed->Frame.Position).Up;
 			if (!FindStandingFrame(store, root, search))
 				problems.push_back(
 					{controller, name + ": there is no room to get up where the character is"}

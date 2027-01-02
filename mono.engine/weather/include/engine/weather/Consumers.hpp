@@ -165,13 +165,15 @@ namespace engine::weather {
 	// the bound, or less where the population is capped first.
 	[[nodiscard]] float
 	PopulationMillimetresPerHour(const PrecipitationEmission &emission, uint32_t maximumParticles);
+	// How many particles draw that rate. The population is a preset at or above it.
+	[[nodiscard]] uint32_t
+	PopulationParticles(const PrecipitationEmission &emission, uint32_t maximumParticles);
 	// Pure adapter to the existing generic GPU field. Groups are liquid, snow and hail.
 	// Ninety-six spawn samples for each phase that may fall, sorted by group, say where a particle of
 	// that phase starts; occlusion is applied by the caller and the local rates by the renderer.
 	// Sample velocities are relative to the air.
 	// `authored`, when given, is the field a `GpuParticleSource` links to this
-	// weather. Its styles replace the built-in look (alpha is still scaled down
-	// for precipitation below a population preset), its `Layers` mask the three
+	// weather. Its styles replace the built-in look, its `Layers` mask the three
 	// groups and non-empty `SpawnSamples` replace the generated ones. `Seed`,
 	// `HalfExtent` and `VelocityResponse` apply when they differ from the
 	// component defaults; at the default the weather keeps its own spawn seed,

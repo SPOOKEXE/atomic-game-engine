@@ -1,7 +1,13 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameReaders.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/SystemScope.hpp>
+#include <engine/core/ThreadName.hpp>
+#include <engine/core/WorkerLanes.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -10,6 +16,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -28,6 +35,8 @@ namespace engine::core {
 		// Where the calls that filled it were measured from.
 		uint64_t StartNanoseconds = 0;
 		uint64_t EndNanoseconds = 0;
+		// What `EndFrame` was told.
+		bool Drew = true;
 
 		std::vector<FrameSpan> Spans;
 		std::vector<size_t> Open;
@@ -37,6 +46,14 @@ namespace engine::core {
 		// Tracked past MAXIMUM_DEPTH as well as below it, so that a Pop
 		// under the budget still matches the Push that opened it.
 		uint32_t Depth = 0;
+		// The outermost scope open now that was not recorded: when it opened, zero
+		// for none, and at which depth. Everything under it is dropped as well.
+		uint64_t DroppedSince = 0;
+		uint32_t DroppedDepth = 0;
+
+		// The `CORE_WAIT_SPAN`s, and what the thread had waited when it was last asked.
+		std::vector<size_t> CoreWaits;
+		uint64_t CoreWaitSeen = 0;
 
 		// Names copied for spans whose text does not outlive the call. A
 		// deque because a span keeps a view into the string and a vector
@@ -58,6 +75,8 @@ namespace engine::core {
 		// Where the next reported child of each span is placed.
 		std::vector<float> ChildEnds;
 		std::vector<float> ChildMilliseconds;
+		// Which spans `MarkLaneSpans` says have a place of their own.
+		std::vector<uint8_t> InLane;
 		float Milliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		float Categories[static_cast<size_t>(ProfileCategory::Count)] = {};
@@ -161,6 +180,8 @@ namespace engine::core {
 
 			std::mutex SinkGuard;
 			FrameGraph::Sink Sink;
+			// The one beside it, for `SetFrameReader`.
+			FrameGraph::Sink Reader;
 
 			// Held by whoever reads or writes anything below: the thread that
 			// analyses a frame, and the collecting thread asking about the window.
@@ -211,6 +232,10 @@ namespace engine::core {
 			// negative duration) in the frames since the window was emptied.
 			size_t HistorySpansDropped = 0;
 
+			// The last frames whole, while somebody reads them.
+			bool RecentKept = false;
+			FrameWindow Recent;
+
 			// Every retained frame's span readings, in one ring.
 			//
 			// Frames are written in order and their readings are contiguous, so
@@ -220,10 +245,10 @@ namespace engine::core {
 			std::vector<HistoryReading> Readings;
 			size_t ReadingsHead = 0;
 			size_t ReadingsUsed = 0;
-			size_t HistoryReadingsDropped = 0;
 
 			// --- folded stacks ------------------------------------------------
-			bool Folding = false;
+			// Atomic, so that asking for it does not wait for a frame that is being folded.
+			std::atomic<bool> Folding = false;
 			FoldedStacks Folded;
 			size_t FoldedFrameCount = 0;
 
@@ -270,6 +295,8 @@ namespace engine::core {
 			record.Open.clear();
 			record.FoldTargets.clear();
 			record.Depth = 0;
+			record.DroppedSince = 0;
+			record.CoreWaits.clear();
 			record.NameCount = 0;
 			record.Counts.clear();
 			record.OwnerDropped = 0;
@@ -316,6 +343,50 @@ namespace engine::core {
 			return state->Building.get();
 		}
 
+		std::atomic<bool> coreWaitsRecorded{false};
+
+		// Shorter scopes do not ask, which costs a system call. What they waited goes to
+		// the next longer one that closes around or after them.
+		constexpr float CORE_WAIT_SCOPE_MILLISECONDS = 0.25f;
+		// Less is the scheduler at work and explains nothing.
+		constexpr float CORE_WAIT_MILLISECONDS = 0.1f;
+
+		// Adds what the thread waited for a core below the scope that just closed. The
+		// innermost long scope closes first, so it gets the wait and not its parents.
+		void NoteCoreWait(FrameRecord &record, size_t index) {
+			const FrameSpan &scope = record.Spans[index];
+			if (scope.Milliseconds < CORE_WAIT_SCOPE_MILLISECONDS ||
+				!coreWaitsRecorded.load(std::memory_order_relaxed))
+				return;
+			const uint64_t waited = CoreWaitNanoseconds();
+			const float milliseconds =
+				std::min(MillisecondsBetween(record.CoreWaitSeen, waited), scope.Milliseconds);
+			record.CoreWaitSeen = waited;
+			// A scope that waits on purpose is named for it already.
+			if (milliseconds < CORE_WAIT_MILLISECONDS || scope.Category == ProfileCategory::Idle ||
+				scope.Depth + 1 >= FrameGraph::MAXIMUM_DEPTH ||
+				record.Spans.size() >= FrameGraph::MAXIMUM_SPANS)
+				return;
+			const FrameSpan wait{
+				.Name = CORE_WAIT_SPAN,
+				.Depth = scope.Depth + 1,
+				.Parent = static_cast<uint32_t>(index),
+				.StartMilliseconds = scope.StartMilliseconds,
+				.Milliseconds = milliseconds,
+				.Category = ProfileCategory::Idle,
+				.Owner = scope.Owner,
+			};
+			record.CoreWaits.push_back(record.Spans.size());
+			record.Spans.push_back(wait);
+		}
+
+		// Takes that back for a span whose duration somebody else measured.
+		void ForgetCoreWait(FrameRecord &record, size_t index) {
+			if (record.CoreWaits.empty() || record.Spans[record.CoreWaits.back()].Parent != index) return;
+			record.Spans.pop_back();
+			record.CoreWaits.pop_back();
+		}
+
 		// Whether a child's time is part of its parent's. A reported child ran
 		// on another thread, so it is part of a parent only where that parent is
 		// itself the total of reported work.
@@ -340,7 +411,6 @@ namespace engine::core {
 			// back.
 			state.ReadingsHead = 0;
 			state.ReadingsUsed = 0;
-			state.HistoryReadingsDropped = 0;
 
 			state.HistoryNames.clear();
 			state.HistoryNameIds.clear();
@@ -475,11 +545,10 @@ namespace engine::core {
 			for (uint32_t id : state.FrameTouched) {
 				if (frame.ReadingCount >= wanted) {
 					// One frame with more distinct spans than the whole ring
-					// holds. Counted rather than allowed to wrap over its own
-					// slice, which would make a frame's readings the *last* few
-					// it recorded and say nothing about it.
-					state.HistoryReadingsDropped++;
-					continue;
+					// holds. The rest are dropped rather than allowed to wrap
+					// over its own slice, which would make a frame's readings
+					// the *last* few it recorded and say nothing about it.
+					break;
 				}
 				state.Readings[state.ReadingsHead] = HistoryReading{id, state.FrameMaximums[id]};
 				state.ReadingsHead = (state.ReadingsHead + 1) % state.Readings.size();
@@ -708,6 +777,7 @@ namespace engine::core {
 		// different scene.
 		const std::lock_guard window(state.WindowGuard);
 		ClearHistory(state);
+		state.Recent.Clear();
 
 		if (enabled) {
 			// The retained window's storage, taken when the panel opens rather
@@ -746,6 +816,10 @@ namespace engine::core {
 		return record->Open.empty() ? ProfileCategory::Engine : record->Spans[record->Open.back()].Category;
 	}
 
+	void SetCoreWaitsRecorded(bool recorded) {
+		coreWaitsRecorded.store(recorded, std::memory_order_relaxed);
+	}
+
 	void FrameGraph::BeginFrame() {
 		auto &state = Get();
 		if (!state.Enabled.load(std::memory_order_relaxed)) {
@@ -778,6 +852,7 @@ namespace engine::core {
 		// frame with three spans in it.
 		state.OffThreadDroppedThisFrame.store(0, std::memory_order_relaxed);
 		state.Owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+		if (coreWaitsRecorded.load(std::memory_order_relaxed)) record.CoreWaitSeen = CoreWaitNanoseconds();
 		record.StartNanoseconds = Clock::Nanoseconds();
 		state.Recording.store(true, std::memory_order_relaxed);
 	}
@@ -1003,9 +1078,7 @@ namespace engine::core {
 	}
 
 	bool FrameGraph::IsFolding() {
-		auto &state = Get();
-		const std::lock_guard window(state.WindowGuard);
-		return state.Folding;
+		return Get().Folding;
 	}
 
 	size_t FrameGraph::FoldedFrames() {
@@ -1026,6 +1099,33 @@ namespace engine::core {
 	}
 
 	namespace {
+		// The kernel says how long a scope waited for a core and not when. It is drawn in
+		// the widest stretch that no child covers, and never longer than that: a child that
+		// covers the rest was itself too short to ask.
+		void PlaceCoreWaits(FrameRecord &record) {
+			std::vector<FrameSpan> &spans = record.Spans;
+			for (const size_t index : record.CoreWaits) {
+				FrameSpan &wait = spans[index];
+				const FrameSpan &scope = spans[wait.Parent];
+				float covered = scope.StartMilliseconds;
+				float start = covered;
+				float widest = 0.0f;
+				const auto stretch = [&](float until) {
+					if (until - covered <= widest) return;
+					widest = until - covered;
+					start = covered;
+				};
+				for (size_t child = wait.Parent + 1; child < index; child++) {
+					if (spans[child].Parent != wait.Parent || !CountsInParent(spans[child], scope)) continue;
+					stretch(spans[child].StartMilliseconds);
+					covered = std::max(covered, spans[child].StartMilliseconds + spans[child].Milliseconds);
+				}
+				stretch(scope.StartMilliseconds + scope.Milliseconds);
+				wait.StartMilliseconds = start;
+				wait.Milliseconds = std::min(wait.Milliseconds, widest);
+			}
+		}
+
 		// Fills in everything a frame's spans imply: where reported work is
 		// placed, self and idle time, the category and owner totals. Reads no
 		// shared state, so it needs no lock.
@@ -1033,12 +1133,15 @@ namespace engine::core {
 			std::vector<FrameSpan> &spans = record.Spans;
 			const float total = MillisecondsBetween(record.StartNanoseconds, record.EndNanoseconds);
 			record.Milliseconds = total;
+			PlaceCoreWaits(record);
 
 			// Reported worker spans are reconstructed after their join, so place them
-			// after the preceding direct child in the logical CPU tree. Device samples
+			// after the preceding direct child in the logical CPU tree. Those of a
+			// worker's lane have the time they ran at and keep it. Device samples
 			// have duration but no CPU start; keep them on their own time axis and do
 			// not let them move later CPU reports.
 			record.ChildEnds.assign(spans.size(), 0.0f);
+			MarkLaneSpans(spans, record.InLane);
 			// The direct children a span's self time excludes. Spans are in open
 			// order, so one pass reaches every child after its parent.
 			record.ChildMilliseconds.assign(spans.size(), 0.0f);
@@ -1055,7 +1158,7 @@ namespace engine::core {
 					const FrameSpan &parent = spans[span.Parent];
 					float &childEnd = record.ChildEnds[span.Parent];
 					childEnd = std::max(childEnd, parent.StartMilliseconds);
-					if (span.Reported) {
+					if (span.Reported && record.InLane[index] == 0) {
 						span.StartMilliseconds = childEnd;
 					}
 					childEnd = std::max(childEnd, span.StartMilliseconds + span.Milliseconds);
@@ -1126,6 +1229,20 @@ namespace engine::core {
 		// analysis thread, or inside `EndFrame` when there is none.
 		void Finish(State &state, FrameRecord &record) {
 			Analyse(record);
+			const auto describe = [&record] {
+				return AnalysedFrame{
+					.Spans = record.Spans,
+					.Counts = record.Counts,
+					.Seconds = static_cast<double>(record.EndNanoseconds) / 1'000'000'000.0,
+					.Milliseconds = record.Milliseconds,
+					.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)],
+					.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
+					.Dropped = record.Dropped(),
+					.OffThreadDropped = record.OffThreadDropped,
+					.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
+					.Drew = record.Drew,
+				};
+			};
 			{
 				const std::lock_guard window(state.WindowGuard);
 				RecordHistory(state, record);
@@ -1139,25 +1256,15 @@ namespace engine::core {
 				if (!state.Triggers.empty() && !state.Latched) {
 					EvaluateTriggers(state, record);
 				}
+				if (state.RecentKept) state.Recent.Add(describe());
 			}
 			const std::lock_guard sink(state.SinkGuard);
-			if (state.Sink) {
-				state.Sink(
-					AnalysedFrame{
-						.Spans = record.Spans,
-						.Counts = record.Counts,
-						.Seconds = static_cast<double>(record.EndNanoseconds) / 1'000'000'000.0,
-						.Milliseconds = record.Milliseconds,
-						.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)],
-						.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
-						.Dropped = record.Dropped(),
-						.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
-					}
-				);
-			}
+			if (state.Sink) state.Sink(describe());
+			if (state.Reader) state.Reader(describe());
 		}
 
 		void AnalyseFrames(State &state) {
+			NameThread("frame analysis");
 			Pipeline &pipe = state.Pipe;
 			std::unique_lock lock(pipe.Guard);
 			for (;;) {
@@ -1213,6 +1320,12 @@ namespace engine::core {
 		state.Sink = std::move(sink);
 	}
 
+	void SetFrameReader(FrameGraph::Sink reader) {
+		State &state = Get();
+		const std::lock_guard lock(state.SinkGuard);
+		state.Reader = std::move(reader);
+	}
+
 	void FrameGraph::Flush() {
 		State &state = Get();
 		if (!state.Pipe.Worker.joinable()) return;
@@ -1225,7 +1338,7 @@ namespace engine::core {
 		return Get().Skipped;
 	}
 
-	void FrameGraph::EndFrame() {
+	void FrameGraph::EndFrame(bool drew) {
 		auto &state = Get();
 		if (!state.Recording.load(std::memory_order_relaxed)) {
 			return;
@@ -1234,6 +1347,7 @@ namespace engine::core {
 
 		FrameRecord &record = *state.Building;
 		record.EndNanoseconds = Clock::Nanoseconds();
+		record.Drew = drew;
 		const float total = MillisecondsBetween(record.StartNanoseconds, record.EndNanoseconds);
 
 		// A scope still open at EndFrame is a missing destructor, or an early
@@ -1365,6 +1479,33 @@ namespace engine::core {
 		Flush();
 		const std::lock_guard window(state.WindowGuard);
 		return WindowSeconds(state);
+	}
+
+	void FrameGraph::SetRecentKept(bool kept) {
+		State &state = Get();
+		// Only this thread writes it, so asking again every frame takes no lock.
+		if (state.RecentKept == kept) return;
+		// A frame handed over before this call is not part of the window.
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		state.RecentKept = kept;
+		state.Recent.Clear();
+	}
+
+	FrameReading FrameGraph::ReadRecent(FrameStatistic statistic) {
+		State &state = Get();
+		const std::lock_guard window(state.WindowGuard);
+		return state.Recent.Read(statistic);
+	}
+
+	FrameWindow FrameGraph::CopyRecent() {
+		State &state = Get();
+		const std::lock_guard window(state.WindowGuard);
+		return state.Recent;
+	}
+
+	bool FrameGraph::IsOptimisedBuild() {
+		return OptimisedBuild();
 	}
 
 	bool FrameGraph::WriteSnapshot(const std::filesystem::path &path) {
@@ -1612,6 +1753,10 @@ namespace engine::core {
 		// dropped span is recorded one level too deep.
 		if (record->Depth >= MAXIMUM_DEPTH || record->Spans.size() >= MAXIMUM_SPANS) {
 			record->OwnerDropped++;
+			if (record->DroppedSince == 0) {
+				record->DroppedSince = Clock::Nanoseconds();
+				record->DroppedDepth = record->Depth;
+			}
 			record->Depth++;
 			return DEPTH_ONLY;
 		}
@@ -1648,6 +1793,13 @@ namespace engine::core {
 		if (record->Depth > 0) {
 			record->Depth--;
 		}
+		if (index == DEPTH_ONLY && record->DroppedSince != 0 && record->Depth == record->DroppedDepth) {
+			if (!record->Open.empty()) {
+				record->Spans[record->Open.back()].DroppedMilliseconds +=
+					MillisecondsBetween(record->DroppedSince, Clock::Nanoseconds());
+			}
+			record->DroppedSince = 0;
+		}
 
 		// Closed out of order is possible only by constructing a scope on the
 		// heap - made hard on purpose by the deleted copy and move.
@@ -1659,14 +1811,50 @@ namespace engine::core {
 		span.Milliseconds =
 			MillisecondsBetween(record->StartNanoseconds, Clock::Nanoseconds()) - span.StartMilliseconds;
 		record->Open.pop_back();
+		NoteCoreWait(*record, index);
+	}
+
+	namespace {
+		constinit thread_local ProfileCategory threadSystem = ProfileCategory::Engine;
+
+		// A scope keeps the system its thread worked for before it in the top byte of its
+		// index. A span's index and the two sentinels need 24 bits at most.
+		constexpr unsigned SYSTEM_SHIFT = std::numeric_limits<size_t>::digits - 8;
+		constexpr size_t INDEX_MASK = (size_t{1} << SYSTEM_SHIFT) - 1;
+		static_assert(FrameGraph::MAXIMUM_SPANS < INDEX_MASK - 1);
+
+		size_t EnterSystem(size_t index, std::string_view tag, ProfileCategory category) {
+			const auto before = static_cast<size_t>(threadSystem);
+			if (NamesSystem(category)) {
+				threadSystem = category;
+#if defined(MONO_HEAP_PROFILE)
+				FileHeapTag(tag, category);
+#else
+				(void)tag;
+#endif
+			}
+			return (index & INDEX_MASK) | before << SYSTEM_SHIFT;
+		}
+
+		// Gives back the index `Push` returned.
+		size_t LeaveSystem(size_t kept) {
+			threadSystem = static_cast<ProfileCategory>(kept >> SYSTEM_SHIFT);
+			const size_t index = kept & INDEX_MASK;
+			// The sentinels are the two highest numbers and lost their top byte.
+			return index >= INDEX_MASK - 1 ? index | ~INDEX_MASK : index;
+		}
+	}
+
+	ProfileCategory CurrentSystem() {
+		return threadSystem;
 	}
 
 	FrameGraph::Scope::Scope(std::string_view name, ProfileCategory category, ProfileOwner owner) {
-		Index = Push(name, category, owner);
+		Index = EnterSystem(Push(name, category, owner), name, category);
 	}
 
 	FrameGraph::Scope::~Scope() {
-		Pop(Index);
+		Pop(LeaveSystem(Index));
 	}
 
 	FrameGraph::CopiedScope::CopiedScope(
@@ -1674,16 +1862,13 @@ namespace engine::core {
 	) {
 		// An empty name is a caller that looked up nothing, because nothing was
 		// listening when it decided to.
-		if (name.empty()) {
-			Index = Push(fallback, category, owner);
-			return;
-		}
+		const size_t index = Push(name.empty() ? fallback : name, category, owner);
 		// Interned after the push, so a name is only copied for a span that exists.
-		Index = Push(name, category, owner);
-		if (Index != NOT_RECORDING && Index != DEPTH_ONLY) {
+		if (!name.empty() && index != NOT_RECORDING && index != DEPTH_ONLY) {
 			FrameRecord &record = *Recorder();
-			record.Spans[Index].Name = Intern(record, name);
+			record.Spans[index].Name = Intern(record, name);
 		}
+		Index = EnterSystem(index, fallback, category);
 	}
 
 	FrameGraph::ReportedScope::ReportedScope(
@@ -1703,6 +1888,7 @@ namespace engine::core {
 			return;
 		}
 		if (FrameRecord *record = Recorder()) {
+			ForgetCoreWait(*record, Index);
 			FrameSpan &span = record->Spans[Index];
 			span.Milliseconds = Milliseconds;
 			span.Reported = true;
@@ -1743,6 +1929,7 @@ namespace engine::core {
 		// the number worth showing is the one the producer reported.
 		const size_t index = Push(name.empty() ? fallback : Intern(*record, name), category, owner);
 		Pop(index);
+		ForgetCoreWait(*record, index);
 		FrameSpan &span = record->Spans[index];
 		span.Milliseconds = milliseconds;
 		span.Reported = true;
@@ -1760,8 +1947,18 @@ namespace engine::core {
 		}
 		FrameRecord &record = *Recorder();
 
-		if (!(milliseconds >= 0.0f) || record.Depth >= MAXIMUM_DEPTH) {
+		if (!(milliseconds >= 0.0f)) {
 			record.OwnerDropped++;
+			return;
+		}
+		// Inside a dropped scope the time is already on its way to the parent.
+		const auto drop = [&record, milliseconds] {
+			record.OwnerDropped++;
+			if (record.DroppedSince == 0 && !record.Open.empty())
+				record.Spans[record.Open.back()].DroppedMilliseconds += milliseconds;
+		};
+		if (record.Depth >= MAXIMUM_DEPTH) {
+			drop();
 			return;
 		}
 
@@ -1777,12 +1974,13 @@ namespace engine::core {
 			}
 		}
 		if (record.Spans.size() >= MAXIMUM_SPANS) {
-			record.OwnerDropped++;
+			drop();
 			return;
 		}
 
 		const size_t index = Push(name.empty() ? fallback : Intern(record, name), category, owner);
 		Pop(index);
+		ForgetCoreWait(record, index);
 		if (folding) {
 			record.FoldTargets.push_back(index);
 		}
@@ -1843,11 +2041,15 @@ namespace engine::core {
 		StartNanoseconds = Clock::Nanoseconds();
 		if (trace.Data->Spans.empty()) trace.Data->StartNanoseconds = StartNanoseconds;
 		tracing = trace.Data.get();
+		if (coreWaitsRecorded.load(std::memory_order_relaxed)) tracing->CoreWaitSeen = CoreWaitNanoseconds();
 		Active = true;
 	}
 
 	FrameGraph::TraceRecording::~TraceRecording() {
 		if (!Active) return;
+		// Here, because the frame that takes the trace knows its spans by other numbers.
+		PlaceCoreWaits(*tracing);
+		tracing->CoreWaits.clear();
 		tracing = nullptr;
 		tracedNanoseconds += Clock::Nanoseconds() - StartNanoseconds;
 	}
@@ -1878,11 +2080,13 @@ namespace engine::core {
 			if (record.Spans.size() - base >= room || span.Depth + record.Depth >= MAXIMUM_DEPTH ||
 				(!root && at == NO_PARENT)) {
 				record.OwnerDropped++;
+				if (!root && at != NO_PARENT && CountsInParent(span, part.Spans[span.Parent]))
+					record.Spans[at].DroppedMilliseconds += span.Milliseconds;
 				continue;
 			}
 			// Asked before both spans are marked reported, which would lose that
 			// this one had already come from a third thread.
-			if (!root && !CountsInParent(span, part.Spans[span.Parent])) span.Concurrent = true;
+			if (root ? span.Reported : !CountsInParent(span, part.Spans[span.Parent])) span.Concurrent = true;
 			if (!root) record.Spans[at].Summary = true;
 			span.Parent = at;
 			span.Depth += record.Depth;
@@ -1894,5 +2098,44 @@ namespace engine::core {
 		record.OwnerDropped += part.OwnerDropped;
 		// Kept whole rather than emptied, because the spans view its names.
 		record.Spliced.push_back(std::move(trace.Data));
+	}
+
+	// --- worker lanes ------------------------------------------------------------
+
+	namespace {
+		// Lanes past the last name share it. No pool here pins that many workers.
+		constexpr unsigned LANE_NAMES = 256;
+
+		std::string_view LaneName(unsigned worker) {
+			static const std::vector<std::string> names = [] {
+				std::vector<std::string> made;
+				made.reserve(LANE_NAMES);
+				for (unsigned index = 0; index < LANE_NAMES; index++)
+					made.push_back(std::string(WORKER_LANE_SPAN) + std::to_string(index));
+				return made;
+			}();
+			return names[std::min(worker, LANE_NAMES - 1)];
+		}
+	}
+
+	void SpliceLane(unsigned worker, uint64_t started, uint64_t ended, FrameGraph::Trace &trace) {
+		if (!FrameGraph::RecordsOnThisThread()) {
+			trace.Clear();
+			return;
+		}
+		FrameRecord &record = *Recorder();
+		const size_t lane = record.Spans.size();
+		{
+			const FrameGraph::ReportedScope scope(
+				LaneName(worker), ProfileCategory::Engine, MillisecondsBetween(started, ended)
+			);
+			FrameGraph::Splice(trace);
+		}
+		// The trace counts from its own start, which is the lane's.
+		const float from = MillisecondsBetween(record.StartNanoseconds, started);
+		for (size_t index = lane; index < record.Spans.size(); index++) {
+			FrameSpan &span = record.Spans[index];
+			span.StartMilliseconds = index == lane ? from : from + span.StartMilliseconds;
+		}
 	}
 }

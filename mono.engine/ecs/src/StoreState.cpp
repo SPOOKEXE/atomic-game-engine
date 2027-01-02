@@ -7,6 +7,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Time.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <new>
@@ -20,10 +21,21 @@ namespace engine::ecs {
 			return std::find(state.Watched.begin(), state.Watched.end(), id) != state.Watched.end();
 		}
 
+		// The world's membership journal, or null in a world nobody reads it in.
+		MembershipJournal *JournalOf(StoreState &state) {
+			const ComponentId id = Components::Assigned<MembershipJournal>();
+			Column *column = id.IsValid() ? state.Resources.Find(id.Index) : nullptr;
+			return column == nullptr || column->Empty() ? nullptr
+														: static_cast<MembershipJournal *>(column->At(0));
+		}
+
 		// Row removal cannot be represented by ChangedRows, so cache consumers
 		// also get an epoch for observed components entering or leaving a table.
 		// `rows` is how many rows entered or left at once.
-		void MarkMembershipChanged(StoreState &state, ComponentId id, uint64_t rows = 1) {
+		void MarkMembershipChanged(
+			StoreState &state, MembershipJournal *journal, ComponentId id, uint64_t rows = 1
+		) {
+			if (journal != nullptr) journal->Count(id, rows);
 			if (state.ComponentMutations.size() <= id.Index) {
 				state.ComponentMutations.resize(static_cast<size_t>(id.Index) + 1);
 			}
@@ -37,22 +49,35 @@ namespace engine::ecs {
 		// Membership epochs for every component one set has and the other lacks,
 		// as `rows` rows move from `fromSet` to `toSet`.
 		void MarkMembershipMoved(
-			StoreState &state, const ComponentSet &fromSet, const ComponentSet &toSet, uint64_t rows
+			StoreState &state,
+			MembershipJournal *journal,
+			const ComponentSet &fromSet,
+			const ComponentSet &toSet,
+			uint64_t rows
 		) {
 			for (const ComponentId id : fromSet.Ids()) {
-				if (!toSet.Contains(id)) MarkMembershipChanged(state, id, rows);
+				if (!toSet.Contains(id)) MarkMembershipChanged(state, journal, id, rows);
 			}
 			for (const ComponentId id : toSet.Ids()) {
-				if (!fromSet.Contains(id)) MarkMembershipChanged(state, id, rows);
+				if (!fromSet.Contains(id)) MarkMembershipChanged(state, journal, id, rows);
 			}
 		}
 
-		// The world's membership journal, or null in a world nobody reads it in.
-		MembershipJournal *JournalOf(StoreState &state) {
-			const ComponentId id = Components::Assigned<MembershipJournal>();
-			Column *column = id.IsValid() ? state.Resources.Find(id.Index) : nullptr;
-			return column == nullptr || column->Empty() ? nullptr
-														: static_cast<MembershipJournal *>(column->At(0));
+		// Calls `body` for every observed component of a row that was written since
+		// the last clear.
+		template <class Body>
+		void EachListed(const StoreState &state, const Archetype &table, size_t row, const Body &body) {
+			const Column *bits = table.Find(Components::Of<DirtyBits>());
+			if (bits == nullptr) return;
+			const uint64_t mask = static_cast<const DirtyBits *>(bits->At(row))->Mask;
+			const std::span<const ComponentId> ids = table.Set().Ids();
+			for (size_t position = 0; mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
+				 position++) {
+				const ComponentId id = ids[position];
+				if ((mask & (uint64_t{1} << position)) == 0) continue;
+				if (id.Index < state.ComponentChanges.size() && state.ComponentChanges[id.Index] != 0)
+					body(id);
+			}
 		}
 
 		// A dropped component with its bit set stays in its changed list, so a
@@ -60,19 +85,11 @@ namespace engine::ecs {
 		void KeepDroppedListed(
 			StoreState &state, const Archetype &source, size_t row, const ComponentSet &toSet, Entity entity
 		) {
-			const Column *bits = source.Find(Components::Of<DirtyBits>());
-			if (bits == nullptr) return;
-			const uint64_t mask = static_cast<const DirtyBits *>(bits->At(row))->Mask;
-			const std::span<const ComponentId> ids = source.Set().Ids();
-			for (size_t position = 0; mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
-				 position++) {
-				const ComponentId id = ids[position];
-				if ((mask & (uint64_t{1} << position)) == 0 || toSet.Contains(id)) continue;
-				if (id.Index >= state.ComponentChanges.size() || state.ComponentChanges[id.Index] == 0)
-					continue;
+			EachListed(state, source, row, [&](ComponentId id) {
+				if (toSet.Contains(id)) return;
 				if (state.ListedWithoutBit.size() <= id.Index) state.ListedWithoutBit.resize(id.Index + 1);
 				state.ListedWithoutBit[id.Index].insert(entity.Id);
-			}
+			});
 		}
 
 		// Reports, once per component set, a tracked table too wide for its bits.
@@ -129,9 +146,8 @@ namespace engine::ecs {
 				return;
 			}
 
-			const std::span<const ComponentId> ids = archetype.Set().Ids();
-			const auto at = std::lower_bound(ids.begin(), ids.end(), id);
-			if (at == ids.end() || *at != id) {
+			const uint16_t position = archetype.PlaceOf(id);
+			if (position == Archetype::NO_COLUMN) {
 				return;
 			}
 
@@ -140,7 +156,6 @@ namespace engine::ecs {
 			// somebody did, so its next real write would not be listed and
 			// `EachChanged` would never report it.
 			if (id.Index < state.ComponentChanges.size() && state.ComponentChanges[id.Index] != 0) {
-				const size_t position = static_cast<size_t>(at - ids.begin());
 				auto *dirty = static_cast<DirtyBits *>(bits->At(row));
 				const bool firstWrite = !dirty->Test(position);
 				dirty->Mark(position);
@@ -220,9 +235,9 @@ namespace engine::ecs {
 		const ComponentSet &toSet = destination.Set();
 		// DirtyBits can change with tracking setup, but observed user membership
 		// only changes when one of these watched IDs differs between the sets.
-		MarkMembershipMoved(state, fromSet, toSet, 1);
-		if (MembershipJournal *journal = JournalOf(state); journal != nullptr)
-			journal->Note(fromSet, toSet, entity);
+		MembershipJournal *journal = JournalOf(state);
+		MarkMembershipMoved(state, journal, fromSet, toSet, 1);
+		if (journal != nullptr) journal->Note(fromSet, toSet, entity);
 
 		uint32_t row = 0;
 		if (from.Archetype == EntityLocation::NO_ARCHETYPE) {
@@ -250,11 +265,11 @@ namespace engine::ecs {
 		state.LayoutRevision++;
 
 		Archetype &table = state.Tables[from.Archetype];
+		MembershipJournal *journal = JournalOf(state);
 		for (const ComponentId id : table.Set().Ids()) {
-			MarkMembershipChanged(state, id);
+			MarkMembershipChanged(state, journal, id);
 		}
-		if (MembershipJournal *journal = JournalOf(state); journal != nullptr)
-			journal->Note(table.Set(), ComponentSet::Empty(), table.EntityAt(from.Row));
+		if (journal != nullptr) journal->Note(table.Set(), ComponentSet::Empty(), table.EntityAt(from.Row));
 		const Entity moved = table.RemoveSwapBack(from.Row);
 		if (moved != NULL_ENTITY) {
 			state.Directory.Relocate(EntityId::Of(moved).Index, EntityLocation{from.Archetype, from.Row});
@@ -323,24 +338,71 @@ namespace engine::ecs {
 			journal->Note(from);
 			journal->Note(to);
 		}
+		// Its set bits keep another write from being listed, and the lists name a
+		// handle that is dead now.
+		const EntityLocation at = *state.Directory.Locate(EntityId::Of(to).Index);
+		EachListed(state, state.Tables[at.Archetype], at.Row, [&](ComponentId id) {
+			state.ChangedEntities[id.Index].push_back(to);
+		});
+	}
+
+	namespace {
+		// Fewer rows than this are looked up sooner than the workers are woken.
+		constexpr size_t LOCATE_GRAIN = 4096;
+
+		// The table each entity's row is in, or `NO_ARCHETYPE` for one that is dead or has none.
+		void
+		LocateEach(const StoreState &state, std::span<const Entity> entities, std::vector<uint32_t> &tables) {
+			tables.resize(entities.size());
+			parallel::Jobs::For(
+				entities.size(),
+				LOCATE_GRAIN,
+				[&state, entities, into = tables.data()](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++) {
+						const EntityId key = EntityId::Of(entities[at]);
+						const EntityLocation *const row = state.Directory.Locate(key.Index, key.Generation);
+						into[at] = row != nullptr ? row->Archetype : EntityLocation::NO_ARCHETYPE;
+					}
+				},
+				LOCATE_GRAIN * 2
+			);
+		}
 	}
 
 	void NoteCleared(StoreState &state) {
 		MembershipJournal *journal = JournalOf(state);
 		if (journal == nullptr) return;
+		// Most readers watch the same few components, and finding where a row is costs more than
+		// all else here, so that is done once for each component.
+		std::vector<ClearedRows> &located = state.Cleared;
+		size_t used = 0;
+		const auto tablesOf = [&](ComponentId written) -> const std::vector<uint32_t> & {
+			for (size_t at = 0; at < used; at++)
+				if (located[at].Written == written) return located[at].Tables;
+			if (used == located.size()) located.emplace_back();
+			ClearedRows &rows = located[used++];
+			rows.Written = written;
+			LocateEach(state, state.ChangedEntities[written.Index], rows.Tables);
+			return rows.Tables;
+		};
 		for (MembershipJournal::Reader &reader : journal->Readers) {
-			if (reader.Lost) continue;
 			for (const ComponentId written : reader.Written) {
+				if (reader.Lost) break;
 				if (written.Index >= state.ChangedEntities.size()) continue;
-				for (const Entity entity : state.ChangedEntities[written.Index]) {
-					const EntityId key = EntityId::Of(entity);
-					if (!state.Directory.Alive(key.Index, key.Generation)) continue;
-					const EntityLocation at = *state.Directory.Locate(key.Index);
-					if (at.Archetype == EntityLocation::NO_ARCHETYPE ||
-						(reader.Without.IsValid() &&
-						 state.Tables[at.Archetype].Set().Contains(reader.Without)))
-						continue;
-					reader.Add(entity);
+				const std::vector<Entity> &entities = state.ChangedEntities[written.Index];
+				if (entities.empty()) continue;
+				const uint32_t *const tables = tablesOf(written).data();
+				// Neighbours in the list are mostly in one table.
+				uint32_t asked = EntityLocation::NO_ARCHETYPE;
+				bool wanted = false;
+				for (size_t at = 0; at < entities.size(); at++) {
+					if (tables[at] != asked) {
+						asked = tables[at];
+						wanted =
+							asked != EntityLocation::NO_ARCHETYPE &&
+							!(reader.Without.IsValid() && state.Tables[asked].Set().Contains(reader.Without));
+					}
+					if (wanted) reader.Add(entities[at]);
 				}
 			}
 		}
@@ -492,6 +554,70 @@ namespace engine::ecs {
 		MarkWritten(state, moved.Archetype, moved.Row, id);
 	}
 
+	void CopyRowsFrom(
+		StoreState &state,
+		const StoreState &source,
+		std::span<const Entity> entities,
+		std::span<const ComponentId> kept,
+		const std::function<bool(ComponentId, Entity, const void *, void *)> &convert
+	) {
+		std::vector<bool> wanted;
+		for (const ComponentId id : kept) {
+			if (!id.IsValid()) continue;
+			if (wanted.size() <= id.Index) wanted.resize(static_cast<size_t>(id.Index) + 1, false);
+			wanted[id.Index] = true;
+		}
+
+		// The rows each source table gives, so a column is walked at a time and
+		// each table's part of `kept` is worked out once.
+		struct Taken {
+			Entity Instance;
+			uint32_t From;
+		};
+		std::vector<std::vector<Taken>> taken(source.Tables.size());
+		for (const Entity entity : entities) {
+			const EntityId key = EntityId::Of(entity);
+			const EntityLocation *from = source.Directory.Locate(key.Index, key.Generation);
+			if (from == nullptr || from->Archetype == EntityLocation::NO_ARCHETYPE) continue;
+			const EntityLocation *here = state.Directory.Locate(key.Index, key.Generation);
+			if (here == nullptr || here->Archetype != EntityLocation::NO_ARCHETYPE) continue;
+			taken[from->Archetype].push_back({entity, from->Row});
+		}
+
+		std::vector<ComponentId> ids;
+		for (size_t table = 0; table < taken.size(); table++) {
+			if (taken[table].empty()) continue;
+			const Archetype &origin = source.Tables[table];
+			ids.clear();
+			for (const ComponentId id : origin.Set().Ids())
+				if (id.Index < wanted.size() && wanted[id.Index]) ids.push_back(id);
+			if (ids.empty()) continue;
+
+			const uint32_t to = TableFor(state, ComponentSet::Intern(ids));
+			const size_t first = state.Tables[to].Rows();
+			state.Tables[to].Reserve(first + taken[table].size());
+			size_t rows = 0;
+			for (const Taken &row : taken[table]) {
+				// An entity listed twice has its row from the first time.
+				const uint32_t index = EntityId::Of(row.Instance).Index;
+				if (state.Directory.Locate(index)->Archetype != EntityLocation::NO_ARCHETYPE) continue;
+				Relocate(state, index, EntityLocation{}, to);
+				taken[table][rows++] = row;
+			}
+			for (const ComponentId id : ids) {
+				const Column &from = *origin.Find(id);
+				Column &column = *state.Tables[to].Find(id);
+				for (size_t at = 0; at < rows; at++) {
+					const Taken &row = taken[table][at];
+					const void *value = from.At(row.From);
+					if (!convert || !convert(id, row.Instance, value, column.At(first + at)))
+						column.Assign(first + at, value);
+					MarkWritten(state, to, static_cast<uint32_t>(first + at), id);
+				}
+			}
+		}
+	}
+
 	bool HasComponent(const StoreState &state, Entity entity, ComponentId id) {
 		const EntityId key = EntityId::Of(entity);
 		if (!state.Directory.Alive(key.Index, key.Generation) || !id.IsValid()) {
@@ -502,7 +628,7 @@ namespace engine::ecs {
 		if (location->Archetype == EntityLocation::NO_ARCHETYPE) {
 			return false;
 		}
-		return state.Tables[location->Archetype].Set().Contains(id);
+		return state.Tables[location->Archetype].PlaceOf(id) != Archetype::NO_COLUMN;
 	}
 
 	const void *GetComponent(const StoreState &state, Entity entity, ComponentId id) {
@@ -616,8 +742,9 @@ namespace engine::ecs {
 			Archetype &destination = state.Tables[to];
 			const size_t rows = source.Rows();
 			state.LayoutRevision += rows;
-			MarkMembershipMoved(state, source.Set(), destination.Set(), rows);
-			if (MembershipJournal *journal = JournalOf(state); journal != nullptr) {
+			MembershipJournal *journal = JournalOf(state);
+			MarkMembershipMoved(state, journal, source.Set(), destination.Set(), rows);
+			if (journal != nullptr) {
 				for (size_t row = 0; row < rows; row++)
 					journal->Note(source.Set(), destination.Set(), source.EntityAt(row));
 			}
@@ -721,6 +848,7 @@ namespace engine::ecs {
 
 	void ClearWorldWithoutClock(StoreState &state) {
 		state.LayoutRevision++;
+		state.RootLookups = {};
 		state.Tables.clear();
 		state.TableBySet.clear();
 

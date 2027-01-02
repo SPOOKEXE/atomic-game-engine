@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -223,6 +224,7 @@ namespace engine::scene {
 
 	CellAssignment AssignCells(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("scene.AssignCells", core::ProfileCategory::ECS);
+		ENGINE_DELTA("scene.cells.roots.assign");
 		CellAssignment report;
 		(void)NumberRegions(store);
 		WriteMembership(store, PlaceRoots(store, StreamingSpaceOf(store), report), report);

@@ -50,7 +50,7 @@ TEST_CASE("WASD on a client walks its character on the server", "[server][replic
 
 	Remote client;
 	REQUIRE(client.Start(0, scene.string()));
-	REQUIRE(client.Join(400));
+	REQUIRE(client.Join());
 	// The first scripts of a joined client read their own player.
 	CHECK(client.World.Alive(client.Mine));
 	REQUIRE(client.Wait(

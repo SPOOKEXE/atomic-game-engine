@@ -64,14 +64,6 @@ uint InstancePartLabel(InstanceRow instance) {
 	return instance.Labels.z;
 }
 
-// viewPolicy is supported bits, world-resolved defaults, camera enables and
-// camera disables. Instance policy is last so one visual can override its
-// camera without a CPU-side feature branch.
-uint ResolveInstanceFeatures(InstanceRow instance, uvec4 viewPolicy) {
-	uint camera = (viewPolicy.y | viewPolicy.z) & ~viewPolicy.w;
-	return ((camera | InstanceFeatureEnable(instance)) & ~InstanceFeatureDisable(instance)) & viewPolicy.x;
-}
-
 vec3 RotateByQuaternion(vec4 quaternion, vec3 point);
 
 // The CPU normalizes before upload; avoid another rounding step here.
@@ -152,9 +144,14 @@ vec3 RotateByQuaternion(vec4 quaternion, vec3 point) {
 	return point + quaternion.w * twice + cross(quaternion.xyz, twice);
 }
 
+// From the instance's place to one of its vertices.
+vec3 InstanceVertexOffset(vec4 quaternion, vec3 scale, vec3 meshPosition) {
+	return RotateByQuaternion(quaternion, meshPosition * scale);
+}
+
 // The world position of one mesh vertex under this instance.
 vec3 InstanceWorldPosition(vec4 quaternion, vec3 scale, vec3 position, vec3 meshPosition) {
-	return RotateByQuaternion(quaternion, meshPosition * scale) + position;
+	return InstanceVertexOffset(quaternion, scale, meshPosition) + position;
 }
 
 // The world-space normal, corrected for the instance's non-uniform scale.
@@ -164,14 +161,12 @@ vec3 InstanceWorldPosition(vec4 quaternion, vec3 scale, vec3 position, vec3 mesh
 // one divide and the same rotation the position took. The old layout uploaded
 // `1 / scale^2` as a whole float4 to reach the same place through a matrix.
 //
-// A zero axis keeps the old rule rather than dividing: the degenerate scale
-// multiplies instead, which drives that component to zero exactly as
-// `InverseScaleSquared`'s guard used to.
+// A mesh pressed flat along an axis faces along that axis wherever its normal has any part
+// in it. So the axis counts as very thin and not as nothing, which would leave a sheet of
+// ground without a normal and without the light of any lamp.
 vec3 InstanceWorldNormal(vec4 quaternion, vec3 scale, vec3 meshNormal) {
 	bvec3 usable = greaterThan(scale * scale, vec3(1e-12));
-	vec3 divisor = mix(vec3(1.0), scale, usable);
-	vec3 factor = mix(scale, 1.0 / divisor, usable);
-	return RotateByQuaternion(quaternion, meshNormal * factor);
+	return RotateByQuaternion(quaternion, meshNormal / mix(vec3(1e-6), scale, usable));
 }
 
 // The instance's colour and alpha.

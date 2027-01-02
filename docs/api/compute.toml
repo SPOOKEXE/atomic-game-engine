@@ -1,0 +1,265 @@
+title = "Compute and procedural"
+order = 16
+summary = "GPU and CPU compute, procedural generation, node graphs, image graphs and read-only scene data for datasets."
+
+[classes.ComputeService]
+summary = "Runs noise grids on CPU threads and your own buffer kernels on the GPU."
+details = """
+A plan lists buffers (`u32`, `f32` or `f32x4`), kernels (GLSL `Source` or a `BuiltIn`) and passes. Unknown fields raise. Calls that start work return a ticket string and do not block.
+
+- A graph needs a GPU. On the `server` program `DefineGraph` raises.
+- A buffer is at most 64 MiB and a plan at most 256 MiB.
+- Release every ticket.
+"""
+example = '''
+--!strict
+local ComputeService = game:GetService("ComputeService")
+local plan = ComputeService:StockGraph("StableCompactU32", 64)
+local ticket = ComputeService:DefineGraph("compact", plan)
+while ComputeService:PollGraph(ticket).Status == "pending" do
+	task.wait()
+end
+print(ComputeService:PollGraph(ticket).Status)
+ComputeService:ReleaseGraph(ticket)
+'''
+guides = ["skills/atomic-compute-procedural/SKILL.md"]
+[classes.ComputeService.members]
+CancelGraph = "Cancels the job of a ticket. Returns whether it applied."
+DefineGraph = "Compiles a plan under a name and returns a ticket. Wait until the ticket leaves `pending`, release it, then submit. Raises on an invalid plan or when there is no GPU."
+NoiseGridAsync = "Yields, then returns width by depth noise values in row order. `context` is `Serial`, `Threaded` (default) or `Processed`; `originY` defaults to 0. Raises on a size that is not a positive integer."
+PollGraph = "Returns the state of a ticket: `Status` is `pending`, `complete`, `failed` or `cancelled`, with `Code`, `Detail` and the `Outputs`. It does not yield."
+ReadGraphResult = "Returns bytes of one output of a completed ticket, from `offset`. One call copies at most 65536 bytes."
+ReleaseGraph = "Frees a ticket. Returns whether it applied."
+StockGraph = "Returns a ready plan. The only name is `StableCompactU32`, which keeps the non-zero `u32` values of `input` in order in `packed`, and their number in `count`."
+SubmitGraph = "Runs a defined graph and returns a ticket. Give one buffer for each entry of `Inputs`, in order, each exactly `Count` times the element size."
+
+[classes.ProceduralService]
+summary = "Generates a deterministic forest village into editable meshes, region by region."
+details = """
+There is one generator, the forest village. Configure it, call `Generate` for a region, poll `Progress`, then `Publish` and `Release`. Nothing appears before `Publish`.
+
+Limits: 512 sources, 64 regions and 8 tickets at once. It works only in the world that owns the data, not in a replica.
+"""
+example = '''
+--!strict
+local ProceduralService = game:GetService("ProceduralService")
+local scope: ProceduralRegion = { X = 0, Z = 0, Cells = 16 }
+ProceduralService:ConfigureForestVillage({
+	Name = "village",
+	Seed = "42",
+	Regions = { scope },
+	Sources = { { Kind = "Village", Name = "oakstead", X = 8, Z = 8 } },
+})
+local mesh = Instance.new("EditableMesh")
+mesh.Parent = workspace
+local part = Instance.new("MeshPart")
+part.Anchored, part.CanCollide, part.CanQuery = true, false, false
+part.MeshId = mesh.ContentId
+part.Parent = workspace
+local ticket = ProceduralService:Generate(scope, mesh, part)
+while ProceduralService:Progress(ticket).Status == "Pending" do
+	task.wait()
+end
+ProceduralService:Publish({ ticket })
+ProceduralService:Release(ticket)
+'''
+guides = ["skills/atomic-compute-procedural/SKILL.md"]
+[classes.ProceduralService.members]
+Cancel = "Stops a generation job. Returns false if the job cannot be canceled, for example after it is published. Raises on an unknown ticket."
+ConfigureForestVillage = "Sets the name, seed, regions and sources of the forest village. Returns true, or raises with the field that was refused."
+Generate = "Starts generation of one region into an `EditableMesh` shown by a `MeshPart` and returns a ticket. The part must have `CanCollide` and `CanQuery` off. Raises on a refused target or too many tickets."
+Progress = "Returns the status (`Pending`, `Ready`, `Canceled`, `Failed`, `Published`), work counters, artifact digest and diagnostic of a ticket."
+Publish = "Shows the results of all the tickets together, or none of them. Every ticket must be `Ready`. Returns true, or raises with the field that was refused."
+Release = "Cancels the job if needed and frees the ticket. Returns true, or raises with the field that was refused."
+RemoveOverride = "Removes the edit of one generated target. Returns true, or raises with the field that was refused."
+RemoveSource = "Removes a village or entrance source. Returns true, or raises with the field that was refused."
+RemoveSpline = "Removes a road spline by name. Returns true, or raises with the field that was refused."
+SetOverride = "Deletes or replaces one generated target, by its id. Returns true, or raises with the field that was refused."
+SetSource = "Adds or changes a village or entrance source. Returns true, or raises with the field that was refused."
+SetSpline = "Adds or changes a spline that bends the road of an entrance. Only the affected regions change. Returns true, or raises with the field that was refused."
+UseBaked = "Shows a signed baked region from a description in the given mesh and part instead of generating it. Returns true, or raises with the field that was refused."
+
+[classes.NodeGraphService]
+summary = "The handle-based service behind the `NodeGraph` library."
+details = """
+Every object is a number handle. Most scripts should use `NodeGraph`, which wraps these handles.
+"""
+guides = ["skills/atomic-compute-procedural/SKILL.md"]
+[classes.NodeGraphService.members]
+AddNode = "Adds a node of type `def` with params and a position, and returns its id. Raises at the node limit or on a read-only graph."
+BeginImageRun = "Image graphs only. Starts a stepped CPU bake of an output, or of one node when `node` is true. Returns a run handle."
+BindImage = "Image graphs only. Binds a node property to a named input. A missing input is created from the current value of the property."
+CreateGraph = "Returns a new graph handle that uses the types of a registry."
+CreateRegistry = "Returns a new registry handle for value types and node types."
+CreateRunner = "Compiles a graph for a domain (`Tool` by default) and returns a runner handle. Raises with diagnostics if the graph is invalid."
+CreateView = "Returns a view handle for a graph. `options` sets the theme, colours, wires and node width."
+DefineNode = "Adds a node type from a spec table. `evaluate` receives a context and the inputs and returns outputs by port name."
+DefineType = "Adds a value type, or changes how an existing type looks."
+Destroy = "Frees a handle."
+Domains = "Returns the run domain names."
+GetDrawCommands = "Returns draw commands for a view of the given size, for your own painter."
+GetLinks = "Returns the links as `From`, `FromPort`, `To` and `ToPort`."
+GetNodes = "Returns the nodes with id, type, position, flags and params."
+HostGraphNames = "Returns the names of the engine graphs this host can show."
+IconNames = "Returns the built-in icon names."
+ImageBindings = "Image graphs only. Returns the property to input bindings."
+ImageKinds = "Returns every image node kind with its ports and properties."
+ImageOutputs = "Image graphs only. Returns the named outputs with node, colour space and format."
+ImageParameters = "Image graphs only. Returns the named inputs with their default values."
+ImagePrecision = "Image graphs only. Returns `byte` or `wide`."
+ImageRunProgress = "Returns how many nodes of a run are done, the next node and the time of each."
+InsertMatches = "Returns the node types that match a name filter and, when `port` is given, can take a wire from that canvas port."
+Link = "Connects an output port to an input port. Raises if the link is refused."
+LinkInserted = "Connects the dropped wire of `port` to the first port of a new node that takes it. Returns whether it did."
+Load = "Replaces the graph with a saved document. Raises on a bad document. Raises on a read-only graph."
+MoveNode = "Sets the canvas position of a node."
+NewImageGraph = "Returns the handles of an empty image graph and its registry."
+ObjectCount = "Returns how many handles this script VM holds. The limit is 256."
+OpenHostGraph = "Returns the handles of a read-only copy of an engine graph."
+OpenImageGraph = "Returns the handles of the graph in an image graph document. Raises if the document is empty or refused."
+OpenProcedural = "Returns the handles of the generator graph of this world, read-only. Raises if the world has no recipe."
+Output = "Returns the value a port had after the last run, or nil."
+ReadImageRun = "Returns the RGBA8 pixels of a finished node, or of the run result when `node` is nil."
+RemoveImageOutput = "Image graphs only. Removes a named output. Returns whether it existed."
+RemoveImageParameter = "Image graphs only. Removes a named input. Returns whether it existed."
+RemoveNode = "Removes a node and returns whether it did. Raises on a read-only graph."
+RenderView = "Writes the graph onto a `NodeCanvas` and takes in edits made on it. A client draws only on its own local canvas. Returns the canvas used, or nil when the client copy does not exist yet."
+ResetView = "Forgets the last render, so the next render overwrites the canvas with the graph."
+Run = "Runs a graph and returns a report. `inputs` maps node to port to value. Recompiles if the graph changed. Raises on a failed hook or a run limit."
+Save = "Returns the graph as document text."
+SetBypass = "Turns bypass of a node on (default) or off."
+SetCollapsed = "Collapses (default) or opens a node on a canvas."
+SetDisabled = "Disables a node (default) so runs skip it, or enables it."
+SetHook = "Sets or clears, with nil, one run hook: `PreRun`, `PostRun`, `PreNode`, `PostNode`, `PreCompute` or `PostCompute`. Hooks run after the run."
+SetImageOutput = "Image graphs only. Adds or moves a named output. `options` sets `Space` (`srgb` or `linear`) and `Format` (`rgba8`, `r16f` or `rgba16f`). At most 16 outputs."
+SetImageParameter = "Image graphs only. Adds a named input or changes its default: a number, boolean, `Color3` or string. At most 64 inputs."
+SetImagePrecision = "Image graphs only. Sets `byte` or `wide` intermediate storage."
+SetParam = "Sets a param of a node. Raises on a read-only graph."
+SetViewRun = "Shows the state and timings of a runner in a view."
+SetViewTheme = "Changes the theme of a view."
+SpliceInserted = "Puts a node into the wire that a canvas link names. Returns whether anything changed."
+StepImageRun = "Computes up to `count` more nodes, all when nil, and returns the progress."
+SyncView = "Takes canvas edits into the graph."
+ThemeNames = "Returns the view theme names."
+UnbindImage = "Image graphs only. Removes a property binding. Returns whether it existed."
+Unlink = "Removes a link and returns whether it did. Raises on a read-only graph."
+Validate = "Returns the problems of a graph for a domain as `Code`, `Message`, `Node` and `Port`."
+WriteImageGraph = "Image graphs only. Returns the image graph document text."
+
+[classes.ImageGraph]
+summary = "An instance that holds an image node graph and gives its outputs to the engine as textures."
+details = """
+Build the graph with `NodeGraph.Graph.newImage` or the Image Composer and put it here with `SetGraphDocument` or `CommitTo`. Other graphs read an output as `imagegraph-instance://key#output`, where the key is `InstanceKey`.
+"""
+example = '''
+--!strict
+local graph = NodeGraph.Graph.newImage()
+local noise = graph:AddNode("image.noise", { width = 64, height = 64 })
+graph:SetOutput("result", noise)
+local holder = Instance.new("ImageGraph")
+holder.Parent = workspace
+graph:CommitTo(holder)
+print(holder:GetImage("result"))
+'''
+guides = ["skills/atomic-compute-procedural/SKILL.md"]
+[classes.ImageGraph.members]
+SetGraphDocument = "Sets the graph from document text, checked like cooked content. Nil clears it. Raises on a refused document."
+GetGraphDocument = "Returns the document text, or an empty string."
+SetInput = "Sets a named input of the graph: a number, boolean, `Color3` with channels 0 to 1, or string. Nil restores the default."
+GetInput = "Returns the value of an input, or nil when the input is not set."
+GetImage = "Returns the content id of an output, the default output when left out, for use as a texture. Raises if there is no graph, the output is invalid or the instance key is duplicated."
+ClearCache = "Makes hosts drop the cached images of this graph and evaluate it again."
+
+[classes.DataSceneService]
+summary = "Reads copies of the world and queues render captures for a data factory."
+details = """
+Only instances with a unique `DataFactoryId` string attribute appear in records. Most calls return a table with a `status` field instead of raising, so check it. Captures need a host that can render.
+"""
+example = '''
+--!strict
+local DataSceneService = game:GetService("DataSceneService")
+local part = Instance.new("Part")
+part.Anchored = true
+part:SetAttribute("DataFactoryId", "crate/1")
+part.Parent = workspace
+local snapshot = DataSceneService:GetSceneSnapshot(16)
+for _, entity in snapshot.entities do
+	print(entity.id)
+end
+'''
+guides = ["docs/engine/HOOKS.md", "skills/atomic-compute-procedural/SKILL.md"]
+[classes.DataSceneService.members]
+CancelCapture = "Asks to cancel a capture. Returns a table with a `status` field."
+CancelViewCameraMutation = "Asks to cancel a view camera change. Returns a table with a `status` field."
+Capture = "Queues a render capture from a request with `snapshot_id`, `pipeline`, `capture_node` and `temporal_history`. Returns a table with a `status` field."
+CaptureBundle = "Queues a capture of the channels in `options` for a snapshot id. Returns a table with a `status` field."
+CreateOptions = "Returns a new options table with default values for `CaptureBundle`."
+GetAuthoredAffordances = "Takes `{ limit = n }` and returns the enabled authored affordances in id order."
+GetCameraRenderingData = "Returns the rendering facts of a camera and up to `objectLimit` object observations. The camera needs a `DataFactoryId`."
+GetCapabilities = "Returns which queries, schemas and render capture this host supports."
+GetCaptureBuffer = "Returns bytes of one plane of a capture from `offset`, at most 64 MiB a call. Raises if capture is unavailable or the range is invalid."
+GetCaptureChannels = "Returns the image channels that the capture host supports."
+GetColliderBev = "Returns a top-down collider grid for `xz_bounds_metres`, a Y range and at most 8 rows and 8 columns."
+GetEditableImageMetadata = "Returns the size, format, revision and layout of an `EditableImage`."
+GetEventNarratives = "Returns the event narrative bundle that the world holds."
+GetFilledOccupancy = "Returns which cells of a voxel grid lie fully inside one collider. Each axis has at most 4 cells."
+GetResources = "Returns a resource report. This service has no durable resource owner, so it reports that as unsupported."
+GetSceneSnapshot = "Returns copies of the instances that have a `DataFactoryId`, up to `limit`."
+GetSignedDistanceField = "Returns signed distances at the voxel centres of a grid. Each axis has at most 4 cells."
+OverlapAABB = "Takes `minimum` and `maximum` and returns the identified objects whose colliders overlap the box."
+OverlapOBB = "Takes a `frame` and `half_extent` and returns the identified objects whose colliders overlap the turned box."
+PollCapture = "Returns the state of a capture ticket and, when ready, its planes, labels, camera and profile."
+PollLifecycle = "Returns the state of a lifecycle ticket."
+PollViewCameraMutation = "Returns the state of a view camera change."
+Raycast = "Takes `origin`, `direction` and `max_distance_metres` and returns the hit on identified colliders."
+ReleaseCapture = "Frees a capture ticket. Returns a table with a `status` field."
+ReleaseLifecycle = "Frees a lifecycle ticket. Returns a table with a `status` field."
+RequestLifecycle = "Queues an `operation` on the world: `inspect`, `pause`, `resume`, `step`, `snapshot`, `checkpoint`, `restore` or `render_only`. All but `inspect` need an operation id and the expected tick, epoch and version. Returns a table with a `status` field."
+SetCaptureDriver = "Registers one function that the client calls at a finished capture barrier while the world is paused. Nil removes it."
+SetEventNarratives = "Checks and stores a bounded event narrative bundle. Returns a table with a `status` field."
+SubmitViewCameraMutation = "Queues a change to the camera or projection of one view for a snapshot and pipeline. Returns a table with a `status` field."
+
+[types]
+ComputeAccess = "What a kernel does with a buffer."
+ComputeBinding = "Joins one port of a kernel to a buffer of the plan."
+ComputeBuffer = "One buffer of a plan: its element type and the most elements it holds."
+ComputeElement = "The element types a compute buffer can have."
+ComputeInput = "One input of a request: the buffer it fills, its type and its count."
+ComputeKernel = "One program of a plan: a built-in one or source text, with its ports."
+ComputeOutput = "One buffer of results: its bytes, type and count."
+ComputeOutputRequest = "A buffer to read back, and the most elements to return."
+ComputePass = "One run of a kernel with its buffers."
+ComputePlan = "A compute graph as a table: buffers, kernels and the passes that use them."
+ComputePoll = "How far a submitted graph is, and its outputs when it is `complete`."
+ComputePort = "One buffer that a kernel declares, with its set and binding."
+ComputeRequest = "What one run of a graph gets and gives back."
+ComputeTicket = "Names a submitted graph. Give it to `ComputeService:PollGraph`."
+DataSceneOptions = "What a data scene capture has: the camera, the channels, the noise and the storage form."
+ForestVillageConfiguration = "The input of the forest village recipe: a seed, sources, regions and parameters."
+NodeGraphConnection = "What `Connect` of a node graph signal returns."
+NodeGraphDrawCommand = "One shape that a node graph view draws."
+NodeGraphEvent = "An event of a node graph manager."
+NodeGraphGraph = "A node graph as an object: nodes, links, parameters and saved text."
+NodeGraphHandle = "The number that names a registry or a graph in `NodeGraphService`."
+NodeGraphHookInfo = "What a runner tells its signals: the run, and the node or wave it is at."
+NodeGraphImageKind = "One image node that a graph can use, with its inputs and properties."
+NodeGraphImageProgress = "How many nodes of an image run are done."
+NodeGraphImageRun = "An image graph that runs a few nodes at a time."
+NodeGraphManager = "The whole node editor as one object: a graph, its canvas, undo and the palette."
+NodeGraphNodeReport = "What one node cost in a run, and how it ended."
+NodeGraphNodeSpec = "The definition of a node type: ports, parameters and the function that evaluates it."
+NodeGraphParam = "One parameter of a node type, with its default, limits and widget."
+NodeGraphPort = "One input or output of a node type."
+NodeGraphRegistry = "The node and value types that graphs can use."
+NodeGraphReport = "What one run did: how many nodes ran, were cached or failed, with time and memory."
+NodeGraphRunner = "Runs one graph and has a signal before and after each stage."
+NodeGraphSignal = "A signal of a node graph runner."
+NodeGraphView = "Draws a graph on a canvas or through a paint function of your own."
+ProceduralOverride = "A change that a person made to a generated thing: delete it, or put another in its place."
+ProceduralParameter = "One number of a recipe node with a new value."
+ProceduralProgress = "How far a generation is and what it made."
+ProceduralRegion = "One region of the map to generate."
+ProceduralSource = "A village, or an entrance to one, at a place on the map."
+ProceduralSourceKey = "The kind and name of a source."
+ProceduralSpline = "The road from an entrance, with the control point that bends it."
+ProceduralTicket = "Names one generation. Other `ProceduralService` methods take it."

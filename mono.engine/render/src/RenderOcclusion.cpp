@@ -9,6 +9,7 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 
 #include <engine/core/Log.hpp>
@@ -179,7 +180,7 @@ namespace engine::render {
 		}
 		for (SDL_GPUTexture *&level : Occlusion.Levels) {
 			if (level != nullptr) {
-				gpu::ReleaseTexture(Device, level);
+				gpu::ParkTarget(Device, level);
 				level = nullptr;
 			}
 		}
@@ -200,7 +201,7 @@ namespace engine::render {
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			Occlusion.Levels[count] = gpu::CreateTexture(Device, &info);
+			Occlusion.Levels[count] = gpu::TakeTarget(Device, &info);
 			if (Occlusion.Levels[count] == nullptr) {
 				ENGINE_ERROR("depth pyramid level {}: {}", count, SDL_GetError());
 				return false;
@@ -249,13 +250,13 @@ namespace engine::render {
 			SDL_BindGPUComputeSamplers(pass, 0, &source, 1);
 
 			// The seed reads xy as its own size; the reduce reads source then
-			// destination, and keeps the farthest depth (mode 0).
+			// destination, and keeps the farthest depth.
 			const int32_t sizes[8] = {
 				static_cast<int32_t>(level == 0 ? destinationWidth : sourceWidth),
 				static_cast<int32_t>(level == 0 ? destinationHeight : sourceHeight),
 				static_cast<int32_t>(destinationWidth),
 				static_cast<int32_t>(destinationHeight),
-				0,
+				SceneDepth::KEEP_FARTHEST,
 				0,
 				0,
 				0,
@@ -304,11 +305,11 @@ namespace engine::render {
 			SDL_BindGPUComputeStorageBuffers(pass, 0, reads, 2);
 
 			struct CullUniform {
-				glm::mat4 ViewProjection;
+				PassClip ViewProjection;
 				uint32_t Counts[4];
 				float Level0[4];
 			} uniform{
-				viewProjection,
+				PassClip::OfScene(viewProjection),
 				{OcclusionFrame.CandidateCount, Occlusion.LevelCount, 0, 0},
 				{static_cast<float>(Occlusion.Width), static_cast<float>(Occlusion.Height), 0.0f, 0.0f},
 			};
@@ -344,7 +345,7 @@ namespace engine::render {
 	void Renderer::Impl::ReleaseOcclusion() {
 		for (SDL_GPUTexture *&level : Occlusion.Levels) {
 			if (level != nullptr) {
-				gpu::ReleaseTexture(Device, level);
+				gpu::ParkTarget(Device, level);
 				level = nullptr;
 			}
 		}

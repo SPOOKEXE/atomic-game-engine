@@ -72,7 +72,7 @@ value `AddVertex` gives. A refused layout raises an error that names the field.
 Limits are 4,194,304 vertices and 16,777,216 indices, the same ceilings as the
 mesh asset format.
 
-`just terrain-collision-build-bench` runs the `engine.scene.bench.editablemesh`
+`just bench suite.engine.scene.bench.editablemesh` runs the `engine.scene.bench.editablemesh`
 suite, which measures 25,000 skinned vertices from one buffer through decode, validation and
 commit. The budget is 10 ms.
 
@@ -105,6 +105,22 @@ full upload.
 normals from the current positions and triangles. It writes only the given
 vertices, but every triangle adds to them.
 
+### Color or an attribute
+
+`Color` paints whole triangles: each takes the mean of its three corners. All triangles of one color are one draw, so a
+mesh with a hundred colors costs a hundred draws, and a gradient costs far more. The engine's own look multiplies the
+color in. The `Surface` of a script reads it as `lighting.BaseColour.rgb`; `i.Tint` is the color of the part alone.
+
+For a gradient, or for many colors, write them into `Attribute0` to `Attribute3` and read `i.Attributes[n]` in the
+shader. That blends across a triangle and stays one draw.
+
+### Distance levels
+
+`CustomLodLevels` with `CustomLod1MeshId` and so on work on a skinned part too, each level with the same joints. A
+skinned level is one draw for each color, however many triangles it has. A mesh without joints is cut into pieces of 64
+triangles there, so that the camera can leave out those it does not see, and every piece of every level is a draw. For
+a large mesh without joints, one level is often faster than several.
+
 ### Welds
 
 A UV seam needs two vertices at one position with different UVs. Give each
@@ -125,7 +141,7 @@ mesh:SetVertexStreamFromBuffer("Position", positions)
 mesh:RecalculateNormals()
 ```
 
-`just editable-mesh-stream-bench` measures a 25,000-vertex skinned body. It
+`just bench suite.engine.scene.bench.editablemesh suite.engine.render.bench.meshes` measures a 25,000-vertex skinned body. It
 compares a stream write against a full commit in `engine.scene.bench.editablemesh`,
 and a resident patch against a rebuild in `engine.render.bench.meshes`.
 
@@ -139,6 +155,19 @@ The palette is `TransformedWorldCFrame * InverseBindCFrame` for each bone,
 rebuilt every presented frame. Edits to `InverseBindCFrame`, `RestCFrame`,
 `Transform` or the mesh positions show on the next frame without reimporting
 anything. The mesh may name fewer slots than the rig has.
+
+A skinned body is drawn between the last tick and this one, as every part is:
+the bones follow the part to where it is drawn, and the pose goes from the last
+tick's to this one's. A body that comes into the world is there at once. A pose
+written in `RunService.RenderStepped` is drawn as it was written.
+
+A script's camera is drawn where it was put, so one that follows a body belongs
+in `RenderStepped` and reads `GetRenderCFrame` of the body's part. One that is
+moved on `Heartbeat` steps once a tick, and the body slides against it.
+
+The place of a part, skinned or not, follows the same rule. One that is placed
+on `Heartbeat` is drawn between the last tick and this one, and one that is
+placed in `RenderStepped` is drawn where it was put.
 
 ## ReadMesh
 

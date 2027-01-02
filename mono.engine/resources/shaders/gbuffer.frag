@@ -37,6 +37,7 @@ layout(set = 2, binding = 7) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 8) uniform sampler2D heightMap;
 layout(set = 2, binding = 9) uniform sampler2D metalnessMap;
 layout(set = 2, binding = 10) uniform sampler2D packedPbrMap;
+layout(set = 2, binding = 11) uniform sampler2D scatterMap;
 
 layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Direction;
@@ -56,14 +57,21 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 MaterialExtra;
 	uvec4 RenderFeatures;
 	vec4 PackedPbrChannels;
+	// What lies between is not read here. `RenderTypes.hpp` holds this place to it.
+	layout(offset = 592) vec4 Scatter;
 } lighting;
 
 float PackedPbrValue(vec2 uv, float channel) {
 	return texture(packedPbrMap, uv)[int(channel + 0.5)];
 }
 
+// The scene's lights, which come later. A gap in the numbers would move the block after it in Metal.
+layout(set = 3, binding = 1) uniform ReservedLights { vec4 Unread; } reservedLights;
+#include "engine-place-beams.glsl"
 #include "opaque-eligibility.glsl"
 #include "surface-effect.glsl"
+#include "light-scatter.glsl"
+#include "scatter-surface.glsl"
 
 void main() {
 	OpaqueSurfaceSample surface = SampleEligibleOpaqueSurface();
@@ -101,14 +109,16 @@ void main() {
 	outAlbedo = vec4(albedo, surface.alpha);
 	outNormal = vec4(normal * 0.5 + 0.5, 1.0);
 	outMaterial = vec4(clamp(roughness, 0.045, 1.0), clamp(metalness, 0.0, 1.0), materialOcclusion, clamp(lighting.MaterialExtra.z, 0.0, 1.0));
-	outEmissive = vec4(emissive, clamp(lighting.MaterialExtra.w, 0.0, 1.0));
+	outEmissive = vec4(emissive, PackScatter(MaterialScatter(surface.cellUv), ScatterNoise(gl_FragCoord.xy)));
 	float effect = ContentEffectOf(inAppearance);
 	if (effect > 0.5) {
 		// A graded surface is shaded here, with the sun and ambient only, and
 		// handed to deferred lighting as final colour (normal alpha 1/3, the
 		// authored-lit convention), so the grade sees light rather than albedo.
 		float lambert = max(dot(normal, -normalize(lighting.Direction.xyz)), 0.0);
-		vec3 lit = albedo * (lighting.Ambient.rgb + lighting.Direct.rgb * lambert) + emissive;
+		// Nothing is added, and the optimiser cannot take the block away.
+		lambert += min(abs(reservedLights.Unread.x), 0.0);
+		vec3 lit = albedo * (lighting.Ambient.rgb + lighting.Direct.rgb * SunThroughAir(inWorldPosition) * lambert) + emissive;
 		outNormal.a = 1.0 / 3.0;
 		outEmissive = vec4(ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, lighting.Mirror.y), 0.0);
 	}

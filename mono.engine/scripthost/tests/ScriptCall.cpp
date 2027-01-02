@@ -31,6 +31,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -43,6 +44,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -57,6 +59,7 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -71,6 +74,55 @@ using engine::script::InstanceMethod;
 using engine::script::Language;
 using engine::script::MakeRuntime;
 using engine::script::NeutralInstanceMethods;
+
+TEST_CASE(
+	"an argument of a wrong type never takes the value of the call before it", "[scripting][scriptcall]"
+) {
+	for (const auto language : {Language::Luau, Language::JavaScript}) {
+		engine::scene::RegisterSceneClasses();
+		(void)engine::scene::EditableMeshClass();
+		Store store("scriptcall.stale-argument");
+		const auto runtime = MakeRuntime(store, language);
+		const char *source = language == Language::Luau ? R"(
+local mesh = Instance.new('EditableMesh')
+mesh.Name = 'Asked'
+mesh.Parent = workspace
+local corner = mesh:AddVertex(Vector3.new(1, 2, 3), Vector3.new(0, 0, 1), Vector2.new(.25, .75))
+assert(mesh:SetVertexPosition(corner, Vector3.new(4, 5, 6)))
+assert(mesh:SetVertexColor(corner, Color3.new(1, 0, 0)))
+for _, wrong in {5, 'text', true, Vector2.new(7, 8), Color3.new(0, 1, 0)} do
+	mesh:SetAttribute('Kept', Vector3.new(9, 9, 9))
+	assert(not pcall(function() mesh:SetVertexPosition(corner, wrong) end))
+	assert(mesh:GetAttribute('Kept') == Vector3.new(9, 9, 9))
+end
+assert(not pcall(function() mesh:SetVertexPosition(corner) end))
+)"
+														: R"(
+const mesh = Instance.new('EditableMesh');
+mesh.Name = 'Asked';
+mesh.Parent = workspace;
+const corner = mesh.AddVertex(Vector3.new(1, 2, 3), Vector3.new(0, 0, 1), Vector2.new(.25, .75));
+if (!mesh.SetVertexPosition(corner, Vector3.new(4, 5, 6))) throw new Error('vertex refused');
+if (!mesh.SetVertexColor(corner, Color3.new(1, 0, 0))) throw new Error('colour refused');
+const refused = work => { try { work(); } catch (_) { return true; } return false; };
+for (const wrong of [5, 'text', true, Vector2.new(7, 8), Color3.new(0, 1, 0)]) {
+	mesh.SetAttribute('Kept', Vector3.new(9, 9, 9));
+	if (!refused(() => mesh.SetVertexPosition(corner, wrong))) throw new Error('wrong type taken');
+	if (mesh.GetAttribute('Kept').X !== 9) throw new Error('attribute lost');
+}
+if (!refused(() => mesh.SetVertexPosition(corner))) throw new Error('missing argument taken');
+)";
+		const bool ran = runtime->Run(source, "stale-argument");
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		const auto entity = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Asked");
+		const auto *mesh = store.Get<engine::scene::EditableMesh>(entity);
+		REQUIRE(mesh != nullptr);
+		REQUIRE(mesh->Positions.size() == 1);
+		CHECK(mesh->Positions[0] == engine::core::Vector3{4.0f, 5.0f, 6.0f});
+		CHECK(mesh->UVs[0] == engine::core::Vector2{0.25f, 0.75f});
+	}
+}
 
 TEST_CASE("generic GPU field authoring is transactional in both VMs", "[script][particles]") {
 	for (const auto language : {Language::Luau, Language::JavaScript}) {
@@ -747,17 +799,19 @@ TEST_CASE("every shared Instance method is a member in both languages", "[script
 	// is how nine methods stayed absent from one VM across two versions with the
 	// type declarations claiming all nine.
 	//
-	// **Two rows for one name is one row nothing installs**, so the table is
-	// checked for duplicates first: the second would overwrite the first and the
-	// table would read as offering both.
-	for (const InstanceMethod &left : NeutralInstanceMethods()) {
-		size_t seen = 0;
-		for (const InstanceMethod &right : NeutralInstanceMethods()) {
-			seen += std::string(left.Name) == right.Name ? 1u : 0u;
+	// Several classes may each have a method of one name, and `InstanceMethodFor`
+	// takes the one of the instance's class. So of two rows with one name each
+	// names a class, and not the same one: any other pair has a row that nothing
+	// reaches while the table reads as offering both.
+	const std::span<const InstanceMethod> rows = NeutralInstanceMethods();
+	for (size_t left = 0; left < rows.size(); ++left)
+		for (size_t right = left + 1; right < rows.size(); ++right) {
+			if (std::string_view(rows[left].Name) != rows[right].Name) continue;
+			INFO(rows[left].Name);
+			REQUIRE(rows[left].Class != nullptr);
+			REQUIRE(rows[right].Class != nullptr);
+			CHECK(std::string_view(rows[left].Class) != rows[right].Class);
 		}
-		INFO(left.Name);
-		CHECK(seen == 1);
-	}
 
 	for (const Language language : LANGUAGES) {
 		Store store = Fresh("scriptcall_members");
@@ -2625,9 +2679,16 @@ TEST_CASE(
 		const auto source =
 			Let(language, "camera", "Instance.new('Camera')") +
 			"camera.Name = 'CutCamera'\ncamera.Parent = workspace\n" +
+			Let(language, "ship", "Instance.new('Model')") +
+			"ship.Name = 'CutShip'\nship.Parent = workspace\n" +
+			Let(language, "hull", "Instance.new('Part')") + "hull.Name = 'Hull'\nhull.Parent = ship\n" +
+			Let(language, "folder", "Instance.new('Folder')") +
 			(language == Language::Luau
-				 ? "assert(camera:CutTo(CFrame.new(7, 8, 9)))\n"
-				 : "if (!camera.CutTo(CFrame.new(7, 8, 9))) throw new Error('cut refused');\n");
+				 ? "assert(camera:CutTo(CFrame.new(7, 8, 9)))\nassert(ship:CutTo(CFrame.new(7, 8, 9)))\n"
+				   "assert(not folder:CutTo(CFrame.new()))\n"
+				 : "if (!camera.CutTo(CFrame.new(7, 8, 9))) throw new Error('cut refused');\n"
+				   "if (!ship.CutTo(CFrame.new(7, 8, 9))) throw new Error('ship refused');\n"
+				   "if (folder.CutTo(CFrame.new())) throw new Error('folder cut');\n");
 		const bool ran = runtime->Run(source.c_str());
 		INFO(runtime->LastError());
 		REQUIRE(ran);
@@ -2644,6 +2705,37 @@ TEST_CASE(
 			store.Get<engine::scene::PreviousTransform>(camera)->Frame.Position ==
 			engine::core::Vector3(7, 8, 9)
 		);
+
+		// A model goes the same way, with what is in it.
+		const auto hull = store.FindFirstChild(store.FindFirstChild(workspace, "CutShip"), "Hull");
+		REQUIRE(hull != engine::ecs::NULL_ENTITY);
+		CHECK(store.Get<engine::scene::Transform>(hull)->Frame.Position == engine::core::Vector3(7, 8, 9));
+		CHECK(
+			store.Get<engine::scene::PreviousTransform>(hull)->Frame.Position ==
+			engine::core::Vector3(7, 8, 9)
+		);
+		REQUIRE(store.Has<engine::scene::PlacementCut>(hull));
+		CHECK(store.Get<engine::scene::PlacementCut>(hull)->Count == 1);
+
+		// Welded to a part of the server's, it is refused before anything moves.
+		engine::scene::PartDesc towed;
+		towed.Simulated = true;
+		const auto owned = engine::scene::MakePart(store, towed);
+		store.Set(
+			store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("WeldConstraint")), "Tow"),
+			engine::scene::WeldConstraint{hull, owned}
+		);
+		REQUIRE(engine::scene::HeldTogether(store, hull).size() == 2);
+		const auto tow = Call(
+							 language,
+							 Call(language, "workspace", "FindFirstChild('CutShip')"),
+							 "CutTo(CFrame.new(1, 1, 1))"
+						 ) +
+						 "\n";
+		CHECK_FALSE(runtime->Run(tow.c_str()));
+		CHECK(std::string_view(runtime->LastError()).find("own local instances") != std::string_view::npos);
+		CHECK(store.Get<engine::scene::Transform>(hull)->Frame.Position == engine::core::Vector3(7, 8, 9));
+		CHECK(store.Get<engine::scene::PlacementCut>(hull)->Count == 1);
 	}
 }
 
@@ -2702,7 +2794,7 @@ TEST_CASE("both VMs map a viewport pixel through a camera", "[scripting][scriptc
 			engine::scene::PresentedView{
 				camera,
 				engine::core::CFrame(engine::core::Vector3{0, 0, 10}),
-				2.0f * std::atan(1.0f),
+				*store.Get<engine::scene::Camera>(camera),
 				engine::core::Vector2{200, 100}
 			}
 		);

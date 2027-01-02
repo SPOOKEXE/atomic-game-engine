@@ -450,6 +450,23 @@ namespace engine::gui {
 			const FontPackage *fonts,
 			GlyphCache &glyphs
 		) {
+			// It has no simulation, so no particles either.
+			if (command.Kind == DrawKind::Particles) return true;
+			if (command.Kind == DrawKind::Marks) {
+				const MarkCount count = MarksOf(command);
+				DrawCommand mark;
+				mark.Collector = command.Collector;
+				mark.Clip = command.Clip;
+				mark.Tint = command.Tint;
+				mark.Transparency = command.Transparency;
+				for (uint32_t column = 0; column < count.Columns; ++column) {
+					for (uint32_t row = 0; row < count.Rows; ++row) {
+						mark.Bounds = MarkAt(command, column, row);
+						Paint(target, list, mark, masks, assets, fonts, glyphs);
+					}
+				}
+				return true;
+			}
 			const CollectorTransform *transform = FindTransform(list, command.Collector);
 			const Rect bounds = Transform(command.Bounds, transform);
 			const Rect clip = Transform(command.Clip, transform);

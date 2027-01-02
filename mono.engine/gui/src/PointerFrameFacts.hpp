@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PointerDecision.hpp"
+#include "PointerLimits.hpp"
 
 // Owned facts needed to sample the GUI that was presented for a frame.
 // This is private to gui; no ECS pointer survives capture.
@@ -21,7 +21,7 @@ namespace engine::ecs {
 
 namespace engine::gui::detail {
 
-	// Compact paint command. Shaping is populated only for text-entry commands.
+	// Compact paint command.
 	struct PointerFrameCommand {
 		DrawKind Kind = DrawKind::Rectangle;
 		bool Spatial = false;
@@ -30,11 +30,6 @@ namespace engine::gui::detail {
 		uint32_t Index = UINT32_MAX;
 		core::Rect Bounds, Clip;
 		float Rotation = 0.0f;
-		int32_t TextSize = 0;
-		float LineHeight = 1.0f;
-		TextXAlignment XAlignment = TextXAlignment::Center;
-		TextYAlignment YAlignment = TextYAlignment::Center;
-		ShapedText Shaping;
 	};
 
 	// One copied entity and its routing-relevant components. The first enabled
@@ -47,15 +42,12 @@ namespace engine::gui::detail {
 		bool GuiButton = false;
 		bool TextEntry = false;
 		bool EntryClearOnFocus = false, EntryHasLabel = false;
-		bool EntryEditable = false, EntryMultiline = false;
 		std::string EntryText;
 		bool NodeLink = false;
 		std::optional<Element> ElementValue;
-		std::optional<DragDetector> DetectorValue;
 		std::optional<Selection> SelectionValue;
 		std::optional<Scrolling> ScrollingValue;
 		std::optional<ScrollState> ScrollValue;
-		std::optional<ScrollMotion> MotionValue;
 		std::optional<NodeCanvas> CanvasValue;
 		std::optional<Resolved> ResolvedValue;
 	};
@@ -77,7 +69,6 @@ namespace engine::gui::detail {
 		bool ModalOverflow = false;
 		bool ExpectsScreen = false, ExpectsSpatial = false;
 		bool HasScreenCommands = false, HasSpatialCommands = false, LayerClassificationValid = true;
-		core::Vector2 CanvasSize;
 		std::vector<PointerFrameCommand> Commands;
 		std::vector<PointerFrameNode> Nodes;
 		std::vector<ecs::Entity> GraphWheelNodes;
@@ -110,8 +101,6 @@ namespace engine::gui::detail {
 		const Selection *SelectionOf(ecs::Entity entity) const;
 		const Scrolling *ScrollingOf(ecs::Entity entity) const;
 		const ScrollState *ScrollStateOf(ecs::Entity entity) const;
-		const ScrollMotion *ScrollMotionOf(ecs::Entity entity) const;
-		const NodeCanvas *NodeCanvasOf(ecs::Entity entity) const;
 		const Resolved *ResolvedOf(ecs::Entity entity) const;
 		template <class Callback> void EachGraph(Callback &&callback) const {
 			for (const ecs::Entity entity : GraphWheelNodes) {
@@ -128,9 +117,6 @@ namespace engine::gui::detail {
 			}
 		}
 	};
-	// A frame sample contains only visual witnesses, not mutable router state.
-	PointerDecision SamplePointerFrameFacts(const PointerFrameFacts &facts, const Pointer &pointer);
-
 	// Capture refuses oversized or incomplete frames rather than sampling a partial view.
 	bool CapturePointerFrameFacts(
 		ecs::Store &store,

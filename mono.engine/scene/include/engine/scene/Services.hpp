@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -117,6 +118,18 @@ namespace engine::scene {
 		RenderFeaturePolicy RenderFeatures;
 	};
 
+	// Resource, on a client: the light and the hour its own scripts set on `Lighting`.
+	//
+	// Kept until the server changes the same field, as on Roblox. The server's row
+	// stays as it was sent. Never saved or sent.
+	//
+	// @since v0.28
+	struct LocalLighting {
+		// The server's row when each field was last in step, and what this player sees.
+		LightingServiceComponent Authored;
+		LightingServiceComponent Value;
+	};
+
 	// How ambient occlusion is traced, chosen per world on `Lighting`.
 	//
 	// @since v0.26
@@ -145,6 +158,23 @@ namespace engine::scene {
 	// @since v0.26
 	struct ScreenSpaceReflectionSettings {
 		ScreenSpaceReflectionsQuality Quality = ScreenSpaceReflectionsQuality::Off;
+	};
+
+	// `Lighting.RenderingProfile`: the frame this world is drawn with, by name, on
+	// the Lighting service for `AmbientOcclusionSettings`' reasons. A service
+	// without one, or with an empty name, leaves the world its own setting.
+	//
+	// @since v0.28
+	struct RenderingProfileSettings {
+		core::Name Profile;
+	};
+
+	// Resource: the frame a script on a joined machine picked for that machine alone,
+	// before the one the server sends. An empty name is no choice. Never saved or sent.
+	//
+	// @since v0.28
+	struct LocalRenderingProfile {
+		core::Name Profile;
 	};
 
 	// What `Players` holds that no other service does.
@@ -271,6 +301,12 @@ namespace engine::scene {
 		TouchMovementMode DevTouchMovementMode = TouchMovementMode::UserChoice;
 	};
 
+	// Where the numbers of people a host knows begin, 2^52.
+	//
+	// They end before 2^53, where a script's numbers stop being exact. What a
+	// world counts out stays below, on every shard. `game::UserIdOf` makes one.
+	inline constexpr int64_t FIRST_PROVED_USER_ID = int64_t{1} << 52;
+
 	// Who one occupant is, held on the `Player`.
 	//
 	// **Separate from `PlayerCharacters` because the two have different
@@ -281,7 +317,11 @@ namespace engine::scene {
 	//
 	// @since v0.17
 	struct PlayerIdentity {
-		// The stable number a game keys saved data by.
+		// The number a game keys saved data by.
+		//
+		// From `FIRST_PROVED_USER_ID` up it belongs to one person for good. Below,
+		// it is a guest's: the world counted it out, and the next run gives it to
+		// somebody else.
 		//
 		// **Widest first**, so the object representation a snapshot writes holds
 		// no padding between this and the two fields below it.
@@ -414,6 +454,23 @@ namespace engine::scene {
 	// @return The service instance.
 	ecs::Entity StarterPlayerOf(const ecs::Store &store);
 
+	// `Lighting.RenderingProfile`, or an empty name when nothing chose one. On a joined
+	// machine its own `LocalRenderingProfile` goes first.
+	//
+	// @param store The world.
+	// @return The frame's name.
+	// @since v0.28
+	core::Name RenderingProfileOf(const ecs::Store &store);
+
+	// What a `Lighting` row says for this machine: the server's values, and the ones a
+	// client's own scripts set over them.
+	//
+	// @param store    The world.
+	// @param lighting The `Lighting` service.
+	// @return The values, or empty when the row has none.
+	// @since v0.28
+	std::optional<LightingServiceComponent> LightingShownOn(const ecs::Store &store, ecs::Entity lighting);
+
 	// The world's `SoundService`, or a null entity when it has none.
 	//
 	// @param store The world.
@@ -508,9 +565,10 @@ namespace engine::scene {
 	// @param local  Whether this host is looking through them, which is what
 	//        makes `Players.LocalPlayer` answer. At most one player per world
 	//        should be marked local; the last one marked wins.
-	// @param userId The stable number a game keys saved data by. Zero takes the
-	//        next one the world has not handed out, which is what a host with no
-	//        account system behind it wants.
+	// @param userId The number a game keys saved data by, for somebody the host
+	//        knows. Zero makes a guest, with the next number the world has not
+	//        handed out. So does a number another player here holds: two people
+	//        never share saves.
 	// @return The player instance, or `NULL_ENTITY` when there is no `Players`
 	//         or the world is full.
 	ecs::Entity AddPlayer(ecs::Store &store, std::string_view name, bool local = false, int64_t userId = 0);
@@ -779,12 +837,16 @@ namespace engine::scene {
 		// nothing the survey reads can have moved.
 		struct Key {
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			// The layout, in a world with entities that are no instance; else zero.
+			// Bodies that wake and sleep move the layout and are no news here.
+			uint64_t Loose = 0;
 			uint64_t Parents = 0;
 			uint64_t Classes = 0;
 			uint64_t Names = 0;
 			uint64_t Replicates = 0;
 			uint64_t Services = 0;
+			uint64_t Local = 0;
+			uint64_t Withheld = 0;
 			uint64_t ClassRevision = 0;
 			bool operator==(const Key &) const = default;
 		};
@@ -793,10 +855,10 @@ namespace engine::scene {
 	};
 
 	// Brings `survey` current, collecting again only when the tree could have
-	// changed what it says: a relocation, creation, removal or reparent (the
-	// layout), a parent, class, name, `ecs::Replicate` or service-scope write,
-	// or a class flag. A steady tick of property writes costs a few compares,
-	// however many instances a withheld subtree holds.
+	// changed what it says: an instance made, removed or reparented, a class, name,
+	// `ecs::Replicate`, `ecs::ClientLocal`, `ecs::WithholdDescendants` or service-scope
+	// write, or a class flag. A steady tick of property writes, or of bodies that wake
+	// and sleep, costs a few compares, however many instances a withheld subtree holds.
 	//
 	// @return Whether it collected on this call.
 	bool RefreshClientVisibility(ecs::Store &store, ClientVisibilitySurvey &survey);
@@ -819,8 +881,4 @@ namespace engine::scene {
 
 	// Which player's private container owns this instance, or a null entity.
 	ecs::Entity PrivatePlayerOwning(const ecs::Store &store, ecs::Entity instance);
-
-	// True only below this player's direct PlayerGui container. The container
-	// itself and other players' interfaces do not grant local GUI write access.
-	bool InPlayerGui(const ecs::Store &store, ecs::Entity instance, ecs::Entity player);
 }

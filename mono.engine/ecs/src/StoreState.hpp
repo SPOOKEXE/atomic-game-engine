@@ -278,6 +278,18 @@ namespace engine::ecs {
 		std::vector<std::pair<ComponentId, const void *>> Values;
 	};
 
+	// What `ReportWritten` remembers, in WrittenValues.cpp.
+	struct WrittenValues;
+	struct WrittenValuesDeleter {
+		void operator()(WrittenValues *values) const;
+	};
+
+	// Which tables the rows of one list of changes are in, for `NoteCleared`.
+	struct ClearedRows {
+		ComponentId Written;
+		std::vector<uint32_t> Tables;
+	};
+
 	struct StoreState {
 		// Defaults per class index, so creating an instance does not take the
 		// class registry's lock and walk the ancestry once per component.
@@ -379,11 +391,13 @@ namespace engine::ecs {
 		uint64_t LayoutRevision = 0;
 
 		// Recent `Store::FindFirstRoot` answers. One stays valid while the
-		// layout and the instance-name epoch both repeat and names never escaped.
+		// parent and instance-name epochs both repeat and neither column
+		// escaped. A row that only moves to another table keeps it. A promotion
+		// and a clear drop them all, since neither moves those epochs.
 		struct RootLookup {
 			core::Name Name;
 			Entity Found;
-			uint64_t Layout = 0;
+			uint64_t Parents = 0;
 			uint64_t Names = 0;
 			bool Valid = false;
 		};
@@ -394,7 +408,7 @@ namespace engine::ecs {
 		// instances of `c` or a class derived from it made, destroyed or moved
 		// to or from the root. Only `RootWriteScope` writes are attributed to a
 		// class; any other `Hierarchy` or `InstanceClass` write (a snapshot
-		// apply, a clone, a typed `Set`) leaves the columns' versions apart from
+		// apply, a typed `Set`) leaves the columns' versions apart from
 		// `Seen*`, and the next scope folds it into `Unattributed`, which every
 		// class's revision includes.
 		struct RootTracking {
@@ -489,6 +503,8 @@ namespace engine::ecs {
 		// the row's dirty bit. Row-wise consumers then scale with actual writes;
 		// `DirtyBits` remains the source for consumers that need contiguous runs.
 		std::vector<std::vector<Entity>> ChangedEntities;
+		// Room `NoteCleared` keeps from one clear to the next.
+		std::vector<ClearedRows> Cleared;
 		// Entity ids still listed in `ChangedEntities` after a move dropped their
 		// set bit, so removing and re-adding a component does not list them twice.
 		// Empty unless that happened since the last clear.
@@ -529,6 +545,9 @@ namespace engine::ecs {
 		// Collected before anything fires, because a listener may add or remove
 		// a component and move the rows out from under an iteration.
 		std::vector<Entity> Firing;
+
+		// The values the delta profiler compares writes with. Null while it is off.
+		std::unique_ptr<WrittenValues, WrittenValuesDeleter> Written;
 	};
 
 	// None of what follows checks thread affinity. That belongs at the call the
@@ -580,11 +599,17 @@ namespace engine::ecs {
 	// @param from  The row to drop. A location with no archetype does nothing.
 	void Vacate(StoreState &state, EntityLocation from);
 
-	// Tells the membership journal that a row answers to another handle.
+	// Tells the membership journal and the lists of changed rows that a row
+	// answers to another handle.
 	void NoteRenamed(StoreState &state, Entity from, Entity to);
 
 	// Hands the journal's readers the writes that are about to be cleared.
 	void NoteCleared(StoreState &state);
+
+	// Tells the delta profiler what was written since the last clear, by component: every
+	// write, and how many of the entities they went to came out different. A component here
+	// in each frame of a still world keeps everything that reads it busy.
+	void ReportWritten(StoreState &state);
 
 	// Takes a directory slot from one half of the index space.
 	//
@@ -594,6 +619,26 @@ namespace engine::ecs {
 	// @return A live handle carrying no components and occupying no row, or
 	//         NULL_ENTITY when that range has issued every index it owns.
 	Entity CreateEntity(StoreState &state, EntityRange range = EntityRange::Authoritative);
+
+	// Calls `body(Entity)` for each live entity in order of index. The body may not
+	// change the directory.
+	//
+	// The directory rather than the tables, because an entity carrying no
+	// components at all is in no table and is still an entity.
+	template <class Body> void EachLive(const SparseSet &directory, Body &&body) {
+		// Every region. Walking to `Capacity()` alone would miss the rest silently,
+		// since a directory with none behaves identically.
+		const auto walk = [&](uint32_t base, size_t issued) {
+			for (uint32_t local = 0; local < issued; local++) {
+				const uint32_t index = base + local;
+				if (directory.Live(index)) body(EntityId::Pack(index, directory.Generation(index)));
+			}
+		};
+		walk(0, directory.Capacity());
+		for (const SparseSet::BlockMark &mark : directory.BlockMarks())
+			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
+		walk(SparseSet::PREDICTED_BASE, directory.PredictedCapacity());
+	}
 
 	// Brackets a tree write whose root changes are attributed by
 	// `MarkRootChanged`. Opening folds any unattributed write since the last
@@ -646,6 +691,22 @@ namespace engine::ecs {
 	// @param id     The component to write.
 	// @param value  The value to copy in.
 	void SetComponent(StoreState &state, Entity entity, ComponentId id, const void *value);
+
+	// Gives live entities with no row here the row they have in `source`, cut to
+	// the components of `kept`. See `Store::CopyRowsFrom`.
+	//
+	// @param state    The world to write into.
+	// @param source   The world to read, which is another one.
+	// @param entities The entities to fill.
+	// @param kept     The components to take.
+	// @param convert  Writes a value in place of the source's, or empty.
+	void CopyRowsFrom(
+		StoreState &state,
+		const StoreState &source,
+		std::span<const Entity> entities,
+		std::span<const ComponentId> kept,
+		const std::function<bool(ComponentId, Entity, const void *, void *)> &convert
+	);
 
 	// Reports whether an entity carries a component.
 	//

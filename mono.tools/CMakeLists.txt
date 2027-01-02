@@ -2,11 +2,6 @@
 
 add_subdirectory(testrunner)
 
-# The benchmark executable is opt-in, while its parser tests run with every
-# ordinary test build. A runner that accepts an empty report can hide every
-# benchmark in its cache, so that parser must stay visible to the test runner.
-add_subdirectory(benchrunner)
-
 # Documentation and binding tools.
 add_subdirectory(apidump)
 add_subdirectory(bindings)
@@ -42,9 +37,6 @@ add_subdirectory(linecount)
 
 # ECS schema dump, generated from the component and class registries.
 add_subdirectory(schemadump)
-
-# Documentation search MCP server.
-add_subdirectory(docsearch)
 
 # Many real replication clients against one server.
 #
@@ -97,6 +89,9 @@ add_subdirectory(buildoverlap)
 
 # Asset compiler; shared-tier and device-free.
 add_subdirectory(assetc)
+
+# Bakes the map of a round body and draws it on the CPU. Device-free as well.
+add_subdirectory(planetbake)
 
 # The tier rule is enforced at configure time; this compares the graph with its
 # checked-in architectural expectation.

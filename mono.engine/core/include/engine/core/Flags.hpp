@@ -129,6 +129,25 @@ namespace engine::core {
 		std::string_view Description;
 	};
 
+	// A flag's text, and what that text reads as.
+	//
+	// The members the kind has no use for keep their zero, except that an
+	// `Integer` fills `Number` too and a `Number` fills `Integer`.
+	struct FlagValue {
+		std::string Text;
+		bool Boolean = false;
+		int64_t Integer = 0;
+		double Number = 0.0;
+	};
+
+	// Reads `text` as a value of `kind`.
+	//
+	// @param kind What to read it as. A `List` is not one value and is refused.
+	// @param text The text, in the form a config file would write it.
+	// @param out  Filled on success and left alone otherwise.
+	// @return `false` when the text is not a value of that kind.
+	bool ReadFlagValue(FlagKind kind, std::string_view text, FlagValue &out);
+
 	// Why a `Set` did not take.
 	enum class FlagStatus : uint8_t {
 		// Applied, and the flag now reads this value.
@@ -323,9 +342,6 @@ namespace engine::core {
 
 		// Whether the name is declared. Resolves it if it has not been.
 		bool IsValid() const;
-
-		// The flag's name, or empty when it is not declared.
-		std::string_view Name() const;
 
 		// The value as a boolean. `false` for a flag of another kind.
 		bool Boolean() const;

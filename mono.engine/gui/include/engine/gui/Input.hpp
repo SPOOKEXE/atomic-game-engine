@@ -162,7 +162,6 @@ namespace engine::gui {
 		Insert,
 	};
 
-	struct PointerDecision;
 	struct InputContinuity;
 
 	// Owned Router and modal-restoration state for delayed input continuity.
@@ -219,8 +218,6 @@ namespace engine::gui {
 		const RouterCaptureWitness *InitialRouterContinuity() const;
 		// Store incarnation captured with these facts.
 		uint64_t StoreIdentity() const;
-		// Logical canvas extent at capture.
-		core::Vector2 CanvasSize() const;
 		// Whether screen-side commands or input candidates require an interface layer.
 		bool ExpectsScreenLayer() const;
 		// Whether any captured spatial collector is visible, even without commands.
@@ -380,6 +377,40 @@ namespace engine::gui {
 	// @since v0.26
 	bool ScreenTakesInputAt(const ecs::Store &store, const core::Vector2 &point);
 
+	// The element a press at a screen point goes to, or none. An element that is
+	// switched off with `Interactable` takes the press and does nothing with it, so it
+	// is the answer too.
+	//
+	// @param store The world, after this frame's layout.
+	// @param point The point, in window pixels.
+	// @since v0.28
+	ecs::Entity ScreenTargetAt(const ecs::Store &store, const core::Vector2 &point);
+
+	// One element of the screen's interface that a person can see.
+	//
+	// @since v0.28
+	struct ScreenElement {
+		ecs::Entity Instance;
+		// What is left of it inside its clip and the screen, in window pixels.
+		core::Rect Visible;
+		// Where it is in paint order. The higher is in front.
+		int32_t Order = 0;
+		// Whether a press on it does something.
+		bool Interactive = false;
+	};
+
+	// Every visible element of every enabled `ScreenGui`, front to back.
+	//
+	// @param root Only elements under this one, or none for all.
+	// @since v0.28
+	void ScreenElements(const ecs::Store &store, ecs::Entity root, std::vector<ScreenElement> &out);
+
+	// The same for one element, wherever it is in the tree.
+	//
+	// @return False when nothing of it is on the screen.
+	// @since v0.28
+	bool ScreenElementOf(const ecs::Store &store, ecs::Entity element, ScreenElement &out);
+
 	// Where one pointer is part-way through a gesture: what it is over, what it
 	// pressed, and the scroll bar, canvas or detector it is dragging.
 	//
@@ -467,10 +498,6 @@ namespace engine::gui {
 		PointerFrame CapturePointerFrameWithContinuity(
 			ecs::Store &store, const DrawList &list, uint64_t routerIncarnation
 		) const;
-		// Revalidates a displayed hit against the live GUI before delivery.
-		bool MatchesPointerFrame(
-			ecs::Store &store, const DrawList &list, const PointerFrame &frame, const Pointer &pointer
-		) const;
 		// Validates a delayed untargeted semantic action without mutating Store or Router.
 		// The host must also validate Store continuity and prevent reentrant mutation.
 		bool MatchesSemanticFrame(
@@ -492,39 +519,6 @@ namespace engine::gui {
 			ecs::Entity target,
 			ecs::Entity expectedCollector,
 			SemanticAction action
-		) const;
-		// Validates the displayed focused entry before delayed typing.
-		// The host must first validate Store and Router continuity without reentrant mutation.
-		bool
-		MatchesTypingFrame(const ecs::Store &store, const DrawList &list, const PointerFrame &frame) const;
-		// Validates a held canvas motion against the displayed frame and refreshed Router state.
-		// The host must also validate Store continuity and prevent reentrant mutation.
-		bool MatchesCapturedCanvasFrame(
-			ecs::Store &store,
-			const DrawList &list,
-			const PointerFrame &frame,
-			const Pointer &pointer,
-			const RouterCaptureWitness &continuity,
-			uint64_t routerIncarnation
-		) const;
-		// Validates a detector continuation with refreshed Store and Router continuity.
-		bool MatchesCapturedDetectorFrame(
-			ecs::Store &store,
-			const DrawList &list,
-			const PointerFrame &frame,
-			const Pointer &pointer,
-			const RouterCaptureWitness &continuity,
-			uint64_t routerIncarnation
-		) const;
-		// Validates uncaptured hover without starting an interaction.
-		// The host must first validate Store and Router continuity without reentrant mutation.
-		bool MatchesIdlePointerFrame(
-			ecs::Store &store,
-			const DrawList &list,
-			const PointerFrame &frame,
-			const Pointer &pointer,
-			const RouterCaptureWitness &continuity,
-			uint64_t routerIncarnation
 		) const;
 		// Revalidates an authoring selection against the current draw list.
 		bool MatchesVisibleFrame(
@@ -572,12 +566,6 @@ namespace engine::gui {
 		//
 		// @since v0.26
 		std::span<const ecs::Entity> NodeSelection() const;
-
-		// Replaces the selection on `canvas`. Entities that are not its nodes are
-		// ignored. For hosts and tests; a person selects with the pointer.
-		//
-		// @since v0.26
-		void SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes);
 
 		// The NodeCanvas keyboard commands apply to, or null.
 		//
@@ -747,9 +735,6 @@ namespace engine::gui {
 		// asks for the insert menu. Returns true while it owns the pointer.
 		bool RouteSecondary(ecs::Store &store, const DrawList &list, const Pointer &pointer);
 		void CollectCaptureState(const ecs::Store &store, detail::CaptureStateStorage &storage) const;
-		PointerDecision DecidePointer(ecs::Store &store, const DrawList &list, const Pointer &pointer) const;
-		bool
-		MatchesPointerScene(ecs::Store &store, const DrawList &list, const PointerDecision &decision) const;
 		// Starts a drag if the press landed on something with a detector.
 		//
 		// @return Whether one began.

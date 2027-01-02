@@ -6,8 +6,8 @@ tmp=$(mktemp -d)
 trap 'status=$?; if ((status != 0)) && [[ -f $tmp/coordinator.log ]]; then cat "$tmp/coordinator.log" >&2; fi; rm -rf "$tmp"' EXIT
 build="$tmp/release"
 fake="$tmp/fake-bin"
-mkdir -p "$build/server" "$build/tools" "$build/cdn" "$build/assets/examples/scripts" "$fake"
-touch "$build/assets/examples/scripts/Stress.luau"
+mkdir -p "$build/server" "$build/tools" "$build/cdn" "$build/assets/examples/Stress" "$fake"
+touch "$build/assets/examples/Stress/Stress.luau"
 
 cat > "$fake/cdn" <<'EOF'
 #!/usr/bin/env bash
@@ -74,7 +74,7 @@ cat > "$fake/head" <<'EOF'
 exit 0
 EOF
 
-chmod +x "$fake"/* "$root/scripts/integrated-stress-test.sh"
+chmod +x "$fake"/* "$root/scripts/load/integrated-stress-test.sh"
 ln -s "$fake/server" "$build/server/server"
 ln -s "$fake/loadtest" "$build/tools/loadtest"
 ln -s "$fake/cdn" "$build/cdn/cdn"
@@ -82,7 +82,7 @@ FAKE_CDN_ARGS_LOG="$tmp/cdn-args.log" \
 FAKE_SERVER_ARGS_LOG="$tmp/server-args.log" \
 FAKE_LOADTEST_ARGS_LOG="$tmp/loadtest-args.log" \
 INTEGRATED_STRESS_CONTENDED=yes \
-PATH="$fake:$PATH" "$root/scripts/integrated-stress-test.sh" "$build" 10 45200 > "$tmp/coordinator.log" 2>&1
+PATH="$fake:$PATH" "$root/scripts/load/integrated-stress-test.sh" "$build" 10 45200 > "$tmp/coordinator.log" 2>&1
 
 grep -q 'integrated stress ok:' "$tmp/coordinator.log"
 grep -q 'hosted endpoints: 8' "$tmp/coordinator.log"

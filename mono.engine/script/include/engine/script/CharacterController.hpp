@@ -62,6 +62,25 @@ namespace engine::script {
 	// update. Past this it snaps to the authority instead.
 	inline constexpr size_t PREDICTION_REPLAY_WINDOW = 32;
 
+	// The water a character is in, or could reach. Heights are in metres along its up.
+	struct CharacterWater {
+		// The surface over the middle of the capsule, waves included. Less than zero when the
+		// middle is out of the water.
+		float Height = 0.0f;
+		// From the surface at rest to the bed.
+		float Depth = 0.0f;
+		// How the water moves at the place the surface is at when it swims, and which way the
+		// surface faces.
+		//@{
+		core::Vector3 Velocity;
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+		//@}
+	};
+
+	// The share of the capsule's half height that is under water when a character floats, counted
+	// from its middle. `Motor.FloatLine` starts out as the same.
+	inline constexpr float SWIM_FLOAT_LINE = 0.4f;
+
 	// One character's step: what `ctx` shows the module, and what the module
 	// staged through it. Built by the engine, read and written by the VM's
 	// `ctx` methods, committed (or, when predicting, copied back) after.
@@ -90,7 +109,16 @@ namespace engine::script {
 		// arch-waiver ecs-copy: the tuning `ctx` shows, copied per step so the
 		// module reads one consistent value set; nothing writes it back.
 		scene::Humanoid Tuning;
+		// What pulls it, along whichever way that is.
 		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
+		// Which way it stands, and the turn from +Y to that. `OwnUp` says that this is
+		// not simply +Y, for ever: it stands on a round body or under a
+		// `GravityController`.
+		//@{
+		bool OwnUp = false;
+		core::Vector3 Up{0.0f, 1.0f, 0.0f};
+		core::CFrame Upright;
+		//@}
 		core::Vector3 RootMotion;
 		float RootMotionYaw = 0.0f;
 		// The ticks since this character's last step times the fixed delta.
@@ -100,6 +128,9 @@ namespace engine::script {
 		// arch-waiver ecs-copy: the tier `CharacterFidelity` held when the frame
 		// was built, shown to the module for this step only.
 		scene::SimulationTier Tier = scene::SimulationTier::Full;
+
+		// `ctx.Water`: nothing for one that may not swim, and where no water could reach it.
+		std::optional<CharacterWater> Water;
 
 		// What the module staged. `StagedState` invalid keeps the state.
 		core::Name StagedState;
@@ -121,8 +152,24 @@ namespace engine::script {
 		const physics::CharacterMoveResult &Move(const core::Vector3 &velocity);
 
 		// Stages `direction`'s level heading as the facing; a zero direction
-		// is ignored. What `ctx:Face` calls.
+		// is ignored. Said as the module says it (`Told`). What `ctx:Face` calls.
 		void Face(const core::Vector3 &direction);
+
+		// A direction or a velocity of the world as the module sees it, and back. **To the
+		// module +Y is always up**, so one controller walks floors, walls and planets.
+		//@{
+		core::Vector3 Told(const core::Vector3 &world) const;
+		core::Vector3 Meant(const core::Vector3 &told) const;
+		//@}
+
+		// Metres from the middle of the capsule to its end, and to its side.
+		//@{
+		float HalfHeight() const;
+		float Radius() const;
+		//@}
+
+		// The pose as the module sees it: the true place, turned as if up were +Y.
+		core::CFrame ToldFrame() const;
 	};
 
 	// What `Animate(ctx)` reads, after the commit or the predicted step.
@@ -133,9 +180,13 @@ namespace engine::script {
 		core::Name State;
 		float StateElapsed = 0.0f;
 		// `ctx.CFrame`: the committed root, or the predicted one; absent for
-		// a humanoid with no placed root.
+		// a humanoid with no placed root. Both are told as `Step` is told them,
+		// with +Y up.
 		std::optional<core::CFrame> Frame;
 		core::Vector3 Velocity;
+		// `ctx.MoveDirection`, only while it swims: the way it wants to go, which a current does
+		// not carry it.
+		std::optional<core::Vector3> MoveDirection;
 		bool Grounded = false;
 		// `ctx.Predicting`: a client animating its predicted copy.
 		bool Predicting = false;
@@ -199,7 +250,6 @@ namespace engine::script {
 		Runtime &Owner;
 		ecs::Entity Module;
 		uint64_t Fingerprint = 0;
-		uint64_t CheckedChangeVersion = 0;
 		uint32_t BoundRevision = 0;
 		uint32_t ReportedRevision = 0;
 		bool Bound = false;
@@ -302,6 +352,11 @@ namespace engine::script {
 		// Whether the authority has this platform standing body asleep: it lies
 		// where it is until something changes.
 		bool Resting = false;
+		// The seconds the authority takes its waves at when it makes this step, as
+		// `water::WaterSeconds` has them there. Less than zero is this world's own now.
+		double WaterSeconds = -1.0;
+		// Whether the last step asked about water, so that its answer hangs on `WaterSeconds`.
+		bool ByWater = false;
 	};
 
 	// Advances `character` by one input with the bound `Step`, `Predicting`

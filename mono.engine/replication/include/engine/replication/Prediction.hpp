@@ -39,6 +39,21 @@
 
 namespace engine::replication {
 
+	// How often a local prediction was wrong, and by how much. Totals.
+	//
+	// @since v0.28
+	struct PredictionTotals {
+		// Reconciles that compared a new authoritative pose with the prediction.
+		uint64_t Reconciles = 0;
+		// Of those, the ones that moved the body by more than a thousandth of a stud.
+		uint64_t Corrections = 0;
+		// Of those, the ones too far to blend, drawn as a jump.
+		uint64_t Snaps = 0;
+		// Studs moved by corrections, and the furthest one.
+		double Distance = 0.0;
+		float Furthest = 0.0f;
+	};
+
 	// How much run-ahead is kept.
 	//
 	// @since v0.3

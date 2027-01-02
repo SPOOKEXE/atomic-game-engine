@@ -232,3 +232,35 @@ TEST_CASE("a detached accessory clone cannot release its original handle", "[sce
 	Matched(rig.Store, clone);
 	Matched(rig.Store, rig.Hat);
 }
+
+// One that nobody wears is looked at once. Whatever makes it worn has to be seen all the same.
+TEST_CASE("an accessory that lay about is worn once a character has it", "[scene][accessory]") {
+	Rig rig;
+	const auto pass = [&] { return UpdateAccessoryAttachments(rig.Store); };
+	REQUIRE(rig.Store.SetParent(rig.Hat, WorkspaceOf(rig.Store)));
+	REQUIRE(pass() == 0);
+	REQUIRE(pass() == 0);
+	const Motion lying{{7, 8, 9}, {}};
+	rig.Store.Set(rig.Handle, lying);
+	REQUIRE(pass() == 0);
+	REQUIRE(rig.Store.Get<Motion>(rig.Handle)->Linear == lying.Linear);
+
+	// On a character it is asked in every pass, as a name alone may be what is missing.
+	rig.Store.SetInstanceName(rig.HatPoint, "elsewhere");
+	REQUIRE(rig.Store.SetParent(rig.Hat, rig.Model));
+	REQUIRE(pass() == 0);
+	REQUIRE(pass() == 0);
+	rig.Store.SetInstanceName(rig.HatPoint, "HatAttachment");
+	REQUIRE(pass() == 1);
+	REQUIRE(pass() == 1);
+	REQUIRE(rig.Store.Has<CharacterLimb>(rig.Handle));
+
+	REQUIRE(rig.Store.SetParent(rig.Hat, WorkspaceOf(rig.Store)));
+	REQUIRE(pass() == 0);
+	REQUIRE_FALSE(rig.Store.Has<CharacterLimb>(rig.Handle));
+	// Points written into the row of one that lies about are taken back as before.
+	REQUIRE(pass() == 0);
+	rig.Store.Set(rig.Hat, Accessory{rig.HatPoint, rig.HeadPoint});
+	REQUIRE(pass() == 0);
+	REQUIRE(rig.Store.Get<Accessory>(rig.Hat)->HandleAttachment == ecs::NULL_ENTITY);
+}

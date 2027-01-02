@@ -157,6 +157,12 @@ namespace engine::scene {
 			track.WeightTarget = target;
 			track.FadeTime = fadeTime;
 			track.FadeRemaining = fadeTime;
+			if (track.Inertial && fadeTime > 0.0f) {
+				RequestTransition(track, fadeTime);
+				track.Weight = target;
+				track.FadeTime = 0.0f;
+				track.FadeRemaining = 0.0f;
+			}
 		}
 
 		// The fade half of a step, and the stop it may finish. Weight covers
@@ -360,6 +366,13 @@ namespace engine::scene {
 		return true;
 	}
 
+	void RequestTransition(AnimationTrack &track, float seconds) {
+		if (!(seconds > 0.0f)) return;
+		track.TransitionSerial++;
+		track.TransitionHundredths =
+			static_cast<uint8_t>(std::clamp(std::lround(std::min(seconds, 2.55f) * 100.0f), 1l, 255l));
+	}
+
 	bool PlayAnimationTrack(ecs::Store &store, ecs::Entity track, float fadeTime, float weight, float speed) {
 		const AnimationTrack *held = store.Get<AnimationTrack>(track);
 		if (held == nullptr) {
@@ -434,15 +447,14 @@ namespace engine::scene {
 	}
 
 	bool SetAnimationBuffer(ecs::Store &store, ecs::Entity instance, std::span<const std::byte> bytes) {
-		AnimationBuffer *buffer = store.GetMutable<AnimationBuffer>(instance);
-		if (buffer == nullptr || bytes.size() > AnimationBuffer::MAXIMUM_BYTES) {
+		const AnimationBuffer *held = store.Get<AnimationBuffer>(instance);
+		if (held == nullptr || bytes.size() > AnimationBuffer::MAXIMUM_BYTES) {
 			return false;
 		}
-		if (buffer->Data.size() == bytes.size() &&
-			std::equal(buffer->Data.begin(), buffer->Data.end(), bytes.begin())) {
-			return true;
-		}
+		if (std::ranges::equal(held->Data, bytes)) return true;
 
+		// Not `GetMutable`: replication would encode every clip again on every publish.
+		AnimationBuffer *buffer = store.GetMutableImmediate<AnimationBuffer>(instance);
 		buffer->Data.assign(bytes.begin(), bytes.end());
 		buffer->Revision =
 			buffer->Revision == std::numeric_limits<uint32_t>::max() ? 1u : buffer->Revision + 1u;

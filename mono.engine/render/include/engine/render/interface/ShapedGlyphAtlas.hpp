@@ -42,14 +42,14 @@ namespace engine::render {
 	class ShapedGlyphAtlas {
 	  public:
 		static constexpr uint16_t PAGE_EXTENT = 1024; // Page width and height in pixels.
-		static constexpr uint16_t MAXIMUM_PAGES = 4;  // Maximum resident pages.
+		static constexpr uint16_t MAXIMUM_PAGES = 4;  // Maximum resident pages unless asked for more.
 
 		// The em size past which a dense screen's text is enlarged rather than
 		// rasterised at its own pixels, so a title does not fill the atlas.
 		static constexpr float MAXIMUM_DENSE_SIZE = 192.0f;
 
-		// Creates an atlas with its default raster size.
-		explicit ShapedGlyphAtlas(float pixelSize);
+		// Creates an atlas with its default raster size, which grows to `maximumPages`.
+		explicit ShapedGlyphAtlas(float pixelSize, uint16_t maximumPages = MAXIMUM_PAGES);
 
 		// Resolves each shaped glyph in order. `FontPackage` owns the bytes used
 		// for rasterization and must outlive this call. `density` is how many target
@@ -70,6 +70,23 @@ namespace engine::render {
 		// is never reused by this atlas, so an uploader can skip unchanged pages.
 		// Zero for a page that does not exist.
 		uint64_t Revision(uint16_t page) const;
+		// Returns a stamp that changes only when that page is emptied for other
+		// glyphs, so a mesh kept from an earlier frame can tell whether its glyphs
+		// are still where it found them. Zero for a page that does not exist.
+		uint64_t Tenancy(uint16_t page) const;
+		// Rows of a page, `End` one past the last.
+		struct Rows {
+			uint16_t First = 0;
+			uint16_t End = 0;
+			bool operator==(const Rows &) const = default;
+		};
+		// Returns the rows of a page that hold everything written to it after it had
+		// the stamp `revision`: all of them when it was emptied since, and none when it
+		// has that stamp still. An uploader that sent the page then sends only these.
+		Rows WrittenSince(uint16_t page, uint64_t revision) const;
+		// Keeps a page from being emptied for the rest of `use`, as resolving one of
+		// its glyphs does.
+		void Touch(uint16_t page, uint64_t use);
 
 		// Drops all coverage and open faces when the bytes behind a face identity
 		// change. A face name alone cannot identify a rasterized glyph.
@@ -89,6 +106,11 @@ namespace engine::render {
 			ShapedAtlasGlyph Glyph;
 			uint16_t Page = 0;
 		};
+		// A row of glyphs, and the page's stamp after the last one was put in it.
+		struct Shelf {
+			uint16_t Top = 0;
+			uint64_t Revision = 0;
+		};
 		struct Page {
 			std::vector<uint8_t> Pixels;
 			uint16_t NextX = 1;
@@ -96,7 +118,10 @@ namespace engine::render {
 			uint16_t RowHeight = 0;
 			uint64_t LastUse = 0;
 			uint64_t Revision = 0;
+			uint64_t Tenancy = 0;
 			std::vector<Key> Keys;
+			// From the top down. Only the last one still takes glyphs.
+			std::vector<Shelf> Shelves;
 		};
 		struct FaceCloser {
 			void operator()(FT_FaceRec_ *face) const;
@@ -117,6 +142,7 @@ namespace engine::render {
 		Page *AllocatePage(uint64_t use);
 		FT_FaceRec_ *Face(const gui::FontPackage &package, core::Name name, uint16_t pixelSize);
 		float PixelSize;
+		uint16_t MaximumPages;
 		uint16_t PackingPage = UINT16_MAX;
 		uint64_t Revisions = 0;
 		std::vector<Page> Pages;

@@ -108,10 +108,11 @@ namespace engine::wormhole {
 	// Points the rider along `wanted` projected onto the tangent space. False,
 	// with the rider unchanged, when `wanted` is normal to the surface.
 	bool SteerRider(const WormholeShape &shape, WormholeRider &rider, Double4 wanted);
-	// AdvanceRider that also transports `axes` after every substep, and leaves as
-	// soon as the rider is on a flat sheet outside the capture region, rather
-	// than at the lens radius: from there physics carries it, and the segment
-	// test captures it again if it turns round.
+	// Advances a rider by `seconds`, transporting `axes` after every substep.
+	// MarchSettings bound the substep length; MaximumSteps caps substeps per call.
+	// A rider with zero speed does not move. It leaves as soon as it is on a flat
+	// sheet outside the capture region, rather than at the lens radius: from there
+	// physics carries it, and the segment test captures it again if it turns round.
 	RiderStep AdvanceOrientedRider(
 		const WormholeShape &shape,
 		WormholeRider &rider,

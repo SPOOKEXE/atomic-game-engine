@@ -11,14 +11,68 @@ namespace engine::examples {
 
 	namespace {
 		constexpr std::string_view DEMOS_DIRECTORY = "examples";
-		constexpr std::string_view SCRIPTS_DIRECTORY = "scripts";
-		constexpr std::string_view WORLDS_DIRECTORY = "worlds";
 		constexpr std::array<std::string_view, 3> JAVASCRIPT_SCRIPT_DEMOS{
 			"TownCadence.js", "BufferCompute.js", "ForestVillage.js"
 		};
 
+		// Add a script here when menus should list it as a game and not as a feature
+		// on show. A name that is not staged is never listed.
+		constexpr std::array<std::string_view, 7> GAME_SCRIPT_DEMOS{
+			"IceThrone.luau",
+			"Island.luau",
+			"Oasis.luau",
+			"Rally.luau",
+			"Reef.luau",
+			"Space Demo.luau",
+			"Tuft.luau"
+		};
+
+		// Scripts that a place adds to another demo's world, in whose folder they are.
+		// Alone each is a pad over nothing that leads to a world that is not there, so
+		// no menu lists them.
+		constexpr std::array<std::string_view, 2> ADDED_SCRIPTS{"ArenaPad.luau", "PlaygroundPad.luau"};
+
+		bool IsAdded(DemoKind kind, std::string_view name) {
+			return kind == DemoKind::Script &&
+				   std::find(ADDED_SCRIPTS.begin(), ADDED_SCRIPTS.end(), name) != ADDED_SCRIPTS.end();
+		}
+
+		// The scripts of several worlds, with the names each looks for in `game.JobId`
+		// or `game.PlaceId`.
+		struct WorldSet {
+			std::string_view Script;
+			std::vector<std::string> Worlds;
+		};
+
+		const std::vector<WorldSet> &WorldSets() {
+			static const std::vector<WorldSet> sets{
+				{"CrossWorldSeam.luau", {"seam.one", "seam.two"}},
+				{"ImmersivePortals.luau", {"immersive-portals-demo-1", "immersive-portals-demo-2"}},
+				{"Teleport.luau", {"TeleportLobby", "TeleportArena"}},
+				{"WormholeHub.luau", {"hub.meadow", "hub.dunes", "hub.lagoon", "hub.starfield"}},
+				{"WormholeLightWorlds.luau", {"wormhole.near", "wormhole.far"}},
+				{"WormholeLoop.luau", {"loop.one", "loop.two"}},
+				{"WormholeWorlds.luau", {"wormhole.near", "wormhole.far"}},
+			};
+			return sets;
+		}
+
+		std::vector<std::string> WorldsOf(DemoKind kind, std::string_view name) {
+			for (const WorldSet &set : WorldSets())
+				if (kind == DemoKind::Script && set.Script == name) return set.Worlds;
+			return {};
+		}
+
+		bool IsGame(DemoKind kind, std::string_view name) {
+			return kind == DemoKind::Script &&
+				   std::find(GAME_SCRIPT_DEMOS.begin(), GAME_SCRIPT_DEMOS.end(), name) !=
+					   GAME_SCRIPT_DEMOS.end();
+		}
+
+		// The client half of a demo, `Rally.client.luau`, is no demo of its own.
 		bool IsListed(DemoKind kind, const std::filesystem::path &path) {
 			if (kind != DemoKind::Script) return path.extension() == ".aworld";
+			if (path.stem().extension() == ".client") return false;
 			if (path.extension() == ".luau") return true;
 			if (path.extension() != ".js") return false;
 			const std::string name = path.filename().string();
@@ -36,6 +90,14 @@ namespace engine::examples {
 		}
 	}
 
+	std::vector<std::string> DemoWorldsBeside(std::string_view world) {
+		for (const WorldSet &set : WorldSets()) {
+			std::vector<std::string> others = set.Worlds;
+			if (std::erase(others, world) != 0) return others;
+		}
+		return {};
+	}
+
 	DemosLoader::DemosLoader(std::filesystem::path root)
 		: Root_(root.empty() ? DefaultRoot() : std::move(root)) {}
 
@@ -43,8 +105,8 @@ namespace engine::examples {
 		return Root_;
 	}
 
-	std::filesystem::path DemosLoader::Directory(DemoKind kind) const {
-		return Root_ / (kind == DemoKind::Script ? SCRIPTS_DIRECTORY : WORLDS_DIRECTORY);
+	std::filesystem::path DemosLoader::Folder(std::string_view stem) const {
+		return Root_ / stem;
 	}
 
 	std::filesystem::path DemosLoader::Resolve(DemoKind kind, std::string_view name) const {
@@ -52,27 +114,48 @@ namespace engine::examples {
 			return {};
 		}
 
-		const std::filesystem::path path = Directory(kind) / std::filesystem::path(name);
+		const std::filesystem::path leaf(name);
 		std::error_code failure;
-		return std::filesystem::is_regular_file(path, failure) ? path : std::filesystem::path{};
+		if (const auto own = Folder(leaf.stem().string()) / leaf;
+			std::filesystem::is_regular_file(own, failure)) {
+			return own;
+		}
+		// A script added to another demo is in that demo's folder.
+		for (std::filesystem::directory_iterator folders(Root_, failure), end; folders != end && !failure;
+			 folders.increment(failure)) {
+			std::error_code absent;
+			if (const auto path = folders->path() / leaf; std::filesystem::is_regular_file(path, absent)) {
+				return path;
+			}
+		}
+		return {};
 	}
 
 	std::vector<DemoEntry> DemosLoader::List(DemoKind kind) const {
 		std::vector<DemoEntry> found;
 		std::error_code failure;
-		for (std::filesystem::directory_iterator entries(Directory(kind), failure), end;
-			 entries != end && !failure;
-			 entries.increment(failure)) {
-			if (!entries->is_regular_file(failure) || !IsListed(kind, entries->path())) {
-				continue;
-			}
-			found.push_back(
-				DemoEntry{
-					.Name = entries->path().filename().string(),
-					.Kind = kind,
-					.Path = entries->path(),
+		for (std::filesystem::directory_iterator folders(Root_, failure), end; folders != end && !failure;
+			 folders.increment(failure)) {
+			std::error_code unreadable;
+			if (!folders->is_directory(unreadable)) continue;
+			for (std::filesystem::directory_iterator entries(folders->path(), unreadable);
+				 entries != end && !unreadable;
+				 entries.increment(unreadable)) {
+				std::string name = entries->path().filename().string();
+				if (!entries->is_regular_file(unreadable) || !IsListed(kind, entries->path()) ||
+					IsAdded(kind, name)) {
+					continue;
 				}
-			);
+				found.push_back(
+					DemoEntry{
+						.Name = name,
+						.Kind = kind,
+						.Path = entries->path(),
+						.Game = IsGame(kind, name),
+						.Worlds = WorldsOf(kind, name),
+					}
+				);
+			}
 		}
 
 		std::sort(found.begin(), found.end(), [](const DemoEntry &left, const DemoEntry &right) {
@@ -95,7 +178,13 @@ namespace engine::examples {
 		if (path.empty() || !IsListed(kind, path)) {
 			return std::nullopt;
 		}
-		return DemoEntry{.Name = std::string(name), .Kind = kind, .Path = path};
+		return DemoEntry{
+			.Name = std::string(name),
+			.Kind = kind,
+			.Path = path,
+			.Game = IsGame(kind, name),
+			.Worlds = WorldsOf(kind, name)
+		};
 	}
 
 	std::filesystem::path DemosLoader::DefaultRoot() {

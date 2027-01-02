@@ -578,20 +578,6 @@ namespace engine::delivery {
 		return BundleOfRoute(route).has_value();
 	}
 
-	const char *Describe(RouteState state) {
-		switch (state) {
-		case RouteState::Unknown:
-			return "unknown";
-		case RouteState::Pending:
-			return "pending";
-		case RouteState::Ready:
-			return "ready";
-		case RouteState::Refused:
-			return "refused";
-		}
-		return "unknown";
-	}
-
 	std::unique_ptr<net::http::Client> MakeRelayClient(RelayChannel &channel, uint32_t idlePolls) {
 		return std::make_unique<RelayFetch>(channel, idlePolls);
 	}

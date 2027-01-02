@@ -113,6 +113,16 @@ namespace engine::imagegraph {
 		}
 		return {};
 	}
+	std::string_view detail::InputRules(const Node &node) {
+		if (const auto *channels = std::get_if<Channels>(&node.Value))
+			for (const auto &pick : channels->Picks)
+				if (pick.Input >= 0 && size_t(pick.Input) >= node.Inputs.size())
+					return "channel pick names an unconnected input";
+		if (const auto *project = std::get_if<Project>(&node.Value))
+			if (node.Inputs.size() < 3 && (project->Shape == ProjectionShape::Box || project->Facing > -1))
+				return "a box projection and facing need the Normal input connected";
+		return {};
+	}
 	bool detail::CompileResolved(const Document &document, Plan &out, Diagnostic &diagnostic) {
 		if (document.Nodes.empty() || document.Nodes.size() > Limits::MaximumNodes ||
 			document.Outputs.empty() || document.Outputs.size() > Limits::MaximumOutputs)
@@ -139,10 +149,8 @@ namespace engine::imagegraph {
 				(void)InputRange(schema->Id, minimum, maximum);
 				if (node.Inputs.size() < minimum || node.Inputs.size() > maximum)
 					return Fail(diagnostic, node.Id, "input count does not match node kind");
-				if (const auto *channels = std::get_if<Channels>(&node.Value))
-					for (const auto &pick : channels->Picks)
-						if (pick.Input >= 0 && size_t(pick.Input) >= node.Inputs.size())
-							return Fail(diagnostic, node.Id, "channel pick names an unconnected input");
+				const std::string_view unfit = detail::InputRules(node);
+				if (!unfit.empty()) return Fail(diagnostic, node.Id, unfit);
 				nodes.push_back({node.Id, schema->Id});
 				authoredBytes += node.Id.size();
 				if (const auto *source = std::get_if<Source>(&node.Value))
@@ -153,6 +161,8 @@ namespace engine::imagegraph {
 						(capsules->Capsules.size() * 9 + capsules->Kinds.size() * 3) * sizeof(double);
 				if (const auto *ramp = std::get_if<Ramp>(&node.Value))
 					authoredBytes += ramp->Stops.size() * sizeof(RampStop);
+				if (const auto *curves = std::get_if<Curves>(&node.Value))
+					authoredBytes += curves->Points.size() * 2 * sizeof(double);
 				for (const auto &input : node.Inputs) {
 					if (!NameValid(input)) return Fail(diagnostic, node.Id, "input identity is invalid");
 					authoredBytes += input.size();

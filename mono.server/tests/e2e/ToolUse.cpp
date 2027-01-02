@@ -82,10 +82,10 @@ TEST_CASE("the server hears a client's own tool and refuses a forged one", "[ser
 
 	Remote first;
 	REQUIRE(first.Start(0, WriteScene().string()));
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	const auto both = [&](auto &&done) {
 		return first.Wait(
 			[&] {

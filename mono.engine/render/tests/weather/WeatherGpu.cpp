@@ -1,6 +1,8 @@
 #include "weather/WeatherGpu.hpp"
 
 #include "../RenderFixture.hpp"
+#include "RendererTestHooks.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherAssembly.hpp"
 #include "weather/WeatherVortexGpu.hpp"
@@ -11,7 +13,7 @@
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
-#include <engine/resources/Shaders.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -29,7 +31,6 @@
 #include <functional>
 #include <limits>
 #include <memory>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -76,11 +77,10 @@ namespace {
 
 	SDL_GPUComputePipeline *FieldPipeline(SDL_GPUDevice *device) {
 		const auto binary = ShaderBinaryFor(device);
-		std::ifstream file(resources::Shader("weather-generate.comp", binary.Form), std::ios::binary);
-		const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		const std::vector<uint8_t> bytes = BuiltInShaderCode("weather-generate.comp");
 		REQUIRE(!bytes.empty());
 		SDL_GPUComputePipelineCreateInfo info{};
-		info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+		info.code = bytes.data();
 		info.code_size = bytes.size();
 		info.entrypoint = binary.EntryPoint;
 		info.format = binary.Format;
@@ -255,6 +255,55 @@ TEST_CASE(
 	// The last level is one voxel per canonical cell.
 	REQUIRE(rays.DetailVoxels[2].w == 1.0f);
 	CHECK(rays.DetailOrigin[2].w == Catch::Approx(64.0f));
+}
+
+TEST_CASE("the cloud bake holds the whole height of any layer", "[render][weather]") {
+	using engine::render::WeatherBake;
+	struct Layer {
+		float Bottom, Top, Cell;
+		// The cells one row of the bake takes.
+		float RowCells;
+	};
+	// A cumulus layer, a storm, the default layer, the tallest one with a row to
+	// each cell, one cell more, a storm ten kilometres tall, and the limits.
+	for (const Layer layer :
+		 {Layer{960, 1600, 64, 1},
+		  Layer{896, 1920, 64, 1},
+		  Layer{1000, 2600, 64, 1},
+		  Layer{0, 59 * 64, 64, 1},
+		  Layer{0, 60 * 64, 64, 2},
+		  Layer{1000, 11000, 64, 3},
+		  Layer{-32768, 32768, 64, 18},
+		  Layer{0, 1, 1, 1}}) {
+		for (const float eye : {layer.Bottom - 500, (layer.Bottom + layer.Top) / 2, layer.Top + 500}) {
+			INFO("layer " << layer.Bottom << " to " << layer.Top << " m, eye at " << eye << " m");
+			engine::render::WeatherRayUniforms rays;
+			rays.Minimum = {-16000, layer.Bottom, -16000, layer.Cell};
+			rays.Maximum = {16000, layer.Top, 16000, 0};
+			rays.Eye = {0, eye, 0, 0};
+			engine::render::PlanWeatherBake(rays);
+			CHECK(rays.BakeVoxels.w == layer.RowCells);
+			CHECK(glm::all(glm::lessThanEqual(glm::uvec3(rays.BakeVoxels), WeatherBake::CAPACITY)));
+			// Two rows past each end, for the cubic filter.
+			const float row = layer.Cell * layer.RowCells;
+			const float bottom = rays.BakeOrigin.y * layer.Cell;
+			CHECK(bottom + 2 * row <= layer.Bottom);
+			CHECK(bottom + (rays.BakeVoxels.y - 3) * row >= layer.Top);
+			// Each finer level covers the layer, or as much as it can hold of the
+			// part nearest the eye.
+			for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
+				REQUIRE(rays.DetailVoxels[level].w == 1.0f);
+				const float voxel = rays.DetailOrigin[level].w;
+				const float low = rays.DetailOrigin[level].y * voxel;
+				const float high = low + rays.DetailVoxels[level].y * voxel;
+				if (low > layer.Bottom || high < layer.Top)
+					CHECK(rays.DetailVoxels[level].y == float(WeatherBake::DETAIL_CAPACITY.y));
+				const float nearest = glm::clamp(eye, layer.Bottom, layer.Top);
+				CHECK(low <= nearest);
+				CHECK(high >= nearest);
+			}
+		}
+	}
 }
 
 TEST_CASE("weather GPU layout bounds the whole authored field", "[render][weather]") {
@@ -735,7 +784,16 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	view.CameraFrame = core::CFrame::LookAt({0, -14, 10}, {0, 0, -6});
 	OverlayImage overlay;
 	RenderCounterReader work(fixture.Render);
+	// Every frame is a millisecond, so an LOD transition (half a second) lasts for
+	// the whole check.
+	struct LiveClock {
+		~LiveClock() {
+			test_support::WeatherPresentationClock.Disarm();
+		}
+	} live;
+	int64_t frames = 0;
 	const auto render = [&] {
+		test_support::WeatherPresentationClock.Arm(++frames * 1'000'000);
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
 	};
 	// Build the map and let it become ready.
@@ -762,10 +820,12 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
 	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
 
-	// The same weather tick marches again from the density it already baked,
-	// once the LOD transition (half a second of presentation time) has ended.
-	std::this_thread::sleep_for(std::chrono::milliseconds(600));
-	render();
+	// The same weather tick marches again from the density it already baked, once
+	// the pages have stopped changing. Weather moves by its tick, so an LOD
+	// transition that a frame moved on bakes nothing.
+	for (int frame = 0; frame < 96; ++frame)
+		render();
+	REQUIRE(work[RenderCounter::WeatherUnsettledGenerations] > 0);
 	const uint64_t marches = work[RenderCounter::WeatherRayDispatches];
 	const uint64_t bakes = work[RenderCounter::WeatherBakeDispatches];
 	const uint64_t details = work[RenderCounter::WeatherDetailDispatches];
@@ -1399,11 +1459,73 @@ static void CheckStatefulSharesPhysicalOwner(test::FixtureDevice &fixture) {
 	CHECK_FALSE(fixture.Render.HasPendingWeatherWork(views[0].World));
 }
 
+// A client that joins 128 ticks after the checkpoint shows that at once and catches up over frames, while
+// its clock runs on. No frame gives the device more than one full submission of it.
+static void CheckLateClientCatchesUp(test::FixtureDevice &fixture) {
+	scene::WeatherCompute controls;
+	controls.Mode = scene::WeatherMode::Stateful;
+	controls.CellSizeMetres = 64;
+	controls.BaseHeightMetres = 0;
+	controls.ThicknessMetres = 256;
+	controls.ExtentMetres = {256, 256, 256};
+	controls.WindMetresPerSecond = {4, 0, 0};
+	controls.ShadowsEnabled = false;
+	const auto definition = weather::MakeSimulationDefinition(controls, "weather");
+	REQUIRE(definition);
+	const auto simulation = weather::CreateSimulation(*definition, {}, {});
+	REQUIRE(simulation);
+	const auto checkpoint = weather::EncodeCheckpoint(*simulation);
+	REQUIRE(checkpoint);
+	SceneTarget target{16, 16};
+	View view;
+	view.World = 975;
+	view.WorldName = core::Name("weather.late.client.world");
+	view.Target = &target;
+	view.OverrideLighting = true;
+	auto &environment = view.Lighting.EnvironmentState;
+	environment.HasClouds = environment.HasWeatherCompute = environment.HasWeatherClock = true;
+	environment.Weather = controls;
+	environment.Clock.Epoch = definition->WorldEpoch;
+	environment.Clock.Tick = 128;
+	view.CameraFrame.Position = {0, 128, 0};
+	view.WeatherCheckpoint = *checkpoint;
+	view.WeatherSimulationLayer = core::Name("weather");
+	view.WeatherCheckpointVersion = 1;
+	view.WeatherCheckpointEpoch = definition->WorldEpoch;
+	view.WeatherCheckpointRevision = definition->Revision;
+	RenderCounterReader work(fixture.Render);
+	OverlayImage overlay;
+	const uint64_t most = SIMULATION_SUBMISSION_WORK / (SIMULATION_DISPATCH_WORK + 64);
+	uint64_t dispatches = 0, largest = 0, frames = 0;
+	const uint64_t published = work[RenderCounter::WeatherStatefulPublished];
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	do {
+		const uint64_t before = work[RenderCounter::WeatherStatefulDispatches];
+		REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+		const uint64_t added = work[RenderCounter::WeatherStatefulDispatches] - before;
+		dispatches += added;
+		largest = std::max(largest, added);
+		// A clock tick every third frame, as 20 of them do in a second of 60.
+		if (++frames % 3 == 0) ++environment.Clock.Tick;
+		SDL_Delay(1);
+	} while (fixture.Render.HasPendingWeatherWork(view.World) && std::chrono::steady_clock::now() < deadline);
+	REQUIRE_FALSE(fixture.Render.HasPendingWeatherWork(view.World));
+	CHECK(environment.Clock.Tick > 128);
+	CHECK(largest <= most);
+	CHECK(largest * 2 > most);
+	// Every tick since the checkpoint, at 128 iterations and four more dispatches.
+	CHECK(dispatches >= uint64_t(128) * 132);
+	// The checkpoint, the 128 ticks, and what the clock went on meanwhile.
+	CHECK(work[RenderCounter::WeatherStatefulPublished] - published >= 3);
+	view.Lighting.EnvironmentState.Weather.Enabled = false;
+	REQUIRE(fixture.Render.Render({&view, 1}, overlay, nullptr, false).Submitted);
+}
+
 // Weather GPU compact density decode agrees for every legal sum child and unsafe marker.
 static void CheckCompactDensityDecode(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto sourcePath =
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-assembly.glsl";
+		engine::testing::SourceRoot() / "mono.engine/resources/shaders/weather-assembly.glsl";
 	REQUIRE(sourcePath.is_absolute());
 	std::ifstream includeFile(sourcePath, std::ios::binary);
 	REQUIRE(includeFile.good());
@@ -1493,7 +1615,7 @@ void main() {
 static void CheckDensityShortcut(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	const auto sourcePath =
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-common.glsl";
+		engine::testing::SourceRoot() / "mono.engine/resources/shaders/weather-common.glsl";
 	REQUIRE(sourcePath.is_absolute());
 	std::ifstream includeFile(sourcePath, std::ios::binary);
 	REQUIRE(includeFile.good());
@@ -1623,8 +1745,7 @@ void main() {
 static void CheckVortexMatchesGameplay(test::FixtureDevice &fixture) {
 	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 	std::ifstream includeFile(
-		std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/resources/shaders/weather-vortex.glsl",
-		std::ios::binary
+		engine::testing::SourceRoot() / "mono.engine/resources/shaders/weather-vortex.glsl", std::ios::binary
 	);
 	REQUIRE(includeFile.good());
 	const std::string vortexSource{std::istreambuf_iterator<char>(includeFile), {}};
@@ -1664,7 +1785,15 @@ void main() {
 	weak.CounterClockwise = false;
 	weak.UpperWindMetresPerSecond = {};
 	weak.GroundFriction = 0;
-	for (const auto &vortex : {scene::WeatherVortex{}, weak}) {
+	// A funnel out of a cloud base, bent and with small whirls round its foot.
+	scene::WeatherVortex born;
+	born.CloudBaseMetres = 300;
+	born.LeanMetres = {60, 0, -25};
+	born.SwayMetres = 30;
+	born.SuctionVortices = 3;
+	born.FunnelFlare = 0.4f;
+	born.DebrisHeightMetres = 90;
+	for (const auto &vortex : {scene::WeatherVortex{}, weak, born}) {
 		const auto field = scene::PrepareVortex(vortex, 4321.75);
 		struct {
 			VortexUniform Field;
@@ -1733,4 +1862,10 @@ TEST_CASE(
 	CheckCompactDensityDecode(fixture);
 	CheckDensityShortcut(fixture);
 	CheckVortexMatchesGameplay(fixture);
+}
+
+TEST_CASE("a client late for its weather catches up in short submissions", "[render][gpu][weather][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	CheckLateClientCatchesUp(fixture);
 }

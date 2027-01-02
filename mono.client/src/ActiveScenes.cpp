@@ -2,11 +2,13 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <algorithm>
 #include <client/ActiveScenes.hpp>
 #include <client/Compositor.hpp>
+#include <optional>
 #include <string>
 
 namespace client {
@@ -38,6 +40,9 @@ namespace client {
 			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
 			if (placement == nullptr || lens == nullptr) return false;
 
+			// The rows of a frozen world are the tick's, so all beside them is too.
+			std::optional<engine::scene::PictureAtTick> still;
+			if (frozen) still.emplace(store);
 			if (sink != nullptr)
 				engine::render::CollectWorldView(store, scene.Name, *scene.Frame, *sink);
 			else
@@ -85,9 +90,24 @@ namespace client {
 		view.Bodies = scene == nullptr || scene->Frame == nullptr
 						  ? std::span<const engine::render::GpuBodyFieldView>{}
 						  : scene->Frame->Bodies;
+		view.Groups = scene == nullptr || scene->Frame == nullptr
+						  ? std::span<const engine::render::InstanceGroupView>{}
+						  : scene->Frame->Groups;
 		view.BodyObstacles =
 			scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->BodyObstacles;
+		view.Foliage = scene == nullptr || scene->Frame == nullptr
+						   ? std::span<const engine::render::FoliageFieldView>{}
+						   : scene->Frame->Foliage;
+		view.FoliageBenders = scene == nullptr || scene->Frame == nullptr
+								  ? std::span<const engine::render::FoliageBender>{}
+								  : scene->Frame->FoliageBenders;
+		view.Trampled = scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->Trampled;
+		view.Terrain = scene == nullptr || scene->Frame == nullptr || !scene->Frame->Terrain
+						   ? nullptr
+						   : &*scene->Frame->Terrain;
+		view.Glow = scene == nullptr ? nullptr : scene->View.Glow;
 		if (scene == nullptr) return;
+		view.Wind = scene->View.Wind;
 		// The weather's falling rain and what it wets, as the scene's camera
 		// layers bound them; the particles are borrowed from those layers,
 		// which outlive the frame.
@@ -157,7 +177,7 @@ namespace client {
 			// One copy of the rows, into the channel slot, instead of one into
 			// the packet and a second when the caller publishes the packet. At
 			// 100,000 rows each copy cost about 3.3 ms.
-			bool opened = false;
+			bool opened = false, held = false;
 			const engine::render::DrawRowSink sink{
 				.Open =
 					[&](size_t rows, size_t joints) {
@@ -166,20 +186,38 @@ namespace client {
 						return slot;
 					},
 				.SourceWorld = scene.Name,
+				// Rows at rest are published again where they are: a frame in which only the
+				// camera moves copies none, and the renderer keeps what it made of them.
+				.Held =
+					[&](uint64_t revision, size_t rows, size_t joints) {
+						const auto last = views->HeldRows(world, revision, rows, joints);
+						held = !last.empty();
+						return last;
+					},
+				.Missed = [&] { return views->MissedRows(world); },
 			};
 			const bool copied = CopyActiveCamera(store, extent, frozen, scene, &sink);
-			if (!copied || !opened || scene.Frame->Rows.data() == scene.Frame->Instances.data()) return;
+			if (!copied || !(opened || held) || scene.Frame->Rows.data() == scene.Frame->Instances.data())
+				return;
 			const auto alpha = std::find_if(Demands.begin(), Demands.end(), [world](const auto &demand) {
 				return demand.Request.World == world;
 			});
+			const float drawnAt = alpha != Demands.end() ? alpha->Request.Alpha : 0.0f;
+			if (held) {
+				scene.Published = views->RepeatRows(
+					world, scene.View.CameraFrame, scene.View.Camera, scene.Frame->Tick, drawnAt
+				);
+				return;
+			}
 			scene.Published = views->CloseRows(
 				world,
 				scene.View.CameraFrame,
 				scene.View.Camera,
 				scene.Frame->Tick,
-				alpha != Demands.end() ? alpha->Request.Alpha : 0.0f,
+				drawnAt,
 				scene.Frame->Joints,
-				scene.Frame->InstanceRevision
+				scene.Frame->InstanceRevision,
+				&scene.Frame->Written
 			);
 		};
 		if (frozen) {

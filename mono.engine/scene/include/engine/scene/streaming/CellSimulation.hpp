@@ -43,6 +43,10 @@ namespace engine::scene {
 	// animation and scripts leave such a row as it is. Saved, never replicated.
 	struct Suspended {};
 
+	// Whether a cell, or the shard it is in, is why a row is `Suspended`, for whoever holds rows
+	// for a reason of its own.
+	bool RestsInCell(const ecs::Store &store, ecs::Entity row);
+
 	// What the authority is doing with one cell.
 	enum class CellRing : uint8_t {
 		// Simulated.
@@ -96,6 +100,8 @@ namespace engine::scene {
 		std::array<double, 3> Origin{};
 		// The numbers of the regions that asked for something then, sorted.
 		std::vector<uint32_t> Held;
+		// Set by whoever adds or removes a cell between two steps. Not saved.
+		bool Edited = false;
 
 		// The entry of one cell, or null.
 		const CellActivity *Find(const world::CellCoordinate &cell) const;

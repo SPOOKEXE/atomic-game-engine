@@ -4,6 +4,7 @@
 #include <engine/core/SecureWipe.hpp>
 #include <engine/net/quic/Tls.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cryptopp/donna.h>
 #include <cryptopp/osrng.h>
@@ -37,13 +38,15 @@ namespace engine::net::quic {
 		constexpr uint16_t EXTENSION_QUIC_TRANSPORT_PARAMETERS = 57;
 		//@}
 
-		// The only group, the only two suites and the only signature scheme.
+		// The only group, the only two suites, and the signature schemes of the two
+		// things a server can prove itself with.
 		// Each omission is argued in `Tls.hpp`; what is here is the numbers.
 		//@{
 		constexpr uint16_t GROUP_X25519 = 0x001d;
 		constexpr uint16_t SUITE_AES_128_GCM_SHA256 = 0x1301;
 		constexpr uint16_t SUITE_CHACHA20_POLY1305_SHA256 = 0x1303;
 		constexpr uint16_t SCHEME_ED25519 = 0x0807;
+		constexpr uint16_t SCHEME_ECDSA_P256_SHA256 = 0x0403;
 		constexpr uint16_t VERSION_TLS_1_3 = 0x0304;
 		constexpr uint16_t VERSION_LEGACY = 0x0303;
 		constexpr uint8_t CERTIFICATE_TYPE_RAW_PUBLIC_KEY = 2;
@@ -234,18 +237,6 @@ namespace engine::net::quic {
 		constexpr size_t MESSAGE_HEADER_BYTES = 4;
 	}
 
-	const char *Describe(Level level) {
-		switch (level) {
-		case Level::Initial:
-			return "initial";
-		case Level::Handshake:
-			return "handshake";
-		case Level::Application:
-			return "application";
-		}
-		return "unknown";
-	}
-
 	std::array<std::byte, IDENTITY_BYTES> IdentityFor(std::span<const std::byte> seed) {
 		std::array<std::byte, IDENTITY_BYTES> identity{};
 		if (seed.size() != IDENTITY_SEED_BYTES) {
@@ -265,7 +256,7 @@ namespace engine::net::quic {
 	}
 
 	Tls::Tls(Role role, TlsSettings settings) : Side(role), Settings(std::move(settings)) {
-		if (Side == Role::Server && !Settings.HasSeed) {
+		if (Side == Role::Server && !Settings.HasSeed && Settings.Certificate == nullptr) {
 			// A server with no identity cannot sign the transcript, which means
 			// it cannot authenticate itself, which means the pinning D00006
 			// exists for would be a check with nothing to check against. Refused
@@ -277,7 +268,7 @@ namespace engine::net::quic {
 			Refuse(ALERT_INTERNAL_ERROR, "a handshake needs an application protocol");
 			return;
 		}
-		if (Side == Role::Server) {
+		if (Side == Role::Server && Settings.Certificate == nullptr) {
 			Identity = IdentityFor(Settings.Seed);
 			HasIdentity = true;
 		}
@@ -291,8 +282,9 @@ namespace engine::net::quic {
 		: Side(other.Side), Phase(other.Phase), Settings(std::move(other.Settings)), Chosen(other.Chosen),
 		  ChosenHeader(other.ChosenHeader), EphemeralSecret(other.EphemeralSecret),
 		  EphemeralPublic(other.EphemeralPublic), PeerShare(other.PeerShare), Identity(other.Identity),
-		  HasIdentity(other.HasIdentity), Transcript(std::move(other.Transcript)),
-		  HandshakeSecret(other.HandshakeSecret), ClientHandshakeSecret(other.ClientHandshakeSecret),
+		  HasIdentity(other.HasIdentity), IdentityProved(other.IdentityProved),
+		  Transcript(std::move(other.Transcript)), HandshakeSecret(other.HandshakeSecret),
+		  ClientHandshakeSecret(other.ClientHandshakeSecret),
 		  ServerHandshakeSecret(other.ServerHandshakeSecret),
 		  ClientApplicationSecret(other.ClientApplicationSecret),
 		  ServerApplicationSecret(other.ServerApplicationSecret), ExporterSecret(other.ExporterSecret),
@@ -320,6 +312,7 @@ namespace engine::net::quic {
 			PeerShare = other.PeerShare;
 			Identity = other.Identity;
 			HasIdentity = other.HasIdentity;
+			IdentityProved = other.IdentityProved;
 			Transcript = std::move(other.Transcript);
 			HandshakeSecret = other.HandshakeSecret;
 			ClientHandshakeSecret = other.ClientHandshakeSecret;
@@ -391,7 +384,7 @@ namespace engine::net::quic {
 	}
 
 	std::span<const std::byte> Tls::PeerIdentity() const {
-		if (Side == Role::Server || !HasIdentity) {
+		if (Side == Role::Server || !HasIdentity || Settings.Certificate != nullptr) {
 			return {};
 		}
 		return Identity;
@@ -427,14 +420,31 @@ namespace engine::net::quic {
 		return tag;
 	}
 
+	std::vector<std::byte> Tls::SignedContent() const {
+		std::vector<std::byte> content(64, std::byte{0x20});
+		for (const char letter : SERVER_SIGNATURE_CONTEXT) {
+			content.push_back(static_cast<std::byte>(letter));
+		}
+		content.push_back(std::byte{0});
+		const auto hash = TranscriptHash();
+		content.insert(content.end(), hash.begin(), hash.end());
+		return content;
+	}
+
 	bool Tls::DeriveHandshakeSecrets() {
 		std::array<std::byte, 32> shared{};
 		if (CryptoPP::Donna::curve25519_mult(
 				reinterpret_cast<CryptoPP::byte *>(shared.data()), Raw(EphemeralSecret), Raw(PeerShare)
 			) != 0) {
-			// Donna answers non-zero when the agreement is the all-zero value,
-			// which is what a small-order public key produces. A peer sending one
-			// is choosing the shared secret for both ends.
+			core::SecureWipe(shared);
+			return Refuse(ALERT_INTERNAL_ERROR, "the key agreement failed");
+		}
+
+		// RFC 8446 §7.4.2. Every small-order share agrees to all zeros, and Donna
+		// reports success for them. A peer sending one is choosing the shared
+		// secret for both ends.
+		const std::array<std::byte, 32> degenerate{};
+		if (SameBytes(shared, degenerate)) {
 			return Refuse(ALERT_ILLEGAL_PARAMETER, "the peer's key share is degenerate");
 		}
 
@@ -550,13 +560,13 @@ namespace engine::net::quic {
 		{
 			const size_t at = message.Open(2);
 			const size_t list = message.Open(2);
-			message.U16(SCHEME_ED25519);
+			message.U16(Settings.Certificate != nullptr ? SCHEME_ECDSA_P256_SHA256 : SCHEME_ED25519);
 			message.Close(list, 2);
 			message.Close(at, 2);
 		}
 
-		message.U16(EXTENSION_SERVER_CERTIFICATE_TYPE);
-		{
+		if (Settings.Certificate == nullptr) {
+			message.U16(EXTENSION_SERVER_CERTIFICATE_TYPE);
 			const size_t at = message.Open(2);
 			const size_t list = message.Open(1);
 			message.U8(CERTIFICATE_TYPE_RAW_PUBLIC_KEY);
@@ -725,8 +735,10 @@ namespace engine::net::quic {
 		bool sawVersion = false;
 		bool sawShare = false;
 		bool sawProtocol = false;
-		bool sawRawKeys = false;
+		// X.509 is what everybody accepts unless they say otherwise.
+		bool sawRawKeys = Settings.Certificate != nullptr;
 		bool sawSignature = false;
+		const uint16_t scheme = Settings.Certificate != nullptr ? SCHEME_ECDSA_P256_SHA256 : SCHEME_ED25519;
 		bool malformed = false;
 		std::vector<std::byte> peerParameters;
 
@@ -775,7 +787,7 @@ namespace engine::net::quic {
 			case EXTENSION_SIGNATURE_ALGORITHMS: {
 				Reader list{inner.Block(2)};
 				while (!list.Done()) {
-					sawSignature = sawSignature || list.U16() == SCHEME_ED25519;
+					sawSignature = list.U16() == scheme || sawSignature;
 				}
 				malformed = malformed || list.Broken;
 				break;
@@ -804,13 +816,15 @@ namespace engine::net::quic {
 			return Refuse(ALERT_HANDSHAKE_FAILURE, "the client offered no X25519 share");
 		}
 		if (!sawSignature) {
-			return Refuse(ALERT_HANDSHAKE_FAILURE, "the client does not accept Ed25519");
+			return Refuse(
+				ALERT_HANDSHAKE_FAILURE, "the client does not accept this server's kind of signature"
+			);
 		}
 		if (!sawRawKeys) {
 			return Refuse(ALERT_HANDSHAKE_FAILURE, "the client does not accept raw public keys");
 		}
 		if (!sawProtocol) {
-			return Refuse(ALERT_HANDSHAKE_FAILURE, "the client offered another application protocol");
+			return Refuse(ALERT_NO_APPLICATION_PROTOCOL, "the client offered another application protocol");
 		}
 		if (peerParameters.empty()) {
 			return Refuse(ALERT_MISSING_EXTENSION, "the client sent no transport parameters");
@@ -916,8 +930,8 @@ namespace engine::net::quic {
 				flight.Close(ext, 2);
 			}
 
-			flight.U16(EXTENSION_SERVER_CERTIFICATE_TYPE);
-			{
+			if (Settings.Certificate == nullptr) {
+				flight.U16(EXTENSION_SERVER_CERTIFICATE_TYPE);
 				const size_t ext = flight.Open(2);
 				flight.U8(CERTIFICATE_TYPE_RAW_PUBLIC_KEY);
 				flight.Close(ext, 2);
@@ -944,8 +958,12 @@ namespace engine::net::quic {
 			flight.U8(0);
 			const size_t list = flight.Open(3);
 			const size_t entry = flight.Open(3);
-			flight.Raw(TlsAsBytes(std::span<const uint8_t>(ED25519_SPKI_PREFIX)));
-			flight.Raw(Identity);
+			if (Settings.Certificate != nullptr) {
+				flight.Raw(Settings.Certificate->Bytes());
+			} else {
+				flight.Raw(TlsAsBytes(std::span<const uint8_t>(ED25519_SPKI_PREFIX)));
+				flight.Raw(Identity);
+			}
 			flight.Close(entry, 3);
 			// Per-certificate extensions, of which there are none.
 			flight.U16(0);
@@ -957,31 +975,27 @@ namespace engine::net::quic {
 		// The signature covers the transcript through the Certificate, which is
 		// what binds the identity to this connection's key exchange rather than
 		// to any connection the same key ever made.
-		std::vector<std::byte> content;
-		content.assign(64, std::byte{0x20});
-		for (const char letter : SERVER_SIGNATURE_CONTEXT) {
-			content.push_back(static_cast<std::byte>(letter));
-		}
-		content.push_back(std::byte{0});
-		{
-			const auto hash = TranscriptHash();
-			content.insert(content.end(), hash.begin(), hash.end());
-		}
+		const std::vector<std::byte> content = SignedContent();
 
-		std::array<std::byte, IDENTITY_SIGNATURE_BYTES> signature{};
-		CryptoPP::Donna::ed25519_sign(
-			Raw(content),
-			content.size(),
-			Raw(Settings.Seed),
-			Raw(Identity),
-			reinterpret_cast<CryptoPP::byte *>(signature.data())
-		);
+		std::vector<std::byte> signature;
+		if (Settings.Certificate != nullptr) {
+			signature = Settings.Certificate->Sign(content);
+		} else {
+			signature.resize(IDENTITY_SIGNATURE_BYTES);
+			CryptoPP::Donna::ed25519_sign(
+				Raw(content),
+				content.size(),
+				Raw(Settings.Seed),
+				Raw(Identity),
+				reinterpret_cast<CryptoPP::byte *>(signature.data())
+			);
+		}
 
 		const size_t verifyFrom = flight.Bytes.size();
 		flight.U8(CERTIFICATE_VERIFY);
 		{
 			const size_t at = flight.Open(3);
-			flight.U16(SCHEME_ED25519);
+			flight.U16(Settings.Certificate != nullptr ? SCHEME_ECDSA_P256_SHA256 : SCHEME_ED25519);
 			const size_t bytes = flight.Open(2);
 			flight.Raw(signature);
 			flight.Close(bytes, 2);
@@ -1118,7 +1132,7 @@ namespace engine::net::quic {
 		}
 
 		bool confirmedProtocol = false;
-		bool confirmedRawKeys = false;
+		bool confirmedRawKeys = Settings.Certificate != nullptr;
 		bool malformed = false;
 		std::vector<std::byte> parameters;
 
@@ -1188,6 +1202,15 @@ namespace engine::net::quic {
 			return Refuse(ALERT_DECODE_ERROR, "the Certificate is malformed");
 		}
 
+		if (Settings.Certificate != nullptr) {
+			// The one certificate this end asked for, so there is nothing in it to read.
+			if (!std::ranges::equal(entry, Settings.Certificate->Bytes()))
+				return Refuse(ALERT_CERTIFICATE_UNKNOWN, "the server shows another certificate");
+			HasIdentity = true;
+			Absorb(whole);
+			return true;
+		}
+
 		// A raw public key, RFC 7250: the entry is a SubjectPublicKeyInfo rather
 		// than a certificate, and for Ed25519 there is exactly one encoding of
 		// one. Compared against the fixed prefix rather than parsed, because an
@@ -1218,35 +1241,34 @@ namespace engine::net::quic {
 		if (!HasIdentity) {
 			return Refuse(ALERT_UNEXPECTED_MESSAGE, "a CertificateVerify arrived before a Certificate");
 		}
+		if (IdentityProved) {
+			return Refuse(ALERT_UNEXPECTED_MESSAGE, "a CertificateVerify arrived twice");
+		}
 
 		Reader reader{body};
-		if (reader.U16() != SCHEME_ED25519) {
-			return Refuse(ALERT_ILLEGAL_PARAMETER, "the signature is not Ed25519");
+		const bool certified = Settings.Certificate != nullptr;
+		if (reader.U16() != (certified ? SCHEME_ECDSA_P256_SHA256 : SCHEME_ED25519)) {
+			return Refuse(ALERT_ILLEGAL_PARAMETER, "the signature is of another kind than was asked for");
 		}
 		const std::span<const std::byte> signature = reader.Block(2);
-		if (reader.Broken || !reader.Done() || signature.size() != IDENTITY_SIGNATURE_BYTES) {
+		if (reader.Broken || !reader.Done() || (!certified && signature.size() != IDENTITY_SIGNATURE_BYTES)) {
 			return Refuse(ALERT_DECODE_ERROR, "the CertificateVerify is malformed");
 		}
 
-		std::vector<std::byte> content;
-		content.assign(64, std::byte{0x20});
-		for (const char letter : SERVER_SIGNATURE_CONTEXT) {
-			content.push_back(static_cast<std::byte>(letter));
-		}
-		content.push_back(std::byte{0});
-		{
-			const auto hash = TranscriptHash();
-			content.insert(content.end(), hash.begin(), hash.end());
-		}
+		const std::vector<std::byte> content = SignedContent();
 
 		// Donna answers 0 for a good signature, which is the C convention and the
 		// opposite of what the name reads as. Inverted once, here - the same note
 		// `assets::VerifyManifestRoot` carries.
-		if (CryptoPP::Donna::ed25519_sign_open(Raw(content), content.size(), Raw(Identity), Raw(signature)) !=
-			0) {
+		const bool verified = certified ? Settings.Certificate->Verifies(content, signature)
+										: CryptoPP::Donna::ed25519_sign_open(
+											  Raw(content), content.size(), Raw(Identity), Raw(signature)
+										  ) == 0;
+		if (!verified) {
 			return Refuse(ALERT_DECRYPT_ERROR, "the server's signature does not verify");
 		}
 
+		IdentityProved = true;
 		Absorb(whole);
 		return true;
 	}
@@ -1256,7 +1278,9 @@ namespace engine::net::quic {
 	bool Tls::OnFinished(std::span<const std::byte> body, std::span<const std::byte> whole) {
 		const bool asClient = Side == Role::Client;
 		if (asClient) {
-			if (Phase != Stage::AwaitingServerHandshake || !HasIdentity) {
+			// The Finished alone proves only that this end shares a secret with
+			// *somebody*. The signature is what says who.
+			if (Phase != Stage::AwaitingServerHandshake || !IdentityProved) {
 				return Refuse(ALERT_UNEXPECTED_MESSAGE, "a Finished arrived out of order");
 			}
 		} else if (Phase != Stage::AwaitingClientFinished) {

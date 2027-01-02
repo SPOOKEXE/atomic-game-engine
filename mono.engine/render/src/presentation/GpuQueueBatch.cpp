@@ -1,15 +1,18 @@
 #include "presentation/GpuQueueBatch.hpp"
 
+#include "RenderSettings.hpp"
 #include "RendererTestHooks.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 
+#include <engine/core/Config.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/ThreadName.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -85,7 +88,6 @@ namespace engine::render {
 		std::thread::id Owner = std::this_thread::get_id();
 		std::array<Worker, 2> Workers;
 		std::vector<Task> Tasks;
-		std::vector<uint32_t> FinalDependencies;
 		std::vector<VkSemaphore> Semaphores;
 		std::vector<Flight> Flights;
 		std::vector<SDL_GPUCommandBuffer *> OwnerCommands;
@@ -226,6 +228,7 @@ namespace engine::render {
 		}
 
 		void Run(size_t worker) {
+			core::NameThread("gpu queue " + std::to_string(worker));
 			auto &target = Workers[worker];
 			for (;;) {
 				std::unique_lock lock(target.Mutex);
@@ -306,8 +309,11 @@ namespace engine::render {
 		Shutdown();
 	}
 	bool GpuQueueBatch::Requested() {
-		const char *mode = std::getenv("MONO_GPU_QUEUES");
-		return mode && (std::string_view(mode) == "serial" || std::string_view(mode) == "parallel");
+		const std::string mode = core::Config::Read(settings::GPU_QUEUES).Text;
+		if (mode == settings::QUEUES_SERIAL || mode == settings::QUEUES_PARALLEL) return true;
+		if (mode != settings::QUEUES_OFF)
+			ENGINE_WARN("render.gpu-queues is '{}', which is not off, serial or parallel", mode);
+		return false;
 	}
 	bool GpuQueueBatch::Initialise(SDL_GPUDevice *device) {
 		Held->Owner = std::this_thread::get_id();
@@ -347,7 +353,7 @@ namespace engine::render {
 		for (auto &recorder : Held->QueryBanks)
 			for (uint32_t queue = 0; queue < ATOMIC_GPU_QUEUE_COUNT; ++queue)
 				(void)recorder[queue].Queries.Probe(device, queue);
-		Held->Parallel = std::string_view(std::getenv("MONO_GPU_QUEUES")) == "parallel";
+		Held->Parallel = core::Config::Read(settings::GPU_QUEUES).Text == settings::QUEUES_PARALLEL;
 		if (Held->Parallel) {
 			try {
 				for (size_t worker = 0; worker < Held->Workers.size(); ++worker)
@@ -637,13 +643,6 @@ namespace engine::render {
 		Held->MainDependency = raster;
 		return true;
 	}
-	void GpuQueueBatch::JoinAtEnd(uint32_t task) {
-		if (Held->SubmitEarlierAttempted) {
-			Held->Failed = true;
-			return;
-		}
-		if (task != INVALID) Held->FinalDependencies.push_back(task);
-	}
 	bool GpuQueueBatch::SubmitEarlier(SDL_GPUCommandBuffer *finalCommand) {
 		Held->RequireOwner();
 		if (!Held->Active) return true;
@@ -656,7 +655,6 @@ namespace engine::render {
 		State::Task final;
 		final.Command = finalCommand;
 		final.Ready = true;
-		final.Dependencies = Held->FinalDependencies;
 		if (Held->MainDependency != INVALID) final.Dependencies.push_back(Held->MainDependency);
 		std::array<bool, MAX_TASKS> consumed{};
 		for (const auto &task : Held->Tasks)
@@ -875,7 +873,6 @@ namespace engine::render {
 				bank.Slot = VulkanTimestamps::NO_SLOT;
 			}
 		Held->Tasks.clear();
-		Held->FinalDependencies.clear();
 		for (auto semaphore : Held->Semaphores)
 			Held->DestroySemaphore(Held->Api->Device, semaphore, nullptr);
 		Held->Semaphores.clear();

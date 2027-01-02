@@ -12,6 +12,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
@@ -34,6 +35,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <concepts>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -55,6 +57,10 @@ namespace engine::script {
 			ScriptValue value(ValueTag::Number);
 			value.Number = number;
 			return value;
+		}
+		// Counts and sizes. A script number is a double, exact up to 2^53.
+		template <std::unsigned_integral T> ScriptValue Number(T number) {
+			return Number(static_cast<double>(number));
 		}
 		ScriptValue CFrame(const core::CFrame &frame) {
 			ScriptValue value(ValueTag::CFrame);
@@ -236,11 +242,12 @@ namespace engine::script {
 				result.Reason = "camera_has_no_explicit_image_size";
 				return result;
 			}
-			const double tangent = std::tan(static_cast<double>(camera.FieldOfViewRadians) * 0.5);
 			const double aspect = static_cast<double>(camera.ImageWidth) / camera.ImageHeight;
-			if (!Finite(object.Frame) || !std::isfinite(tangent) || tangent <= 0.0f ||
-				!Finite(bounds.HalfExtent) || bounds.HalfExtent.X < 0.0f || bounds.HalfExtent.Y < 0.0f ||
-				bounds.HalfExtent.Z < 0.0f) {
+			const glm::dmat4 projection(
+				scene::ResolveCamera(core::CFrame{}, camera, static_cast<float>(aspect)).Projection
+			);
+			if (!Finite(object.Frame) || !scene::ValidLens(camera) || !Finite(bounds.HalfExtent) ||
+				bounds.HalfExtent.X < 0.0f || bounds.HalfExtent.Y < 0.0f || bounds.HalfExtent.Z < 0.0f) {
 				result.Reason = "invalid_authored_spatial_data";
 				return result;
 			}
@@ -331,8 +338,9 @@ namespace engine::script {
 					result.Reason = "invalid_authored_spatial_data";
 					return result;
 				}
-				const double x = static_cast<double>(point.X) / (depth * tangent * aspect);
-				const double y = static_cast<double>(point.Y) / (depth * tangent);
+				const glm::dvec4 clip = projection * glm::dvec4(point.X, point.Y, point.Z, 1.0);
+				const double x = clip.x / clip.w;
+				const double y = clip.y / clip.w;
 				if (!std::isfinite(x) || !std::isfinite(y)) {
 					result.Reason = "invalid_authored_spatial_data";
 					return result;
@@ -1205,7 +1213,7 @@ namespace engine::script {
 				{"SchemaVersion", String("data-scene-options/v1")},
 				{"Channels", Array({String("rgb_linear_hdr")})},
 				{"CameraId", String("current_view")},
-				{"Pipeline", String("Default PBR")},
+				{"Pipeline", String("DefaultPBR")},
 				{"CaptureNode", String("data-capture")},
 				{"ViewSlot", Number(0)},
 				{"TemporalHistory", String("preserve")},
@@ -1948,6 +1956,10 @@ namespace engine::script {
 						{"transmission_factor", Number(appearance.TransmissionFactor)},
 						{"index_of_refraction", Number(appearance.IndexOfRefraction)},
 						{"thickness_metres", Number(appearance.Thickness)},
+						{"scatter_map", String(appearance.ScatterMap.Text())},
+						{"scattering", Number(appearance.Scattering)},
+						{"sparkle", Number(appearance.Sparkle)},
+						{"sparkle_grains", Number(appearance.SparkleGrains)},
 						{"alpha_cutoff", Number(appearance.AlphaCutoff)},
 					})
 				);
@@ -2156,6 +2168,7 @@ namespace engine::script {
 						{"root_part_has_stable_id", Boolean(root != ids.end())},
 						{"move_direction_world", Vector(humanoid->MoveDirection)},
 						{"walk_speed_mps", Number(humanoid->WalkSpeed)},
+						{"swim_speed_mps", Number(scene::SwimSpeedOf(*humanoid))},
 						{"jump_speed_mps", Number(humanoid->JumpSpeed)},
 						{"hip_height_metres", Number(humanoid->HipHeight)},
 						{"ground_snap_distance_metres", Number(humanoid->GroundSnapDistance)},
@@ -2902,6 +2915,7 @@ namespace engine::script {
 					  {"fog_color_rgb", Colour(lighting.FogColor)},
 					  {"fog_start_metres", Number(lighting.FogStart)},
 					  {"fog_end_metres", Number(lighting.FogEnd)},
+					  {"haze_distance_metres", Number(lighting.HazeDistance)},
 					  {"provenance",
 					   Map({
 						   {"lighting_service", String(serviceSource)},
@@ -3069,10 +3083,7 @@ namespace engine::script {
 		);
 		if (!std::isfinite(worldFromCamera.Position.X) || !std::isfinite(worldFromCamera.Position.Y) ||
 			!std::isfinite(worldFromCamera.Position.Z) || !std::isfinite(rotationLength) ||
-			std::abs(rotationLength - 1.0) > 0.001 || !std::isfinite(camera->FieldOfViewRadians) ||
-			camera->FieldOfViewRadians <= 0.0f || camera->FieldOfViewRadians >= std::numbers::pi_v<float> ||
-			!std::isfinite(camera->NearPlane) || !std::isfinite(camera->FarPlane) ||
-			camera->NearPlane <= 0.0f || camera->FarPlane <= camera->NearPlane ||
+			std::abs(rotationLength - 1.0) > 0.001 || !scene::ValidLens(*camera) ||
 			((camera->ImageWidth == 0) != (camera->ImageHeight == 0))) {
 			return {"invalid_argument", Map({{"status", String("invalid_camera_calibration")}})};
 		}
@@ -3184,7 +3195,9 @@ namespace engine::script {
 				{"id", String(id)},
 				{"world_from_camera", Frame(worldFromCamera)},
 				{"camera_from_world", Frame(worldFromCamera.Inverse())},
+				{"projection", String(scene::Describe(camera->Projection))},
 				{"vertical_fov_radians", Number(camera->FieldOfViewRadians)},
+				{"orthographic_size_metres", Number(camera->OrthographicSize)},
 				{"near_metres", Number(camera->NearPlane)},
 				{"far_metres", Number(camera->FarPlane)},
 				{"requested_width", Number(camera->ImageWidth)},
@@ -3240,9 +3253,7 @@ namespace engine::script {
 		const auto *image = store.Get<scene::EditableImage>(entity);
 		if (image == nullptr)
 			return {"invalid_argument", Map({{"status", String("invalid_editable_image")}})};
-		if (image->Width == 0 || image->Height == 0 || image->Width > scene::MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-			image->Height > scene::MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-			static_cast<uint64_t>(image->Width) * image->Height > scene::MAXIMUM_EDITABLE_IMAGE_PIXELS) {
+		if (!scene::IsEditableImageSize(image->Width, image->Height)) {
 			return {"invalid_data", Map({{"status", String("invalid_rgba8_dimensions")}})};
 		}
 		const size_t expected = static_cast<size_t>(image->Width) * image->Height * 4;
@@ -3263,10 +3274,6 @@ namespace engine::script {
 				{"revision", Number(image->Revision)},
 			})
 		};
-	}
-
-	DataSceneResult GetCaptureChannels(const ecs::Store &) {
-		return CaptureUnavailable();
 	}
 
 	DataSceneResult GetCaptureChannels(const ecs::Store &, const std::shared_ptr<DataCaptureBridge> &bridge) {

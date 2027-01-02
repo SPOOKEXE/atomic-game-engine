@@ -2,6 +2,8 @@
 
 #include "BodyFieldMethods.hpp"
 
+#include "ArgumentScratch.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -35,7 +37,7 @@ namespace engine::script {
 		}
 
 		core::Vector3 ReadVector(ScriptCall &call, size_t index, const char *method) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			if (value.Type != PropertyType::Vector3)
 				call.Raise((std::string(method) + " needs a Vector3").c_str());

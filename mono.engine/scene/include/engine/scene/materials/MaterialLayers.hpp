@@ -97,6 +97,15 @@ namespace engine::scene {
 		std::string Error;
 	};
 
+	// The keywords a source declares with `#pragma keyword`, in order, at most eight.
+	std::vector<std::string> DeclaredKeywords(std::string_view source);
+
+	// The declared ones of `keywords` in the order the source declares them, joined
+	// by commas: one spelling for one permutation. `unknown` receives the first
+	// word it does not declare.
+	std::string
+	ShaderKeywordSet(std::string_view source, std::string_view keywords, std::string *unknown = nullptr);
+
 	// Composes layers, already in order, over a surface's source. An empty base
 	// is the engine's surface over the Material's maps. `keywords` are the base's declared switches to turn
 	// on, joined by commas.
@@ -107,6 +116,15 @@ namespace engine::scene {
 		std::string_view keywords = {},
 		bool constantOpacity = false
 	);
+
+	// What a `Material` with keywords and no layers draws with: `base`'s source with
+	// `set` (from `ShaderKeywordSet`) turned on, under the name `ResolveMaterials`
+	// gives it. With no keywords, the base as it is.
+	struct KeywordSurface {
+		core::Name Name;
+		std::string Source;
+	};
+	KeywordSurface SurfaceWithKeywords(const core::Name &base, std::string_view source, std::string_view set);
 
 	// A surface that reads a baked prefix from `engineBaked`, a five-layer
 	// array declared after `base`'s own textures, keeping `base`'s Light and
@@ -133,21 +151,33 @@ namespace engine::scene {
 		// One generated surface's source and how many parts draw with it.
 		struct Entry {
 			std::string Source;
+			// Moves when Source does. The name says which stack it is and not what
+			// the text says, so an edit that does not compile is a failed revision
+			// of a shader the renderer still holds, not a new shader it never had.
+			uint32_t Revision = 0;
 			// The script a compile error is reported on.
 			ecs::Entity Reporter = ecs::NULL_ENTITY;
 			uint32_t Uses = 0;
 		};
 		std::unordered_map<uint32_t, Entry> Surfaces;
+		// Counts every change of a Source, so no revision is ever used twice.
+		uint32_t Edits = 0;
 		// What each part's stack was built from, and the shader it got.
 		struct Held {
 			uint64_t Signature = 0;
-			core::Name Shader;
-			std::vector<std::string> Opacities;
+			core::Name Shader{};
+			std::vector<std::string> Opacities{};
 			// The baked prefix, when the stack is longer than the live limit.
-			core::Name BakeShader;
-			core::Name BakeOutput;
+			core::Name BakeShader{};
+			core::Name BakeOutput{};
 			uint64_t BakeRevision = 0;
 			uint16_t BakeValueMask = 0;
+			// The base shader and the keywords it was composed from, and whether
+			// layers lie on top. Without any, a new value of the material leaves the
+			// surface as it is.
+			core::Name Base{};
+			core::Name Keywords{};
+			bool Stacked = false;
 		};
 		std::unordered_map<uint64_t, Held> Parts;
 	};
@@ -155,10 +185,11 @@ namespace engine::scene {
 	// The `MaterialLayer` class id.
 	ecs::ClassId MaterialLayerClass();
 
-	// Whether an enabled `MaterialLayer` draws over `part`'s surface.
+	// Whether an enabled `MaterialLayer` or `SurfaceWetness` draws over `part`'s surface.
 	bool HasMaterialLayers(const ecs::Store &store, ecs::Entity part);
 
-	// Composes every part that has layers and writes its shader and opacities.
+	// Composes every part that has layers and writes its shader and opacities. A part with
+	// a `SurfaceWetness` that neither its shader nor a layer reads gets `Wet` on top.
 	// Part of `ResolveMaterials`, after each part's base shader is known.
 	void ResolveMaterialLayers(ecs::Store &store);
 }

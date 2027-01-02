@@ -3,6 +3,7 @@
 #include "Snapshot.hpp"
 #include "StoreState.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -464,6 +465,34 @@ namespace engine::ecs {
 		State->Directory.AdoptAll(batch);
 	}
 
+	void Store::CopyRowsFrom(
+		const Store &source,
+		std::span<const Entity> entities,
+		std::span<const ComponentId> kept,
+		const RowCopy &convert
+	) {
+		CreateAt(entities);
+		if (&source != this) ecs::CopyRowsFrom(*State, *source.State, entities, kept, convert);
+	}
+
+	bool Store::CanCreateAt(std::span<const Entity> entities) const {
+		if (entities.empty()) return true;
+		std::vector<uint32_t> indices;
+		indices.reserve(entities.size());
+		for (const Entity entity : entities) {
+			const uint32_t index = EntityId::Of(entity).Index;
+			if (SparseSet::IsPredicted(index)) return false;
+			// Without blocks the range is one list of pages, and this handle would
+			// bring all of those below it.
+			if (!State->Directory.IsSplit() && index >= SparseSet::BLOCK_INDICES) return false;
+			indices.push_back(index);
+		}
+		const size_t covered = State->Directory.CoveredWith(indices);
+		// A snapshot may have brought more than the limit. What fits in the pages
+		// that are here must still arrive.
+		return covered <= MAXIMUM_ADOPTED_SLOTS || covered == State->Directory.CoveredWith({});
+	}
+
 	bool Store::Reserve(Entity entity) {
 		RequireOwningThread("Reserve");
 
@@ -497,22 +526,7 @@ namespace engine::ecs {
 		// inside the body would grow the very thing being iterated.
 		const DeferScope defer(*this);
 
-		// The directory rather than the tables, because an entity carrying no
-		// components at all is in no table and is still an entity.
-		//
-		// Every region, in order of index. Walking to `Capacity()` alone would
-		// miss the rest silently, since a directory with none behaves identically.
-		const auto walk = [&](uint32_t base, size_t issued) {
-			for (uint32_t local = 0; local < issued; local++) {
-				const uint32_t index = base + local;
-				if (State->Directory.Live(index))
-					body(EntityId::Pack(index, State->Directory.Generation(index)));
-			}
-		};
-		walk(0, State->Directory.Capacity());
-		for (const SparseSet::BlockMark &mark : State->Directory.BlockMarks())
-			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
-		walk(SparseSet::PREDICTED_BASE, State->Directory.PredictedCapacity());
+		EachLive(State->Directory, body);
 	}
 
 	std::string_view Store::NameOf(Entity entity) const {
@@ -1127,14 +1141,6 @@ namespace engine::ecs {
 		return engine::ecs::FindFirstChildWhichIsA(*State, instance, id, recursive);
 	}
 
-	Entity Store::FindFirstAncestor(Entity instance, std::string_view name) const {
-		return engine::ecs::FindFirstAncestor(*State, instance, name);
-	}
-
-	Entity Store::FindFirstAncestorOfClass(Entity instance, ClassId id) const {
-		return engine::ecs::FindFirstAncestorOfClass(*State, instance, id);
-	}
-
 	Entity Store::FindFirstAncestorWhichIsA(Entity instance, ClassId id) const {
 		return engine::ecs::FindFirstAncestorWhichIsA(*State, instance, id);
 	}
@@ -1259,17 +1265,24 @@ namespace engine::ecs {
 
 	Entity Store::FindFirstRoot(std::string_view name) const {
 		ENGINE_HEAP_SCOPE("ecs root lookup");
-		const core::Name wanted(name);
+		const core::Name wanted = core::FindName(name);
+		// An empty text asks for a root without a name. Any other text nothing is
+		// called has no root.
+		if (!wanted.IsValid() && !name.empty()) return NULL_ENTITY;
 
-		// Roots, handles and names all come from the layout and the name
-		// column, so a remembered answer holds while both epochs repeat. Only
-		// the owning thread reaches here: `Each` below requires it.
+		// Roots and their names come from the parent and name columns, so a
+		// remembered answer holds while both epochs repeat, whatever tables the
+		// rows move between: a caller that adds components as it goes asks this
+		// for every row of a large world. Only the owning thread reaches here:
+		// `Each` below requires it.
 		const ComponentId names = Components::Of<InstanceName>();
-		const bool cacheable = !ComponentMutationEscaped(names);
+		const ComponentId parents = Components::Of<Hierarchy>();
+		const bool cacheable = !ComponentMutationEscaped(names) && !ComponentMutationEscaped(parents);
 		const uint64_t nameVersion = ComponentMutationVersion(names);
+		const uint64_t parentVersion = ComponentMutationVersion(parents);
 		if (cacheable) {
 			for (const StoreState::RootLookup &lookup : State->RootLookups) {
-				if (lookup.Valid && lookup.Name == wanted && lookup.Layout == State->LayoutRevision &&
+				if (lookup.Valid && lookup.Name == wanted && lookup.Parents == parentVersion &&
 					lookup.Names == nameVersion)
 					return lookup.Found;
 			}
@@ -1286,7 +1299,7 @@ namespace engine::ecs {
 			StoreState::RootLookup &slot = State->RootLookups[State->NextRootLookup];
 			State->NextRootLookup =
 				static_cast<uint8_t>((State->NextRootLookup + 1) % State->RootLookups.size());
-			slot = {wanted, found, State->LayoutRevision, nameVersion, true};
+			slot = {wanted, found, parentVersion, nameVersion, true};
 		}
 		return found;
 	}
@@ -1547,14 +1560,12 @@ namespace engine::ecs {
 			return false;
 		}
 
-		const std::span<const ComponentId> ids = table.Set().Ids();
-		const auto at = std::lower_bound(ids.begin(), ids.end(), id);
-		if (at == ids.end() || *at != id) {
+		const uint16_t position = table.PlaceOf(id);
+		if (position == Archetype::NO_COLUMN) {
 			return false;
 		}
 
-		return static_cast<const DirtyBits *>(bits->At(location->Row))
-			->Test(static_cast<size_t>(at - ids.begin()));
+		return static_cast<const DirtyBits *>(bits->At(location->Row))->Test(position);
 	}
 
 	void Store::VisitChanged(ComponentId subject, const std::function<void(Entity, void *)> &body) {
@@ -1629,37 +1640,6 @@ namespace engine::ecs {
 		// as the set does. Copying it here would allocate on a path an editor
 		// calls once per visible row per frame.
 		return State->Tables[location->Archetype].Set().Ids();
-	}
-
-	void Store::EachChangedRuns(
-		ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body
-	) {
-		RequireOwningThread("EachChangedRuns");
-		if (!component.IsValid()) {
-			return;
-		}
-
-		const ComponentId terms[] = {component, Components::Of<DirtyBits>()};
-		const DeferScope defer(*this);
-		VisitChangedRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
-			if (rows != 0) EscapeMutable(component);
-			body(entities, values, rows);
-		});
-	}
-
-	void
-	Store::EachRuns(ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body) {
-		RequireOwningThread("EachRuns");
-		if (!component.IsValid()) {
-			return;
-		}
-
-		const ComponentId terms[] = {component};
-		const DeferScope defer(*this);
-		VisitRuns(terms, component, [&](const Entity *entities, void *values, size_t rows) {
-			if (rows != 0) EscapeMutable(component);
-			body(entities, values, rows);
-		});
 	}
 
 	void Store::EachConstRuns(
@@ -2004,6 +1984,7 @@ namespace engine::ecs {
 	void Store::ClearChanges() {
 		RequireOwningThread("ClearChanges");
 		NoteCleared(*State);
+		ReportWritten(*State);
 
 		const ComponentId id = Components::Of<DirtyBits>();
 		for (Archetype &table : State->Tables) {
@@ -2108,7 +2089,10 @@ namespace engine::ecs {
 		RequireOwningThread("Apply");
 
 		const bool applied = ApplySnapshot(*State, reader, mode, clock, resourceAllow);
-		if (applied) {
+		// An overlay writes its rows as any other write does and leaves the rest alone. It is how
+		// a server sends a row too big for a delta, as often as every tick, so a new identity
+		// for it would throw away each tick what others keep of the whole world.
+		if (applied && mode == ApplyMode::Authoritative) {
 			// Snapshot columns can replace source bytes without increasing their
 			// revisions. Invalidate incarnation-based caches even for equal images.
 			Incarnation = NextStoreIdentity();

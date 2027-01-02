@@ -8,12 +8,15 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/LocalizationService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
+#include <engine/script/WebSockets.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -70,12 +73,11 @@ namespace engine::script {
 			};
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Container held;
-				if (const Container *current = store.Get<Container>(instance); current != nullptr) {
-					held = *current;
-				}
-				held.Path = *static_cast<const core::Name *>(value);
-				store.Set(instance, held);
+				const core::Name path = *static_cast<const core::Name *>(value);
+				if (ecs::WriteField<&Container::Path>(store, instance, path)) return true;
+				Container added;
+				added.Path = path;
+				store.Set(instance, added);
 				return true;
 			};
 			return property;
@@ -278,6 +280,7 @@ namespace engine::script {
 			RegisterTeleportClasses();
 
 			RegisterTranslatorClass();
+			RegisterWebSocketClasses();
 
 			// --- Studio plugins ----------------------------------------------
 			//
@@ -469,6 +472,7 @@ namespace engine::script {
 			return container != ecs::NULL_ENTITY && store.IsDescendantOf(entity, container);
 		};
 
+		const bool sharded = store.HasResource<scene::WorldShard>();
 		std::vector<ecs::Entity> found;
 		// **The Luau container is what every script instance has**, whichever
 		// language it is set to run: it is in the class set, so this walk finds
@@ -508,7 +512,8 @@ namespace engine::script {
 			};
 			const bool clientProgram =
 				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) && ownedHere();
-			if (serverProgram || clientProgram) found.push_back(entity);
+			if ((serverProgram && !(sharded && scene::WaitsForBirth(store, entity))) || clientProgram)
+				found.push_back(entity);
 		});
 
 		// Creation order, so a world loaded the same way twice runs its scripts
@@ -559,6 +564,13 @@ namespace engine::script {
 	}
 
 	namespace {
+		// A module of a tree the host mounts, from anywhere on its disk.
+		ecs::Entity MountModule(ecs::Store &store, const std::filesystem::path &file, std::string_view name) {
+			const std::filesystem::path absolute = std::filesystem::absolute(file);
+			(void)HoldSourceFile(store, absolute);
+			return MakeModule(store, absolute.string(), name);
+		}
+
 		// The class a directory becomes.
 		//
 		// **A bare `Instance`, because this engine has no `Folder`.** Roblox's
@@ -623,7 +635,7 @@ namespace engine::script {
 
 		ecs::Entity root;
 		if (!init.empty()) {
-			root = MakeModule(store, std::filesystem::absolute(init).string(), name);
+			root = MountModule(store, init, name);
 		} else {
 			root = store.CreateInstance(ContainerClass(), name);
 		}
@@ -645,8 +657,7 @@ namespace engine::script {
 				continue;
 			}
 
-			const ecs::Entity module =
-				MakeModule(store, std::filesystem::absolute(entry).string(), entry.stem().string());
+			const ecs::Entity module = MountModule(store, entry, entry.stem().string());
 			if (module != ecs::NULL_ENTITY && store.SetParent(module, root)) {
 				mounted++;
 			}

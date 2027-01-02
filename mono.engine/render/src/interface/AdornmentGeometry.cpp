@@ -1,3 +1,5 @@
+#include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Adornments.hpp>
@@ -13,6 +15,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::render {
 
@@ -334,7 +337,12 @@ namespace engine::render {
 		Record(call);
 	}
 
-	void AdornmentGeometry::Build(Store &store, std::span<const AdornmentLine> extra) {
+	void AdornmentGeometry::Build(
+		Store &store,
+		std::span<const AdornmentLine> extra,
+		std::shared_ptr<const std::vector<AdornmentFace>> faces
+	) {
+		ENGINE_PROFILE_CAT("adornment geometry", core::ProfileCategory::Interface);
 		// Last Build's output becomes the reuse source; the new one fills the old buffers.
 		std::swap(Segments, PreviousSegments);
 		std::swap(Fills, PreviousFills);
@@ -475,11 +483,19 @@ namespace engine::render {
 		});
 
 		Segments.insert(Segments.end(), extra.begin(), extra.end());
+		// None and an empty list draw the same.
+		if (faces != nullptr && faces->empty()) faces.reset();
 
-		const bool same = Segments.size() == PreviousSegments.size() &&
+		const bool same = faces == Hosted && Segments.size() == PreviousSegments.size() &&
 						  Fills.size() == PreviousFills.size() &&
 						  std::ranges::equal(Segments, PreviousSegments, SameStyle) &&
 						  std::ranges::equal(Fills, PreviousFills, SameFace);
+		Hosted = std::move(faces);
+		ENGINE_DELTA_ROWS(
+			"render.interface.adornments.build",
+			Segments.size() + Fills.size(),
+			same ? 0 : Segments.size() + Fills.size()
+		);
 		if (!same) OutputRevision = LastRevision.fetch_add(1, std::memory_order_relaxed) + 1;
 	}
 

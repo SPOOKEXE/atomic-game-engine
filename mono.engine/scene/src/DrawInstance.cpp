@@ -1,10 +1,19 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/RowFacts.hpp>
+#include <engine/scene/RowRanks.hpp>
+#include <engine/scene/lod/NearRows.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -69,12 +78,6 @@ namespace engine::scene {
 		// surface, on one frame - and an unfamiliar mixer would invite somebody
 		// to improve it.
 		return hash ^ (word + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2));
-	}
-
-	uint64_t PortalVariant(uint64_t sourceVariant, uint64_t pane) {
-		if (sourceVariant == 0) return pane;
-		const uint64_t variant = MixSignature(pane, sourceVariant);
-		return variant != 0 ? variant : 1;
 	}
 
 	namespace {
@@ -157,6 +160,8 @@ namespace engine::scene {
 			c = MixSignature(c, Pair(instance.MetalnessMap.Id(), BitsOf(instance.EmissiveStrength)));
 			d = MixSignature(d, Pair(BitsOf(instance.SpecularFactor), BitsOf(instance.TransmissionFactor)));
 			d = MixSignature(d, Pair(BitsOf(instance.IndexOfRefraction), BitsOf(instance.Thickness)));
+			b = MixSignature(b, Pair(instance.ScatterMap.Id(), BitsOf(instance.Scattering)));
+			c = MixSignature(c, Pair(BitsOf(instance.Sparkle), BitsOf(instance.SparkleGrains)));
 			d = MixSignature(d, Pair(instance.SkinFirst, instance.SkinCount));
 			a = MixSignature(a, Pair(instance.MaterialTexture0.Id(), instance.MaterialTexture1.Id()));
 			if (instance.MaterialParameterMask != 0) {
@@ -172,14 +177,16 @@ namespace engine::scene {
 			}
 			for (size_t level = 0; level < LOD_LEVELS - 1; ++level) {
 				a = MixSignature(a, Pair(instance.LodMeshes[level].Id(), BitsOf(instance.LodRatios[level])));
-				b = MixSignature(b, Pair(BitsOf(instance.LodMinimumDistances[level]), level));
+				b = MixSignature(
+					b, Pair(BitsOf(instance.LodMinimumDistances[level]), static_cast<uint32_t>(level))
+				);
 			}
 			a = MixSignature(a, Pair(instance.LodBillboard.Id(), 0u));
 			c = MixSignature(
 				c, Pair(BitsOf(instance.LodTargetQuadArea), static_cast<uint32_t>(instance.LodStrategyMode))
 			);
-			d = MixSignature(d, Pair(instance.LodLevels, 0u));
-			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), 0u));
+			d = MixSignature(d, Pair(instance.LodLevels, BitsOf(instance.Reveal)));
+			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), BitsOf(instance.LodImpostorDistance)));
 			d = MixSignature(
 				d,
 				Pair(
@@ -250,22 +257,72 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// Restores source order before the stable sort. Both whole-list and
-		// subset ordering reach this point, so this is the one place equal
-		// transparent distances keep their recorded order.
+		// A blended row while it is sorted.
+		struct BlendedRow {
+			// Lower the farther away.
+			uint32_t Nearness;
+			uint32_t Index;
+		};
+
+		// A number that is lower the greater the distance, and the same for equal ones.
+		uint32_t NearnessOf(float distance) {
+			constexpr uint32_t SIGN = 0x8000'0000u;
+			// Minus zero is as far as zero, and has other bits.
+			const uint32_t bits = BitsOf(distance + 0.0f);
+			return (bits & SIGN) != 0 ? bits : ~bits & ~SIGN;
+		}
+
+		// Puts blended rows farthest first, and rows equally far in source order.
+		//
+		// By the bytes of the distance, each pass keeping what the last one did: a flight
+		// sorts thousands of panes in every frame, and no two frames alike.
+		//
+		// @param count       How many rows there are. An index past them counts as farthest.
+		// @param transparent Row numbers in reverse source order, as both callers fill them.
+		// @param placeOf     Where the row of an index is.
+		// @param farness     How far away a position counts as.
+		template <class PlaceOf, class Farness>
 		void SortTransparent(
-			std::span<const DrawInstance> instances, const core::Vector3 &eye, std::span<uint32_t> transparent
+			size_t count, std::span<uint32_t> transparent, const PlaceOf &placeOf, const Farness &farness
 		) {
-			std::reverse(transparent.begin(), transparent.end());
-			std::stable_sort(transparent.begin(), transparent.end(), [&](uint32_t left, uint32_t right) {
-				const float far = std::numeric_limits<float>::max();
-				const float leftDistance =
-					left < instances.size() ? (instances[left].Frame.Position - eye).MagnitudeSquared() : far;
-				const float rightDistance = right < instances.size()
-												? (instances[right].Frame.Position - eye).MagnitudeSquared()
-												: far;
-				return leftDistance > rightDistance;
-			});
+			constexpr size_t PASSES = 4, VALUES = 256;
+			static thread_local std::vector<BlendedRow> rows, moved;
+			rows.resize(transparent.size());
+			moved.resize(transparent.size());
+			std::array<std::array<uint32_t, VALUES>, PASSES> starts{};
+			for (size_t place = 0; place < rows.size(); place++) {
+				const uint32_t index = transparent[transparent.size() - 1 - place];
+				float far = std::numeric_limits<float>::max();
+				if (index < count) {
+					const float distance = farness(placeOf(index));
+					// Not a number is in no order with the others.
+					if (!std::isnan(distance)) far = distance;
+				}
+				const uint32_t nearness = NearnessOf(far);
+				rows[place] = {nearness, index};
+				for (size_t pass = 0; pass < PASSES; pass++)
+					starts[pass][nearness >> (8 * pass) & 0xFF]++;
+			}
+			for (size_t pass = 0; pass < PASSES; pass++) {
+				uint32_t start = 0;
+				for (uint32_t &value : starts[pass])
+					start += std::exchange(value, start);
+				for (const BlendedRow &row : rows)
+					moved[starts[pass][row.Nearness >> (8 * pass) & 0xFF]++] = row;
+				rows.swap(moved);
+			}
+			for (size_t place = 0; place < rows.size(); place++)
+				transparent[place] = rows[place].Index;
+		}
+
+		auto PlaceIn(std::span<const DrawInstance> instances) {
+			return [instances](uint32_t index) -> const core::Vector3 & {
+				return instances[index].Frame.Position;
+			};
+		}
+
+		auto DistanceFrom(const core::Vector3 &eye) {
+			return [eye](const core::Vector3 &position) { return (position - eye).MagnitudeSquared(); };
 		}
 	}
 
@@ -295,18 +352,24 @@ namespace engine::scene {
 			return opaque;
 		}
 
-		// Filling the tail backwards reverses equal-distance entries. Restore
-		// their world order before the stable sort, which only keeps the order it
-		// was given.
-		SortTransparent(instances, eye, std::span<uint32_t>(order).subspan(opaque));
+		// Filling the tail backwards reversed it, which `SortTransparent` expects.
+		SortTransparent(
+			instances.size(),
+			std::span<uint32_t>(order).subspan(opaque),
+			PlaceIn(instances),
+			DistanceFrom(eye)
+		);
 		return opaque;
 	}
 
-	size_t OrderSubset(
+	// `OrderSubset` and `OrderAlong`, which differ in what counts as far.
+	template <class Farness>
+	static size_t OrderBy(
 		std::span<const DrawInstance> instances,
 		std::span<const uint32_t> from,
-		const core::Vector3 &eye,
-		std::vector<uint32_t> &order
+		std::vector<uint32_t> &order,
+		const RowFacts *facts,
+		const Farness &farness
 	) {
 		// **Resized rather than cleared and filled.** A steady scene calls this
 		// every frame per view, and `clear` followed by `push_back` would
@@ -319,7 +382,10 @@ namespace engine::scene {
 		// transparency a single pass and no comparisons.
 		size_t opaque = 0;
 		size_t transparent = from.size();
+		uint32_t *const placed = order.data();
 
+		const bool known = facts != nullptr && facts->Count() == instances.size();
+		const uint8_t *const kept = known ? facts->AllFacts().data() : nullptr;
 		for (const uint32_t index : from) {
 			// **A bad index is dropped rather than dereferenced.** A list is
 			// whatever a chain of filter nodes produced, and one of them naming
@@ -337,34 +403,84 @@ namespace engine::scene {
 				continue;
 			}
 
-			if (IsTransparent(instances[index])) {
-				// Filled from the back, so both halves are written in one pass
-				// without knowing either count in advance.
-				order[--transparent] = index;
-			} else {
-				order[opaque++] = index;
-			}
+			// Filled from both ends, so both halves are written in one pass without
+			// knowing either count in advance. Written to both places, of which one is
+			// written again: glass among walls is no pattern a branch could be guessed by.
+			const bool through =
+				known ? (kept[index] & RowFacts::TRANSPARENT) != 0 : IsTransparent(instances[index]);
+			placed[opaque] = index;
+			placed[transparent - 1] = index;
+			opaque += through ? 0 : 1;
+			transparent -= through ? 1 : 0;
 		}
 
 		if (opaque == from.size()) {
 			return opaque;
 		}
 
-		// **The tail came out reversed, and a stable sort preserves that.**
-		// This looked unnecessary until a test put three panes at one distance
-		// and got them back `{2, 1, 0}`: stability only promises that *equal*
-		// elements keep the order they were given, and the order they were given
-		// was backwards. Reversing here is what makes "equal distances keep
-		// world order" true, and that is what makes a recording of a scene with
-		// coincident transparent faces replay.
-		SortTransparent(instances, eye, std::span<uint32_t>(order).subspan(opaque));
+		// Rows equally far away keep world order, which is what makes a recording of a
+		// scene with coincident transparent faces replay.
+		const std::span<uint32_t> blended = std::span<uint32_t>(order).subspan(opaque);
+		if (known)
+			SortTransparent(
+				instances.size(),
+				blended,
+				[facts](uint32_t index) -> const core::Vector3 & { return facts->PlaceOf(index); },
+				farness
+			);
+		else
+			SortTransparent(instances.size(), blended, PlaceIn(instances), farness);
 
 		return opaque;
 	}
 
-	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
-		const auto casts = [instances](uint32_t index) {
-			return index < instances.size() && instances[index].CastShadow;
+	size_t OrderSubset(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &eye,
+		std::vector<uint32_t> &order,
+		const RowFacts *facts
+	) {
+		return OrderBy(instances, from, order, facts, DistanceFrom(eye));
+	}
+
+	size_t OrderSubset(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &eye,
+		std::vector<uint32_t> &order
+	) {
+		return OrderSubset(instances, from, eye, order, nullptr);
+	}
+
+	size_t OrderAlong(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &along,
+		std::vector<uint32_t> &order,
+		const RowFacts *facts
+	) {
+		return OrderBy(instances, from, order, facts, [along](const core::Vector3 &position) {
+			return position.Dot(along);
+		});
+	}
+
+	size_t OrderAlong(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &along,
+		std::vector<uint32_t> &order
+	) {
+		return OrderAlong(instances, from, along, order, nullptr);
+	}
+
+	size_t PartitionCasters(
+		std::span<const DrawInstance> instances, std::span<uint32_t> order, const RowFacts *facts
+	) {
+		const bool known = facts != nullptr && facts->Count() == instances.size();
+		const auto casts = [instances, known, facts](uint32_t index) {
+			return known ? facts->Has(index, RowFacts::CASTS)
+						 : index < instances.size() && instances[index].CastShadow;
 		};
 
 		// A uniform run is already partitioned. `stable_partition` reserves a
@@ -384,10 +500,19 @@ namespace engine::scene {
 		);
 	}
 
-	size_t PartitionSurfaces(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
-		const auto shows = [instances](uint32_t index) {
-			return index < instances.size() && instances[index].Surface >= 0;
+	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
+		return PartitionCasters(instances, order, nullptr);
+	}
+
+	size_t PartitionSurfaces(
+		std::span<const DrawInstance> instances, std::span<uint32_t> order, const RowFacts *facts
+	) {
+		const bool known = facts != nullptr && facts->Count() == instances.size();
+		const auto shows = [instances, known, facts](uint32_t index) {
+			return known ? facts->Has(index, RowFacts::SURFACE)
+						 : index < instances.size() && instances[index].Surface >= 0;
 		};
+		if (known && !facts->Any(RowFacts::SURFACE)) return 0;
 
 		// **The scan first, because the common scene has no mirror in it.**
 		// `stable_partition` allocates a temporary buffer whatever it finds, and
@@ -402,6 +527,10 @@ namespace engine::scene {
 			return !shows(index);
 		});
 		return static_cast<size_t>(std::distance(boundary, order.end()));
+	}
+
+	size_t PartitionSurfaces(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
+		return PartitionSurfaces(instances, order, nullptr);
 	}
 
 	namespace {
@@ -503,7 +632,7 @@ namespace engine::scene {
 	namespace {
 		// Everything `render` binds per draw, so equal looks can share one. A
 		// collision only ends a run early.
-		uint64_t LookOf(const DrawInstance &instance) {
+		uint64_t StemOf(const DrawInstance &instance) {
 			uint64_t look = SIGNATURE_SEED;
 			const auto mix = [&look](uint32_t high, uint32_t low) {
 				look = MixSignature(look, Pair(high, low));
@@ -521,6 +650,8 @@ namespace engine::scene {
 				));
 			mix(BitsOf(instance.SpecularFactor), BitsOf(instance.TransmissionFactor));
 			mix(BitsOf(instance.IndexOfRefraction), BitsOf(instance.Thickness));
+			mix(instance.ScatterMap.Id(), BitsOf(instance.Scattering));
+			mix(BitsOf(instance.Sparkle), BitsOf(instance.SparkleGrains));
 			mix(instance.MaterialTexture0.Id(), instance.MaterialTexture1.Id());
 			mix(instance.Shader.Id(), instance.SourceWorld.Id());
 			mix(instance.MaterialParameterMask,
@@ -530,12 +661,24 @@ namespace engine::scene {
 					static_cast<uint8_t>(instance.LodStrategyMode),
 					0
 				));
-			if (instance.MaterialParameterMask != 0) {
-				for (size_t value = 0; value < std::size(instance.MaterialParameters); value += 2)
-					mix(BitsOf(instance.MaterialParameters[value]),
-						BitsOf(instance.MaterialParameters[value + 1]));
-			}
 			return look;
+		}
+
+		uint64_t WithValues(uint64_t look, const DrawInstance &instance) {
+			if (instance.MaterialParameterMask == 0) return look;
+			for (size_t value = 0; value < std::size(instance.MaterialParameters); value += 2)
+				look = MixSignature(
+					look,
+					Pair(
+						BitsOf(instance.MaterialParameters[value]),
+						BitsOf(instance.MaterialParameters[value + 1])
+					)
+				);
+			return look;
+		}
+
+		uint64_t LookOf(const DrawInstance &instance) {
+			return WithValues(StemOf(instance), instance);
 		}
 
 		// Whether two rows feed `LookOf` the same fields, compared bit for bit.
@@ -556,7 +699,9 @@ namespace engine::scene {
 				!bits(left.SpecularFactor, right.SpecularFactor) ||
 				!bits(left.TransmissionFactor, right.TransmissionFactor) ||
 				!bits(left.IndexOfRefraction, right.IndexOfRefraction) ||
-				!bits(left.Thickness, right.Thickness) ||
+				!bits(left.Thickness, right.Thickness) || !name(left.ScatterMap, right.ScatterMap) ||
+				!bits(left.Scattering, right.Scattering) || !bits(left.Sparkle, right.Sparkle) ||
+				!bits(left.SparkleGrains, right.SparkleGrains) ||
 				!name(left.MaterialTexture0, right.MaterialTexture0) ||
 				!name(left.MaterialTexture1, right.MaterialTexture1) || !name(left.Shader, right.Shader) ||
 				!name(left.SourceWorld, right.SourceWorld) ||
@@ -570,6 +715,10 @@ namespace engine::scene {
 		}
 	}
 
+	uint64_t LookBesideValues(const DrawInstance &row) {
+		return StemOf(row);
+	}
+
 	void OrderByLabel(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
 		const auto label = [instances](uint32_t index) {
 			return index < instances.size() ? instances[index].ObjectLabel : 0;
@@ -580,12 +729,220 @@ namespace engine::scene {
 		}
 	}
 
-	bool
-	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage) {
+	void RowFacts::Take(size_t at, const DrawInstance &row) {
+		Facts[at] = uint8_t(
+			(IsTransparent(row) ? TRANSPARENT : 0) | (row.Surface >= 0 ? SURFACE : 0) |
+			(MayEndInImpostor(row) ? IMPOSTOR : 0) | (row.SkinCount != 0 ? SKINNED : 0) |
+			(row.CastShadow ? CASTS : 0)
+		);
+		Places[at] = row.Frame.Position;
+		Stems[at] = StemOf(row);
+		Hashes[at] = WithValues(Stems[at], row);
+	}
+
+	// Adds a row's facts to how many have each, or takes them away with -1.
+	void RowFacts::Tally(uint8_t facts, size_t by) {
+		for (size_t fact = 0; fact < With.size(); fact++)
+			With[fact] += (facts >> fact & 1) != 0 ? by : 0;
+	}
+
+	const RowFacts *RowFacts::Read(
+		std::span<const DrawInstance> rows,
+		uint64_t promise,
+		uint64_t from,
+		std::span<const uint32_t> written,
+		bool moved
+	) {
+		const bool same = promise != 0 && rows.size() == Rows && promise == Promise && rows.data() == Of;
+		// Whoever says what was written since then may have written it into another buffer.
+		const bool goesOn = promise != 0 && !same && from != 0 && from == Promise;
+		Of = rows.data();
+		Rows = rows.size();
+		Promise = promise;
+		if (!same && !goesOn) {
+			Ready = false;
+			return nullptr;
+		}
+		// Rows whose look goes from value to value leave a number behind each time, and are
+		// all read again before those are many.
+		constexpr size_t LEFT_LOOKS = 4096;
+		if (Ready && Numbers.size() > rows.size() + LEFT_LOOKS) Ready = false;
+		const auto numberOf = [this](uint64_t look) {
+			return Numbers.try_emplace(look, uint32_t(Numbers.size())).first->second;
+		};
+		constexpr size_t GRAIN = 2048;
+		if (std::exchange(Ready, true)) {
+			if (same) return this;
+			if (Facts.size() != rows.size()) {
+				for (size_t at = rows.size(); at < Facts.size(); at++)
+					Tally(Facts[at], size_t(-1));
+				Facts.resize(rows.size(), 0);
+				Places.resize(rows.size());
+				RowLooks.resize(rows.size());
+				Hashes.resize(rows.size());
+				Stems.resize(rows.size());
+			}
+			if (moved) {
+				// The walk below does not ask which of them stood still.
+				const auto elsewhere = [&] {
+					size_t count = 0;
+					for (size_t at = 0; at < rows.size(); at++)
+						count += Places[at] != rows[at].Frame.Position ? 1 : 0;
+					return count;
+				};
+				ENGINE_DELTA_ROWS("scene.rows.places", rows.size(), elsewhere());
+				parallel::Jobs::For(rows.size(), GRAIN, [&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++)
+						Places[at] = rows[at].Frame.Position;
+				});
+			}
+			size_t renewed = 0;
+			for (const uint32_t at : written) {
+				if (at >= rows.size()) continue;
+				const uint8_t facts = Facts[at];
+				const uint64_t look = Hashes[at];
+				const core::Vector3 place = Places[at];
+				Tally(facts, size_t(-1));
+				Take(at, rows[at]);
+				Tally(Facts[at], 1);
+				RowLooks[at] = numberOf(Hashes[at]);
+				renewed += facts != Facts[at] || look != Hashes[at] || place != Places[at] ? 1 : 0;
+			}
+			ENGINE_DELTA_ROWS("scene.rows.facts", written.size(), renewed);
+			LookCount = uint32_t(Numbers.size());
+			return this;
+		}
+		ENGINE_PROFILE_CAT("scene.row-facts", core::ProfileCategory::Render);
+		// arch-waiver delta-name: nothing is known of these rows yet, so every one is new
+		ENGINE_DELTA_ROWS("scene.rows.facts", rows.size(), rows.size());
+		Facts.resize(rows.size());
+		Places.resize(rows.size());
+		RowLooks.resize(rows.size());
+		Hashes.resize(rows.size());
+		Stems.resize(rows.size());
+		parallel::Jobs::For(
+			rows.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++)
+					Take(at, rows[at]);
+			},
+			2
+		);
+		With = {};
+		for (const uint8_t has : Facts)
+			Tally(has, 1);
+		Numbers.clear();
+		for (size_t at = 0; at < rows.size(); at++)
+			RowLooks[at] = at > 0 && Hashes[at] == Hashes[at - 1] ? RowLooks[at - 1] : numberOf(Hashes[at]);
+		LookCount = uint32_t(Numbers.size());
+		return this;
+	}
+
+	namespace {
 		// Fewer draws than this cost a frame next to nothing.
 		constexpr size_t MINIMUM_RUNS = 256;
+
+		// Puts the entries of each group together, keeping their order in it. `Groups` has the
+		// number of each entry's group, and `Starts` how many entries each group has.
+		void GatherGroups(std::span<uint32_t> order, LookGrouping &storage) {
+			uint32_t start = 0;
+			for (uint32_t &group : storage.Starts) {
+				const uint32_t size = group;
+				group = start;
+				start += size;
+			}
+			storage.Grouped.resize(order.size());
+			for (size_t at = 0; at < order.size(); at++)
+				storage.Grouped[storage.Starts[storage.Groups[at]]++] = order[at];
+			std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+		}
+
+		// Neighbours in an order that look alike: which look, and the first of them.
+		struct LookRun {
+			uint32_t Look;
+			uint32_t First;
+		};
+
+		// `GroupByLook` over known looks. Every entry of the order has to be a known row.
+		//
+		// The looks are counted and moved by runs: a count for each entry waits for the one before
+		// it wherever neighbours look alike, as they do where somebody built a wall of one thing.
+		bool GroupKnown(std::span<uint32_t> order, LookGrouping &storage, const RowFacts &facts) {
+			ENGINE_PROFILE_CAT("group looks.known", core::ProfileCategory::Render);
+			static thread_local std::vector<LookRun> runs;
+			// How many entries each look has here, and then where its next one goes. All zero
+			// between calls, as only the looks that were met are put back: a place has more
+			// looks than a view shows.
+			static thread_local std::vector<uint32_t> places;
+			// The looks as they first appear. With all room made, nothing below can fail and
+			// leave counts behind.
+			std::vector<uint32_t> &met = storage.Starts;
+			if (places.size() < facts.Looks()) places.resize(facts.Looks(), 0);
+			met.clear();
+			met.reserve(facts.Looks());
+			storage.Grouped.resize(order.size());
+			runs.resize(order.size() + 1);
+
+			const uint32_t *const looks = facts.AllLooks().data();
+			const uint32_t *const rows = order.data();
+			LookRun *const run = runs.data();
+			size_t count = 0;
+			uint32_t previous = std::numeric_limits<uint32_t>::max();
+			for (size_t at = 0; at < order.size(); at++) {
+				const uint32_t look = looks[rows[at]];
+				// Written for every entry and gone on from only where a run starts, as no
+				// branch could be guessed.
+				run[count] = {look, static_cast<uint32_t>(at)};
+				count += look != previous ? 1 : 0;
+				previous = look;
+			}
+			run[count].First = static_cast<uint32_t>(order.size());
+			if (count < MINIMUM_RUNS) return false;
+
+			uint32_t *const place = places.data();
+			for (size_t at = 0; at < count; at++) {
+				uint32_t &entries = place[run[at].Look];
+				if (entries == 0) met.push_back(run[at].Look);
+				entries += run[at + 1].First - run[at].First;
+			}
+			const bool worth = met.size() <= count / 2;
+			if (worth) {
+				uint32_t start = 0;
+				for (const uint32_t look : met)
+					start += std::exchange(place[look], start);
+				uint32_t *const grouped = storage.Grouped.data();
+				for (size_t at = 0; at < count; at++) {
+					uint32_t to = place[run[at].Look];
+					for (uint32_t from = run[at].First; from < run[at + 1].First; from++)
+						grouped[to++] = rows[from];
+					place[run[at].Look] = to;
+				}
+				std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+			}
+			for (const uint32_t look : met)
+				place[look] = 0;
+			return worth;
+		}
+	}
+
+	bool GroupByLook(
+		std::span<const DrawInstance> instances,
+		std::span<uint32_t> order,
+		LookGrouping &storage,
+		const RowFacts *facts
+	) {
 		constexpr size_t GRAIN = 2048;
 		if (order.size() < MINIMUM_RUNS) return false;
+		if (facts != nullptr && facts->Count() == instances.size()) {
+			// The highest bit of these is set for a row past the last one, which takes no
+			// comparison and so goes many at a time.
+			const auto last = static_cast<uint32_t>(facts->Count() - 1);
+			uint32_t past = 0;
+			for (const uint32_t row : order)
+				past |= (last - row) | row;
+			if ((past >> 31) == 0) return GroupKnown(order, storage, *facts);
+		}
 
 		// Each entry first asks whether it continues the previous entry's look,
 		// marked in `Groups` before that holds group numbers. Only an entry that
@@ -630,6 +987,7 @@ namespace engine::scene {
 		for (size_t at = 1; at < order.size(); at++)
 			if (storage.Groups[at] != 0) storage.Looks[at] = storage.Looks[at - 1];
 
+		ENGINE_PROFILE_CAT("group looks.number", core::ProfileCategory::Render);
 		// Number the looks as they first appear, stopping once there are too many
 		// for grouping to halve the draws.
 		storage.Known.clear();
@@ -650,29 +1008,28 @@ namespace engine::scene {
 			storage.Starts[storage.Groups[at]]++;
 		}
 
-		// A counting sort, which keeps each group's own order.
-		uint32_t start = 0;
-		for (uint32_t &group : storage.Starts) {
-			const uint32_t size = group;
-			group = start;
-			start += size;
-		}
-		storage.Grouped.resize(order.size());
-		for (size_t at = 0; at < order.size(); at++)
-			storage.Grouped[storage.Starts[storage.Groups[at]]++] = order[at];
-		std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+		GatherGroups(order, storage);
 		return true;
+	}
+
+	bool
+	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage) {
+		return GroupByLook(instances, order, storage, nullptr);
 	}
 
 	ScenePlan OrderScene(
 		std::span<const DrawInstance> instances,
 		const core::Vector3 &eye,
 		std::vector<uint32_t> &order,
-		LookGrouping *grouping
+		LookGrouping *grouping,
+		const RowRanks *ranks,
+		const RowFacts *facts
 	) {
 		ScenePlan plan;
 
-		const size_t opaque = OrderForDrawing(instances, eye, order);
+		const size_t opaque = ranks != nullptr && ranks->Count() == instances.size()
+								  ? OrderSubset(instances, ranks->Rows(), eye, order, facts)
+								  : OrderForDrawing(instances, eye, order);
 		plan.Opaque = static_cast<uint32_t>(opaque);
 		plan.Transparent = static_cast<uint32_t>(instances.size() - opaque);
 
@@ -680,9 +1037,9 @@ namespace engine::scene {
 		// `ScenePlan::TransparentSurfaces` for why they go last and what that
 		// costs.
 		if (plan.Transparent > 0) {
-			plan.TransparentSurfaces = static_cast<uint32_t>(
-				PartitionSurfaces(instances, std::span<uint32_t>(order.data() + opaque, plan.Transparent))
-			);
+			plan.TransparentSurfaces = static_cast<uint32_t>(PartitionSurfaces(
+				instances, std::span<uint32_t>(order.data() + opaque, plan.Transparent), facts
+			));
 
 			// **Grouped by index, which costs the blended tail part of its
 			// depth order and is worth it.** Two mirrors at different depths are
@@ -724,19 +1081,20 @@ namespace engine::scene {
 		// Physically right as well as necessary: nothing sees itself in its own
 		// reflection.
 		const std::span<uint32_t> head(order.data(), opaque);
-		plan.Surfaces = static_cast<uint32_t>(PartitionSurfaces(instances, head));
+		plan.Surfaces = static_cast<uint32_t>(PartitionSurfaces(instances, head, facts));
 		plan.Reflected = plan.Opaque - plan.Surfaces;
 
 		// Casters within the non-mirror run. Nested rather than replacing the
 		// partition above, for the reason `ScenePlan::SurfaceCasters` gives.
 		plan.ReflectedCasters =
-			static_cast<uint32_t>(PartitionCasters(instances, head.subspan(0, plan.Reflected)));
+			static_cast<uint32_t>(PartitionCasters(instances, head.subspan(0, plan.Reflected), facts));
 		if (grouping != nullptr) {
-			GroupByLook(instances, head.subspan(0, plan.ReflectedCasters), *grouping);
+			GroupByLook(instances, head.subspan(0, plan.ReflectedCasters), *grouping, facts);
 			GroupByLook(
 				instances,
 				head.subspan(plan.ReflectedCasters, plan.Reflected - plan.ReflectedCasters),
-				*grouping
+				*grouping,
+				facts
 			);
 		}
 
@@ -757,15 +1115,147 @@ namespace engine::scene {
 		return plan;
 	}
 
+	namespace {
+		// The runs of an order that hold plain things, and behind them those with no row.
+		enum SceneRun : size_t { CASTERS, SHADELESS, SURFACES, BLENDED, NOWHERE, SCENE_RUNS };
+
+		SceneRun RunOf(const DrawInstance &row) {
+			if (row.Surface >= 0) return SURFACES;
+			if (IsTransparent(row)) return BLENDED;
+			return row.CastShadow ? CASTERS : SHADELESS;
+		}
+
+		// An order cut into its runs, of which entries go from one to another.
+		struct RunsOfOrder {
+			ScenePlan &Plan;
+			std::vector<uint32_t> &Order;
+			std::vector<uint32_t> &Places;
+			// Behind the last entry of each run.
+			std::array<uint32_t, SCENE_RUNS> Ends;
+			// How far the surfaces went.
+			int32_t Shifted = 0;
+
+			SceneRun At(uint32_t place) const {
+				size_t run = CASTERS;
+				while (place >= Ends[run])
+					run++;
+				return static_cast<SceneRun>(run);
+			}
+
+			void Put(uint32_t row, uint32_t place) {
+				Order[place] = row;
+				Places[row] = place;
+			}
+
+			// Moves all surfaces by one place, as each of their ranges is one thing. The free place
+			// is before the first of them, or behind the last.
+			void Shift(bool back) {
+				const uint32_t first = Ends[SHADELESS], end = Ends[SURFACES];
+				if (back)
+					for (uint32_t place = first + 1; place < end; place++)
+						Put(Order[place], place - 1);
+				else
+					for (uint32_t place = end - 1; place > first; place--)
+						Put(Order[place - 1], place);
+				Shifted += back ? -1 : 1;
+			}
+
+			// Takes a row to another run. Each run on the way gives the place at its one end for
+			// the one at its other.
+			void Take(uint32_t row, SceneRun to) {
+				uint32_t hole = Places[row];
+				size_t run = At(hole);
+				for (; run < to; run++) {
+					const uint32_t last = Ends[run] - 1;
+					if (run == SURFACES) {
+						Shift(true);
+					} else if (hole != last)
+						Put(Order[last], hole);
+					hole = last;
+					Ends[run]--;
+				}
+				for (; run > to; run--) {
+					const uint32_t first = Ends[run - 1];
+					if (run == SURFACES) {
+						Shift(false);
+					} else if (hole != first)
+						Put(Order[first], hole);
+					hole = first;
+					Ends[run - 1]++;
+				}
+				Put(row, hole);
+			}
+		};
+	}
+
+	bool KeepSceneOrder(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> written,
+		ScenePlan &plan,
+		std::vector<uint32_t> &order,
+		std::vector<uint32_t> &places
+	) {
+		const auto had = static_cast<uint32_t>(order.size()), has = static_cast<uint32_t>(instances.size());
+		if (plan.TransparentSurfaces != 0 || places.size() != had || plan.Opaque + plan.Transparent != had)
+			return false;
+		RunsOfOrder runs{plan, order, places, {plan.ReflectedCasters, plan.Reflected, plan.Opaque, had, had}};
+		const auto stands = [&](uint32_t row) { return places[row] < had && order[places[row]] == row; };
+		size_t fresh = 0;
+		for (const uint32_t row : written) {
+			if (row >= has) return false;
+			const SceneRun to = RunOf(instances[row]);
+			if (row >= had) {
+				if (to == SURFACES) return false;
+				fresh++;
+				continue;
+			}
+			if (!stands(row)) return false;
+			if (to != SURFACES && runs.At(places[row]) != SURFACES) continue;
+			// A surface may be written where it stands in the range it belongs to.
+			if (to != runs.At(places[row]) || instances[row].Surface >= int32_t(MAX_SURFACES)) return false;
+			const SurfaceRun &own = plan.Runs[instances[row].Surface];
+			const uint32_t in = places[row] - own.OpaqueFirst;
+			if (IsTransparent(instances[row]) || places[row] < own.OpaqueFirst || in >= own.OpaqueCount ||
+				(in < own.OpaqueCasters) != instances[row].CastShadow)
+				return false;
+		}
+		if (has > had && fresh != has - had) return false;
+		for (uint32_t row = has; row < had; row++)
+			if (!stands(row) || runs.At(places[row]) == SURFACES) return false;
+
+		// New rows come from behind the last run, and the ones that are gone end there.
+		if (has > had) {
+			order.resize(has);
+			places.resize(has);
+			for (uint32_t row = had; row < has; row++)
+				runs.Put(row, row);
+			runs.Ends[NOWHERE] = has;
+		}
+		for (const uint32_t row : written)
+			if (const SceneRun to = RunOf(instances[row]); to != SURFACES) runs.Take(row, to);
+		for (uint32_t row = has; row < had; row++)
+			runs.Take(row, NOWHERE);
+		order.resize(has);
+		places.resize(has);
+		if (runs.Shifted != 0)
+			for (SurfaceRun &run : plan.Runs)
+				if (run.OpaqueCount != 0) run.OpaqueFirst += static_cast<uint32_t>(runs.Shifted);
+		plan.ReflectedCasters = runs.Ends[CASTERS];
+		plan.Reflected = runs.Ends[SHADELESS];
+		plan.Opaque = runs.Ends[SURFACES];
+		plan.Transparent = runs.Ends[BLENDED] - runs.Ends[SURFACES];
+		return true;
+	}
+
 	bool AnyLodHider(std::span<const DrawInstance> instances) {
 		return std::any_of(instances.begin(), instances.end(), [](const DrawInstance &instance) {
 			return instance.LodHideDistance > 0.0f;
 		});
 	}
 
-	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye) {
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye, float scale) {
 		if (!(instance.LodHideDistance > 0.0f)) return false;
-		return (instance.Frame.Position - eye).Magnitude() >= instance.LodHideDistance;
+		return (instance.Frame.Position - eye).Magnitude() * scale >= instance.LodHideDistance;
 	}
 
 	void HideByDistance(
@@ -773,7 +1263,8 @@ namespace engine::scene {
 		const core::Vector3 &eye,
 		std::vector<DrawInstance> &out,
 		std::span<const uint32_t> marked,
-		std::vector<uint32_t> *retained
+		std::vector<uint32_t> *retained,
+		float scale
 	) {
 		out.clear();
 		out.reserve(instances.size());
@@ -784,7 +1275,7 @@ namespace engine::scene {
 		size_t nextMark = 0;
 		for (size_t index = 0; index < instances.size(); ++index) {
 			const DrawInstance &instance = instances[index];
-			if (PastHideDistance(instance, eye)) continue;
+			if (PastHideDistance(instance, eye, scale)) continue;
 			if (retained) {
 				while (nextMark < marked.size() && marked[nextMark] < index)
 					++nextMark;
@@ -793,5 +1284,129 @@ namespace engine::scene {
 			}
 			out.push_back(instance);
 		}
+	}
+
+	uint64_t NearRows::PromiseOf(uint64_t promise) const {
+		// No other list has the promise of the whole one, as another number is mixed in.
+		return promise == 0 ? 0 : NonzeroSignature(MixSignature(MixSignature(promise, 0x4E656172), Choice));
+	}
+
+	void NearRows::TakeOut(uint32_t row) {
+		const uint32_t place = std::exchange(Places[row], NOWHERE);
+		if (place + 1 != Kept.size()) {
+			Kept[place] = Kept.back();
+			KeptRows[place] = KeptRows.back();
+			Places[KeptRows[place]] = place;
+			Renewed.push_back(place);
+		}
+		Kept.pop_back();
+		KeptRows.pop_back();
+		Crossed = true;
+	}
+
+	void NearRows::Append(const DrawInstance &instance, uint32_t row) {
+		Places[row] = static_cast<uint32_t>(Kept.size());
+		Renewed.push_back(Places[row]);
+		Kept.push_back(instance);
+		KeptRows.push_back(row);
+		Crossed = true;
+	}
+
+	void NearRows::Follow(
+		std::span<const DrawInstance> rows,
+		const core::Vector3 &eye,
+		float scale,
+		std::span<const uint32_t> written
+	) {
+		const auto has = static_cast<uint32_t>(rows.size());
+		for (uint32_t row = has; row < Places.size(); row++)
+			if (Places[row] != NOWHERE) TakeOut(row);
+		while (!Hiders.empty() && Hiders.back().Row >= has)
+			Hiders.pop_back();
+		Places.resize(has, NOWHERE);
+		for (const uint32_t row : written) {
+			if (row >= has) continue;
+			const DrawInstance &instance = rows[row];
+			const auto hider = std::ranges::lower_bound(Hiders, row, {}, &Hider::Row);
+			const bool known = hider != Hiders.end() && hider->Row == row;
+			const Hider now{instance.Frame.Position, instance.LodHideDistance, row};
+			if (!(instance.LodHideDistance > 0.0f)) {
+				if (known) Hiders.erase(hider);
+				if (Places[row] == NOWHERE) {
+					Append(instance, row);
+					continue;
+				}
+			} else if (known)
+				*hider = now;
+			else
+				Hiders.insert(hider, now);
+			if (Places[row] == NOWHERE) continue;
+			Kept[Places[row]] = instance;
+			Renewed.push_back(Places[row]);
+		}
+		for (const Hider &hider : Hiders) {
+			const bool hidden = (hider.Place - eye).Magnitude() * scale >= hider.Distance;
+			if (hidden == (Places[hider.Row] == NOWHERE)) continue;
+			if (hidden)
+				TakeOut(hider.Row);
+			else
+				Append(rows[hider.Row], hider.Row);
+		}
+	}
+
+	uint64_t NearRows::Read(
+		std::span<const DrawInstance> rows,
+		uint64_t promise,
+		const core::Vector3 &eye,
+		float scale,
+		uint64_t from,
+		std::span<const uint32_t> written
+	) {
+		const bool same = promise != 0 && promise == Promise && rows.size() == Places.size();
+		const bool told = !same && promise != 0 && from != 0 && from == Promise;
+		Before = 0;
+		Renewed.clear();
+		Crossed = false;
+		Held = Kept.size();
+		if (same || told) {
+			const uint64_t before = PromiseOf(Promise);
+			Follow(rows, eye, scale, same ? std::span<const uint32_t>{} : written);
+			ENGINE_DELTA_ROWS("scene.rows.near", Hiders.size(), Renewed.size());
+			// One promise of the whole list goes with many choices, as the eye moves.
+			if (Crossed) Choice++;
+			Promise = promise;
+			if (told || Crossed) Before = before;
+			return PromiseOf(promise);
+		}
+		HideByDistance(rows, eye, Kept, {}, nullptr, scale);
+		Hiders.clear();
+		KeptRows.clear();
+		Places.assign(rows.size(), NOWHERE);
+		for (uint32_t row = 0; row < rows.size(); row++) {
+			const DrawInstance &instance = rows[row];
+			if (instance.LodHideDistance > 0.0f)
+				Hiders.push_back({instance.Frame.Position, instance.LodHideDistance, row});
+			if (PastHideDistance(instance, eye, scale)) continue;
+			Places[row] = static_cast<uint32_t>(KeptRows.size());
+			KeptRows.push_back(row);
+		}
+		ENGINE_DELTA_ROWS("scene.rows.near", rows.size(), Kept.size());
+		Promise = promise;
+		Choice++;
+		return PromiseOf(promise);
+	}
+
+	void NearRows::Carry(std::span<const uint32_t> marked, std::vector<uint32_t> &retained) const {
+		retained.clear();
+		for (const uint32_t row : marked)
+			if (row < Places.size() && Places[row] != NOWHERE) retained.push_back(Places[row]);
+		std::sort(retained.begin(), retained.end());
+	}
+
+	void NearRows::Clear() {
+		// The number of the choice goes on, so that no old promise is given again.
+		const uint64_t choice = Choice;
+		*this = {};
+		Choice = choice;
 	}
 }

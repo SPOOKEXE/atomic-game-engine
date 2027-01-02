@@ -4,6 +4,7 @@
 #include <engine/imagegraph/AngGraph.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -30,6 +31,41 @@ namespace engine::imagegraph {
 			}
 			return label;
 		}
+
+		// What each kind is for, in the order of NODE_KIND_IDS.
+		constexpr std::array<std::string_view, NODE_KIND_IDS.size()> KIND_SUMMARIES{
+			"An image file, a saved graph's output or an image of the world",
+			"One colour everywhere",
+			"Another width and height, with the whole image kept",
+			"A rectangle cut out of the image",
+			"Moves, scales and turns the image round a pivot",
+			"Mirrors the image from side to side or from top to bottom",
+			"Lays one image over another in one of eight modes",
+			"Clouds of value or gradient noise, or the streaks of gabor noise",
+			"Cells round scattered points: stones, scales, cracks",
+			"From black to white along a line or out from a point",
+			"Straight bands or rings, which noise may bend",
+			"Gives each brightness a colour",
+			"Stretches or squeezes the range of the channels",
+			"Arithmetic on two images, or on one and a value",
+			"Puts an image together from single channels of others",
+			"Turns light to dark and dark to light",
+			"Softens the image",
+			"Makes a normal map from a height",
+			"Pushes pixels aside as a second image says",
+			"One vertex attribute of a mesh, drawn over its UVs",
+			"Reads an image at the places another image names",
+			"Capsules on a mesh's surface, drawn over its UVs",
+			"A mesh's position, normal, curvature, occlusion, pieces or what an eye sees of it",
+			"Throws a picture onto a mesh as a decal",
+			"Bends the tones along a curve through points",
+			"Adds a detail normal map to a base",
+			"A smaller image, made as its kind of map needs",
+			"Strews copies of a stamp over a canvas that tiles",
+			"Ridges of one width that wind and fork: coral, sand ripples, stripes",
+			"Turn and distance round a point: a generator that reads it as Vector makes rays and rings",
+		};
+		static_assert(!KIND_SUMMARIES.back().empty(), "a node kind has no summary");
 
 		// The ang value a property holds on the canvas, and the widget hint for it.
 		ang::Value GraphParamValue(const PropertySpec &spec, const InputValue &input) {
@@ -173,6 +209,12 @@ namespace engine::imagegraph {
 	const ang::Registry &GraphTypes() {
 		static const ang::Registry TYPES = BuildGraphTypes();
 		return TYPES;
+	}
+
+	std::string_view KindSummary(std::string_view kind) {
+		const auto found = std::find(NODE_KIND_IDS.begin(), NODE_KIND_IDS.end(), kind);
+		return found == NODE_KIND_IDS.end() ? std::string_view{}
+											: KIND_SUMMARIES[size_t(found - NODE_KIND_IDS.begin())];
 	}
 
 	ang::Value GraphParam(const ang::NodeInstance &node, std::string_view key) {

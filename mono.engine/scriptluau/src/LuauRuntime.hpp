@@ -10,7 +10,15 @@
 
 struct lua_State;
 
+namespace Luau::CodeGen {
+	struct HostIrHooks;
+}
+
 namespace engine::script {
+
+	// What the code generator may compute in place of a call of a `Vector3`'s
+	// member. See `LuauNativeVector.cpp`.
+	Luau::CodeGen::HostIrHooks NativeVectorHooks();
 
 	class LuauRuntime final : public Runtime {
 	  public:
@@ -28,12 +36,15 @@ namespace engine::script {
 		bool Heartbeat(float delta) override;
 		bool RenderStepped(float delta) override;
 		void FireOriginMoved(const core::Vector3 &shift) override;
+		void CompileAhead(std::span<const std::string_view> programs) override;
 
 		Language Which() const override {
 			return Language::Luau;
 		}
 
 		bool NativeCode() const override;
+
+		Debugger TakeDebugger() override;
 
 		ScriptSurface Surface() const override;
 
@@ -68,6 +79,16 @@ namespace engine::script {
 		void ReleaseCharacter(ecs::Entity humanoid) override;
 
 	  private:
+		// Runs one host entry under `GuardLuauHost`, leaving what it threw in
+		// `Error`.
+		template <class Work> bool Guarded(Work &&work);
+
+		// The entries of the same names, inside their guard.
+		bool RunChunk(std::string_view source, std::string_view name);
+		bool Beat(float delta);
+		bool RenderBeat(float delta);
+		void OriginMoved(const core::Vector3 &shift);
+
 		// Both `Invoke`s; a null `result` lets the handler run as a coroutine.
 		bool InvokeCallback(HostCallback callback, HostArguments arguments, HostValue *result);
 

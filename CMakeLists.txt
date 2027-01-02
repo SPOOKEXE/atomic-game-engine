@@ -24,6 +24,9 @@ if(NOT MONO_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
 		"  docs/RELEASING.md is what that file means.")
 endif()
 
+# Before project(), which runs the first compiler checks.
+include("${CMAKE_CURRENT_SOURCE_DIR}/mono.build/ConfigureLock.cmake")
+
 project(atomic
 	VERSION ${MONO_VERSION}
 	DESCRIPTION "A 3D game engine for Roblox developers"
@@ -46,7 +49,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "GN
    NOT CMAKE_CROSSCOMPILING AND
    NOT (MONO_FUZZ_GUI OR MONO_FUZZ_BAKE OR MONO_FUZZ_SHADER OR MONO_FUZZ_PRESENTATION OR
         MONO_FUZZ_PORTAL_EXCHANGE OR MONO_FUZZ_WEATHER OR MONO_FUZZ_PROCEDURAL OR
-        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE OR MONO_FUZZ_VIDEO))
+        MONO_FUZZ_PROCEDURAL_DESCRIPTION OR MONO_FUZZ_PROCEDURAL_STATE OR MONO_FUZZ_VIDEO OR
+        MONO_FUZZ_SCENE OR MONO_FUZZ_INPUT_ACTIONS OR MONO_FUZZ_DEVICE_FEED OR
+        MONO_FUZZ_SURFACE_MASKS OR MONO_FUZZ_VEGETATION OR MONO_FUZZ_CELL_BUNDLE OR
+        MONO_FUZZ_ASSETS OR MONO_FUZZ_WATER OR MONO_FUZZ_SHARDS OR MONO_FUZZ_PEERS))
 	message(FATAL_ERROR
 		"Linux builds use GCC; this configure picked ${CMAKE_CXX_COMPILER_ID} (${CMAKE_CXX_COMPILER}).\n"
 		"  Reconfigure without a compiler override: `cmake --preset <name> --fresh`.")
@@ -66,9 +72,12 @@ option(MONO_BUILD_TESTS  "Build the test binaries"     ON)
 # binaries nobody times is a longer build for nothing - `just bench` turns it on
 # for the preset it uses.
 option(MONO_BUILD_BENCH  "Build the benchmark binaries" OFF)
+# On in `release`. Off elsewhere: with loose files a changed shader or demo needs no link.
+option(MONO_SINGLE_FILE  "Put what a shipped program reads inside it, so that it is one file" OFF)
 # Set by the `sims` presets, which turn every program off as well.
 option(MONO_SIMS_ONLY    "Configure physics, deform and what they link, and nothing else" OFF)
 option(MONO_TRACY        "Compile in the Tracy client" ON)
+option(MONO_FUZZ_SCENE "Build the readers of rows, graphs and baked programs with libFuzzer and sanitizers" OFF)
 option(MONO_WERROR       "Treat warnings as errors"    OFF)
 
 # The heap profiler's allocator hooks - core/HeapProfile.hpp.
@@ -257,8 +266,17 @@ set(MONO_UNITY_BATCH "8" CACHE STRING "Source files per concatenated translation
 #
 # ccache handles a PCH compile only where `sloppiness` permits it, which the
 # launcher below already sets for the two vendored targets that carry one.
-# Under GCC with ccache, the launcher block turns every PCH off; it says why.
+# Under GCC with ccache, the launcher block turns per-target PCHs off; it says why.
 option(MONO_PCH "Precompile the standard headers, where there is no unity build" ON)
+
+# GCC on Linux shares two .gch files between all first-party targets instead. See
+# mono_share_precompiled_headers. A preset with a unity build never gets them, so
+# `ci` still compiles each test source against only the headers it includes.
+set(MONO_SHARED_PCH OFF)
+if(MONO_PCH AND NOT MONO_UNITY_BUILD AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+	CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+	set(MONO_SHARED_PCH ON)
+endif()
 
 set(MONO_DEBUG_INFO "full" CACHE STRING "Debug information in first-party objects: full or line-tables")
 set_property(CACHE MONO_DEBUG_INFO PROPERTY STRINGS full line-tables)
@@ -333,13 +351,28 @@ set(MONO_STAGE_ROOT "${CMAKE_BINARY_DIR}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/lib")
 set(MONO_SHADER_STAGE "${CMAKE_BINARY_DIR}/shaderstage")
 
+# Compiled shaders are cached outside the build trees, in the main checkout. A
+# linked worktree's `.git` is a file naming the repository it belongs to, so
+# every worktree finds the same directory and compiles only what differs.
+set(MONO_SHADER_CACHE_DIR "${CMAKE_SOURCE_DIR}/.cache/shaders")
+if(EXISTS "${CMAKE_SOURCE_DIR}/.git" AND NOT IS_DIRECTORY "${CMAKE_SOURCE_DIR}/.git")
+	file(READ "${CMAKE_SOURCE_DIR}/.git" git_link)
+	if(git_link MATCHES "^gitdir: (/.+)/\\.git/worktrees/[^/\n]+\n*$" AND IS_DIRECTORY "${CMAKE_MATCH_1}")
+		set(MONO_SHADER_CACHE_DIR "${CMAKE_MATCH_1}/.cache/shaders")
+	endif()
+endif()
+
 # Applied by mono_add_library and mono_add_program, and therefore to first-party
 # targets only. target_compile_options land after CMAKE_CXX_FLAGS_<CONFIG> on the
 # command line, so the optimisation level chosen here wins over the build type's.
 if(MSVC)
 	# Unity translation units can exceed COFF's default section count before
 	# their source size becomes a useful reason to split the owning module.
-	set(MONO_COMPILE_OPTIONS /W4 /permissive- /bigobj)
+	#
+	# 4324 says that `alignas` padded a struct, which is what it is there for. 4702
+	# finds code that no instance of a template or an inlined call gets to, and the
+	# `return 0` after a Luau error that other compilers want to see.
+	set(MONO_COMPILE_OPTIONS /W4 /wd4324 /wd4702 /permissive- /bigobj)
 	if(MONO_WERROR)
 		list(APPEND MONO_COMPILE_OPTIONS /WX)
 	endif()
@@ -421,8 +454,13 @@ endif()
 # whenever Capture.cpp landed in the same concatenated unit ahead of it.
 # Applied beside MONO_COMPILE_OPTIONS, so first-party targets only; no
 # first-party source uses the raw macros.
+#
+# Windows 10 is the oldest one the engine runs on, and asio takes Windows 7 when
+# nobody says. The C library's `getenv` and `sscanf` are used with care and have no
+# portable `_s` twin, so MSVC need not advise one.
 if(WIN32)
-	set(MONO_COMPILE_DEFINITIONS NOMINMAX WIN32_LEAN_AND_MEAN)
+	set(MONO_COMPILE_DEFINITIONS
+		NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # The compiler cache, if there is one.
@@ -479,11 +517,10 @@ endif()
 # requests dependency files with `-MD`, which is what depend mode hashes.
 # Direct hits still work; a miss compiles once instead of expanding the PCH.
 #
-# PCH regeneration must remove its old output before calling ccache. GCC's
-# -include otherwise finds that same .gch as an input, which changes during
-# compilation and prevents caching both the PCH and its unchanged consumers.
-# CompilerCache.cmake handles only that generation step; ordinary compiles
-# retain their PCH. A cached regeneration restores identical PCH bytes.
+# CompilerCache.cmake compiles a GCC .gch without the cache and writes a digest of
+# its headers to `<name>.gch.sum`. `CCACHE_PCH_EXTSUM=true` makes ccache hash that
+# file instead of the .gch, whose bytes differ on every compile, so objects keep
+# their entries when a .gch is rebuilt and share them with other checkouts.
 #
 # Passed through the compiler launcher rather than left to each developer's
 # `ccache.conf`, so the setting travels with the build. A machine-local config
@@ -510,6 +547,17 @@ if(MSVC AND MONO_CCACHE)
 		CMAKE_C_FLAGS_RELWITHDEBINFO CMAKE_CXX_FLAGS_RELWITHDEBINFO)
 		string(REPLACE "/Zi" "/Z7" ${flagVariable} "${${flagVariable}}")
 	endforeach()
+endif()
+
+# GCC collects its own garbage as it compiles, first at a 128 MiB heap and then
+# each time the heap doubles. Starting at 512 MiB and tripling skips most of those
+# passes: 160 first-party objects took 463 CPU-seconds instead of 542, for objects
+# of the same size, a 6 MiB higher median and a 200 MiB higher peak per compiler.
+# Set before the vendor tree, which is most of a cold build.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_ID STREQUAL "GNU")
+	add_compile_options(
+		"$<$<COMPILE_LANGUAGE:C,CXX>:--param=ggc-min-heapsize=524288>"
+		"$<$<COMPILE_LANGUAGE:C,CXX>:--param=ggc-min-expand=200>")
 endif()
 
 if(MONO_CCACHE)
@@ -542,14 +590,16 @@ if(MONO_CCACHE)
 						-Xclang -fno-pch-timestamp)
 				endif()
 			endforeach()
-			# **No precompiled headers under GCC, because GCC's PCH defeats the cache.**
+			# **No per-target precompiled headers under GCC: its PCH defeats the cache.**
 			# Two identical compiles of one `.gch` differ in content (ASLR or not), and
 			# every source using it hashes those bytes. Each time a PCH is compiled
 			# rather than restored, every object in its target misses and is stored again,
 			# about 90 MB of `.gch` per target included. PCH entries are only touched when
 			# the PCH itself rebuilds, so LRU evicts them first and the next rebuild misses:
 			# the cache fills itself. `mono.tools/cachemiss` shows it as `pch_hash`.
-			# Set before the vendor tree, so glslang's and SDL's own PCHs go too.
+			# Set before the vendor tree, so glslang's and SDL's own PCHs go too. The two
+			# shared .gch files escape both costs: CompilerCache.cmake keeps them out of
+			# the cache and gives ccache a stable digest to hash in place of their bytes.
 			if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 				set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
 			endif()
@@ -561,8 +611,8 @@ if(MONO_CCACHE)
 		set(CMAKE_CXX_COMPILER_LAUNCHER ${MONO_CACHE_LAUNCHER})
 		message(STATUS "compiler cache: ${MONO_COMPILER_CACHE}")
 
-		# Runs before any compile: evicts entries unused for 48 hours (once an hour), then
-		# fails the build when ccache is nearly full.
+		# Runs before any compile: evicts entries unused for 48 hours (once an hour, and
+		# only from a cache that is filling up), then fails the build when ccache is nearly full.
 		# The dependencies are added at the end of this file, once every target
 		# exists. See mono.build/CompilerCacheGuard.cmake.
 		if(MONO_COMPILER_CACHE_NAME STREQUAL "ccache")
@@ -588,6 +638,17 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/mono.build")
 # Concurrent builds of one tree corrupt Ninja's deps log; see the module.
 include(NinjaLock)
 
+# Without it a Windows program needs the Visual C++ runtime installed. Before any target,
+# and for the vendored projects too: one process cannot hold objects of both kinds.
+option(MONO_STATIC_CRT "Link the MSVC runtime into every program" ${MONO_SINGLE_FILE})
+if(NOT MSVC)
+	set(MONO_STATIC_CRT OFF)
+endif()
+if(MONO_STATIC_CRT)
+	set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+	set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 include(MonoVendor)
 
 # Apply link choices after vendor targets exist, before first-party targets do.
@@ -606,6 +667,7 @@ mono_vendor_thin(Luau.Bytecode)
 mono_vendor_thin(Luau.Compiler)
 mono_vendor_thin(Luau.VM)
 mono_vendor_thin(harfbuzz)
+mono_vendor_thin(vendor_imgui_core)
 mono_vendor_thin(vendor_imgui)
 mono_vendor_thin(spdlog)
 mono_vendor_thin(rbxl_zstd)
@@ -628,7 +690,7 @@ mono_vendor_object_debug(Catch2)
 # MONO_GLSLC_DEPENDS is what makes a shader rebuild when the compiler it was
 # built with changes. Without it, bumping shaderc leaves every .spv stale.
 set(MONO_GLSLC_DEPENDS "")
-if(MONO_BUILD_CLIENT)
+if(MONO_BUILD_CLIENT AND NOT EMSCRIPTEN)
 	if(MONO_VENDORED_GLSLC)
 		set(MONO_GLSLC "$<TARGET_FILE:glslc_exe>")
 		# Shader steps depend on the compiler's hash rather than its binary, so
@@ -661,6 +723,7 @@ if(MONO_BUILD_CLIENT)
 	endif()
 endif()
 include(MonoLibrary)
+include(Bundle)
 
 if(MONO_BUILD_TESTS)
 	enable_testing()
@@ -671,9 +734,7 @@ endif()
 # the same way and is discovered by the same listing.
 if(MONO_BUILD_TESTS OR MONO_BUILD_BENCH)
 	add_subdirectory(mono.build/testmain)
-endif()
-
-if(MONO_BUILD_BENCH)
+	# Tests need it too: `bench_selection_fixture` is a small real benchmark binary.
 	add_subdirectory(mono.build/benchmain)
 endif()
 
@@ -741,8 +802,9 @@ endif()
 # the server one, so it needs a graphics stack and nothing else. A tree with a
 # client and no server still gets a launcher - with the Host mode greyed out and
 # saying why, which is what `Descriptions::Failure` is for.
-if(MONO_BUILD_CLIENT)
+if(MONO_BUILD_CLIENT AND NOT EMSCRIPTEN)
 	add_subdirectory(mono.launcher)
+	add_subdirectory(mono.installer)
 endif()
 
 # The content origin. `shared` tier rather than `server`, so the tier rule
@@ -751,13 +813,16 @@ endif()
 # The server links this library for an attached origin, and the client-gated
 # contentimport tool links it to publish assets. MONO_BUILD_CDN controls the
 # executable separately, so neither configuration needs to stage that program.
-if(MONO_BUILD_CDN OR MONO_BUILD_SERVER OR MONO_BUILD_CLIENT)
+if((MONO_BUILD_CDN OR MONO_BUILD_SERVER OR MONO_BUILD_CLIENT) AND NOT EMSCRIPTEN)
 	add_subdirectory(mono.cdn)
 endif()
 
 # The test runner and the architecture check. Built always, not only under
 # MONO_BUILD_TESTS: the runner is a tool, and `just test` needs it to exist.
-if(NOT MONO_SIMS_ONLY)
+if(EMSCRIPTEN)
+	# The page around the client. The tools run on this machine, so a native build makes them.
+	add_subdirectory(mono.browserclient)
+elseif(NOT MONO_SIMS_ONLY)
 	add_subdirectory(mono.tools)
 endif()
 
@@ -770,6 +835,12 @@ mono_check_all_tiers()
 # a module that owns *none* - which is a module `_mono_add_shaders` returns early
 # for and therefore never revisits.
 mono_prune_shader_stage()
+
+# Every module and program has said by now what goes inside the shipped ones.
+mono_finish_bundle()
+
+# Hand the two shared precompiled headers to every target that can use one.
+mono_share_precompiled_headers()
 
 # The checked-in expectation mono.tools/architecture/ compares against.
 mono_write_target_graph("${CMAKE_BINARY_DIR}/target-graph.json")
@@ -789,6 +860,8 @@ endif()
 message(STATUS "  debuginfo  ${MONO_DEBUG_INFO}")
 if(MONO_UNITY_BUILD)
 	message(STATUS "  headers    unity build, ${MONO_UNITY_BATCH} sources per unit")
+elseif(MONO_SHARED_PCH)
+	message(STATUS "  headers    precompiled, shared by every target")
 elseif(MONO_PCH AND CMAKE_DISABLE_PRECOMPILE_HEADERS)
 	message(STATUS "  headers    once per source file (GCC PCH defeats ccache)")
 elseif(MONO_PCH)

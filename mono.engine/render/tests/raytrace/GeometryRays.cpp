@@ -4,6 +4,7 @@
 #include "raytrace/GeometryRays.hpp"
 
 #include "../RenderFixture.hpp"
+#include "raytrace/RayScene.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -234,6 +235,234 @@ TEST_CASE("the device finds the hits the CPU finds", "[render][gpu][raytrace][.]
 	}
 }
 
+// The tree over the things is changed where it stands, and the device is only sent the rows
+// that changed, into a buffer that grows on the way.
+TEST_CASE("the device follows a world that streams", "[render][gpu][raytrace][.]") {
+	World world;
+	std::mt19937 random(9);
+	std::uniform_real_distribution<float> where(-60.0f, 60.0f), size(0.5f, 2.0f);
+	uint64_t made = 0;
+	const auto fresh = [&] {
+		scene::DrawInstance row;
+		row.Source = ++made;
+		row.Frame = core::CFrame(core::Vector3{where(random), where(random) * 0.1f, where(random)});
+		row.HalfExtent = {size(random), size(random), size(random)};
+		return row;
+	};
+	for (int count = 0; count < 1500; ++count)
+		world.Rows.push_back(fresh());
+	std::vector<Ray> rays(1024);
+	for (Ray &ray : rays)
+		ray = Towards(
+			{where(random), where(random) * 0.1f, where(random)},
+			glm::normalize(glm::vec3(where(random), where(random) * 0.2f, where(random)))
+		);
+
+	// Things are replaced and moved in every frame, and in the middle twice as many come.
+	uint32_t unlike = 0, hits = 0;
+	for (int frame = 0; frame < 40; ++frame) {
+		for (int change = 0; change < 40; ++change)
+			world.Rows[random() % world.Rows.size()] = fresh();
+		for (int change = 0; change < 40; ++change)
+			world.Rows[random() % world.Rows.size()].Frame.Position.X += size(random);
+		if (frame >= 15 && frame < 25)
+			for (int count = 0; count < 150; ++count)
+				world.Rows.push_back(fresh());
+		if (frame == 32) world.Rows.resize(600);
+		const GeometryRayBatch device = world.Ask(rays);
+		if (frame % 4 != 3) continue;
+		const GeometryRayBatch host = TraceGeometryRays(world.Fixture.Render, world.Now(), rays, WHOLE);
+		CHECK(device.Complete);
+		for (size_t index = 0; index < rays.size(); ++index) {
+			const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+			hits += b.Found ? 1 : 0;
+			unlike += a.Found != b.Found || a.Source != b.Source ? 1 : 0;
+		}
+	}
+	INFO(hits << " hits, " << unlike << " unlike");
+	CHECK(hits > 2000);
+	CHECK(unlike <= 2);
+
+	// The host walks the same tree, so a world that never saw any of it has the last word.
+	World still;
+	still.Rows = world.Rows;
+	const GeometryRayBatch device = world.Ask(rays);
+	const GeometryRayBatch host = TraceGeometryRays(still.Fixture.Render, still.Now(), rays, WHOLE);
+	unlike = 0;
+	for (size_t index = 0; index < rays.size(); ++index) {
+		const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+		unlike += a.Found != b.Found || a.Source != b.Source ? 1 : 0;
+	}
+	CHECK(unlike <= 1);
+}
+
+// Joints are written every frame, moved or not. Only the bodies whose joints moved take a pose,
+// and only what those changed is sent, also when that is more than ordinary uploads have.
+TEST_CASE("only bodies that move are posed for rays", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	constexpr uint32_t BODIES = 60, LARGE = 200;
+	REQUIRE(renderer.AddMesh(core::Name("rays.body"), Sheet(12, 0.1f, true)));
+	REQUIRE(renderer.AddMesh(core::Name("rays.large"), Sheet(LARGE, 0.1f, true)));
+	for (uint32_t index = 0; index <= BODIES; ++index) {
+		const bool large = index == BODIES;
+		const float x = float(index % 10) * 1.2f - 5.4f, y = float(index / 10) * 1.2f - 3.0f;
+		scene::DrawInstance &row = world.Add(
+			large ? "rays.large" : "rays.body",
+			core::CFrame({large ? 0.0f : x, large ? 0.0f : y, large ? -9.0f : -5.0f}),
+			large ? core::Vector3{16, 16, 1} : core::Vector3{1, 1, 1}
+		);
+		row.SkinFirst = index * 2;
+		row.SkinCount = 2;
+	}
+	std::vector<core::CFrame> joints((BODIES + 1) * 2);
+	std::vector<Ray> rays;
+	for (int y = 0; y < 48; ++y)
+		for (int x = 0; x < 80; ++x)
+			rays.push_back(
+				Towards({float(x) * 0.17f - 6.7f, float(y) * 0.17f - 4.0f, 0}, {0.01f, 0.02f, -1})
+			);
+
+	const auto look = [&](uint64_t bodies, uint64_t triangles) {
+		// Written again somewhere else, as an animator does.
+		world.Joints = std::vector<core::CFrame>(joints);
+		RayScene &scene = RaySceneFor(*RendererAccess::State(renderer), world.Now(), RayUse::Measure);
+		const RayScene::Tally before = scene.Done;
+		const GeometryRayBatch device = world.Ask(rays);
+		const RayScene::Tally after = scene.Done;
+		const GeometryRayBatch host = TraceGeometryRays(renderer, world.Now(), rays, WHOLE);
+		CHECK(after.Poses - before.Poses == bodies);
+		CHECK(after.Refits - before.Refits == bodies);
+		CHECK(after.Refitted - before.Refitted == triangles);
+		uint32_t unlike = 0, hits = 0;
+		for (size_t index = 0; index < rays.size(); ++index) {
+			const GeometryRayResult &a = device.Results[index], &b = host.Results[index];
+			hits += b.Found ? 1 : 0;
+			unlike += a.Found != b.Found || a.Source != b.Source || std::abs(a.Distance - b.Distance) > 1e-3f;
+		}
+		CHECK(hits > rays.size() / 2);
+		CHECK(unlike <= 2);
+		return after.Bytes - before.Bytes;
+	};
+	const uint64_t body = 12 * 12 * 2, sheet = uint64_t(LARGE) * LARGE * 2;
+	world.Joints = joints;
+	world.Ask(rays);
+	for (int frame = 0; frame < 5; ++frame)
+		CHECK(look(0, 0) == 0);
+	const auto swing = [&](uint32_t index, float by) { joints[index * 2 + 1].Position.Z = by; };
+	swing(7, 0.5f);
+	CHECK(look(1, body) > 0);
+	for (int frame = 0; frame < 3; ++frame) {
+		for (uint32_t index = 0; index < BODIES; ++index)
+			swing(index, 0.1f + 0.2f * float(frame) + 0.01f * float(index));
+		look(BODIES, BODIES * body);
+	}
+	// One of eighty thousand triangles: the first upload of that size has a buffer of its own,
+	// and those after it share one that is kept.
+	for (int frame = 0; frame < 5; ++frame) {
+		swing(BODIES, 0.3f * float(frame + 1));
+		CHECK(look(1, sheet) > uint64_t(4) << 20);
+	}
+	CHECK(look(0, 0) == 0);
+}
+
+// A scene with an eye poses a body once it is off by enough to see, the near one always.
+TEST_CASE("bodies are posed for an eye by how far off they look", "[render][gpu][raytrace][.]") {
+	World world;
+	Renderer &renderer = world.Fixture.Render;
+	RendererAccess::Impl &state = *RendererAccess::State(renderer);
+	constexpr uint32_t FAR = 24;
+	// Three or four far ones fit into one update, and five in one that has saved up for it.
+	constexpr uint32_t SIDE = 60;
+	constexpr uint64_t TRIANGLES = uint64_t(SIDE) * SIDE * 2;
+	constexpr float PIXELS = 500.0f;
+	REQUIRE(renderer.AddMesh(core::Name("rays.body"), Sheet(12, 0.0f, true)));
+	REQUIRE(renderer.AddMesh(core::Name("rays.far"), Sheet(SIDE, 0.0f, true)));
+	for (uint32_t index = 0; index <= FAR; ++index) {
+		scene::DrawInstance &row = world.Add(
+			index == 0 ? "rays.body" : "rays.far",
+			core::CFrame(
+				{index == 0 ? 0.0f : float(index) * 2.0f - 25.0f,
+				 index == 0 ? 0.0f : 6.0f,
+				 index == 0 ? -4.0f : -50.0f}
+			),
+			core::Vector3{2, 2, 1}
+		);
+		row.SkinFirst = index * 2;
+		row.SkinCount = 2;
+	}
+	world.Joints.assign((FAR + 1) * 2, {});
+	RayScene &scene = RaySceneFor(state, world.Now(), RayUse::Light);
+	const auto sync = [&] {
+		const uint64_t before = scene.Done.Poses;
+		scene.Thin({}, 0, {0, 0, 0}, PIXELS);
+		scene.Sync(state, world.Now(), {});
+		// What was chosen is not made to wait again.
+		if (scene.Done.Poses > FAR + 1) CHECK(scene.Progress.PendingPoses == 0);
+		return scene.Done.Poses - before;
+	};
+	const auto swing = [&](uint32_t index, float by) { world.Joints[index * 2 + 1].Position.Z = by; };
+	const auto edge = [&](uint32_t slot) {
+		// Straight at the middle of the edge the second joint moves.
+		const GeometryHit hit = scene.Geometry.Closest(Towards(
+			{slot == 0 ? 0.9999f : float(slot) * 2.0f - 25.0f + 0.9999f, slot == 0 ? 0.05f : 6.05f, 0},
+			{0, 0, -1}
+		));
+		return hit.Found ? hit.Distance : 0.0f;
+	};
+	for (int update = 0; update < 200 && (!scene.Placed() || update < 20); ++update) {
+		sync();
+		// Trees may be built on other threads.
+		SDL_Delay(1);
+	}
+	REQUIRE(scene.Placed());
+	CHECK(scene.Done.Poses == FAR + 1);
+	const float nearRest = edge(0), farRest = edge(5);
+	REQUIRE(nearRest > 3.0f);
+	REQUIRE(farRest > 48.0f);
+
+	// Still, and shifted by less than an eighth of a pixel: nothing to do.
+	CHECK(sync() == 0);
+	for (uint32_t index = 0; index <= FAR; ++index)
+		swing(index, 1e-4f);
+	for (int update = 0; update < 8; ++update)
+		CHECK(sync() == 0);
+	CHECK(scene.Placed());
+
+	// Two centimetres are four pixels near by and a fifth of one far off, where the bodies
+	// were posed long ago: due at once, and as many as there is room for.
+	for (uint32_t index = 0; index <= FAR; ++index)
+		swing(index, -0.02f);
+	uint64_t posed = sync();
+	CHECK(posed >= 4);
+	CHECK(posed <= 6);
+	CHECK(edge(0) - nearRest > 0.015f);
+	CHECK(scene.Placing());
+	for (int update = 0; update < 20 && scene.Placing(); ++update)
+		posed += sync();
+	CHECK(posed == FAR + 1);
+	CHECK(std::abs(edge(5) - farRest - 0.02f) < 2e-3f);
+
+	// A body in front that never rests does not lose a turn to all those behind it, and they
+	// get theirs.
+	const uint64_t before = scene.Done.Refitted;
+	constexpr int UPDATES = 60;
+	for (int update = 0; update < UPDATES; ++update) {
+		const float by = 0.4f * std::sin(float(update) * 0.3f);
+		for (uint32_t index = 0; index <= FAR; ++index)
+			swing(index, by);
+		sync();
+		CHECK(std::abs(edge(0) - (nearRest - by)) * PIXELS / 2.5f <= pose_error::SEEN + 0.05f);
+	}
+	CHECK(scene.Done.Refitted - before <= UPDATES * GeometryBudget{}.RefitTriangles + TRIANGLES);
+	// Then all come to rest where they are, without a limit all at once.
+	scene.Settle(state, world.Now());
+	const float by = 0.4f * std::sin(float(UPDATES - 1) * 0.3f);
+	for (uint32_t index = 1; index <= FAR; ++index)
+		CHECK(std::abs(edge(index) - (farRest - by)) < 2e-3f);
+	CHECK(sync() == 0);
+}
+
 TEST_CASE("geometry rays follow moves, edits, poses and cutouts", "[render][gpu][raytrace][.]") {
 	World world;
 	Renderer &renderer = world.Fixture.Render;
@@ -333,31 +562,47 @@ TEST_CASE("geometry ray batches are refused, bounded, late and spent", "[render]
 	bad.Maximum = -1.0f;
 	refused({&bad, 1});
 
-	// Without `Whole` a call does a frame's worth of work, which a small world is.
+	// Without `Whole` a call does a frame's worth of work, which a small world is. Each batch is
+	// large, so that the device is still busy with them when one is dropped and another asked.
+	const std::vector<Ray> many(MAXIMUM_GEOMETRY_RAYS / 4, ray);
 	std::vector<GeometryRayTicket> tickets;
 	for (size_t index = 0; index < MAXIMUM_GEOMETRY_RAY_BATCHES; ++index) {
-		tickets.push_back(QueueGeometryRays(renderer, world.Now(), {&ray, 1}));
+		tickets.push_back(QueueGeometryRays(renderer, world.Now(), many));
 		CHECK(tickets.back().IsValid());
 	}
 	CHECK_FALSE(QueueGeometryRays(renderer, world.Now(), {&ray, 1}).IsValid());
 	GeometryRayBatch batch;
 	CHECK(CollectGeometryRays(renderer, {}, batch) == GeometryRayStatus::Unknown);
-	DropGeometryRays(renderer, tickets.back());
-	CHECK(CollectGeometryRays(renderer, tickets.back(), batch) == GeometryRayStatus::Unknown);
+	const auto named = [&](uint64_t source) {
+		return size_t(std::ranges::count(batch.Results, source, &GeometryRayResult::Source));
+	};
+	// The world moves on, and what is dropped does not make the next answer come before it is there.
+	for (uint64_t source = 40; source < 44; ++source) {
+		CAPTURE(source);
+		DropGeometryRays(renderer, tickets.back());
+		CHECK(CollectGeometryRays(renderer, tickets.back(), batch) == GeometryRayStatus::Unknown);
+		world.Rows[0].Source = source;
+		const GeometryRayTicket later = QueueGeometryRays(renderer, world.Now(), many);
+		REQUIRE(later.IsValid());
+		// Without a rest between two looks, which would hide an answer that came too soon.
+		GeometryRayStatus status = GeometryRayStatus::Pending;
+		for (const uint64_t from = SDL_GetTicks();
+			 status == GeometryRayStatus::Pending && SDL_GetTicks() < from + 10000;)
+			status = CollectGeometryRays(renderer, later, batch);
+		REQUIRE(status == GeometryRayStatus::Ready);
+		CHECK(batch.Complete);
+		CHECK(named(source) == many.size());
+		tickets.back() = QueueGeometryRays(renderer, world.Now(), many);
+	}
 	tickets.pop_back();
-
-	// The world moves on; a late answer names the row it was asked about.
-	world.Rows[0].Source = 40;
-	const GeometryRayTicket later = QueueGeometryRays(renderer, world.Now(), {&ray, 1});
-	CHECK(later.IsValid());
+	// A late answer names the row it was asked about.
 	for (const GeometryRayTicket ticket : tickets) {
 		batch = world.Wait(ticket);
-		REQUIRE(batch.Results.size() == 1);
-		CHECK(batch.Results[0].Source == 1);
+		REQUIRE(batch.Results.size() == many.size());
+		CHECK(named(1) == many.size());
 		CHECK(std::abs(batch.Results[0].Distance - 4.0f) < 1e-3f);
 		CHECK(CollectGeometryRays(renderer, ticket, batch) == GeometryRayStatus::Unknown);
 	}
-	CHECK(world.Wait(later).Results[0].Source == 40);
 	// A batch still waiting at shutdown is given back with the device.
 	CHECK(QueueGeometryRays(renderer, world.Now(), {&ray, 1}).IsValid());
 }

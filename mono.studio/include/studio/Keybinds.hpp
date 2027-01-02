@@ -88,6 +88,8 @@ namespace studio {
 		ToolMove,
 		ToolRotate,
 		ToolScale,
+		// The surface mask brush.
+		ToolPaintMask,
 
 		// The palette itself, which is a command like any other - it appears in
 		// its own list, and that is correct rather than a curiosity: somebody
@@ -101,6 +103,10 @@ namespace studio {
 		// Saves a 1920x1080 PNG of the focused viewport's camera to
 		// `~/Documents/atomic-game-engine/screenshots`. See `client/Screenshot.hpp`.
 		TakeScreenshot,
+
+		// Stops the scripts of the played world from controlling its input, or allows
+		// them again. See `AutomationService`.
+		ToggleScriptInput,
 
 		Count,
 	};

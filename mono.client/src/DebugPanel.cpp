@@ -7,9 +7,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <client/Actions.hpp>
 #include <client/DebugPanel.hpp>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <imgui.h>
 
 namespace client {
@@ -36,25 +38,10 @@ namespace client {
 			return std::to_string(value);
 		}
 
-		std::string Rate(double bytesPerSecond) {
-			return FormatBytes(static_cast<uint64_t>(bytesPerSecond)) + "/s";
-		}
 	}
 
 	std::string FormatBytes(uint64_t bytes) {
-		static constexpr const char *UNITS[] = {"B", "KiB", "MiB", "GiB", "TiB"};
-		double value = static_cast<double>(bytes);
-		size_t unit = 0;
-		while (value >= 1024.0 && unit + 1 < std::size(UNITS)) {
-			value /= 1024.0;
-			++unit;
-		}
-		char text[32];
-		if (unit == 0)
-			std::snprintf(text, sizeof(text), "%llu B", static_cast<unsigned long long>(bytes));
-		else
-			std::snprintf(text, sizeof(text), "%.1f %s", value, UNITS[unit]);
-		return text;
+		return engine::core::FormatMemory(bytes);
 	}
 
 	void DrawTrafficBreakdown(
@@ -134,7 +121,9 @@ namespace client {
 		}
 		if (Ui == nullptr) {
 			if (window == nullptr) {
-				ENGINE_INFO("F9: no debug panel without a window");
+				ENGINE_INFO(
+					"{}: no debug panel without a window", GetActionBinding(Action::ToggleDebugPanel)
+				);
 				return false;
 			}
 			auto made = std::make_unique<engine::ui::Interface>();
@@ -143,7 +132,10 @@ namespace client {
 			settings.Scale =
 				SDL_GetWindowDisplayScale(window) > 0.0f ? SDL_GetWindowDisplayScale(window) : 1.0f;
 			if (!made->Initialise(renderer, window, settings)) {
-				ENGINE_WARN("F9: the debug panel could not start its interface");
+				ENGINE_WARN(
+					"{}: the debug panel could not start its interface",
+					GetActionBinding(Action::ToggleDebugPanel)
+				);
 				return false;
 			}
 			Ui = std::move(made);
@@ -157,10 +149,15 @@ namespace client {
 		Ui->ProcessEvent(event);
 		const bool mouse = event.type == SDL_EVENT_MOUSE_MOTION ||
 						   event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-						   event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL;
+						   event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_MOUSE_WHEEL ||
+						   event.type == SDL_EVENT_PEN_DOWN || event.type == SDL_EVENT_PEN_BUTTON_DOWN;
 		const bool keyboard = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP ||
 							  event.type == SDL_EVENT_TEXT_INPUT;
 		return (mouse && Ui->WantsMouse()) || (keyboard && Ui->WantsKeyboard());
+	}
+
+	bool DebugPanel::IsTypedIn() const {
+		return Open && Ui != nullptr && Ui->WantsText();
 	}
 
 	engine::render::FrameOverlayHook *DebugPanel::Hook() {
@@ -173,8 +170,74 @@ namespace client {
 		Open = false;
 	}
 
-	void DebugPanel::Draw(const DebugPanelSample &sample) {
-		if (!Open || Ui == nullptr) return;
+	void DebugPanel::DrawUpdates(const DebugPanelSample &shown) {
+		using engine::core::DeltaNode;
+		using engine::core::DeltaVerdict;
+		static constexpr ImVec4 SUSPECT_COLOUR{0.96f, 0.72f, 0.26f, 1.0f};
+		ImGui::SetNextItemWidth(160);
+		ImGui::InputTextWithHint("##updates", "filter", UpdateFilter.data(), UpdateFilter.size());
+		ImGui::SameLine();
+		ImGui::Checkbox("suspects", &OnlySuspectUpdates);
+		ImGui::SameLine();
+		if (ImGui::Button("Reset")) engine::core::DeltaProfile::Reset();
+		ImGui::SameLine();
+		ImGui::Text("%llu frames", static_cast<unsigned long long>(shown.UpdateFrames));
+		const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+									  ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable;
+		if (!ImGui::BeginTable("updates", 6, flags)) return;
+		ImGui::TableSetupScrollFreeze(0, 1);
+		ImGui::TableSetupColumn("place", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+		ImGui::TableSetupColumn("calls");
+		ImGui::TableSetupColumn("rows");
+		ImGui::TableSetupColumn("new");
+		ImGui::TableSetupColumn("ran in");
+		ImGui::TableSetupColumn("verdict", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+		ImGui::TableHeadersRow();
+		const double frames = static_cast<double>(std::max<uint64_t>(shown.UpdateFrames, 1));
+		for (const DeltaNode &node : shown.Updates) {
+			if (OnlySuspectUpdates && node.Suspects == 0) continue;
+			if (!Contains(node.Path, UpdateFilter.data())) continue;
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			const float indent = 10.0f * static_cast<float>(node.Depth) + 0.001f;
+			ImGui::Indent(indent);
+			ImGui::TextUnformatted(node.Label.c_str());
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", node.Path.c_str());
+			ImGui::Unindent(indent);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.1f", static_cast<double>(node.Total.Hits) / frames);
+			ImGui::TableNextColumn();
+			// A place that counts no rows, and all below it neither, has none to show.
+			if (node.Total.Visited > 0) ImGui::Text("%.1f", static_cast<double>(node.Total.Visited) / frames);
+			ImGui::TableNextColumn();
+			if (node.Total.Visited > 0) ImGui::Text("%.1f", static_cast<double>(node.Total.Changed) / frames);
+			ImGui::TableNextColumn();
+			ImGui::Text("%.0f%%", 100.0 * static_cast<double>(node.ActiveShare));
+			ImGui::TableNextColumn();
+			if (node.Verdict != DeltaVerdict::None) {
+				const std::string verdict(engine::core::GetDeltaVerdictName(node.Verdict));
+				ImGui::TextColored(SUSPECT_COLOUR, "%s", verdict.c_str());
+				if (ImGui::IsItemHovered()) {
+					const std::string advice(engine::core::DescribeDeltaVerdict(node.Verdict));
+					ImGui::SetTooltip("%s", advice.c_str());
+				}
+			} else if (node.Suspects > 0) {
+				ImGui::TextColored(SUSPECT_COLOUR, "%u below", node.Suspects);
+			}
+		}
+		ImGui::EndTable();
+	}
+
+	void DebugPanel::DrawMemoryGraph(engine::ui::MemoryGraphPanel &panel) {
+		// One switch holds every tab, whichever of its two boxes was pressed.
+		panel.Paused = Paused;
+		panel.Draw();
+		Paused = panel.Paused;
+	}
+
+	NetworkPanelChoice DebugPanel::Draw(const DebugPanelSample &sample) {
+		NetworkPanelChoice choice;
+		if (!Open || Ui == nullptr) return choice;
 		const uint64_t now = SDL_GetTicksNS();
 		const float frameSeconds =
 			LastDrawNanoseconds == 0 ? 1.0f / 60.0f : static_cast<float>(now - LastDrawNanoseconds) * 1e-9f;
@@ -195,13 +258,18 @@ namespace client {
 		CpuTabShown = false;
 		GpuTabShown = false;
 		GpuHeapTabShown = false;
+		UpdatesTabShown = false;
 		const DebugPanelSample &shown = Held;
 
 		Ui->Begin(frameSeconds);
 		ImGui::SetNextWindowPos(ImVec2(16, 16), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSize(ImVec2(520, 440), ImGuiCond_FirstUseEver);
+		// Wide enough for the names of all tabs, where the window of the game is.
+		const float width = std::clamp(ImGui::GetIO().DisplaySize.x - 32.0f, 320.0f, 900.0f);
+		ImGui::SetNextWindowSize(ImVec2(width, 440), ImGuiCond_FirstUseEver);
 		bool keep = true;
-		if (ImGui::Begin("Debug (F9)", &keep)) {
+		static const std::string title =
+			std::format("Debug ({})", GetActionBinding(Action::ToggleDebugPanel));
+		if (ImGui::Begin(title.c_str(), &keep)) {
 			ImGui::Checkbox("Pause", &Paused);
 			ImGui::SameLine();
 			ImGui::Text(
@@ -210,6 +278,10 @@ namespace client {
 			if (ImGui::BeginTabBar("debug tabs")) {
 				if (ImGui::BeginTabItem("CPU FrameGraph")) {
 					CpuTabShown = true;
+					ImGui::Checkbox("precise breakdown", &CpuPreciseBreakdown);
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("Every scope. Off, one line for each system that ran.");
+					ImGui::SameLine();
 					ImGui::SetNextItemWidth(160);
 					ImGui::InputTextWithHint("##filter", "filter", SpanFilter.data(), SpanFilter.size());
 					ImGui::SameLine();
@@ -217,8 +289,13 @@ namespace client {
 					ImGui::SliderFloat("min ms", &MinimumMilliseconds, 0.0f, 2.0f, "%.2f");
 					ImGui::SameLine();
 					ImGui::SetNextItemWidth(90);
+					// The systems are few, and stand deeper than many scopes.
+					ImGui::BeginDisabled(!CpuPreciseBreakdown);
 					ImGui::SliderInt("depth", &DepthLimit, 1, 16);
-					if (shown.Spans.empty()) ImGui::TextUnformatted("no spans recorded yet");
+					ImGui::EndDisabled();
+					const std::vector<DebugSpan> &spans =
+						CpuPreciseBreakdown ? shown.Spans : shown.SystemSpans;
+					if (spans.empty()) ImGui::TextUnformatted("no spans recorded yet");
 					const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
 												  ImGuiTableFlags_SizingStretchProp |
 												  ImGuiTableFlags_Resizable;
@@ -228,8 +305,8 @@ namespace client {
 						ImGui::TableSetupColumn("ms");
 						ImGui::TableSetupColumn("self ms");
 						ImGui::TableHeadersRow();
-						for (const DebugSpan &span : shown.Spans) {
-							if (static_cast<int>(span.Depth) >= DepthLimit) continue;
+						for (const DebugSpan &span : spans) {
+							if (CpuPreciseBreakdown && static_cast<int>(span.Depth) >= DepthLimit) continue;
 							if (span.Milliseconds < MinimumMilliseconds) continue;
 							if (!Contains(span.Name, SpanFilter.data())) continue;
 							ImGui::TableNextRow();
@@ -290,30 +367,30 @@ namespace client {
 					}
 					ImGui::EndTabItem();
 				}
+				if (ImGui::BeginTabItem("CPU Memory Graph")) {
+					DrawMemoryGraph(CpuMemory);
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("GPU Memory Graph")) {
+					DrawMemoryGraph(GpuMemory);
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Updates")) {
+					UpdatesTabShown = true;
+					DrawUpdates(shown);
+					ImGui::EndTabItem();
+				}
 				if (ImGui::BeginTabItem("Network Diagnostics")) {
+					if (ImGui::CollapsingHeader("Simulated network"))
+						choice = DrawNetworkConditions("conditions", shown.Network, shown.Profiles);
 					if (!shown.Connected) {
 						ImGui::TextUnformatted("not connected (run with --connect)");
 					} else {
 						const auto &link = shown.Link;
-						if (ImGui::CollapsingHeader("Link", ImGuiTreeNodeFlags_DefaultOpen) &&
-							ImGui::BeginTable("link", 2, ImGuiTableFlags_SizingStretchProp)) {
-							Row("joined", link.Joined ? "yes" : "no");
-							Row("down", Rate(link.ReceivedBytesPerSecond));
-							Row("up", Rate(link.SentBytesPerSecond));
-							Row("received", FormatBytes(link.ReceivedBytes));
-							Row("sent", FormatBytes(link.SentBytes));
-							char rtt[32];
-							std::snprintf(rtt, sizeof(rtt), "%.1f ms", link.RoundTripMilliseconds);
-							Row("round trip", rtt);
-							Row("packets lost", Number(link.PacketsLost));
-							Row("packets stale", Number(link.PacketsStale));
-							Row("sends over budget", Number(link.SendsOverBudget));
-							ImGui::EndTable();
-						}
-						if (ImGui::CollapsingHeader("Traffic by message", ImGuiTreeNodeFlags_DefaultOpen))
-							DrawTrafficBreakdown("traffic", shown.Received, shown.Sent, "in", "out");
+						DrawNetworkInspector("inspector", shown.Network);
 						if (ImGui::CollapsingHeader("Replica") &&
 							ImGui::BeginTable("replica", 2, ImGuiTableFlags_SizingStretchProp)) {
+							Row("joined", link.Joined ? "yes" : "no");
 							Row("applied tick", Number(link.AppliedTick));
 							char rate[32];
 							std::snprintf(rate, sizeof(rate), "%.1f Hz", link.TickRate);
@@ -367,9 +444,10 @@ namespace client {
 						"##components", "component filter", ComponentFilter.data(), ComponentFilter.size()
 					);
 					for (const auto &world : shown.Worlds) {
-						const std::string title = world.Name + "  " + Number(world.Entities) + " entities, " +
-												  FormatBytes(world.ResidentBytes) + "###" + world.Name;
-						if (!ImGui::CollapsingHeader(title.c_str())) continue;
+						const std::string heading = world.Name + "  " + Number(world.Entities) +
+													" entities, " + FormatBytes(world.ResidentBytes) + "###" +
+													world.Name;
+						if (!ImGui::CollapsingHeader(heading.c_str())) continue;
 						ImGui::Text("%zu tables", world.Tables);
 						const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable |
 													  ImGuiTableFlags_SizingStretchProp |
@@ -464,5 +542,6 @@ namespace client {
 		ImGui::End();
 		Ui->End();
 		if (!keep) Open = false;
+		return choice;
 	}
 }

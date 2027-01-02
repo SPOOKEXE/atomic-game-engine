@@ -16,6 +16,7 @@
 // checked-in expectation, a tool that compares, and a rule that says if the two
 // disagree the question is which one is wrong.
 
+#include "InputDeclarations.hpp"
 #include "MathDeclarations.hpp"
 
 #include <engine/core/Arguments.hpp>
@@ -24,6 +25,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
@@ -32,12 +34,15 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <apidump/ApiDump.hpp>
@@ -805,6 +810,38 @@ declare extern type ChangedSignal with
 	function Once(self, handler: (property: string) -> ()): RBXScriptConnection
 end
 
+)LUAU"
+		// Split for the reason below: MSVC's 16380-byte cap.
+		R"LUAU(-- What a `WebSocket` and a `WebSocketServer` say. Each fires in `Heartbeat`, in
+-- the order things happened. Connect the handlers in the same step that made or
+-- received the socket: what nobody was listening for is not kept.
+declare extern type WebSocketOpenedSignal with
+	function Connect(self, handler: () -> ()): RBXScriptConnection
+	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketMessageSignal with
+	-- A text message is a string and a binary one is a buffer.
+	function Connect(self, handler: (data: string | buffer, binary: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (data: string | buffer, binary: boolean) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketClosedSignal with
+	-- `clean` is whether both ends agreed to close.
+	function Connect(self, handler: (code: number, reason: string, clean: boolean) -> ()): RBXScriptConnection
+	function Once(self, handler: (code: number, reason: string, clean: boolean) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketErrorSignal with
+	function Connect(self, handler: (message: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (message: string) -> ()): RBXScriptConnection
+end
+
+declare extern type WebSocketClientSignal with
+	function Connect(self, handler: (client: WebSocket) -> ()): RBXScriptConnection
+	function Once(self, handler: (client: WebSocket) -> ()): RBXScriptConnection
+end
+
 declare extern type RemoteEventSignal with
 	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
 	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
@@ -1184,11 +1221,6 @@ end
 declare UserInputService: UserInputServiceType
 
 -- What `GetBoundActionInfo` reports about one bound action.
---
--- **Four of Roblox's six fields.** `title` and `description` come from
--- `SetTitle` and `SetDescription`, which decorate a touch button - there is no
--- touch surface, so the pair is not bound and reporting them as empty strings
--- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
 	-- The keys and input types this action claims, in the order they were bound.
 	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
@@ -1200,14 +1232,20 @@ declare extern type BoundActionInfo with
 	-- the same word meaning the opposite thing.
 	read stackOrder: number
 
-	-- Always false: the argument is accepted at bind time and ignored.
+	-- Whether it has a button on a touch screen. A server has no screen, and there are
+	-- seven places.
 	read createTouchButton: boolean
+
+	-- What `SetTitle`, `SetDescription` and `SetImage` were given.
+	read title: string?
+	read description: string?
+	read image: string?
 end
 
 declare extern type ContextActionServiceType with
-	-- The touch-button argument is accepted and ignored: there is no touch
-	-- surface, and refusing it would make a Roblox script fail on a line that
-	-- describes something this engine simply does not have.
+	-- With `createTouchButton` a client gets an `ImageButton` for the action in the
+	-- player's `PlayerGui.ContextActionGui`, which is shown on a touch screen. Its
+	-- press and release call the handler as a key would.
 	--
 	-- **The handler's third argument is an `InputObject` since v0.16**, which is
 	-- what Roblox has always passed. It was an `Enum.KeyCode`, so a handler
@@ -1241,6 +1279,15 @@ declare extern type ContextActionServiceType with
 
 	function UnbindAction(self, name: string): ()
 	function UnbindAllActions(self): ()
+
+	-- What the action's touch button shows and where its centre is. Nothing for a name
+	-- that is not bound. The description is shown nowhere: `GetBoundActionInfo` has it.
+	function SetTitle(self, name: string, title: string): ()
+	function SetDescription(self, name: string, description: string): ()
+	function SetImage(self, name: string, image: string): ()
+	function SetPosition(self, name: string, position: UDim2): ()
+	-- The button, to restyle. Nil for an action without one.
+	function GetButton(self, name: string): ImageButton?
 
 	-- `nil` for a name nothing has bound, which is what `if info then` reads.
 	function GetBoundActionInfo(self, name: string): BoundActionInfo?
@@ -1367,6 +1414,12 @@ end
 declare extern type OriginMovedSignal with
 	function Connect(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
 	function Once(self, handler: (shift: Vector3) -> ()): RBXScriptConnection
+end
+
+-- `Terrain.RegionChanged`, called with the key of the region.
+declare extern type TerrainRegionSignal with
+	function Connect(self, handler: (key: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (key: string) -> ()): RBXScriptConnection
 end
 
 -- `WorldStreamingService.CellSuspended`, called with the cell.
@@ -1526,6 +1579,40 @@ export type RaycastResult = {
 	-- The query began inside the part, so `Distance` is zero.
 	StartsInside: boolean,
 }
+
+-- The water over or under a place. Heights are world Y; `RestHeight` leaves the
+-- waves out, and `Depth` is from there to the bed. `Rapids` is 0 calm to 1 white.
+export type WaterSample = {
+	Body: Instance,
+	Height: number,
+	RestHeight: number,
+	Depth: number,
+	Normal: Vector3,
+	Velocity: Vector3,
+	Rapids: number,
+}
+
+-- One hit of a `PhysicalParticleField`'s particle. `Velocity` is what it came in
+-- with, and `Speed` and `Direction` say the same. `Instance` is nil when the part
+-- has gone since.
+export type ParticleCollisionHit = {
+	Instance: Instance?,
+	Field: Instance,
+	Position: Vector3,
+	Direction: Vector3,
+	Velocity: Vector3,
+	Normal: Vector3,
+	Speed: number,
+	Age: number,
+	ParticleId: number,
+	ParticleComponents: { Radius: number, Color: Color3, Response: string },
+}
+
+-- `field.OnParticleCollision`.
+declare extern type ParticleCollisionSignal with
+	function Connect(self, handler: (hit: ParticleCollisionHit) -> ()): RBXScriptConnection
+	function Once(self, handler: (hit: ParticleCollisionHit) -> ()): RBXScriptConnection
+end
 
 )LUAU";
 
@@ -1729,6 +1816,9 @@ declare Ray: {
 -- how many values it has taken. Two runs agree and a recording replays.
 declare extern type Random with
 	function NextNumber(self, min: number?, max: number?): number
+	-- As many calls of `NextNumber()` in one: `count` 32-bit floats from 0 to 1,
+	-- for a script that makes meshes or plants. A million at most.
+	function NextNumbers(self, count: number): buffer
 	-- Inclusive of both ends, which is Roblox's contract.
 	function NextInteger(self, min: number, max: number): number
 	function NextUnitVector2(self): Vector2
@@ -1888,6 +1978,142 @@ declare Png: {
 			out << "\t| \"" << words[index] << (index + 1 == words.size() ? "\";\n" : "\"\n");
 		}
 		out << "\n";
+	}
+
+	// `ScatterService` and the tables it takes and answers.
+	//
+	// The fields come from the tables the text and Studio's sliders are made from, with their help
+	// as comments. What a method answers has all of them; what it takes may leave any out.
+	void WriteScatterService(std::ostream &out, bool luau) {
+		using engine::scene::StyleField;
+		using engine::scene::StyleKind;
+		const char *const comment = luau ? "--" : "//";
+		const auto fields = [&](std::span<const StyleField> all, bool optional) {
+			for (const StyleField &field : all) {
+				const std::string type = field.Choice != nullptr
+											 ? (luau ? "Enum_" : "Enum.") + std::string(field.Choice->Name)
+										 : field.Count == 3				   ? "Color3"
+										 : field.Kind == StyleKind::Switch ? "boolean"
+																		   : "number";
+				std::string name(field.Key);
+				name[0] = static_cast<char>(name[0] - 'a' + 'A');
+				if (!optional) out << "\t" << comment << " " << field.Help << ".\n";
+				if (luau)
+					out << "\t" << name << ": " << type << (optional ? "?" : "") << ",\n";
+				else
+					out << "\t" << name << (optional ? "?" : "") << ": " << type << ";\n";
+			}
+		};
+		const auto table = [&](const std::string &name,
+							   std::span<const StyleField> all,
+							   bool optional,
+							   std::string_view head) {
+			out << (luau ? "export type " + name + " = {\n" : "interface " + name + " {\n") << head;
+			fields(all, optional);
+			out << "}\n";
+		};
+
+		out << comment
+			<< " Stacks of biomes as tables, see `docs/engine/SCATTER.md`. What is read has every\n"
+			<< comment << " field; the `Input` types may leave any out, which then has its default.\n"
+			<< (luau ? R"LUAU(--
+-- A mask is a block of cells that are solid or empty, which a piece names in `Mask`. `Solid` holds
+-- the cells as short text.
+export type ScatterMask = { Name: string, Cells: number, Layers: number, Solid: string }
+-- Drawn by hand: layers from the foot up, each as many rows as a row has letters. A dot, a space
+-- and a 0 are empty.
+export type ScatterDrawing = { Name: string, Drawing: { { string } } }
+export type ScatterMaskInput = ScatterMask | ScatterDrawing
+)LUAU"
+					 : R"TS(//
+// A mask is a block of cells that are solid or empty, which a piece names in `Mask`. `Solid` holds
+// the cells as short text.
+interface ScatterMask { Name: string; Cells: number; Layers: number; Solid: string; }
+// Drawn by hand: layers from the foot up, each as many rows as a row has letters. A dot, a space
+// and a 0 are empty.
+interface ScatterDrawing { Name: string; Drawing: string[][]; }
+type ScatterMaskInput = ScatterMask | ScatterDrawing;
+)TS");
+		for (const bool optional : {false, true}) {
+			const std::string end = optional ? "Input" : "";
+			const std::string_view head =
+				luau ? "\tName: string,\n\tIn: string?,\n" : "\tName: string;\n\tIn?: string;\n";
+			table("ScatterBiome" + end, engine::scene::BiomeFields(), optional, head);
+			table(
+				"ScatterPiece" + end,
+				engine::scene::PieceFields(),
+				optional,
+				std::string(head) + (luau ? "\tMask: string?,\n" : "\tMask?: string;\n")
+			);
+			const std::string lists =
+				luau ? "\tBiomes: { ScatterBiome" + end + (optional ? " }?,\n" : " },\n") +
+						   "\tPieces: { ScatterPiece" + end + (optional ? " }?,\n" : " },\n") +
+						   "\tMasks: { ScatterMask" + end + (optional ? " }?,\n" : " },\n")
+				: optional ? "\tBiomes?: ScatterBiomeInput[];\n\tPieces?: ScatterPieceInput[];\n"
+							 "\tMasks?: ScatterMaskInput[];\n"
+						   : "\tBiomes: ScatterBiome[];\n\tPieces: ScatterPiece[];\n"
+							 "\tMasks: ScatterMask[];\n";
+			table("ScatterStack" + end, engine::scene::ScatterCommonFields(), optional, lists);
+		}
+		out
+			<< (luau ? R"LUAU(export type ScatterPreset = { Name: string, Size: number, Height: number }
+export type ScatterAddOptions = { Name: string?, In: string?, Scale: number?, Amount: number? }
+
+-- Makes, mixes and asks stacks of biomes. Every method takes a stack as a table, as its text or
+-- as the name of a preset, and none changes what it is given.
+declare extern type ScatterService with
+	-- The stacks that come with the engine, with the size and height they were made for.
+	function GetPresets(self): { ScatterPreset }
+	-- The stack with every field filled in.
+	function Read(self, stack: string | ScatterStack | ScatterStackInput): ScatterStack
+	-- Its text, for `material:SetMaterialTexture("scatter", text)`.
+	function Write(self, stack: string | ScatterStack | ScatterStackInput): string
+	-- `stack` with `other` put in it as one biome that holds the rest: a small world of its own
+	-- inside the biome `In`, at `Scale`, with `Amount` of its pieces.
+	function Add(
+		self,
+		stack: string | ScatterStack | ScatterStackInput,
+		other: string | ScatterStack | ScatterStackInput,
+		options: ScatterAddOptions?
+	): ScatterStack
+	-- One biome with all that is in it, as a stack.
+	function Take(self, stack: string | ScatterStack | ScatterStackInput, biome: string): ScatterStack
+	-- A shape of your own, for the `Masks` of a stack. `solid` is asked once for each cell: `x` and
+	-- `y` are -1 to 1 with `y` up the drawing, `z` is 0 at the foot and 1 at the top. 2 to 64
+	-- `cells` on a side and 1 to 32 `layers`, 24 and 12 when left out.
+	function CreateMask(
+		self,
+		name: string,
+		solid: (x: number, y: number, z: number) -> boolean,
+		cells: number?,
+		layers: number?
+	): ScatterMask
+	-- How much of each biome there is at a place, 0 to 1. `place` is in sizes, `up` is how far the
+	-- skin faces up, 1 when left out.
+	function Sample(
+		self, stack: string | ScatterStack | ScatterStackInput, place: Vector3, up: number?
+	): { [string]: number }
+	-- The same for a place in the world on a part that wears a stack, or nil for one that does not.
+	function GetBiomesAt(self, part: Instance, position: Vector3, normal: Vector3?): { [string]: number }?
+end
+
+)LUAU"
+					 : R"TS(interface ScatterPreset { Name: string; Size: number; Height: number; }
+interface ScatterAddOptions { Name?: string; In?: string; Scale?: number; Amount?: number; }
+
+// Makes, mixes and asks stacks of biomes. See the Luau half for what each method promises.
+declare interface ScatterService {
+	GetPresets(): ScatterPreset[];
+	Read(stack: string | ScatterStackInput): ScatterStack;
+	Write(stack: string | ScatterStackInput): string;
+	Add(stack: string | ScatterStackInput, other: string | ScatterStackInput, options?: ScatterAddOptions): ScatterStack;
+	Take(stack: string | ScatterStackInput, biome: string): ScatterStack;
+	CreateMask(name: string, solid: (x: number, y: number, z: number) => boolean, cells?: number, layers?: number): ScatterMask;
+	Sample(stack: string | ScatterStackInput, place: Vector3, up?: number): Record<string, number>;
+	GetBiomesAt(part: Instance, position: Vector3, normal?: Vector3): Record<string, number> | null;
+}
+
+)TS");
 	}
 
 	// The globals that reach the class tree, so they are emitted after it.
@@ -2154,6 +2380,35 @@ export type EditableMeshBufferLayout = {
 	Attribute2: EditableMeshBufferField?,
 	Attribute3: EditableMeshBufferField?,
 }
+-- `MotionDatabase:BuildFromClips` options. `Looped` names the clips that repeat.
+export type MotionBuildOptions = {
+	Looped: { string }?,
+	SampleRate: number?,
+	TrajectoryPositionWeight: number?,
+	TrajectoryDirectionWeight: number?,
+	FootPositionWeight: number?,
+	FootVelocityWeight: number?,
+	HipVelocityWeight: number?,
+	ContactWeight: number?,
+	EndingWeight: number?,
+	LeftFoot: string?,
+	RightFoot: string?,
+	Hips: string?,
+	LeftContact: string?,
+	RightContact: string?,
+}
+-- What a MotionMatcher's last search did, for a readout.
+export type MotionMatchInfo = {
+	Clip: string,
+	Time: number,
+	Cost: number,
+	Searches: number,
+	Compared: number,
+	Changes: number,
+	Speed: number,
+	-- The planned velocity now, on its way to the desired one.
+	Velocity: Vector3,
+}
 export type MeshReadout = {
 	VertexCount: number,
 	IndexCount: number,
@@ -2252,6 +2507,25 @@ export type NpcPerception = { visible: boolean, target_position: Vector3 }
 export type NpcCoverPoint = { id: string, position: Vector3, distance: number, shields: boolean }
 export type AffordancePoint = { id: string, position: Vector3, distance: number }
 export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range"
+
+-- What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+-- a recipe's fields.
+export type VegetationRecipe = { [string]: any }
+export type VegetationInventOptions = { Seed: number?, Number: number?, Strangeness: number? }
+export type VegetationPlantOptions = { Seed: number?, Age: number?, Season: number?, CFrame: CFrame?,
+	Collide: boolean? }
+export type VegetationMeshOptions = { Seed: number?, Age: number?, Season: number?, Level: number? }
+export type VegetationQueryOptions = { Ground: boolean?, Species: string?, MaxPlants: number? }
+-- `Standing` asks for the plants this machine has grown already, which costs next to nothing.
+export type VegetationNearOptions = { Ground: boolean?, Species: string?, MaxPlants: number?, Standing: boolean? }
+export type VegetationPlant = { Layer: Instance, Species: string, Position: Vector3, Up: Vector3, Height: number,
+	Distance: number }
+export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
+	WaterDistance: number }
+export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
+export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, NearestMissing: number, Trees: number,
+	GroundPlants: number, Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
+	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
 
 -- Node graphs a script builds, runs and draws. The service works on handles;
 -- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
@@ -2523,6 +2797,73 @@ declare extern type AffordanceService with
 	function GetClimbing(self, character: Instance): string?
 end
 
+-- Plants grown from recipes. A `VegetationLayer` instance under `Workspace` grows
+-- species on a surface mask or on the terrain; this service holds the species,
+-- makes single plants, and answers and clears what a layer grew.
+--
+-- Recipes and clearings belong to the server, and changing them on a client
+-- raises. Every option is optional, and an unknown one raises.
+declare extern type VegetationService with
+	-- Every species name this world knows, built in and stored.
+	function GetSpecies(self): { string }
+	-- The species of each built-in biome, by the biome's name.
+	function GetBiomes(self): { [string]: { string } }
+	function GetRecipe(self, species: string): VegetationRecipe
+	-- Makes up a species for a biome, the same for the same options on every machine.
+	-- Stores nothing: pass the recipe to `SetRecipe` under its `Name`.
+	function InventRecipe(self, biome: string, options: VegetationInventOptions?): VegetationRecipe
+	-- Fields left out keep what the species has now. A new name makes a species.
+	function SetRecipe(self, species: string, recipe: VegetationRecipe): Instance
+
+	-- One plant as a `Model` with four levels of detail.
+	function CreatePlant(self, species: string, options: VegetationPlantOptions?): Model
+	-- One plant's mesh at one level of detail, 0 the finest and 3 the coarsest.
+	function CreatePlantMesh(self, species: string, options: VegetationMeshOptions?): EditableMesh
+
+	-- The plants whose roots are within `radius`, nearest first. Works out what
+	-- a layer grows there, so it answers for ground no viewer is near. That takes
+	-- milliseconds: ask often only with `Standing`.
+	function GetPlantsNear(
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationNearOptions?
+	): { VegetationPlant }
+	-- Takes what `GetPlantsNear` would find, and returns it. The plants stay
+	-- gone until `Restore`.
+	function Harvest(
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationQueryOptions?
+	): { VegetationPlant }
+	-- Clears a circle. False when a layer remembers no more clearings.
+	function Clear(self, position: Vector3, radius: number, layer: Instance?): boolean
+	-- Lets everything grow back, and returns how many clearings it forgot.
+	function Restore(self, layer: Instance?): number
+
+	-- Presses grass, ferns and bushes down in a circle, for layers with a
+	-- `TrailSeconds`. On the server every player sees it, on a client its own.
+	-- `strength` is 0 to 1, and 1 when left out.
+	function Trample(self, position: Vector3, radius: number, strength: number?): ()
+	-- How trodden the ground is there, 0 to 1.
+	function GetTrample(self, position: Vector3): number
+
+	function SampleClimate(self, layer: Instance, position: Vector3, normal: Vector3?): VegetationClimate
+	-- The colour the ground cover has there, for tinting the ground below it.
+	function GetGroundColor(self, layer: Instance, position: Vector3, normal: Vector3?): Color3
+	-- Grows a layer again, after a script moved its ground.
+	function Refresh(self, layer: Instance?): ()
+	function GetStats(self, layer: Instance): VegetationStats
+
+	PlantsCleared: VegetationAreaSignal
+	PlantsRestored: VegetationAreaSignal
+	-- A layer has grown everything near its viewers.
+	LayerGrown: VegetationLayerSignal
+end
+declare extern type VegetationAreaSignal with
+	function Connect(self, handler: (area: VegetationArea) -> ()): RBXScriptConnection
+	function Once(self, handler: (area: VegetationArea) -> ()): RBXScriptConnection
+end
+declare extern type VegetationLayerSignal with
+	function Connect(self, handler: (grown: { Layer: Instance }) -> ()): RBXScriptConnection
+	function Once(self, handler: (grown: { Layer: Instance }) -> ()): RBXScriptConnection
+end
+
 -- One row of a LocalizationTable. Key or Source names it; Values holds a
 -- text for each locale.
 export type LocalizationEntry = {
@@ -2714,22 +3055,143 @@ declare extern type CollectionService with
 	TagRemoved: TagSignal
 end
 
+-- How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+-- full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+-- without it each position takes the nearest side. `AllSides` paints every side
+-- in reach. `Erase` takes paint away instead.
+export type MaskBrushOptions = {
+	Hardness: number?,
+	Normal: Vector3?,
+	AllSides: boolean?,
+	Erase: boolean?,
+}
+
+-- Which points `MaskService:Scatter` generates. `Spacing` is the least distance
+-- between two, 1 metre unless given. Slopes are degrees from level: 0 is a floor
+-- and 90 a wall. `Min` and `Max` are the box to fill, in world space or in the
+-- space of `Frame`; boxes side by side give together what one around them gives.
+export type MaskScatterOptions = {
+	Spacing: number?,
+	Seed: number?,
+	MinSlope: number?,
+	MaxSlope: number?,
+	MaxPoints: number?,
+	Min: Vector3?,
+	Max: Vector3?,
+	Frame: CFrame?,
+}
+
+-- One generated point. `Key` names the place: the same place has the same key in
+-- every call, whatever else is painted.
+export type MaskPoint = {
+	Position: Vector3,
+	Normal: Vector3,
+	Weight: number,
+	Key: string,
+	Instance: Instance,
+}
+
+-- Named areas painted on parts and on the terrain, and points generated on them.
+--
+-- Only a server paints. A client can ask and generate, and gets the same points.
+-- An `instance` of nil paints every part in Workspace the brush reaches.
+declare extern type MaskService with
+	-- Each answers how many instances changed.
+	function Paint(
+		self, instance: Instance?, position: Vector3, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+	function Erase(
+		self, instance: Instance?, position: Vector3, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+	-- One edit however many positions, up to 65536, and far cheaper than as many
+	-- calls of `Paint`.
+	function PaintStroke(
+		self, instance: Instance?, positions: { Vector3 }, radius: number, strength: number, mask: string,
+		options: MaskBrushOptions?
+	): number
+
+	-- Gives a whole part one weight, or only the side facing `normal`.
+	function Fill(self, instance: Instance, mask: string, weight: number?, normal: Vector3?): boolean
+	-- Takes one mask off a part, or every mask when none is named.
+	function Clear(self, instance: Instance, mask: string?): boolean
+
+	-- The weight at a place on a surface, 0 to 1. Give the surface's normal when
+	-- it is known, which is faster and never asks another side.
+	function Sample(self, instance: Instance, mask: string, position: Vector3, normal: Vector3?): number
+	-- One 32-bit float for each position.
+	function SamplePoints(
+		self, instance: Instance, mask: string, positions: { Vector3 }, normal: Vector3?
+	): buffer
+
+	-- The masks painted on an instance, or every mask this world names, sorted.
+	function GetMasks(self, instance: Instance?): { string }
+	function GetPainted(self, mask: string): { Instance }
+	-- Square metres, a half-painted one counting half.
+	function GetArea(self, instance: Instance, mask: string): number
+
+	-- Evenly spread points on everything painted with a mask, or on one
+	-- instance. The same options give the same points on every machine.
+	function Scatter(self, mask: string, options: MaskScatterOptions?, instance: Instance?): { MaskPoint }
+	-- The same points as seven 32-bit floats each: position, normal and weight.
+	function ScatterBuffer(
+		self, mask: string, options: MaskScatterOptions?, instance: Instance?
+	): { Count: number, Points: buffer }
+
+	-- The colour Studio shows a mask in.
+	function SetMaskColor(self, mask: string, color: Color3): boolean
+	function GetMaskColor(self, mask: string): Color3
+
+	-- Fires with each instance whose paint of this mask changed, and with nil for
+	-- one that was destroyed or left Workspace.
+	function GetMaskChangedSignal(self, mask: string): MaskChangedSignal
+end
+
+declare extern type MaskChangedSignal with
+	function Connect(self, handler: (instance: Instance?) -> ()): RBXScriptConnection
+	function Once(self, handler: (instance: Instance?) -> ()): RBXScriptConnection
+end
+
 -- `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare extern type TagSignal with
 	function Connect(self, handler: (tag: string) -> ()): RBXScriptConnection
 	function Once(self, handler: (tag: string) -> ()): RBXScriptConnection
 end
 
--- JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
--- `PostAsync`**, which are absent on purpose rather than missing.
+export type HttpRequestOptions = {
+	-- `http://` or `https://`, whose certificate is always checked.
+	Url: string,
+	-- `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method: string?,
+	Headers: { [string]: string }?,
+	-- `GET` and `HEAD` take none.
+	Body: (string | buffer)?,
+	-- Whether the response's body is a buffer and not a string.
+	Binary: boolean?,
+	-- Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout: number?,
+}
+
+export type HttpResponse = {
+	-- Whether the status is from 200 to 299.
+	Success: boolean,
+	StatusCode: number,
+	StatusMessage: string,
+	-- Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	-- with a line break.
+	Headers: { [string]: string },
+	-- A string, or a buffer when `Binary` was asked for.
+	Body: any,
+}
+
+-- JSON, a GUID, a URL escape, and requests to other servers.
+-- `docs/engine/SCRIPT_HTTP.md` has the requests.
 --
--- Arbitrary outbound HTTP from a game script is a security decision nobody has
--- taken. This engine's one route to the network is a signed manifest a client
--- verifies against a publisher key, which is a different thing and not a
--- smaller one. Declaring the three here would promise a surface that does not
--- exist; `script/src/HttpService.cpp` says what taking the decision would need.
+-- **Requests are for server scripts only, and refused unless the person running it
+-- allows it** with `--http-request HOST:PORT`.
 --
--- The four that are here observe nothing, which is what lets them exist in a VM
+-- The other four observe nothing, which is what lets them exist in a VM
 -- whose runs have to replay. `GenerateGUID` is *deterministic* for that reason -
 -- read its note before using one as a name anything outside this world has to
 -- agree is unique.
@@ -2784,9 +3246,43 @@ declare extern type HttpService with
 	-- RFC 3986: the unreserved set through unchanged, every other byte as
 	-- `%XX`. A space is `%20` and never `+`.
 	function UrlEncode(self, text: string): string
+
+	-- Sends one request and waits for the response. Raises when the host does not
+	-- allow it, the options are wrong, or no response came. A status such as 404 is
+	-- a response, with `Success` false. A redirect is one too, and not followed.
+	function RequestAsync(self, options: HttpRequestOptions): HttpResponse
+
+	-- The body of a GET, or of a POST. Raises for a status outside 200 to 299.
+	-- `contentType` is `application/json` when it is left out.
+	function GetAsync(self, url: string): string
+	function PostAsync(self, url: string, data: string | buffer, contentType: string?): string
 end
 
--- Interpolating a property from wherever it is to wherever it should end up.
+)LUAU"
+		// Split for the reason the first of these gives: MSVC's 16380-byte cap.
+		R"LUAU(-- WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
+--
+-- **Server scripts only, and refused unless the person running it allows it** with
+-- `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+-- checks the certificate.
+declare extern type WebSocketService with
+	-- Starts a connection. Raises when the host does not allow it, or the URL is
+	-- not one. How it went is `Opened` or `Error` and `Closed`.
+	function Connect(self, url: string, options: {
+		-- Seconds. The host's limit, 10 by default, is the most it can be.
+		ConnectTimeout: number?,
+		MaximumMessageBytes: number?,
+	}?): WebSocket
+
+	-- Listens on a port the host allows, or raises. Zero is any free one.
+	function Listen(self, port: number, options: {
+		MaximumClients: number?,
+		MaximumMessageBytes: number?,
+	}?): WebSocketServer
+end
+
+)LUAU"
+		R"LUAU(-- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
 -- hands back the only handle there is, and dropping it does not stop a tween
@@ -2909,7 +3405,322 @@ declare extern type WeatherVortexSample with
 	Influence: number
 end
 
--- --- the globals -----------------------------------------------------------
+)LUAU"
+		R"LUAU(-- --- virtual devices -------------------------------------------------------
+
+-- What one field of a virtual device may hold.
+export type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose
+
+-- A pose whose position and orientation are tracked apart. A CFrame alone
+-- stands for a pose with both valid.
+export type VirtualDevicePose = { CFrame: CFrame, PositionValid: boolean?, OrientationValid: boolean? }
+
+-- One field of a schema. A scalar outside Min and Max is refused. A field with no
+-- value in a sample refuses that sample.
+export type VirtualDeviceFieldSchema = {
+	Type: Enum_VirtualDeviceValueType,
+	Default: VirtualDeviceFieldValue?,
+	Optional: boolean?,
+	Min: number?,
+	Max: number?,
+	Units: string?,
+	Space: string?,
+}
+
+-- A field as `definition.Fields` lists it, in schema order.
+export type VirtualDeviceFieldInfo = {
+	read Name: string,
+	read Type: Enum_VirtualDeviceValueType,
+	read Default: any,
+	read Optional: boolean,
+	read Min: number?,
+	read Max: number?,
+	read Units: string?,
+	read Space: string?,
+}
+
+-- How one field is corrected after preprocessing. From, Press, Release and
+-- DebounceTicks turn a scalar into a boolean that does not flicker.
+export type VirtualDeviceFieldProfile = {
+	Scale: (number | Vector2 | Vector3)?,
+	Offset: (number | Vector2 | Vector3)?,
+	Deadzone: number?,
+	Transform: CFrame?,
+	From: string?,
+	Press: number?,
+	Release: number?,
+	DebounceTicks: number?,
+}
+
+export type VirtualDeviceProfile = { Name: string, Fields: { [string]: VirtualDeviceFieldProfile }? }
+
+-- Which sample of which capture session this is. A sequence that does not grow
+-- within one session is counted as reordered and dropped.
+export type VirtualDeviceSource = {
+	SourceSequence: number?,
+	SourceTimestamp: number?,
+	SourceSession: string?,
+	[string]: any,
+}
+
+export type VirtualDeviceCreateOptions = {
+	StaleAfterTicks: number?,
+	LocalPlayer: number?,
+	ExternalSource: string?,
+	ServerLocal: boolean?,
+	Profile: VirtualDeviceProfile?,
+}
+
+-- What a signal says beside the values.
+export type VirtualDeviceEventInfo = {
+	read Tick: number,
+	read Definition: string,
+	read Device: string,
+	read LocalPlayer: number,
+	read SchemaRevision: number,
+	read Sequence: number,
+	read Session: number,
+	read Cancelled: boolean,
+	read Reason: string?,
+	read Admission: number?,
+	read SourceSession: string?,
+	read SourceSequence: number?,
+	read SourceTimestamp: number?,
+}
+
+export type VirtualDeviceStatusSnapshot = {
+	read Status: Enum_VirtualDeviceStatus,
+	read Reason: string,
+	read StatusTick: number?,
+	read LastDataTick: number?,
+	read LastDataAgeTicks: number?,
+	read StaleAfterTicks: number?,
+	read Sequence: number?,
+	read Session: number?,
+	read SourceSession: string?,
+	read SourceSequence: number?,
+	read Profile: string?,
+	read ExternalSource: string?,
+	read ServerLocal: boolean?,
+}
+
+export type VirtualDeviceDiagnostics = {
+	read Accepted: number,
+	read Rejected: number,
+	read Dropped: number,
+	read Reordered: number,
+	read Refused: number,
+	read Cancellations: number,
+	read Pending: number,
+	read PendingBytes: number,
+	read LastRefusal: string?,
+	read LastMessage: string?,
+	read Ranges: { [string]: { Min: number, Max: number } },
+}
+
+export type VirtualDeviceError = { read Reason: string, read Message: string, read Tick: number }
+
+declare extern type VirtualDeviceConnectedSignal with
+	function Connect(self, handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceDisconnectedSignal with
+	function Connect(self, handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceDataSignal with
+	function Connect(self, handler: (sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceValueSignal with
+	function Connect(self, handler: (field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceStatusSignal with
+	function Connect(self, handler: (status: Enum_VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (status: Enum_VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceErrorSignal with
+	function Connect(self, handler: (problem: VirtualDeviceError) -> ()): RBXScriptConnection
+	function Once(self, handler: (problem: VirtualDeviceError) -> ()): RBXScriptConnection
+end
+
+-- One virtual device. The handle `CreateDevice` returns may write. Every other
+-- handle only reads, and a write through it raises `NotOwner`.
+declare extern type VirtualDevice with
+	Name: string
+	DefinitionName: string
+	LocalPlayer: number
+	IsProducer: boolean
+	-- Turns raw data into a record of the schema's fields, once for each sample.
+	-- It may not wait. Nil means raw data already is that record.
+	PreprocessData: ((raw: any, source: VirtualDeviceSource) -> { [string]: any }?)?
+	-- One accepted sample, before the changed values are told.
+	OnDataReceived: VirtualDeviceDataSignal
+	-- One changed field, in schema order.
+	OnValueChanged: VirtualDeviceValueSignal
+	OnStatusChanged: VirtualDeviceStatusSignal
+	OnError: VirtualDeviceErrorSignal
+	-- Queues raw data for the next tick. False and a reason when a limit refuses it.
+	function PushData(self, raw: any, source: VirtualDeviceSource?): (boolean, string?)
+	function GetLatestSample(self): { [string]: any }?
+	function GetValue(self, field: string): any
+	function GetStatus(self): VirtualDeviceStatusSnapshot
+	function GetDiagnostics(self): VirtualDeviceDiagnostics
+	function SetProfile(self, profile: VirtualDeviceProfile?): ()
+	-- Puts every field back to its default. The next sample connects it again.
+	function Disconnect(self, reason: string?): ()
+	function Destroy(self): ()
+end
+
+declare extern type VirtualDeviceDefinition with
+	Name: string
+	Multiplicity: Enum_VirtualDeviceDefinitions
+	Revision: number
+	Fields: { VirtualDeviceFieldInfo }
+	-- A Singleton takes no name. A Multiple needs one.
+	function CreateDevice(self, name: string?, options: VirtualDeviceCreateOptions?): VirtualDevice
+	function Destroy(self): ()
+end
+
+-- Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare extern type VirtualDeviceService with
+	OnDeviceConnected: VirtualDeviceConnectedSignal
+	OnDeviceDisconnected: VirtualDeviceDisconnectedSignal
+	function DefineDevice(
+		self,
+		name: string,
+		multiplicity: Enum_VirtualDeviceDefinitions,
+		schema: { [string]: VirtualDeviceFieldSchema },
+		options: { Revision: number? }?
+	): VirtualDeviceDefinition
+	function GetDefinitions(self): { VirtualDeviceDefinition }
+	function GetDefinition(self, name: string): VirtualDeviceDefinition?
+	function GetDevices(
+		self,
+		filter: { Definition: string?, LocalPlayer: number?, Status: Enum_VirtualDeviceStatus? }?
+	): { VirtualDevice }
+	function GetDevice(self, definition: string, name: string?, localPlayer: number?): VirtualDevice?
+end
+
+)LUAU"
+		R"LUAU(-- What `AutomationService` looks for. Everything given has to match, and only an
+-- element that can be seen is found.
+export type GuiQuery = {
+	Name: string?,
+	Text: string?,
+	TextContains: string?,
+	-- A class name, such as "TextButton". A class that derives from it matches too.
+	Class: string?,
+	-- Whether a press on it does something.
+	Interactive: boolean?,
+}
+
+export type AutomationStatus = {
+	-- Whether a request is taken now.
+	Available: boolean,
+	-- Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	Reason: string?,
+	-- This script's inputs that have not been fed.
+	Waiting: number,
+	-- The controls this script holds down.
+	Held: number,
+	-- Inputs fed and requests refused in this world, by every script.
+	Fed: number,
+	Refused: number,
+}
+
+export type HeldInput = {
+	Keys: { string },
+	MouseButtons: { string },
+	MousePosition: Vector2,
+	Thumbstick1: Vector2,
+	Thumbstick2: Vector2,
+}
+
+export type CharacterReport = {
+	Position: Vector3,
+	LookVector: Vector3,
+	Velocity: Vector3,
+	MoveDirection: Vector3,
+	State: string,
+	Grounded: boolean,
+	Health: number,
+	MaxHealth: number,
+	WalkSpeed: number,
+	JumpSpeed: number,
+}
+
+declare extern type AutomationStoppedSignal with
+	function Connect(self, handler: (reason: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (reason: string) -> ()): RBXScriptConnection
+end
+
+-- Plays the game as the player at this screen would. Client scripts only.
+--
+-- A request answers true, or false and why: "NoHost", "StoppedByUser", "NotFocused",
+-- "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible". Points are pixels from
+-- the top left of the screen, as `UserInputService:GetMouseLocation` counts them.
+declare extern type AutomationService with
+	-- The player or the host stopped automation. Everything held was let go.
+	OnStopped: AutomationStoppedSignal
+	function MoveMouse(self, point: Vector2): (boolean, string?)
+	function MoveMouseBy(self, delta: Vector2): (boolean, string?)
+	-- A press and a release one tick later. Without a target, where the pointer is.
+	function Click(self, target: (Vector2 | GuiObject)?, button: Enum_UserInputType?): (boolean, string?)
+	function MouseDown(self, button: Enum_UserInputType?): (boolean, string?)
+	function MouseUp(self, button: Enum_UserInputType?): (boolean, string?)
+	function Scroll(self, notches: number): (boolean, string?)
+	-- A key of the keyboard, or a gamepad button from `ButtonA` on.
+	function KeyDown(self, key: Enum_KeyCode): (boolean, string?)
+	function KeyUp(self, key: Enum_KeyCode): (boolean, string?)
+	function TapKey(self, key: Enum_KeyCode): (boolean, string?)
+	function HoldKey(self, key: Enum_KeyCode, seconds: number): (boolean, string?)
+	-- Into the text box that has the keyboard.
+	function TypeText(self, text: string): (boolean, string?)
+	-- `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	function SetThumbstick(self, stick: Enum_KeyCode, value: Vector2): (boolean, string?)
+	function TouchTap(self, point: Vector2, finger: number?): (boolean, string?)
+	function TouchDrag(self, from: Vector2, to: Vector2, seconds: number, finger: number?): (boolean, string?)
+	-- Forgets what this script asked for and lets go of what it holds.
+	function ReleaseAll(self): ()
+
+	function GetViewportSize(self): Vector2
+	-- The middle of what can be seen of an element, or nil.
+	function GetGuiPoint(self, gui: GuiObject): Vector2?
+	-- The element a press at a point goes to.
+	function GetGuiAtPoint(self, point: Vector2): GuiObject?
+	-- A name, or a table of what has to match. The front one is found first.
+	function FindGui(self, query: string | GuiQuery, root: Instance?): GuiObject?
+	function FindAllGui(self, query: string | GuiQuery, root: Instance?): { GuiObject }
+	function GetInteractiveGui(self, root: Instance?): { GuiObject }
+	-- The pixel, whether it is on the screen, and how far in front of the camera it is.
+	function WorldToScreen(self, position: Vector3): (Vector2, boolean, number)
+	-- What is behind a pixel, looking through the player's own character.
+	function GetWorldAtPoint(self, point: Vector2, distance: number?): RaycastResult?
+	-- The parts in view and how far each is, nearest first.
+	function GetVisibleParts(
+		self,
+		options: { MaxDistance: number?, MaxParts: number?, Unobstructed: boolean? }?,
+		root: Instance?
+	): ({ BasePart }, { number })
+	function GetCharacterState(self): CharacterReport?
+	function GetHeldInput(self): HeldInput
+	function GetStatus(self): AutomationStatus
+
+	function WaitForGui(self, query: string | GuiQuery, seconds: number, root: Instance?): GuiObject?
+	-- Until everything this script asked for was fed and the game had a tick to react.
+	-- False when time ran out or automation was stopped. 60 seconds when not given.
+	function WaitUntilIdle(self, seconds: number?): boolean
+end
+
+)LUAU"
+		R"LUAU(-- --- the globals -----------------------------------------------------------
 
 declare MessagingService: MessagingService
 declare TeleportService: TeleportService
@@ -2920,6 +3731,10 @@ declare RunService: RunService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
+declare VirtualDeviceService: VirtualDeviceService
+declare AutomationService: AutomationService
+declare VegetationService: VegetationService
+declare ScatterService: ScatterService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -3174,7 +3989,9 @@ end
 declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
+declare MaskService: MaskService
 declare HttpService: HttpService
+declare WebSocketService: WebSocketService
 -- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
@@ -3301,6 +4118,14 @@ declare extern type RenderPipelineService with
 	-- What `AddNode` takes: every registered node kind, sorted by `Kind`, then
 	-- every subgraph, with the category `Subsystem`.
 	function GetNodeKinds(self): { RenderPipelineNodeKind }
+	-- Every composite that names a subgraph, in every profile.
+	function GetInstances(self, subgraph: string): { RenderPipelineInstance }
+	-- The layers of a frame in the order they draw. Empty for one without layers,
+	-- nil for an unknown profile.
+	function GetLayers(self, profile: string): { RenderPipelineLayer }?
+	-- Adds a copy of a subgraph that never changes, called `name@version`, and
+	-- answers that name. Raises when that version is published with other content.
+	function PublishSubgraph(self, subgraph: string): string
 
 	-- The edits. Each is one undoable step in Studio's history, groups into a
 	-- `ChangeHistoryService` recording like any other edit, and raises with
@@ -3323,6 +4148,21 @@ declare extern type RenderPipelineService with
 	function ConnectPorts(self, profile: string, from: string, output: string, to: string, input: string): string
 	-- Leaves one port's row empty.
 	function DisconnectPort(self, profile: string, node: string, port: string): ()
+	-- Adds an empty layer in front of the layer `before`, or last without one.
+	function AddLayer(self, profile: string, name: string, before: string?): ()
+	-- Moves a layer with everything in it. Raises when the frame cannot run in that
+	-- order.
+	function MoveLayer(self, profile: string, name: string, before: string?): ()
+	-- Removes a layer that holds nothing.
+	function RemoveLayer(self, profile: string, name: string): ()
+	-- What a hidden layer would have drawn on goes to the next one unchanged.
+	function SetLayerHidden(self, profile: string, name: string, hidden: boolean): ()
+	-- Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	-- is `start`, `end`, `before` or `after`, `end` without one, and the last two take
+	-- the name of a node of that layer as `GetNodes` lists it:
+	-- `AddEffect(profile, "glow", "my.glow", "post", "before", "tonemap")`.
+	function AddEffect(self, profile: string, name: string, subgraph: string, layer: string, point: string?, node: string?): ()
+	function MoveEffect(self, profile: string, name: string, layer: string, point: string?, node: string?): ()
 end
 
 -- One port binding of a pipeline node.
@@ -3343,6 +4183,9 @@ export type RenderPipelineNode = {
 	Parameters: { [string]: string },
 	-- The composite it came out of, as `outer/inner` when they nest.
 	Composite: string?,
+	-- The subgraph that holds it and its name in there.
+	Subgraph: string?,
+	SubgraphNode: string?,
 }
 
 -- One slot of a node kind.
@@ -3369,6 +4212,39 @@ export type RenderPipelineNodeKind = {
 	Repeatable: boolean,
 	Inputs: { RenderPipelinePort },
 	Outputs: { RenderPipelinePort },
+	-- A subgraph's own: the version it states, a hash of its content, and what a
+	-- composite of it may set.
+	Version: number?,
+	Revision: string?,
+	Parameters: { RenderPipelineParameter }?,
+}
+
+-- A setting a subgraph hands to its composites, and what it drives.
+export type RenderPipelineParameter = {
+	Name: string,
+	Default: string,
+	Targets: { { Node: string, Setting: string } },
+}
+
+-- One composite of a subgraph. `Path` is `outer/inner` for one inside another
+-- subgraph, and `Version` the one it was wired for.
+export type RenderPipelineInstance = {
+	Profile: string,
+	Path: string,
+	Version: number?,
+}
+
+-- One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+-- hands on.
+export type RenderPipelineLayer = {
+	Name: string,
+	Hidden: boolean,
+	-- Whether the canvas shows its nodes collapsed.
+	Closed: boolean,
+	Takes: string?,
+	Makes: string?,
+	Nodes: { string },
+	Effects: { { Node: string, Point: string, Anchor: string? } },
 }
 
 -- `DockWidgetPluginGuiInfo.new(...)`, a plain table here rather than a userdata.
@@ -3595,6 +4471,7 @@ declare task: {
 					   "-- RefreshGroups applies group fitting and each node's InputPortLayout.\n";
 			}
 
+			if (!info.Retired.empty()) out << "-- Deprecated. " << info.Retired << "\n";
 			out << "declare extern type " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -3819,6 +4696,7 @@ declare task: {
 				out << "\tfunction IsAncestorOf(self, descendant: Instance): boolean\n";
 				out << "\tfunction ClearAllChildren(self): ()\n";
 				out << "\tfunction Emit(self, count: number): ()\n";
+				out << "\tfunction Stamp(self, place: CFrame, part: Instance?): boolean\n";
 
 				// **The pivot pair, declared on `Instance` rather than on
 				// `PVInstance`.** Roblox puts them on the latter and the binding
@@ -3928,6 +4806,9 @@ declare task: {
 				out << "\tfunction GetNetworkOwner(self): Instance?\n";
 				out << "\tfunction GetLinearVelocity(self): Vector3\n";
 				out << "\tfunction GetAngularVelocity(self): Vector3\n";
+				out << "\t-- What pulls this part, a `GravityController` over it included, and its way up.\n";
+				out << "\tfunction GetGravity(self): Vector3\n";
+				out << "\tfunction GetGravityUp(self): Vector3\n";
 				out << "\tfunction GetAppliedForce(self): Vector3\n";
 				out << "\tfunction GetAppliedTorque(self): Vector3\n";
 				out << "\tfunction SetLinearVelocity(self, velocity: Vector3): ()\n";
@@ -4060,15 +4941,47 @@ declare task: {
 				out << "\tfunction GetMarkerReachedSignal(self, name: string): MarkerReachedSignal\n";
 				out << "\tfunction SetMask(self, bones: { string }?, includeDescendants: boolean?): ()\n";
 				out << "\tfunction GetMask(self): { string }\n";
+				// Motion matching, retargeting, compression and faces. See
+				// `script/src/MotionMethods.hpp` for what each one is called on.
+				out << "\t-- MotionDatabase only. With no rig, the built-in walking's own.\n";
+				out << "\tfunction BuildLocomotion(self, rig: Instance?, maximumError: number?): ()\n";
+				out << "\t-- MotionDatabase only. Bakes its own Animation children.\n";
+				out << "\tfunction BuildFromClips(self, rig: Instance?, options: MotionBuildOptions?): ()\n";
+				out << "\tfunction GetClips(self): { { Name: string, Duration: number, Looped: boolean, "
+					   "Frames: number } }\n";
+				out << "\tfunction GetLocomotionRig(self): { { Name: string, Parent: number, Rest: CFrame } "
+					   "}\n";
+				out << "\t-- Animator only. The answer is an AnimationTrack that picks its own clip.\n";
+				out << "\tfunction LoadMotionMatcher(self, database: Instance): Instance\n";
+				out << "\tfunction GetMatchInfo(self): MotionMatchInfo\n";
+				out << "\t-- RetargetProfile only. Answers how many bones were paired.\n";
+				out << "\tfunction MatchRigs(self, source: Instance?, target: Instance?): number\n";
+				out << "\tfunction SetBone(self, source: string, target: string?, adjust: CFrame?): ()\n";
+				out << "\tfunction GetBones(self): { { Source: string, Target: string, Adjust: CFrame } }\n";
+				out << "\tfunction RetargetClip(self, animation: Instance, parent: Instance?): Instance\n";
+				out << "\t-- AnimationBuffer only. Answers the greatest error measured, in metres.\n";
+				out << "\tfunction CompressClip(self, rig: Instance?, maximumError: number?): number\n";
+				out << "\t-- Any part with a mesh. A nil weight clears it.\n";
+				out << "\tfunction SetMorphWeight(self, target: string, weight: number?): ()\n";
+				out << "\tfunction GetMorphWeight(self, target: string): number\n";
+				out << "\tfunction GetMorphTargets(self): { string }\n";
+				out << "\t-- EditableMesh only. Positions and normals are changes from the vertex.\n";
+				out << "\tfunction SetMorphTarget(self, name: string, vertices: { number }?, positions: { "
+					   "Vector3 }?, normals: { Vector3 }?): ()\n";
+				out << "\t-- FaceController only. Nil stops talking.\n";
+				out << "\tfunction SayLine(self, cues: { { Time: number, Viseme: string, Weight: number? } "
+					   "}?, "
+					   "duration: number?): ()\n";
+				out << "\tfunction IsSpeaking(self): boolean\n";
+				out << "\tfunction SetPose(self, name: string, weights: { [string]: number }?): ()\n";
+				out << "\tfunction GetPose(self, name: string): { [string]: number }\n";
+				out << "\tfunction GetPoses(self): { string }\n";
 				out << "\tDidLoop: AnimationTrackSignal\n";
 				out << "\tStopped: AnimationTrackSignal\n";
 
 				// ClothLattice: particles counted from column 0, row 0; push and
 				// place change this side's simulation only.
 				out << "\tfunction GetParticles(self): { Vector3 }\n";
-				// ClothStrand: its points in its parent's frame, at most 64.
-				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
-				out << "\tfunction GetPoints(self): { Vector3 }\n";
 				out << "\tfunction GetParticleUVs(self): { Vector3 }\n";
 				out << "\tfunction GetParticle(self, column: number, row: number): Vector3?\n";
 				out << "\tfunction PushParticle(self, column: number, row: number, velocity: Vector3): "
@@ -4145,6 +5058,13 @@ declare task: {
 				out << "\tfunction GetVertexPosition(self, vertex: number): Vector3?\n";
 				out << "\tfunction GetVertexPositions(self): { Vector3 }\n";
 				out << "\tfunction GetTriangleVertices(self, triangle: number): { number }?\n";
+				// WaterBody, and any part in water. `AddWater` is the authority's.
+				out << "\tfunction GetSurfaceAt(self, position: Vector3): WaterSample?\n";
+				out << "\tfunction GetVolume(self): number\n";
+				out << "\tfunction AddWater(self, cubicMetres: number, position: Vector3?, radius: "
+					   "number?): boolean\n";
+				out << "\tfunction GetWaterContact(self): { Body: Instance, Submerged: number, "
+					   "SurfaceHeight: number, Impact: number }?\n";
 				// SurfaceWetness: strokes in world metres; drops five float32 each.
 				out << "\tfunction Splash(self, point: Vector3, radius: number, amount: number?): ()\n";
 				out << "\tfunction Wipe(self, point: Vector3, radius: number): ()\n";
@@ -4333,6 +5253,10 @@ declare task: {
 				out << "\tfunction GetInsetArea(self, screenInsets: Enum_ScreenInsets): Rect\n";
 				out << "\tfunction IsTenFootInterface(self): boolean\n";
 			}
+			if (name == "VisualEffect") {
+				out << "\tfunction Play(self): ()\n";
+				out << "\tfunction Stop(self, clear: boolean?): ()\n";
+			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
 					out << "\tfunction " << method << "(self): ()\n";
@@ -4340,6 +5264,7 @@ declare task: {
 					out << "\t" << signal << ": SoundSignal\n";
 				out << "\tDidLoop: SoundLoopSignal\n";
 			}
+			if (name == "PhysicalParticleField") out << "\tOnParticleCollision: ParticleCollisionSignal\n";
 			if (name == "VideoFrame") {
 				out << "\tfunction Pause(self): ()\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
@@ -4487,6 +5412,115 @@ declare task: {
 					   "boolean\n";
 				out << "\tfunction ClearBodies(self): boolean\n";
 			}
+			if (name == "ClothStrand") {
+				// On its own type and not beside the lattice's on `Instance`, since other classes
+				// have these names with other types. In its parent's frame, at most 64.
+				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
+				out << "\tfunction GetPoints(self): { Vector3 }\n";
+			}
+			if (name == "InstanceGroup") {
+				out << "\t-- A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as "
+					   "float32,\n"
+					   "\t-- RGBA8 colour, the mesh's Index as uint32, and a float32 value. Nought past the\n"
+					   "\t-- position is a whole point. Points count from 0. False when refused.\n";
+				out << "\tfunction SetPoints(self, points: buffer): boolean\n";
+				out << "\tfunction WritePoints(self, first: number, points: buffer): boolean\n";
+				out << "\tfunction SetFrames(self, frames: { CFrame }, mesh: number?): boolean\n";
+				out << "\tfunction AddFrames(self, frames: { CFrame }, mesh: number?): boolean\n";
+				out << "\tfunction GetPoints(self): buffer\n";
+				out << "\tfunction GetPointCount(self): number\n";
+			}
+			if (name == "Terrain") {
+				out << "\t-- These change ground that is `Smooth`. A layer is the `Index` of a "
+					   "TerrainLayer;\n"
+					   "\t-- without one the ground keeps to the layers' own rules. False when refused.\n";
+				out << "\tfunction FillBall(self, centre: Vector3, radius: number, layer: number?, blend: "
+					   "number?): boolean\n";
+				out << "\tfunction FillBlock(self, centre: Vector3, size: Vector3, layer: number?, blend: "
+					   "number?): boolean\n";
+				out << "\t-- `heights` are float32, metres over `corner`, `spacing` apart: `columns` along "
+					   "X, "
+					   "then row after row along Z.\n";
+				out << "\tfunction FillHeights(self, corner: Vector3, spacing: number, columns: number, "
+					   "heights: buffer, layer: number?, blend: number?): boolean\n";
+				out << "\tfunction DigBall(self, centre: Vector3, radius: number, blend: number?): boolean\n";
+				out << "\tfunction DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean\n";
+				out << "\t-- Paints water, which stays where it is put, or takes it away.\n";
+				out << "\tfunction FillWaterBall(self, centre: Vector3, radius: number, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction FillWaterBlock(self, centre: Vector3, size: Vector3, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction DrainBall(self, centre: Vector3, radius: number, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction DrainBlock(self, centre: Vector3, size: Vector3, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction SmoothBall(self, centre: Vector3, radius: number, strength: number?): "
+					   "boolean\n";
+				out << "\tfunction FlattenBall(self, centre: Vector3, radius: number, strength: number?): "
+					   "boolean\n";
+				out << "\tfunction PaintBall(self, centre: Vector3, radius: number, layer: number?): "
+					   "boolean\n";
+				out << "\tfunction Clear(self): boolean\n";
+				out << "\t-- Metres to the ground, negative inside it.\n";
+				out << "\tfunction GetDistance(self, position: Vector3): number?\n";
+				out << "\t-- Where a line as long as `direction` meets the ground, with no chunk needed.\n";
+				out << "\tfunction FindGround(self, origin: Vector3, direction: Vector3): Vector3?\n";
+				out << "\t-- The keys of all regions that were edited, each 32 voxels a side. Server only.\n";
+				out << "\tfunction GetEditedRegions(self): { string }\n";
+				out << "\t-- The edits of a region to keep somewhere, or nil where there are none.\n";
+				out << "\tfunction ReadRegion(self, key: string): buffer?\n";
+				out << "\t-- Puts them back, or takes them away for an empty buffer. Raises for damaged "
+					   "bytes.\n";
+				out << "\tfunction WriteRegion(self, key: string, data: buffer): ()\n";
+				out << "\tRegionChanged: TerrainRegionSignal\n";
+				out << "\t-- float32 metres over Y zero, `spacing` apart along X, then row after row along "
+					   "Z: "
+					   "the ground with its rivers, roads and pads, without what was dug or filled.\n";
+				out << "\tfunction ReadHeights(self, corner: Vector3, spacing: number, columns: number, "
+					   "rows: "
+					   "number): buffer\n";
+				out << "\t-- Metres from the edge of the nearest river or pond, below zero in it and 6 "
+					   "further "
+					   "off.\n";
+				out << "\tfunction ReadWater(self, corner: Vector3, spacing: number, columns: number, rows: "
+					   "number): buffer\n";
+			}
+			if (name == "TerrainPlanet") {
+				out << "\t-- Metres over its zero height.\n";
+				out << "\tfunction GetAltitudeAt(self, position: Vector3): number\n";
+				out << "\t-- Degrees, and metres over its zero height, or none for on it.\n";
+				out << "\tfunction PointAt(self, latitude: number, longitude: number, altitude: number?): "
+					   "Vector3\n";
+				out << "\t-- Nil while its `Map` is not loaded.\n";
+				out << "\tfunction GetClimateAt(self, position: Vector3): { Temperature: number, Moisture: "
+					   "number, Rock: number }?\n";
+				out << "\t-- The biomes of the ground there by name, whose shares add up to one. Nil "
+					   "likewise.\n";
+				out << "\tfunction GetBiomeAt(self, position: Vector3): { [string]: number }?\n";
+				out << "\tfunction GetWeatherAt(self, position: Vector3): { Cloud: number, "
+					   "LiquidMillimetresPerHour: number, SnowMillimetresPerHour: number }?\n";
+			}
+			if (name == "TerrainRoad") {
+				out << "\t-- The points it runs through. Y is not read.\n";
+				out << "\tfunction SetPoints(self, points: { Vector3 }): ()\n";
+				out << "\tfunction GetPoints(self): { Vector3 }\n";
+				out << "\t-- The middle of the finished road at its own height, a point each four metres or "
+					   "less.\n";
+				out << "\tfunction GetPath(self): { Vector3 }\n";
+				out << "\t-- Where it stops for a river or a pond, and goes on behind it.\n";
+				out << "\tfunction GetBridges(self): { { From: Vector3, To: Vector3, Width: number, Water: "
+					   "number } }\n";
+			}
+			if (name == "FoliageField") {
+				out << "\t-- Plants are 32 bytes each in the field's frame: position and scale as float32, "
+					   "rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.\n";
+				out << "\tfunction AddPlants(self, species: string, plants: buffer): boolean\n";
+				out << "\t-- Removes plants near a world point and answers how many went.\n";
+				out << "\tfunction ErasePlants(self, position: Vector3, radius: number, species: string?): "
+					   "number\n";
+				out << "\tfunction GetPlants(self, species: string?): buffer\n";
+				out << "\tfunction GetPlantCount(self): number\n";
+			}
 			if (name == "WorldStreamingService") {
 				out << "\tCellActivated: CellRevisionSignal\n";
 				out << "\tCellDeactivated: CellRevisionSignal\n";
@@ -4594,6 +5628,24 @@ declare task: {
 				out << "\tfunction InvokeClient(self, player: Player, ...: any): ...any\n";
 				out << "\twrite OnServerInvoke: ((player: Player, ...any) -> ...any)?\n";
 				out << "\twrite OnClientInvoke: ((...any) -> ...any)?\n";
+			}
+			// `script/WebSocketService.cpp` has both classes.
+			if (name == "WebSocket") {
+				out << "\t-- Text from a string and binary from a buffer, unless `binary` says otherwise.\n";
+				out << "\t-- False when the socket is not open.\n";
+				out << "\tfunction Send(self, data: string | buffer, binary: boolean?): boolean\n";
+				out << "\t-- The code is 1000, the default, or 3000 to 4999.\n";
+				out << "\tfunction Close(self, code: number?, reason: string?): ()\n";
+				out << "\tread Opened: WebSocketOpenedSignal\n";
+				out << "\tread MessageReceived: WebSocketMessageSignal\n";
+				out << "\tread Closed: WebSocketClosedSignal\n";
+				out << "\t-- Why it failed, always followed by `Closed`.\n";
+				out << "\tread Error: WebSocketErrorSignal\n";
+			}
+			if (name == "WebSocketServer") {
+				out << "\t-- Stops listening and closes every client.\n";
+				out << "\tfunction Close(self): ()\n";
+				out << "\tread ClientConnected: WebSocketClientSignal\n";
 			}
 			if (name == "BindableEvent") {
 				out << "\tfunction Fire(self, ...: any): ()\n";
@@ -4703,6 +5755,12 @@ declare task: {
 				out << "\t-- The surface name of what is at a point, or nil for open air.\n";
 				out << "\tfunction GetMaterialAt(self, position: Vector3, params: RaycastParams?): "
 					   "string?\n";
+				out << "\t-- The water over or under a point, waves included, or nil on dry land.\n";
+				out << "\tfunction GetWaterAt(self, position: Vector3): WaterSample?\n";
+				out << "\t-- Away from the nearest `TerrainPlanet`, or +Y in a flat world.\n";
+				out << "\tfunction GetUpAt(self, position: Vector3): Vector3\n";
+				out << "\t-- The world's or the planets' pull. A `GravityController` does not count.\n";
+				out << "\tfunction GetGravityAt(self, position: Vector3): Vector3\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
@@ -4729,7 +5787,9 @@ declare task: {
 		}
 
 		WriteBusStatus(out, true);
+		WriteScatterService(out, true);
 		out << LUAU_SERVICES;
+		out << LUAU_INPUT_DECLARATION;
 		out << LUAU_WORLD;
 
 		// **A table of names to types, read with `index`, rather than one
@@ -4762,14 +5822,21 @@ declare task: {
 		out << "\tComputeService: ComputeService,\n";
 		out << "\tUpdateCadenceService: UpdateCadenceService,\n";
 		out << "\tAffordanceService: AffordanceService,\n";
+		out << "\tVirtualDeviceService: VirtualDeviceService,\n";
+		out << "\tAutomationService: AutomationService,\n";
+		out << "\tVegetationService: VegetationService,\n";
+		out << "\tScatterService: ScatterService,\n";
 		out << "\tNodeGraphService: NodeGraphService,\n";
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
 		out << "\tCollectionService: CollectionService,\n";
+		out << "\tMaskService: MaskService,\n";
 		out << "\tHttpService: HttpService,\n";
+		out << "\tWebSocketService: WebSocketService,\n";
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
+		out << "\tInputActionService: InputActionServiceType,\n";
 		// Studio's selection, a plugin host service rather than an instance.
 		out << "\tSelection: SelectionService,\n";
 		out << "\tRenderPipelineService: RenderPipelineService,\n";
@@ -5043,6 +6110,36 @@ declare interface RecordingStartedSignal {
 declare interface RecordingFinishedSignal {
 	Connect(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
 	Once(handler: (name: string, displayName: string, identifier: string, operation: string) => void): RBXScriptConnection;
+}
+
+// What a `WebSocket` and a `WebSocketServer` say. Each fires in `Heartbeat`, in
+// the order things happened. Connect the handlers in the same step that made or
+// received the socket: what nobody was listening for is not kept.
+declare interface WebSocketOpenedSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+
+declare interface WebSocketMessageSignal {
+	// A text message is a string and a binary one is an `ArrayBuffer`.
+	Connect(handler: (data: string | ArrayBuffer, binary: boolean) => void): RBXScriptConnection;
+	Once(handler: (data: string | ArrayBuffer, binary: boolean) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketClosedSignal {
+	// `clean` is whether both ends agreed to close.
+	Connect(handler: (code: number, reason: string, clean: boolean) => void): RBXScriptConnection;
+	Once(handler: (code: number, reason: string, clean: boolean) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketErrorSignal {
+	Connect(handler: (message: string) => void): RBXScriptConnection;
+	Once(handler: (message: string) => void): RBXScriptConnection;
+}
+
+declare interface WebSocketClientSignal {
+	Connect(handler: (client: WebSocket) => void): RBXScriptConnection;
+	Once(handler: (client: WebSocket) => void): RBXScriptConnection;
 }
 
 declare interface RemoteEventSignal {
@@ -5755,6 +6852,38 @@ declare interface RaycastResult {
 	readonly StartsInside: boolean;
 }
 
+// The water over or under a place. Heights are world Y; `RestHeight` leaves the
+// waves out, and `Depth` is from there to the bed. `Rapids` is 0 calm to 1 white.
+declare interface WaterSample {
+	readonly Body: Instance;
+	readonly Height: number;
+	readonly RestHeight: number;
+	readonly Depth: number;
+	readonly Normal: Vector3;
+	readonly Velocity: Vector3;
+	readonly Rapids: number;
+}
+
+// One hit of a `PhysicalParticleField`'s particle, matching the Luau half.
+declare interface ParticleCollisionHit {
+	readonly Instance?: Instance;
+	readonly Field: Instance;
+	readonly Position: Vector3;
+	readonly Direction: Vector3;
+	readonly Velocity: Vector3;
+	readonly Normal: Vector3;
+	readonly Speed: number;
+	readonly Age: number;
+	readonly ParticleId: number;
+	readonly ParticleComponents: { readonly Radius: number; readonly Color: Color3; readonly Response: string };
+}
+
+// `field.OnParticleCollision`.
+declare interface ParticleCollisionSignal {
+	Connect(handler: (hit: ParticleCollisionHit) => void): RBXScriptConnection;
+	Once(handler: (hit: ParticleCollisionHit) => void): RBXScriptConnection;
+}
+
 )TS";
 
 	// The rest of the datatype vocabulary.
@@ -5939,6 +7068,9 @@ declare const Ray: {
 // how many values it has taken. Two runs agree and a recording replays.
 declare interface Random {
 	NextNumber(min?: number, max?: number): number;
+	// As many calls of `NextNumber()` in one: `count` 32-bit floats from 0 to 1.
+	// A million at most.
+	NextNumbers(count: number): ArrayBuffer;
 	// Inclusive of both ends, which is Roblox's contract.
 	NextInteger(min: number, max: number): number;
 	NextUnitVector2(): Vector2;
@@ -6273,6 +7405,37 @@ declare interface WeatherSample {
 	DamagePotential: number;
 }
 
+/** `MotionDatabase.BuildFromClips` options. `Looped` names the clips that repeat. */
+declare interface MotionBuildOptions {
+	Looped?: string[];
+	SampleRate?: number;
+	TrajectoryPositionWeight?: number;
+	TrajectoryDirectionWeight?: number;
+	FootPositionWeight?: number;
+	FootVelocityWeight?: number;
+	HipVelocityWeight?: number;
+	ContactWeight?: number;
+	EndingWeight?: number;
+	LeftFoot?: string;
+	RightFoot?: string;
+	Hips?: string;
+	LeftContact?: string;
+	RightContact?: string;
+}
+
+/** What a MotionMatcher's last search did, for a readout. */
+declare interface MotionMatchInfo {
+	Clip: string;
+	Time: number;
+	Cost: number;
+	Searches: number;
+	Compared: number;
+	Changes: number;
+	Speed: number;
+	/** The planned velocity now, on its way to the desired one. */
+	Velocity: Vector3;
+}
+
 // One tornado's own air at a position, at its layer's presented time. Influence is the share of the
 // air the layer gives up to it there.
 declare interface WeatherVortexSample {
@@ -6474,6 +7637,26 @@ interface NpcPerception { visible: boolean; target_position: Vector3; }
 interface NpcCoverPoint { id: string; position: Vector3; distance: number; shields: boolean; }
 interface AffordancePoint { id: string; position: Vector3; distance: number; }
 type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
+)TS"
+		R"TS(
+// What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+// a recipe's fields.
+type VegetationRecipe = Record<string, unknown>;
+interface VegetationInventOptions { Seed?: number; Number?: number; Strangeness?: number; }
+interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number; CFrame?: CFrame;
+	Collide?: boolean; }
+interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
+interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+/** `Standing` asks for the plants this machine has grown already, which costs next to nothing. */
+interface VegetationNearOptions extends VegetationQueryOptions { Standing?: boolean; }
+interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
+	Distance: number; }
+interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
+	WaterDistance: number; }
+interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
+interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; NearestMissing: number; Trees: number;
+	GroundPlants: number; Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
 )TS"
 		R"TS(
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
@@ -6734,7 +7917,48 @@ declare interface AffordanceService {
 }
 
 )TS"
-		R"TS(// One row of a LocalizationTable. Key or Source names it; Values holds a
+		R"TS(// Plants grown from recipes. See the Luau half for what each method promises.
+declare interface VegetationService {
+	GetSpecies(): string[];
+	GetBiomes(): Record<string, string[]>;
+	GetRecipe(species: string): VegetationRecipe;
+	InventRecipe(biome: string, options?: VegetationInventOptions): VegetationRecipe;
+	SetRecipe(species: string, recipe: VegetationRecipe): Instance;
+
+	CreatePlant(species: string, options?: VegetationPlantOptions): Model;
+	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
+
+	GetPlantsNear(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationNearOptions
+	): VegetationPlant[];
+	Harvest(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
+	Restore(layer?: Instance | null): number;
+
+	Trample(position: Vector3, radius: number, strength?: number): void;
+	GetTrample(position: Vector3): number;
+
+	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
+	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
+	Refresh(layer?: Instance | null): void;
+	GetStats(layer: Instance): VegetationStats;
+
+	readonly PlantsCleared: VegetationAreaSignal;
+	readonly PlantsRestored: VegetationAreaSignal;
+	readonly LayerGrown: VegetationLayerSignal;
+}
+declare interface VegetationAreaSignal {
+	Connect(handler: (area: VegetationArea) => void): RBXScriptConnection;
+	Once(handler: (area: VegetationArea) => void): RBXScriptConnection;
+}
+declare interface VegetationLayerSignal {
+	Connect(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+	Once(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+}
+
+// One row of a LocalizationTable. Key or Source names it; Values holds a
 // text for each locale.
 interface LocalizationEntry {
 	Key?: string;
@@ -6903,15 +8127,91 @@ declare interface CollectionService {
 	readonly TagRemoved: TagSignal;
 }
 
+// How a brush of `MaskService` presses. `Hardness` is the share of the radius at
+// full strength, 0.5 unless given. `Normal` is the way the painted side faces;
+// without it each position takes the nearest side.
+declare interface MaskBrushOptions {
+	Hardness?: number;
+	Normal?: Vector3;
+	AllSides?: boolean;
+	Erase?: boolean;
+}
+
+// Which points `MaskService.Scatter` generates. `Spacing` is the least distance
+// between two, 1 metre unless given. Slopes are degrees from level. Boxes from
+// `Min` to `Max` side by side give together what one around them gives.
+declare interface MaskScatterOptions {
+	Spacing?: number;
+	Seed?: number;
+	MinSlope?: number;
+	MaxSlope?: number;
+	MaxPoints?: number;
+	Min?: Vector3;
+	Max?: Vector3;
+	Frame?: CFrame;
+}
+
+// One generated point. The same place has the same `Key` in every call.
+declare interface MaskPoint {
+	Position: Vector3;
+	Normal: Vector3;
+	Weight: number;
+	Key: string;
+	Instance: Instance;
+}
+
+// Named areas painted on parts and on the terrain, and points generated on them.
+//
+// Only a server paints. An `instance` of null paints every part in Workspace the
+// brush reaches.
+declare interface MaskService {
+	// Each answers how many instances changed.
+	Paint(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	Erase(instance: Instance | null, position: Vector3, radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+	// One edit however many positions, up to 65536.
+	PaintStroke(instance: Instance | null, positions: Vector3[], radius: number, strength: number, mask: string, options?: MaskBrushOptions): number;
+
+	// Gives a whole part one weight, or only the side facing `normal`.
+	Fill(instance: Instance, mask: string, weight?: number, normal?: Vector3): boolean;
+	// Takes one mask off a part, or every mask when none is named.
+	Clear(instance: Instance, mask?: string): boolean;
+
+	// The weight at a place on a surface, 0 to 1.
+	Sample(instance: Instance, mask: string, position: Vector3, normal?: Vector3): number;
+	// One 32-bit float for each position.
+	SamplePoints(instance: Instance, mask: string, positions: Vector3[], normal?: Vector3): ArrayBuffer;
+
+	// The masks painted on an instance, or every mask this world names, sorted.
+	GetMasks(instance?: Instance): string[];
+	GetPainted(mask: string): Instance[];
+	// Square metres, a half-painted one counting half.
+	GetArea(instance: Instance, mask: string): number;
+
+	// Evenly spread points on everything painted with a mask, or on one instance.
+	Scatter(mask: string, options?: MaskScatterOptions, instance?: Instance): MaskPoint[];
+	// The same points as seven 32-bit floats each: position, normal and weight.
+	ScatterBuffer(mask: string, options?: MaskScatterOptions, instance?: Instance): { Count: number; Points: ArrayBuffer };
+
+	// The colour Studio shows a mask in.
+	SetMaskColor(mask: string, color: Color3): boolean;
+	GetMaskColor(mask: string): Color3;
+
+	// Fires with each instance whose paint of this mask changed, and with null
+	// for one that was destroyed or left Workspace.
+	GetMaskChangedSignal(mask: string): MaskChangedSignal;
+}
+
+declare interface MaskChangedSignal {
+	Connect(handler: (instance: Instance | null) => void): RBXScriptConnection;
+	Once(handler: (instance: Instance | null) => void): RBXScriptConnection;
+}
+
 // `CollectionService.TagAdded` and `TagRemoved`, called with the tag's name.
 declare interface TagSignal {
 	Connect(handler: (tag: string) => void): RBXScriptConnection;
 	Once(handler: (tag: string) => void): RBXScriptConnection;
 }
 
-// JSON, a GUID and a URL escape - and **no `RequestAsync`, `GetAsync` or
-// `PostAsync`**, which are absent on purpose rather than missing. See the Luau
-// half, which carries the whole argument.
 // Binary glTF 2.0 (`.glb`) to and from a scene object, in the shape the Luau
 // declaration gives. `script/GltfCodec.hpp` has every rule. Malformed input
 // throws.
@@ -6924,6 +8224,36 @@ declare const Gltf: {
 	ReadAccessor(glb: ArrayBuffer | ArrayBufferView, accessor: number): number[];
 };
 
+declare interface HttpRequestOptions {
+	// `http://` or `https://`, whose certificate is always checked.
+	Url: string;
+	// `GET` by default. Also `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
+	Method?: string;
+	Headers?: Record<string, string>;
+	// `GET` and `HEAD` take none.
+	Body?: string | ArrayBuffer | ArrayBufferView;
+	// Whether the response's body is an `ArrayBuffer` and not a string.
+	Binary?: boolean;
+	// Seconds. The host's limit, 60 by default, is the most it can be.
+	Timeout?: number;
+}
+
+declare interface HttpResponse<Body> {
+	// Whether the status is from 200 to 299.
+	readonly Success: boolean;
+	readonly StatusCode: number;
+	readonly StatusMessage: string;
+	// Names in lower case. Repeated ones are joined with a comma, and `set-cookie`
+	// with a line break.
+	readonly Headers: Record<string, string>;
+	readonly Body: Body;
+}
+
+// JSON, a GUID, a URL escape, and requests to other servers.
+// `docs/engine/SCRIPT_HTTP.md` has the requests.
+//
+// **Requests are for server scripts only, and refused unless the person running it
+// allows it** with `--http-request HOST:PORT`.
 declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
@@ -6948,14 +8278,35 @@ declare interface HttpService {
 	// RFC 3986: the unreserved set through unchanged, every other byte as `%XX`.
 	// A space is `%20` and never `+`.
 	UrlEncode(text: string): string;
+
+	// Sends one request. Rejects when the host does not allow it, the options are
+	// wrong, or no response came. A status such as 404 is a response, with
+	// `Success` false. A redirect is one too, and not followed.
+	RequestAsync(options: HttpRequestOptions & { Binary: true }): Promise<HttpResponse<ArrayBuffer>>;
+	RequestAsync(options: HttpRequestOptions): Promise<HttpResponse<string>>;
+
+	// The body of a GET, or of a POST. Rejects for a status outside 200 to 299.
+	// `contentType` is `application/json` when it is left out.
+	GetAsync(url: string): Promise<string>;
+	PostAsync(url: string, data: string | ArrayBuffer | ArrayBufferView, contentType?: string): Promise<string>;
+}
+
+// WebSockets to and from outside the engine. `docs/engine/SCRIPT_WEBSOCKETS.md`.
+//
+// **Server scripts only, and refused unless the person running it allows it** with
+// `--websocket-connect HOST:PORT` and `--websocket-listen PORT`. `wss://` always
+// checks the certificate.
+declare interface WebSocketService {
+	// Starts a connection. Throws when the host does not allow it, or the URL is
+	// not one. How it went is `Opened` or `Error` and `Closed`. `ConnectTimeout`
+	// is in seconds and at most the host's limit.
+	Connect(url: string, options?: { ConnectTimeout?: number; MaximumMessageBytes?: number }): WebSocket;
+
+	// Listens on a port the host allows, or throws. Zero is any free one.
+	Listen(port: number, options?: { MaximumClients?: number; MaximumMessageBytes?: number }): WebSocketServer;
 }
 
 // What `GetBoundActionInfo` reports about one bound action.
-//
-// **Four of Roblox's six fields.** `title` and `description` come from
-// `SetTitle` and `SetDescription`, which decorate a touch button - there is no
-// touch surface, so the pair is not bound and reporting them as empty strings
-// would claim they had been set to nothing.
 declare interface BoundActionInfo {
 	// The keys and input types this action claims, in the order they were bound.
 	readonly inputTypes: (Enum.KeyCode | Enum.UserInputType)[];
@@ -6967,17 +8318,23 @@ declare interface BoundActionInfo {
 	// the same word meaning the opposite thing.
 	readonly stackOrder: number;
 
-	// Always false: the argument is accepted at bind time and ignored.
+	// Whether it has a button on a touch screen. A server has no screen, and there are
+	// seven places.
 	readonly createTouchButton: boolean;
+
+	// What `SetTitle`, `SetDescription` and `SetImage` were given.
+	readonly title?: string;
+	readonly description?: string;
+	readonly image?: string;
 }
 
 // A priority stack over keys and buttons, which is what this adds over polling: the
 // highest claim on a key decides, and what its handler returns decides whether
 // anything below it hears the press.
 declare interface ContextActionService {
-	// The touch-button argument is accepted and ignored: there is no touch
-	// surface, and refusing it would make a script fail on a line describing
-	// something this engine does not have.
+	// With `createTouchButton` a client gets an `ImageButton` for the action in the
+	// player's `PlayerGui.ContextActionGui`, which is shown on a touch screen. Its
+	// press and release call the handler as a key would.
 	//
 	// **What the handler returns decides who else hears the key.**
 	// `Enum.ContextActionResult.Pass` hands the press to the next claim down;
@@ -7011,6 +8368,15 @@ declare interface ContextActionService {
 
 	UnbindAction(name: string): void;
 	UnbindAllActions(): void;
+
+	// What the action's touch button shows and where its centre is. Nothing for a name
+	// that is not bound. The description is shown nowhere: `GetBoundActionInfo` has it.
+	SetTitle(name: string, title: string): void;
+	SetDescription(name: string, description: string): void;
+	SetImage(name: string, image: string): void;
+	SetPosition(name: string, position: UDim2): void;
+	// The button, to restyle. Null for an action without one.
+	GetButton(name: string): ImageButton | null;
 
 	// `null` for a name nothing has bound, which is what `if (info)` reads.
 	GetBoundActionInfo(name: string): BoundActionInfo | null;
@@ -7077,6 +8443,11 @@ declare interface CellRevisionSignal {
 declare interface OriginMovedSignal {
 	Connect(handler: (shift: Vector3) => void): RBXScriptConnection;
 	Once(handler: (shift: Vector3) => void): RBXScriptConnection;
+}
+
+declare interface TerrainRegionSignal {
+	Connect(handler: (key: string) => void): RBXScriptConnection;
+	Once(handler: (key: string) => void): RBXScriptConnection;
 }
 
 declare interface CellSignal {
@@ -7160,7 +8531,336 @@ declare interface Debris {
 	AddItem(instance: Instance, lifetime?: number): void;
 }
 
-// --- the globals -----------------------------------------------------------
+)TS"
+		R"TS(// --- virtual devices -------------------------------------------------------
+
+// A pose whose position and orientation are tracked apart. A CFrame alone
+// stands for a pose with both valid.
+interface VirtualDevicePose { CFrame: CFrame; PositionValid?: boolean; OrientationValid?: boolean; }
+
+// What one field of a virtual device may hold.
+type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose;
+
+// One field of a schema. A scalar outside Min and Max is refused. A field with no
+// value in a sample refuses that sample.
+interface VirtualDeviceFieldSchema {
+	Type: Enum.VirtualDeviceValueType;
+	Default?: VirtualDeviceFieldValue;
+	Optional?: boolean;
+	Min?: number;
+	Max?: number;
+	Units?: string;
+	Space?: string;
+}
+
+// A field as `definition.Fields` lists it, in schema order.
+interface VirtualDeviceFieldInfo {
+	readonly Name: string;
+	readonly Type: Enum.VirtualDeviceValueType;
+	readonly Default: VirtualDeviceFieldValue;
+	readonly Optional: boolean;
+	readonly Min?: number;
+	readonly Max?: number;
+	readonly Units?: string;
+	readonly Space?: string;
+}
+
+// How one field is corrected after preprocessing. From, Press, Release and
+// DebounceTicks turn a scalar into a boolean that does not flicker.
+interface VirtualDeviceFieldProfile {
+	Scale?: number | Vector2 | Vector3;
+	Offset?: number | Vector2 | Vector3;
+	Deadzone?: number;
+	Transform?: CFrame;
+	From?: string;
+	Press?: number;
+	Release?: number;
+	DebounceTicks?: number;
+}
+
+interface VirtualDeviceProfile { Name: string; Fields?: Record<string, VirtualDeviceFieldProfile>; }
+
+// Which sample of which capture session this is. A sequence that does not grow
+// within one session is counted as reordered and dropped.
+interface VirtualDeviceSource {
+	SourceSequence?: number;
+	SourceTimestamp?: number;
+	SourceSession?: string;
+	[name: string]: unknown;
+}
+
+interface VirtualDeviceCreateOptions {
+	StaleAfterTicks?: number;
+	LocalPlayer?: number;
+	ExternalSource?: string;
+	ServerLocal?: boolean;
+	Profile?: VirtualDeviceProfile;
+}
+
+// What a signal says beside the values.
+interface VirtualDeviceEventInfo {
+	readonly Tick: number;
+	readonly Definition: string;
+	readonly Device: string;
+	readonly LocalPlayer: number;
+	readonly SchemaRevision: number;
+	readonly Sequence: number;
+	readonly Session: number;
+	readonly Cancelled: boolean;
+	readonly Reason?: string;
+	readonly Admission?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly SourceTimestamp?: number;
+}
+
+interface VirtualDeviceStatusSnapshot {
+	readonly Status: Enum.VirtualDeviceStatus;
+	readonly Reason: string;
+	readonly StatusTick?: number;
+	readonly LastDataTick?: number;
+	readonly LastDataAgeTicks?: number;
+	readonly StaleAfterTicks?: number;
+	readonly Sequence?: number;
+	readonly Session?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly Profile?: string;
+	readonly ExternalSource?: string;
+	readonly ServerLocal?: boolean;
+}
+
+interface VirtualDeviceDiagnostics {
+	readonly Accepted: number;
+	readonly Rejected: number;
+	readonly Dropped: number;
+	readonly Reordered: number;
+	readonly Refused: number;
+	readonly Cancellations: number;
+	readonly Pending: number;
+	readonly PendingBytes: number;
+	readonly LastRefusal?: string;
+	readonly LastMessage?: string;
+	readonly Ranges: Readonly<Record<string, { Min: number; Max: number }>>;
+}
+
+interface VirtualDeviceError { readonly Reason: string; readonly Message: string; readonly Tick: number; }
+
+type VirtualDeviceSample = Readonly<Record<string, VirtualDeviceFieldValue>>;
+
+declare interface VirtualDeviceConnectedSignal {
+	Connect(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDisconnectedSignal {
+	Connect(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDataSignal {
+	Connect(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceValueSignal {
+	Connect(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceStatusSignal {
+	Connect(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceErrorSignal {
+	Connect(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+	Once(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+}
+
+// One virtual device. The handle `CreateDevice` returns may write. Every other
+// handle only reads, and a write through it throws `NotOwner`.
+declare interface VirtualDevice {
+	readonly Name: string;
+	readonly DefinitionName: string;
+	readonly LocalPlayer: number;
+	readonly IsProducer: boolean;
+	// Turns raw data into a record of the schema's fields, once for each sample.
+	// It may not wait. Null means raw data already is that record.
+	PreprocessData:
+		| ((raw: any, source: VirtualDeviceSource) => Record<string, VirtualDeviceFieldValue> | null | undefined)
+		| null;
+	// One accepted sample, before the changed values are told.
+	readonly OnDataReceived: VirtualDeviceDataSignal;
+	// One changed field, in schema order.
+	readonly OnValueChanged: VirtualDeviceValueSignal;
+	readonly OnStatusChanged: VirtualDeviceStatusSignal;
+	readonly OnError: VirtualDeviceErrorSignal;
+	// Queues raw data for the next tick. False and a reason when a limit refuses it.
+	PushData(raw: any, source?: VirtualDeviceSource): [boolean, string | null];
+	GetLatestSample(): VirtualDeviceSample | null;
+	GetValue(field: string): VirtualDeviceFieldValue;
+	GetStatus(): VirtualDeviceStatusSnapshot;
+	GetDiagnostics(): VirtualDeviceDiagnostics;
+	SetProfile(profile?: VirtualDeviceProfile | null): void;
+	// Puts every field back to its default. The next sample connects it again.
+	Disconnect(reason?: string): void;
+	Destroy(): void;
+	// Whether two handles name one device.
+	Equals(other: VirtualDevice): boolean;
+}
+
+declare interface VirtualDeviceDefinition {
+	readonly Name: string;
+	readonly Multiplicity: Enum.VirtualDeviceDefinitions;
+	readonly Revision: number;
+	readonly Fields: readonly VirtualDeviceFieldInfo[];
+	// A Singleton takes no name. A Multiple needs one.
+	CreateDevice(name?: string | null, options?: VirtualDeviceCreateOptions): VirtualDevice;
+	Destroy(): void;
+	// Whether two handles name one definition.
+	Equals(other: VirtualDeviceDefinition): boolean;
+}
+
+// Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare interface VirtualDeviceService {
+	readonly OnDeviceConnected: VirtualDeviceConnectedSignal;
+	readonly OnDeviceDisconnected: VirtualDeviceDisconnectedSignal;
+	DefineDevice(
+		name: string,
+		multiplicity: Enum.VirtualDeviceDefinitions,
+		schema: Record<string, VirtualDeviceFieldSchema>,
+		options?: { Revision?: number },
+	): VirtualDeviceDefinition;
+	GetDefinitions(): VirtualDeviceDefinition[];
+	GetDefinition(name: string): VirtualDeviceDefinition | null;
+	GetDevices(filter?: {
+		Definition?: string;
+		LocalPlayer?: number;
+		Status?: Enum.VirtualDeviceStatus;
+	}): VirtualDevice[];
+	GetDevice(definition: string, name?: string | null, localPlayer?: number): VirtualDevice | null;
+}
+
+)TS"
+		R"TS(// What `AutomationService` looks for. Everything given has to match, and only an
+// element that can be seen is found.
+interface GuiQuery {
+	Name?: string;
+	Text?: string;
+	TextContains?: string;
+	// A class name, such as "TextButton". A class that derives from it matches too.
+	Class?: string;
+	// Whether a press on it does something.
+	Interactive?: boolean;
+}
+
+interface AutomationStatus {
+	// Whether a request is taken now.
+	readonly Available: boolean;
+	// Why not: "NoHost", "StoppedByUser" or "NotFocused".
+	readonly Reason?: string;
+	// This script's inputs that have not been fed.
+	readonly Waiting: number;
+	// The controls this script holds down.
+	readonly Held: number;
+	// Inputs fed and requests refused in this world, by every script.
+	readonly Fed: number;
+	readonly Refused: number;
+}
+
+interface HeldInput {
+	readonly Keys: readonly string[];
+	readonly MouseButtons: readonly string[];
+	readonly MousePosition: Vector2;
+	readonly Thumbstick1: Vector2;
+	readonly Thumbstick2: Vector2;
+}
+
+interface CharacterReport {
+	readonly Position: Vector3;
+	readonly LookVector: Vector3;
+	readonly Velocity: Vector3;
+	readonly MoveDirection: Vector3;
+	readonly State: string;
+	readonly Grounded: boolean;
+	readonly Health: number;
+	readonly MaxHealth: number;
+	readonly WalkSpeed: number;
+	readonly JumpSpeed: number;
+}
+
+declare interface AutomationStoppedSignal {
+	Connect(handler: (reason: string) => void): RBXScriptConnection;
+	Once(handler: (reason: string) => void): RBXScriptConnection;
+}
+
+// Whether a request was taken, and why not: "NoHost", "StoppedByUser", "NotFocused",
+// "QueueFull", "RateLimited", "OutsideViewport" or "NotVisible".
+type AutomationAnswer = [boolean, string | null];
+
+// Plays the game as the player at this screen would. Client scripts only.
+//
+// Points are pixels from the top left of the screen, as
+// `UserInputService.GetMouseLocation` counts them.
+declare interface AutomationService {
+	// The player or the host stopped automation. Everything held was let go.
+	readonly OnStopped: AutomationStoppedSignal;
+	MoveMouse(point: Vector2): AutomationAnswer;
+	MoveMouseBy(delta: Vector2): AutomationAnswer;
+	// A press and a release one tick later. Without a target, where the pointer is.
+	Click(target?: Vector2 | GuiObject | null, button?: Enum.UserInputType): AutomationAnswer;
+	MouseDown(button?: Enum.UserInputType): AutomationAnswer;
+	MouseUp(button?: Enum.UserInputType): AutomationAnswer;
+	Scroll(notches: number): AutomationAnswer;
+	// A key of the keyboard, or a gamepad button from `ButtonA` on.
+	KeyDown(key: Enum.KeyCode): AutomationAnswer;
+	KeyUp(key: Enum.KeyCode): AutomationAnswer;
+	TapKey(key: Enum.KeyCode): AutomationAnswer;
+	HoldKey(key: Enum.KeyCode, seconds: number): AutomationAnswer;
+	// Into the text box that has the keyboard.
+	TypeText(text: string): AutomationAnswer;
+	// `Thumbstick1` or `Thumbstick2`. Held until it is set again.
+	SetThumbstick(stick: Enum.KeyCode, value: Vector2): AutomationAnswer;
+	TouchTap(point: Vector2, finger?: number): AutomationAnswer;
+	TouchDrag(from: Vector2, to: Vector2, seconds: number, finger?: number): AutomationAnswer;
+	// Forgets what this script asked for and lets go of what it holds.
+	ReleaseAll(): void;
+
+	GetViewportSize(): Vector2;
+	// The middle of what can be seen of an element, or null.
+	GetGuiPoint(gui: GuiObject): Vector2 | null;
+	// The element a press at a point goes to.
+	GetGuiAtPoint(point: Vector2): GuiObject | null;
+	// A name, or an object of what has to match. The front one is found first.
+	FindGui(query: string | GuiQuery, root?: Instance): GuiObject | null;
+	FindAllGui(query: string | GuiQuery, root?: Instance): GuiObject[];
+	GetInteractiveGui(root?: Instance): GuiObject[];
+	// The pixel, whether it is on the screen, and how far in front of the camera it is.
+	WorldToScreen(position: Vector3): [Vector2, boolean, number];
+	// What is behind a pixel, looking through the player's own character.
+	GetWorldAtPoint(point: Vector2, distance?: number): RaycastResult | null;
+	// The parts in view and how far each is, nearest first.
+	GetVisibleParts(
+		options?: { MaxDistance?: number; MaxParts?: number; Unobstructed?: boolean } | null,
+		root?: Instance,
+	): [BasePart[], number[]];
+	GetCharacterState(): CharacterReport | null;
+	GetHeldInput(): HeldInput;
+	GetStatus(): AutomationStatus;
+
+	WaitForGui(
+		query: string | GuiQuery,
+		seconds: number,
+		root?: Instance,
+	): GuiObject | Promise<GuiObject | null>;
+	// Until everything this script asked for was fed and the game had a tick to react.
+	// False when time ran out or automation was stopped. 60 seconds when not given.
+	WaitUntilIdle(seconds?: number): Promise<boolean>;
+}
+
+)TS"
+		R"TS(// --- the globals -----------------------------------------------------------
 
 declare const MessagingService: MessagingService;
 declare const TeleportService: TeleportService;
@@ -7170,6 +8870,10 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
+declare const VirtualDeviceService: VirtualDeviceService;
+declare const AutomationService: AutomationService;
+declare const VegetationService: VegetationService;
+declare const ScatterService: ScatterService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -7182,7 +8886,9 @@ declare const Debris: Debris;
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
+declare const MaskService: MaskService;
 declare const HttpService: HttpService;
+declare const WebSocketService: WebSocketService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
@@ -7292,6 +8998,14 @@ declare interface RenderPipelineService {
 	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
 	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
+	// Every composite that names a subgraph, in every profile.
+	GetInstances(subgraph: string): RenderPipelineInstance[];
+	// The layers of a frame in the order they draw. Empty for one without layers,
+	// null for an unknown profile.
+	GetLayers(profile: string): RenderPipelineLayer[] | null;
+	// Adds a copy of a subgraph that never changes, called `name@version`, and
+	// returns that name. Throws when that version is published with other content.
+	PublishSubgraph(subgraph: string): string;
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
@@ -7314,6 +9028,20 @@ declare interface RenderPipelineService {
 	ConnectPorts(profile: string, from: string, output: string, to: string, input: string): string;
 	// Leaves one port's row empty.
 	DisconnectPort(profile: string, node: string, port: string): void;
+	// Adds an empty layer in front of the layer `before`, or last without one.
+	AddLayer(profile: string, name: string, before?: string | null): void;
+	// Moves a layer with everything in it. Throws when the frame cannot run in that
+	// order.
+	MoveLayer(profile: string, name: string, before?: string | null): void;
+	// Removes a layer that holds nothing.
+	RemoveLayer(profile: string, name: string): void;
+	// What a hidden layer would have drawn on goes to the next one unchanged.
+	SetLayerHidden(profile: string, name: string, hidden: boolean): void;
+	// Puts a composite of `subgraph` into a layer, wired to the picture there. `point`
+	// is `end` when absent, and `before` and `after` take the name of a node of that
+	// layer as `GetNodes` lists it.
+	AddEffect(profile: string, name: string, subgraph: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
+	MoveEffect(profile: string, name: string, layer: string, point?: "start" | "end" | "before" | "after" | null, node?: string | null): void;
 }
 
 // One port binding of a pipeline node. `Resource` is absent for an empty row.
@@ -7337,6 +9065,9 @@ declare interface RenderPipelineNode {
 	Parameters: { [key: string]: string };
 	// The composite it came out of, as `outer/inner` when they nest.
 	Composite?: string;
+	// The subgraph that holds it and its name in there.
+	Subgraph?: string;
+	SubgraphNode?: string;
 }
 
 // One slot of a node kind.
@@ -7363,6 +9094,39 @@ declare interface RenderPipelineNodeKind {
 	Repeatable: boolean;
 	Inputs: RenderPipelinePort[];
 	Outputs: RenderPipelinePort[];
+	// A subgraph's own: the version it states, a hash of its content, and what a
+	// composite of it may set.
+	Version?: number;
+	Revision?: string;
+	Parameters?: RenderPipelineParameter[];
+}
+
+// A setting a subgraph hands to its composites, and what it drives.
+declare interface RenderPipelineParameter {
+	Name: string;
+	Default: string;
+	Targets: { Node: string; Setting: string }[];
+}
+
+// One composite of a subgraph. `Path` is `outer/inner` for one inside another
+// subgraph, and `Version` the one it was wired for.
+declare interface RenderPipelineInstance {
+	Profile: string;
+	Path: string;
+	Version?: number;
+}
+
+// One layer of a frame. `Takes` is the image it draws on and `Makes` the one it
+// hands on.
+declare interface RenderPipelineLayer {
+	Name: string;
+	Hidden: boolean;
+	// Whether the canvas shows its nodes collapsed.
+	Closed: boolean;
+	Takes?: string;
+	Makes?: string;
+	Nodes: string[];
+	Effects: { Node: string; Point: string; Anchor?: string }[];
 }
 
 declare const RenderPipelineService: RenderPipelineService;
@@ -7481,6 +9245,7 @@ declare const task: {
 			const ClassInfo &info = Classes::Describe(id);
 			const std::string name(info.Name.Text());
 
+			if (!info.Retired.empty()) out << "/** @deprecated " << info.Retired << " */\n";
 			out << "declare interface " << name;
 			if (info.Parent.IsValid()) {
 				out << " extends " << Classes::Describe(info.Parent).Name.Text();
@@ -7563,6 +9328,7 @@ declare const task: {
 				out << "\tIsAncestorOf(descendant: Instance): boolean;\n";
 				out << "\tClearAllChildren(): void;\n";
 				out << "\tEmit(count: number): void;\n";
+				out << "\tStamp(place: CFrame, part?: Instance | null): boolean;\n";
 
 				// The pivot pair, matching the Luau half and declared in the
 				// same place for the same reason.
@@ -7613,6 +9379,9 @@ declare const task: {
 				out << "\tGetNetworkOwner(): Instance | null;\n";
 				out << "\tGetLinearVelocity(): Vector3;\n";
 				out << "\tGetAngularVelocity(): Vector3;\n";
+				out << "\t// What pulls this part, a `GravityController` over it included, and its way up.\n";
+				out << "\tGetGravity(): Vector3;\n";
+				out << "\tGetGravityUp(): Vector3;\n";
 				out << "\tGetAppliedForce(): Vector3;\n";
 				out << "\tGetAppliedTorque(): Vector3;\n";
 				out << "\tSetLinearVelocity(velocity: Vector3): void;\n";
@@ -7700,13 +9469,44 @@ declare const task: {
 				out << "\tGetMarkerReachedSignal(name: string): MarkerReachedSignal;\n";
 				out << "\tSetMask(bones?: string[] | null, includeDescendants?: boolean): void;\n";
 				out << "\tGetMask(): string[];\n";
+				// Motion matching, retargeting, compression and faces, matching the
+				// Luau half.
+				out << "\t/** MotionDatabase only. With no rig, the built-in walking's own. */\n";
+				out << "\tBuildLocomotion(rig?: Instance | null, maximumError?: number): void;\n";
+				out << "\t/** MotionDatabase only. Bakes its own Animation children. */\n";
+				out << "\tBuildFromClips(rig?: Instance | null, options?: MotionBuildOptions): void;\n";
+				out << "\tGetClips(): { Name: string; Duration: number; Looped: boolean; Frames: number "
+					   "}[];\n";
+				out << "\tGetLocomotionRig(): { Name: string; Parent: number; Rest: CFrame }[];\n";
+				out << "\t/** Animator only. The answer is an AnimationTrack that picks its own clip. */\n";
+				out << "\tLoadMotionMatcher(database: Instance): Instance;\n";
+				out << "\tGetMatchInfo(): MotionMatchInfo;\n";
+				out << "\t/** RetargetProfile only. Answers how many bones were paired. */\n";
+				out << "\tMatchRigs(source?: Instance | null, target?: Instance | null): number;\n";
+				out << "\tSetBone(source: string, target?: string | null, adjust?: CFrame): void;\n";
+				out << "\tGetBones(): { Source: string; Target: string; Adjust: CFrame }[];\n";
+				out << "\tRetargetClip(animation: Instance, parent?: Instance): Instance;\n";
+				out << "\t/** AnimationBuffer only. Answers the greatest error measured, in metres. */\n";
+				out << "\tCompressClip(rig?: Instance | null, maximumError?: number): number;\n";
+				out << "\t/** Any part with a mesh. No weight clears it. */\n";
+				out << "\tSetMorphWeight(target: string, weight?: number): void;\n";
+				out << "\tGetMorphWeight(target: string): number;\n";
+				out << "\tGetMorphTargets(): string[];\n";
+				out << "\t/** EditableMesh only. Positions and normals are changes from the vertex. */\n";
+				out << "\tSetMorphTarget(name: string, vertices?: number[], positions?: Vector3[], normals?: "
+					   "Vector3[]): void;\n";
+				out << "\t/** FaceController only. No cues stops talking. */\n";
+				out << "\tSayLine(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: "
+					   "number): void;\n";
+				out << "\tIsSpeaking(): boolean;\n";
+				out << "\tSetPose(name: string, weights?: { [target: string]: number }): void;\n";
+				out << "\tGetPose(name: string): { [target: string]: number };\n";
+				out << "\tGetPoses(): string[];\n";
 				out << "\treadonly DidLoop: AnimationTrackSignal;\n";
 				out << "\treadonly Stopped: AnimationTrackSignal;\n";
 
 				// ClothLattice, matching the Luau half.
 				out << "\tGetParticles(): Vector3[];\n";
-				out << "\tSetPoints(points: Vector3[]): void;\n";
-				out << "\tGetPoints(): Vector3[];\n";
 				out << "\tGetParticleUVs(): Vector3[];\n";
 				out << "\tGetParticle(column: number, row: number): Vector3 | undefined;\n";
 				out << "\tPushParticle(column: number, row: number, velocity: Vector3): boolean;\n";
@@ -7769,6 +9569,12 @@ declare const task: {
 				out << "\tGetVertexPosition(vertex: number): Vector3 | undefined;\n";
 				out << "\tGetVertexPositions(): Vector3[];\n";
 				out << "\tGetTriangleVertices(triangle: number): number[] | undefined;\n";
+				// WaterBody, matching the Luau half.
+				out << "\tGetSurfaceAt(position: Vector3): WaterSample | null;\n";
+				out << "\tGetVolume(): number;\n";
+				out << "\tAddWater(cubicMetres: number, position?: Vector3, radius?: number): boolean;\n";
+				out << "\tGetWaterContact(): { Body: Instance; Submerged: number; SurfaceHeight: number; "
+					   "Impact: number } | null;\n";
 				// SurfaceWetness, matching the Luau half.
 				out << "\tSplash(point: Vector3, radius: number, amount?: number): void;\n";
 				out << "\tWipe(point: Vector3, radius: number): void;\n";
@@ -7913,6 +9719,13 @@ declare const task: {
 				out << "\tGetInsetArea(screenInsets: Enum.ScreenInsets): Rect;\n";
 				out << "\tIsTenFootInterface(): boolean;\n";
 			}
+			if (name == "VisualEffect") {
+				out << "\tPlay(): void;\n";
+				out << "\tStop(clear?: boolean): void;\n";
+				// Every instance type also has an animation track's form, and TypeScript
+				// wants an interface to keep what it extends.
+				out << "\tStop(fadeTime?: number): void;\n";
+			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
 					out << "\t" << method << "(): void;\n";
@@ -7920,6 +9733,8 @@ declare const task: {
 					out << "\treadonly " << signal << ": SoundSignal;\n";
 				out << "\treadonly DidLoop: SoundLoopSignal;\n";
 			}
+			if (name == "PhysicalParticleField")
+				out << "\treadonly OnParticleCollision: ParticleCollisionSignal;\n";
 			if (name == "VideoFrame") {
 				out << "\tPause(): void;\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
@@ -8050,6 +9865,103 @@ declare const task: {
 				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
 				out << "\tClearBodies(): boolean;\n";
 			}
+			if (name == "ClothStrand") {
+				out << "\tSetPoints(points: Vector3[]): void;\n";
+				out << "\tGetPoints(): Vector3[];\n";
+			}
+			if (name == "InstanceGroup") {
+				out << "\t// A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as "
+					   "float32,\n"
+					   "\t// RGBA8 colour, the mesh's Index as uint32, and a float32 value. Nought past the\n"
+					   "\t// position is a whole point. Points count from 0. False when refused.\n";
+				out << "\tSetPoints(points: ArrayBuffer): boolean;\n";
+				out << "\tWritePoints(first: number, points: ArrayBuffer): boolean;\n";
+				out << "\tSetFrames(frames: CFrame[], mesh?: number): boolean;\n";
+				out << "\tAddFrames(frames: CFrame[], mesh?: number): boolean;\n";
+				out << "\tGetPoints(): ArrayBuffer;\n";
+				out << "\tGetPointCount(): number;\n";
+			}
+			if (name == "Terrain") {
+				out << "\t// These change ground that is `Smooth`. A layer is the `Index` of a "
+					   "TerrainLayer;\n"
+					   "\t// without one the ground keeps to the layers' own rules. False when refused.\n";
+				out << "\tFillBall(centre: Vector3, radius: number, layer?: number, blend?: number): "
+					   "boolean;\n";
+				out << "\tFillBlock(centre: Vector3, size: Vector3, layer?: number, blend?: number): "
+					   "boolean;\n";
+				out << "\t// `heights` are float32, metres over `corner`, `spacing` apart: `columns` along "
+					   "X, "
+					   "then row after row along Z.\n";
+				out << "\tFillHeights(corner: Vector3, spacing: number, columns: number, heights: "
+					   "ArrayBuffer, "
+					   "layer?: number, blend?: number): boolean;\n";
+				out << "\tDigBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
+				out << "\tDigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
+				out << "\t// Paints water, which stays where it is put, or takes it away.\n";
+				out << "\tFillWaterBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
+				out << "\tFillWaterBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
+				out << "\tDrainBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
+				out << "\tDrainBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
+				out << "\tSmoothBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
+				out << "\tFlattenBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
+				out << "\tPaintBall(centre: Vector3, radius: number, layer?: number): boolean;\n";
+				out << "\tClear(): boolean;\n";
+				out << "\t// Metres to the ground, negative inside it.\n";
+				out << "\tGetDistance(position: Vector3): number | null;\n";
+				out << "\t// Where a line as long as `direction` meets the ground, with no chunk needed.\n";
+				out << "\tFindGround(origin: Vector3, direction: Vector3): Vector3 | null;\n";
+				out << "\t// The keys of all regions that were edited, each 32 voxels a side. Server only.\n";
+				out << "\tGetEditedRegions(): string[];\n";
+				out << "\t// The edits of a region to keep somewhere, or null where there are none.\n";
+				out << "\tReadRegion(key: string): ArrayBuffer | null;\n";
+				out << "\t// Puts them back, or takes them away for an empty buffer. Raises for damaged "
+					   "bytes.\n";
+				out << "\tWriteRegion(key: string, data: ArrayBuffer): void;\n";
+				out << "\treadonly RegionChanged: TerrainRegionSignal;\n";
+				out << "\t// float32 metres over Y zero, `spacing` apart along X, then row after row along "
+					   "Z: "
+					   "the ground with its rivers, roads and pads, without what was dug or filled.\n";
+				out << "\tReadHeights(corner: Vector3, spacing: number, columns: number, rows: number): "
+					   "ArrayBuffer;\n";
+				out << "\t// Metres from the edge of the nearest river or pond, below zero in it and 6 "
+					   "further "
+					   "off.\n";
+				out << "\tReadWater(corner: Vector3, spacing: number, columns: number, rows: number): "
+					   "ArrayBuffer;\n";
+			}
+			if (name == "TerrainPlanet") {
+				out << "\t// Metres over its zero height.\n";
+				out << "\tGetAltitudeAt(position: Vector3): number;\n";
+				out << "\t// Degrees, and metres over its zero height, or none for on it.\n";
+				out << "\tPointAt(latitude: number, longitude: number, altitude?: number): Vector3;\n";
+				out << "\t// Null while its `Map` is not loaded.\n";
+				out << "\tGetClimateAt(position: Vector3): { Temperature: number; Moisture: number; Rock: "
+					   "number } | null;\n";
+				out << "\t// The biomes of the ground there by name, whose shares add up to one. Null "
+					   "likewise.\n";
+				out << "\tGetBiomeAt(position: Vector3): Record<string, number> | null;\n";
+				out << "\tGetWeatherAt(position: Vector3): { Cloud: number; LiquidMillimetresPerHour: "
+					   "number; SnowMillimetresPerHour: number } | null;\n";
+			}
+			if (name == "TerrainRoad") {
+				out << "\t// The points it runs through. Y is not read.\n";
+				out << "\tSetPoints(points: Vector3[]): void;\n";
+				out << "\tGetPoints(): Vector3[];\n";
+				out << "\t// The middle of the finished road at its own height, a point each four metres or "
+					   "less.\n";
+				out << "\tGetPath(): Vector3[];\n";
+				out << "\t// Where it stops for a river or a pond, and goes on behind it.\n";
+				out << "\tGetBridges(): { From: Vector3; To: Vector3; Width: number; Water: number }[];\n";
+			}
+			if (name == "FoliageField") {
+				out << "\t// Plants are 32 bytes each in the field's frame: position and scale as float32, "
+					   "rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.\n";
+				out << "\tAddPlants(species: string, plants: ArrayBuffer): boolean;\n";
+				out << "\t// Removes plants near a world point and answers how many went.\n";
+				out << "\tErasePlants(position: Vector3, radius: number, species?: string): number;\n";
+				out << "\tGetPlants(species?: string): ArrayBuffer;\n";
+				out << "\tGetPlantCount(): number;\n";
+			}
 			if (name == "WorldStreamingService") {
 				out << "\treadonly CellActivated: CellRevisionSignal;\n";
 				out << "\treadonly CellDeactivated: CellRevisionSignal;\n";
@@ -8157,6 +10069,23 @@ declare const task: {
 				out << "\tset OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | "
 					   "null);\n";
 				out << "\tset OnClientInvoke(callback: ((...values: any[]) => unknown) | null);\n";
+			}
+			if (name == "WebSocket") {
+				out << "\t// Text from a string and binary from bytes, unless `binary` says otherwise.\n";
+				out << "\t// False when the socket is not open.\n";
+				out << "\tSend(data: string | ArrayBuffer | ArrayBufferView, binary?: boolean): boolean;\n";
+				out << "\t// The code is 1000, the default, or 3000 to 4999.\n";
+				out << "\tClose(code?: number, reason?: string): void;\n";
+				out << "\treadonly Opened: WebSocketOpenedSignal;\n";
+				out << "\treadonly MessageReceived: WebSocketMessageSignal;\n";
+				out << "\treadonly Closed: WebSocketClosedSignal;\n";
+				out << "\t// Why it failed, always followed by `Closed`.\n";
+				out << "\treadonly Error: WebSocketErrorSignal;\n";
+			}
+			if (name == "WebSocketServer") {
+				out << "\t// Stops listening and closes every client.\n";
+				out << "\tClose(): void;\n";
+				out << "\treadonly ClientConnected: WebSocketClientSignal;\n";
 			}
 			if (name == "BindableEvent") {
 				out << "\tFire(...values: unknown[]): void;\n";
@@ -8318,6 +10247,11 @@ declare const task: {
 				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, params?: "
 					   "RaycastParams): Instance[];\n";
 				out << "\t// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
+				out << "\tGetWaterAt(position: Vector3): WaterSample | null;\n";
+				out << "\t// Away from the nearest `TerrainPlanet`, or +Y in a flat world.\n";
+				out << "\tGetUpAt(position: Vector3): Vector3;\n";
+				out << "\t// The world's or the planets' pull. A `GravityController` does not count.\n";
+				out << "\tGetGravityAt(position: Vector3): Vector3;\n";
 				out << "\tGetServerTimeNow(): number;\n";
 			}
 
@@ -8325,7 +10259,9 @@ declare const task: {
 		}
 
 		WriteBusStatus(out, false);
+		WriteScatterService(out, false);
 		out << TYPESCRIPT_SERVICES;
+		out << TS_INPUT_DECLARATION;
 
 		// An `Instance` as well, so a service's `Parent` compares with it. See
 		// `script/DataModel.hpp`.
@@ -8358,6 +10294,10 @@ declare const task: {
 		out << "\t\t(service: \"ComputeService\"): ComputeService;\n";
 		out << "\t\t(service: \"UpdateCadenceService\"): UpdateCadenceService;\n";
 		out << "\t\t(service: \"AffordanceService\"): AffordanceService;\n";
+		out << "\t\t(service: \"VirtualDeviceService\"): VirtualDeviceService;\n";
+		out << "\t\t(service: \"AutomationService\"): AutomationService;\n";
+		out << "\t\t(service: \"VegetationService\"): VegetationService;\n";
+		out << "\t\t(service: \"ScatterService\"): ScatterService;\n";
 		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";
@@ -8373,7 +10313,9 @@ declare const task: {
 		out << "\t\t(service: \"CrossWorldService\"): CrossWorldService;\n";
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
+		out << "\t\t(service: \"MaskService\"): MaskService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
+		out << "\t\t(service: \"WebSocketService\"): WebSocketService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
 		out << "\t\t(service: \"PhysicsService\"): PhysicsService;\n";
@@ -8443,6 +10385,9 @@ declare const task: {
 			if (!info.StudioVisible) {
 				klass.Tags.emplace_back("NotBrowsable");
 			}
+			if (!info.Retired.empty()) {
+				klass.Tags.emplace_back("Deprecated");
+			}
 			if (info.RuntimeLocal) {
 				klass.Tags.emplace_back("RuntimeLocal");
 			}
@@ -8488,6 +10433,7 @@ declare const task: {
 			ScriptCapabilities::Audio,
 			ScriptCapabilities::StudioDebug,
 			ScriptCapabilities::PluginHost,
+			ScriptCapabilities::Automation,
 		};
 		for (const engine::script::ServiceDefinition &service : engine::script::Services()) {
 			apidump::ReflectedService row;
@@ -8586,6 +10532,7 @@ int main(int argc, char **argv) {
 	(void)engine::scene::ShaderScriptClass();
 	(void)engine::scene::ShaderModuleClass();
 	(void)engine::scene::MaterialLayerClass();
+	(void)engine::scene::FurClass();
 	(void)engine::scene::MaterialGraphClass();
 	(void)engine::scene::RenderPassClass();
 	(void)engine::scene::RenderCameraClass();
@@ -8602,6 +10549,8 @@ int main(int argc, char **argv) {
 	// The particle and ribbon classes, for the reason above: they are part of
 	// what a script can name.
 	engine::effects::RegisterEffectClasses();
+	engine::inputactions::RegisterInputActionClasses();
+	engine::vegetation::RegisterVegetationClasses();
 
 	// **And the 2D tree, which a game file can carry and a script can build.**
 	// A manifest that stopped at `Part` and `Script` would leave every

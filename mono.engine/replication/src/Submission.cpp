@@ -9,6 +9,7 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <unordered_set>
 #include <vector>
 
@@ -48,6 +49,17 @@ namespace engine::replication {
 			if (!id.IsValid()) {
 				ENGINE_ERROR(
 					"replication: a delta names component '{}', which this build has not registered.",
+					component.Component.Text()
+				);
+				outcome.Status = ApplyStatus::UnknownComponent;
+				return outcome;
+			}
+			// A component with no reader is one no honest sender names. A hostile
+			// one does, and the descriptor below would be called through null.
+			const ecs::TypeDescriptor &descriptor = ecs::Components::Describe(id);
+			if (descriptor.Size > 0 && !descriptor.Serialisable) {
+				ENGINE_ERROR(
+					"replication: a delta names component '{}', which never crosses the wire.",
 					component.Component.Text()
 				);
 				outcome.Status = ApplyStatus::UnknownComponent;
@@ -143,6 +155,11 @@ namespace engine::replication {
 
 				descriptor.DefaultConstruct(scratch.data(), 1);
 				if (descriptor.Wire.Present()) {
+					// What the form leaves out is this end's own to work out, and stays.
+					const void *held = !resource && descriptor.Trivial && store.Alive(entity)
+										   ? store.GetComponent(entity, id)
+										   : nullptr;
+					if (held != nullptr) std::memcpy(scratch.data(), held, descriptor.Size);
 					descriptor.Wire.Read(values, scratch.data(), 1);
 				} else {
 					descriptor.Read(values, scratch.data(), 1);
@@ -175,7 +192,9 @@ namespace engine::replication {
 							if (!local->Rows().empty()) {
 								std::unordered_set<uint32_t> localOwners;
 								store.EachEntity([&](ecs::Entity owner) {
-									if (ecs::Store::IsPredicted(owner)) localOwners.insert(owner.Id);
+									// The index half alone, as `AttributeRow::Entity` holds it.
+									if (ecs::Store::IsPredicted(owner))
+										localOwners.insert(static_cast<uint32_t>(owner.Id));
 								});
 								for (const ecs::AttributeRow &row : local->Rows()) {
 									if (localOwners.contains(row.Entity)) incoming.ReplaceRow(row);

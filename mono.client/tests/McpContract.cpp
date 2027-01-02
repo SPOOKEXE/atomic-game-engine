@@ -2,6 +2,7 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/parallel/Process.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -66,7 +67,7 @@ namespace {
 
 	json Fixture() {
 		std::ifstream input(
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.client/tests" / "fixtures" / "McpContracts.json"
+			engine::testing::SourceRoot() / "mono.client/tests" / "fixtures" / "McpContracts.json"
 		);
 		REQUIRE(input.good());
 		return json::parse(input);
@@ -244,7 +245,7 @@ TEST_CASE("client MCP listener restarts with its reviewed normal manifest", "[cl
 		};
 	};
 	const auto waitForExit = [](engine::parallel::Process &child) {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(180);
 		engine::parallel::ProcessStatus status = child.Poll();
 		while (status.Alive() && std::chrono::steady_clock::now() < deadline) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));

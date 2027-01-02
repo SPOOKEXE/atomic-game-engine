@@ -88,7 +88,7 @@ namespace studio {
 			slot.Presented = true;
 			slot.PresentedWorld = editor.Active;
 			slot.PresentedFrame = camera;
-			slot.PresentedFieldOfView = 1.5707963267948966f;
+			slot.PresentedLens.FieldOfViewRadians = 1.5707963267948966f;
 		}
 		static std::optional<engine::core::RayHit>
 		Cast(Editor &editor, const engine::core::Ray &ray, std::span<const Entity> ignore) {
@@ -145,6 +145,11 @@ namespace studio {
 			auto &drag = editor.Dragging;
 			drag.Axis = mode == 1 ? 2 : 0;
 			drag.Viewport = 0;
+			drag.World = editor.Active;
+			editor.Universe->Enter(editor.Active, [&](const engine::ecs::Store &store) {
+				drag.StoreIdentity = store.Identity();
+			});
+			drag.Selection = entities;
 			drag.Mode = tool;
 			drag.Centre = {0, 0, -10};
 			drag.Grabbed = 0;
@@ -262,6 +267,7 @@ namespace {
 		studio::PanelProjection result;
 		result.Matrix = scene::ResolveCamera(frame, lens, 2).ViewProjection;
 		result.Eye = frame.Position;
+		result.Lens = lens;
 		result.ImageMin = {60, 25};
 		result.ImageSize = {800, 400};
 		result.RenderSize = {800, 400};

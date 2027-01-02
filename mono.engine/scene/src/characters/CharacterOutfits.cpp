@@ -143,7 +143,7 @@ namespace engine::scene {
 		}
 
 		void Tint(ecs::Store &store, ecs::Entity part, const Color3 &colour) {
-			if (Visual *visual = store.GetMutable<Visual>(part)) {
+			if (Visual *visual = store.GetMutableImmediate<Visual>(part)) {
 				visual->Tint = colour;
 			}
 		}
@@ -179,7 +179,7 @@ namespace engine::scene {
 			store.SetParent(handle, accessory);
 			Tint(store, handle, preset.AccessoryColour);
 			// Out of the broad phase, for the reason the rig's limbs are.
-			if (Collider *collider = store.GetMutable<Collider>(handle)) {
+			if (Collider *collider = store.GetMutableImmediate<Collider>(handle)) {
 				collider->Layer = spatial::LayerMask::None();
 				collider->Mask = spatial::LayerMask::None();
 			}

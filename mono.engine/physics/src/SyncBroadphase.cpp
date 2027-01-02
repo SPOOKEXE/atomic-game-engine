@@ -1,4 +1,5 @@
 #include "ColliderEntry.hpp"
+#include "Dispatch.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
@@ -6,24 +7,28 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -33,18 +38,17 @@
 namespace engine::physics {
 
 	namespace {
-		struct LocalColliderCounts {
-			size_t Total = 0;
-			size_t Dynamic = 0;
-		};
+		using LocalColliderCounts = PipelineInternals::LocalColliderCounts;
 
-		LocalColliderCounts CountLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
+		LocalColliderCounts WalkLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
+			ENGINE_PROFILE_CAT("physics.count-local", core::ProfileCategory::Physics);
 			LocalColliderCounts counts;
-			if (store.AdoptOnly()) return counts;
+			size_t walked = 0;
 			const auto count = [&](ecs::Entity entity) {
+				walked++;
 				ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
 				if (!store.Has<scene::Transform>(entity) || !store.Has<scene::Collider>(entity) ||
-					!InScope(store, entity, scope) || store.Has<scene::TerrainChunk>(entity))
+					!InScope(store, entity, scope) || store.Has<scene::HostDerived>(entity))
 					return;
 				counts.Total++;
 				counts.Dynamic += store.Has<scene::Motion>(entity);
@@ -73,8 +77,52 @@ namespace engine::physics {
 					descend(child);
 				}
 			});
+			core::FrameGraph::Count(
+				"local colliders walked", core::ProfileCategory::Physics, static_cast<double>(walked)
+			);
 			return counts;
 		}
+
+		// The same without the walk while nobody came, went, moved in the tree or
+		// changed class. It is charged as the walk was, so a loaded world and the one
+		// it was saved from spend alike.
+		LocalColliderCounts CountLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
+			if (store.AdoptOnly()) return {};
+			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
+			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			static const std::array subjects{
+				ecs::Components::Of<ecs::ClientLocal>(),
+				ecs::Components::Of<scene::Transform>(),
+				ecs::Components::Of<scene::Collider>(),
+				ecs::Components::Of<scene::Motion>(),
+				ecs::Components::Of<scene::HostDerived>(),
+				ecs::Components::Of<scene::OutsideWorld>(),
+				ecs::Components::Of<scene::PhysicsRootMember>(),
+			};
+			const std::array<uint64_t, 5> key{
+				store.Identity(),
+				ecs::MembershipStamp(store, subjects).Value(),
+				store.ComponentMutationVersion(classes),
+				store.ComponentMutationVersion(parents),
+				ecs::Classes::Revision(),
+			};
+			LocalColliderCounts &kept = PipelineInternals::LocalColliders(*scope.World);
+			const bool known = PhysicsWorkActive(scope) && !store.ComponentMutationEscaped(classes) &&
+							   !store.ComponentMutationEscaped(parents);
+			if (known && kept.Key == key) {
+				ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, kept.Work);
+				return kept;
+			}
+			// A walk nobody charges does not say what one would cost.
+			if (!known) return WalkLocalColliders(store, scope);
+			const uint64_t before = scope.Budget->Used;
+			ENGINE_DELTA("physics.colliders.local.count");
+			LocalColliderCounts counts = WalkLocalColliders(store, scope);
+			counts.Work = scope.Budget->Used - before;
+			counts.Key = key;
+			return kept = counts;
+		}
+
 		// A world that had to fall back to the grid re-enters the tree after
 		// several low-motion gathers. One frame is often the pause between two
 		// bursts; three keeps the recovery deterministic without rebuilding both
@@ -83,19 +131,6 @@ namespace engine::physics {
 		// the usual 60 Hz. The interval keeps high-motion fallback shaped like
 		// the pre-tree generated rebuild path rather than paying a second copy.
 		constexpr size_t DYNAMIC_TREE_SETTLED_FRAMES = 32;
-		void DispatchGridRanges(
-			void *, size_t count, spatial::HashGrid::RangeDispatcher::Body body, void *bodyContext
-		) {
-			parallel::Jobs::For(
-				count, 1, [body, bodyContext](size_t begin, size_t end) { body(bodyContext, begin, end); }, 1
-			);
-		}
-
-		const spatial::HashGrid::RangeDispatcher GRID_DISPATCHER{nullptr, &DispatchGridRanges};
-		// Rows per worker when the dynamic grid fills in parallel. `WriteEntry`
-		// places a shape and measures its reach, far more than the three adds
-		// the `EachParallel` crossover was measured against.
-		constexpr size_t DYNAMIC_FILL_GRAIN = 1024;
 	}
 
 	// @param pairs Whether `BroadPhase` may be asked for pairs. Without, the
@@ -135,7 +170,7 @@ namespace engine::physics {
 
 		// Resolved once for the walk rather than per collider, which is the same
 		// decision the solver makes about `scene::SurfaceTable`.
-		const scene::CollisionShapes *baked = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes baked(store);
 		const LocalColliderCounts localCounts = CountLocalColliders(store, scope);
 		// A ViewportFrame root's walks also visit other such roots' rows, so it
 		// admits row by row and never takes the positional parallel fill.
@@ -198,92 +233,62 @@ namespace engine::physics {
 				previousOwners.resize(dynamicCount);
 			}
 			const bool directGridGather = !gatherProxies && !recoveryProbe && dynamicCount != 0;
-			if (directGridGather) {
-				spatial::HashGrid &grid = PipelineInternals::DynamicIndex(*world);
-				const auto fillGrid = [&](std::span<spatial::Proxy> proxies) {
-					ENGINE_PROFILE_CAT("physics.fill-dynamic", core::ProfileCategory::Physics);
-					// With no client-local collider every row is admitted, so a row's
-					// place in the iteration is its proxy index and rows fill on
-					// workers. The result is the same arrays the serial walk writes.
-					if (localCounts.Total == 0 && exactRows) {
-						// The last tick's rows stay until they are written over. Making
-						// empty ones first is serial work as large as the fill.
-						dynamicRecords.reserve(dynamicCount);
-						dynamicShapes.reserve(dynamicCount);
-						dynamicRecords.resize(dynamicCount);
-						dynamicShapes.resize(dynamicCount);
-						Scoped(
-							store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(),
-							scope
-						)
-							.EachBatchEntitiesParallel(
-								[&](size_t first,
-									size_t rows,
-									const ecs::Entity *entities,
-									const scene::Transform *transforms,
-									const scene::Collider *colliders,
-									const scene::Motion *motions) {
-									for (size_t row = 0; row < rows; row++) {
-										const size_t at = first + row;
-										speculativeBounds[at] = WriteEntry(
-											proxies[at],
-											static_cast<uint64_t>(at),
-											dynamicRecords,
-											dynamicShapes,
-											baked,
-											entities[row],
-											transforms[row],
-											colliders[row],
-											&moves(entities[row], motions[row]),
-											deltaSeconds
-										);
-										dynamicBounds[at] = proxies[at].Bounds;
-									}
-								},
-								DYNAMIC_FILL_GRAIN
-							);
-						return;
-					}
-					dynamicRecords.clear();
-					dynamicShapes.clear();
-					size_t written = 0;
+			// Writes every moving collider's row, its boxes and its proxy.
+			const auto fill = [&](std::span<spatial::Proxy> proxies) {
+				ENGINE_PROFILE_CAT("physics.fill-dynamic", core::ProfileCategory::Physics);
+				const auto write = [&](size_t at,
+									   ecs::Entity entity,
+									   const scene::Transform &transform,
+									   const scene::Collider &collider,
+									   const scene::Motion &motion) {
+					speculativeBounds[at] = WriteEntry(
+						proxies[at],
+						static_cast<uint64_t>(at),
+						dynamicRecords,
+						dynamicShapes,
+						baked,
+						entity,
+						transform,
+						collider,
+						&moves(entity, motion),
+						deltaSeconds
+					);
+					dynamicBounds[at] = proxies[at].Bounds;
+				};
+				// With no client-local collider every row is admitted, so a row's
+				// place in the iteration is its proxy index and rows fill on
+				// workers. The result is the same arrays the serial walk writes.
+				if (localCounts.Total == 0 && exactRows) {
+					// The last tick's rows stay until they are written over. Making
+					// empty ones first is serial work as large as the fill.
+					dynamicRecords.reserve(dynamicCount);
+					dynamicShapes.reserve(dynamicCount);
+					dynamicRecords.resize(dynamicCount);
+					dynamicShapes.resize(dynamicCount);
 					Scoped(
 						store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(),
 						scope
 					)
-						.Each([&](ecs::Entity entity,
-								  const scene::Transform &transform,
-								  const scene::Collider &collider,
-								  const scene::Motion &motion) {
-							if (!admitted(entity)) return;
-							speculativeBounds[written] = WriteEntry(
-								proxies[written],
-								static_cast<uint64_t>(written),
-								dynamicRecords,
-								dynamicShapes,
-								baked,
-								entity,
-								transform,
-								collider,
-								&moves(entity, motion),
-								deltaSeconds
-							);
-							dynamicBounds[written] = proxies[written].Bounds;
-							written++;
-						});
-				};
-				if (parallel::Jobs::WorkerCount() != 0) {
-					RebuildPhysicsGridGeneratedParallel(
-						scope, grid, dynamicCount, fillGrid, GRID_DISPATCHER, world->CellSizeMeasured()
-					);
-				} else {
-					RebuildPhysicsGridGenerated(
-						scope, grid, dynamicCount, fillGrid, world->CellSizeMeasured()
-					);
+						.EachBatchEntitiesParallel(
+							[&](size_t first,
+								size_t rows,
+								const ecs::Entity *entities,
+								const scene::Transform *transforms,
+								const scene::Collider *colliders,
+								const scene::Motion *motions) {
+								for (size_t row = 0; row < rows; row++)
+									write(
+										first + row,
+										entities[row],
+										transforms[row],
+										colliders[row],
+										motions[row]
+									);
+							},
+							BodyRowGrain(dynamicCount)
+						);
+					return;
 				}
-			}
-			const auto gather = [&](auto &&writeProxy) {
-				ENGINE_PROFILE_CAT("physics.gather-dynamic", core::ProfileCategory::Physics);
 				dynamicRecords.clear();
 				dynamicShapes.clear();
 				size_t written = 0;
@@ -294,48 +299,42 @@ namespace engine::physics {
 							  const scene::Transform &transform,
 							  const scene::Collider &collider,
 							  const scene::Motion &motion) {
-						if (!admitted(entity)) return;
-						if (compareRecovery) {
-							topologyChanged = topologyChanged ||
-											  (previousOwnersCompatible && previousOwners[written] != entity);
-							previousOwners[written] = entity;
-						}
-						spatial::Proxy proxy;
-						speculativeBounds[written] = WriteEntry(
-							proxy,
-							static_cast<uint64_t>(written),
-							dynamicRecords,
-							dynamicShapes,
-							baked,
-							entity,
-							transform,
-							collider,
-							&moves(entity, motion),
-							deltaSeconds
-						);
-						dynamicBounds[written] = proxy.Bounds;
-						if (recoveryProbe && previousCompatible) {
-							const core::AABB &before = previous[written];
-							const core::AABB &current = dynamicBounds[written];
-							const float margin = spatial::DynamicBvh::FAT_MARGIN;
-							recoveryChanges +=
-								std::abs(current.Minimum.X - before.Minimum.X) <= margin &&
-										std::abs(current.Minimum.Y - before.Minimum.Y) <= margin &&
-										std::abs(current.Minimum.Z - before.Minimum.Z) <= margin &&
-										std::abs(current.Maximum.X - before.Maximum.X) <= margin &&
-										std::abs(current.Maximum.Y - before.Maximum.Y) <= margin &&
-										std::abs(current.Maximum.Z - before.Maximum.Z) <= margin
-									? 0
-									: 1;
-						}
-						writeProxy(proxy, written++);
+						if (admitted(entity)) write(written++, entity, transform, collider, motion);
 					});
 			};
+			// The same, compared with the last gather to say whether the tree fits.
+			const auto gather = [&](std::span<spatial::Proxy> proxies) {
+				ENGINE_PROFILE_CAT("physics.gather-dynamic", core::ProfileCategory::Physics);
+				fill(proxies);
+				if (!compareRecovery) return;
+				const float margin = spatial::DynamicBvh::FAT_MARGIN;
+				const auto close = [margin](const core::Vector3 &a, const core::Vector3 &b) {
+					return std::abs(a.X - b.X) <= margin && std::abs(a.Y - b.Y) <= margin &&
+						   std::abs(a.Z - b.Z) <= margin;
+				};
+				for (size_t at = 0; at < dynamicRecords.size(); at++) {
+					const ecs::Entity owner = dynamicRecords[at].Owner;
+					topologyChanged =
+						topologyChanged || (previousOwnersCompatible && previousOwners[at] != owner);
+					previousOwners[at] = owner;
+					if (!recoveryProbe || !previousCompatible) continue;
+					const core::AABB &before = previous[at];
+					const core::AABB &current = dynamicBounds[at];
+					if (!close(current.Minimum, before.Minimum) || !close(current.Maximum, before.Maximum))
+						recoveryChanges++;
+				}
+			};
 			if (directGridGather) {
+				spatial::HashGrid &grid = PipelineInternals::DynamicIndex(*world);
+				if (parallel::Jobs::WorkerCount() != 0) {
+					RebuildPhysicsGridGeneratedParallel(
+						scope, grid, dynamicCount, fill, GRID_DISPATCHER, world->CellSizeMeasured()
+					);
+				} else {
+					RebuildPhysicsGridGenerated(scope, grid, dynamicCount, fill, world->CellSizeMeasured());
+				}
 			} else if (gatherProxies) {
-				gather([&dynamicProxies](const spatial::Proxy &proxy, size_t index) {
-					dynamicProxies[index] = proxy;
-				});
+				gather(dynamicProxies);
 			} else {
 				spatial::HashGrid &grid = PipelineInternals::DynamicIndex(*world);
 				bool recovered = false;
@@ -345,9 +344,7 @@ namespace engine::physics {
 					grid,
 					dynamicCount,
 					[&](std::span<spatial::Proxy> proxies) {
-						gather([proxies](const spatial::Proxy &proxy, size_t index) {
-							proxies[index] = proxy;
-						});
+						gather(proxies);
 						if (recoveryProbe && !topologyChanged &&
 							recoveryChanges * spatial::DynamicBvh::MAXIMUM_INCREMENTAL_DENOMINATOR <=
 								dynamicBounds.size()) {
@@ -428,6 +425,13 @@ namespace engine::physics {
 					RebuildPhysicsGrid(scope, grid, dynamicProxies);
 				}
 			}
+			// The tree keeps the leaves that stayed in their boxes, the grid starts over.
+			if (dynamicCount != 0)
+				ENGINE_DELTA_ROWS(
+					"physics.broadphase.moving.index",
+					dynamicRecords.size(),
+					preflightSampled && useTree ? preflight.EscapedLeaves : dynamicRecords.size()
+				);
 			PipelineInternals::DynamicTreeActive(*world) = useTree;
 			if (compareRecovery) {
 				previous = dynamicBounds;

@@ -259,9 +259,17 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor HumanoidRootPartProperty();
 	PropertyDescriptor CameraSubjectProperty();
 	PropertyDescriptor CameraTypeProperty();
+	PropertyDescriptor CameraProjectionProperty();
+	PropertyDescriptor ObliqueAngleProperty();
+	PropertyDescriptor ShowTagsProperty();
+	PropertyDescriptor HideTagsProperty();
 	PropertyDescriptor CameraSubjectAutomaticProperty();
 	PropertyDescriptor FieldOfViewProperty();
 	PropertyDescriptor ViewportSizeProperty();
+	PropertyDescriptor GroundReadyProperty();
+	PropertyDescriptor GroundFineWithinProperty();
+	PropertyDescriptor GroundChunksProperty();
+	PropertyDescriptor GroundChunksWaitingProperty();
 	PropertyDescriptor GpuParticleLayersProperty();
 	PropertyDescriptor SurfaceEffectProperty();
 	PropertyDescriptor FaceProperty();
@@ -409,17 +417,17 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Component *component = store.GetMutable<Component>(instance);
-			if (component == nullptr) {
-				return false;
-			}
-			size_t ordinal = 0;
-			if (!ecs::EnumTable::OrdinalOf(EnumName(), *static_cast<const core::Name *>(value), ordinal)) {
-				return false;
-			}
-			using Field = std::remove_cvref_t<decltype(component->*Member)>;
-			component->*Member = static_cast<Field>(ordinal);
-			return true;
+			return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						EnumName(), *static_cast<const core::Name *>(value), ordinal
+					)) {
+					return false;
+				}
+				using Field = std::remove_cvref_t<decltype(component.*Member)>;
+				component.*Member = static_cast<Field>(ordinal);
+				return true;
+			});
 		};
 		return property;
 	}

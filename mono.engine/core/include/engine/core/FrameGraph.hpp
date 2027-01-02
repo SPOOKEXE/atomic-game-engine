@@ -35,6 +35,9 @@
 
 namespace engine::core {
 	struct FrameRecord;
+	struct FrameReading;
+	class FrameWindow;
+	enum class FrameStatistic : uint8_t;
 
 	// Which product layer submitted a span. This stays separate from
 	// `ProfileCategory`: Studio can submit render work, and engine code can run
@@ -159,7 +162,7 @@ namespace engine::core {
 		Cloth,	   // Cloth, soft bodies and strands.
 		Audio,	   // Mixing, emitters and playback.
 		Weather,   // Clouds, rain, wetness and the weather clock.
-		Terrain,   // Generated ground.
+		Terrain,   // Generated ground and the plants on it.
 		Images,	   // Image graphs and editable images.
 		Portals,   // Portals, mirrors, wormholes and surface cameras.
 		//@}
@@ -254,6 +257,14 @@ namespace engine::core {
 		//
 		// @since v0.6
 		float IdleMilliseconds = 0.0f;
+
+		// Of `SelfMilliseconds`, how much went into scopes opened directly inside
+		// this span that were not recorded, being past `MAXIMUM_DEPTH` or
+		// `MAXIMUM_SPANS`. Known apart so that work the graph itself lost does not
+		// read as code nobody marked.
+		//
+		// @since v0.28
+		float DroppedMilliseconds = 0.0f;
 
 		// Broad work kind used when accumulating category self time.
 		ProfileCategory Category = ProfileCategory::Engine;
@@ -477,8 +488,13 @@ namespace engine::core {
 		float IdleMilliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		size_t Dropped = 0;
+		// Of `Dropped`, the scopes other threads opened, which cost the frame no
+		// time. The rest is lost from the tree.
+		size_t OffThreadDropped = 0;
 		// The rule this frame met, or null.
 		const FrameTriggerHit *Hit = nullptr;
+		// What `EndFrame` was told.
+		bool Drew = true;
 	};
 
 	// Collects one thread's nested scopes into a bounded per-frame tree and
@@ -526,8 +542,13 @@ namespace engine::core {
 		// budget records the schedule and throws away the frame.
 		//
 		// Past this the depth is still tracked, so Pop stays balanced, but
-		// nothing is recorded and the drop is counted.
-		static constexpr uint32_t MAXIMUM_DEPTH = 32;
+		// nothing is recorded, the drop is counted and its time is kept as the
+		// parent's `DroppedMilliseconds`.
+		//
+		// Sixty-four, because scripts nest scopes of their own below the schedule
+		// and a module calling modules runs out of half that. A level costs one
+		// entry on the stack of open scopes and nothing per span.
+		static constexpr uint32_t MAXIMUM_DEPTH = 64;
 
 		// Marks a root span's parent and the root of a filtered view.
 		static constexpr uint32_t NO_PARENT = UINT32_MAX;
@@ -568,7 +589,11 @@ namespace engine::core {
 		// Scope after publication is unsupported.
 		//
 		// @warning End every profiling scope before ending its frame.
-		static void EndFrame();
+		// @param drew False for a pass of the main loop that made no image, only
+		//             waited or ticked between two. It is a frame of its own here
+		//             and part of the next drawn one in a `FrameWindow`, which
+		//             would otherwise fill with waits on a capped client.
+		static void EndFrame(bool drew = true);
 
 		// Frames that may wait for the analysis thread before one is skipped.
 		// @since v0.27
@@ -924,6 +949,27 @@ namespace engine::core {
 		// client's `--profile-snapshot-interval` calls it after each periodic
 		// snapshot so every file describes its own interval.
 		static void ResetHistory();
+
+		// Starts or stops keeping the last frames whole, tree and all, for
+		// `ReadRecent`. The history above keeps one reading for each name, which
+		// is not enough to draw a tree from. Off by default, because every frame
+		// is then copied. Turning it off, and SetEnabled(), empty the window.
+		//
+		// @since v0.28
+		static void SetRecentKept(bool kept);
+
+		// One statistic over the last ten frames (FrameWindow.hpp).
+		// @since v0.28
+		static FrameReading ReadRecent(FrameStatistic statistic);
+
+		// A copy of those frames, for a report that reads them several times.
+		// @since v0.28
+		static FrameWindow CopyRecent();
+
+		// Whether the engine was compiled with optimisation. Without it every
+		// time here is tens of times what a shipped program costs.
+		// @since v0.28
+		static bool IsOptimisedBuild();
 
 		// --- triggers --------------------------------------------------------
 		//

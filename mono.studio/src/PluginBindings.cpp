@@ -57,7 +57,6 @@ namespace studio {
 		std::vector<Row> Rows;
 		std::function<void()> Changed;
 		uint64_t NextOwner = 1;
-		uint64_t Revision = 1;
 		PluginRunTarget Target = PluginRunTarget::Studio;
 	};
 
@@ -123,7 +122,6 @@ namespace studio {
 				return false;
 			}
 			Shared->Rows.push_back(State::Row{Owner, std::move(name), languages, std::move(function)});
-			Shared->Revision++;
 			changed = Shared->Changed;
 		}
 
@@ -147,7 +145,6 @@ namespace studio {
 			std::erase_if(Shared->Rows, [&](const State::Row &row) { return row.Owner == Owner; });
 			removed = Shared->Rows.size() != before;
 			if (removed) {
-				Shared->Revision++;
 				changed = Shared->Changed;
 			}
 		}
@@ -157,10 +154,6 @@ namespace studio {
 		if (removed && changed) {
 			changed();
 		}
-	}
-
-	bool PluginBindingScope::IsOpen() const {
-		return Shared != nullptr && Owner != 0;
 	}
 
 	PluginBindingRegistry::PluginBindingRegistry(PluginRunTarget target)
@@ -207,11 +200,6 @@ namespace studio {
 	void PluginBindingRegistry::OnChanged(std::function<void()> changed) {
 		std::scoped_lock lock(Shared->Lock);
 		Shared->Changed = std::move(changed);
-	}
-
-	uint64_t PluginBindingRegistry::Revision() const {
-		std::scoped_lock lock(Shared->Lock);
-		return Shared->Revision;
 	}
 
 	CppPluginRegistration::~CppPluginRegistration() {

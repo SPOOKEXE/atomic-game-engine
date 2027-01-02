@@ -1,7 +1,10 @@
+#include "MotionMatching.hpp"
+
 #include <engine/assets/Animation.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -14,6 +17,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
@@ -172,6 +176,19 @@ namespace engine::game {
 		return std::nullopt;
 	}
 
+	bool AddRootMotionClip(scene::RootMotionClips &into, core::Name name, std::span<const std::byte> bytes) {
+		core::ByteReader reader(bytes);
+		assets::AnimationData clip;
+		if (!assets::Animation::Read(reader, clip)) {
+			ENGINE_WARN("root motion: {} is not an animation this engine reads", name.Text());
+			return false;
+		}
+		into.Timelines.insert_or_assign(name.Id(), ClipTimelineFrom(clip));
+		if (std::optional<scene::RootMotionCurve> curve = RootMotionCurveFrom(clip))
+			into.Clips.insert_or_assign(name.Id(), std::move(*curve));
+		return true;
+	}
+
 	size_t AddRootMotionClipsFrom(
 		scene::RootMotionClips &into, const assets::ChunkStore &chunks, const assets::Manifest &manifest
 	) {
@@ -179,7 +196,8 @@ namespace engine::game {
 		for (const assets::AssetEntry &entry : manifest.Assets()) {
 			// Texture sequences share the animation kind and carry no joints.
 			if (entry.Kind != assets::AssetKind::Animation ||
-				assets::FormOfName(entry.Name) == assets::ContentForm::ASeq) {
+				assets::FormOfName(entry.Name) == assets::ContentForm::ASeq ||
+				assets::IsPackagedName(entry.Name)) {
 				continue;
 			}
 			const core::Name name(entry.Name);
@@ -191,17 +209,7 @@ namespace engine::game {
 				ENGINE_WARN("root motion: {} is in the manifest and not in the store", entry.Name);
 				continue;
 			}
-			core::ByteReader reader(*bytes);
-			assets::AnimationData clip;
-			if (!assets::Animation::Read(reader, clip)) {
-				ENGINE_WARN("root motion: {} is not an animation this engine reads", entry.Name);
-				continue;
-			}
-			into.Timelines.insert_or_assign(name.Id(), ClipTimelineFrom(clip));
-			if (std::optional<scene::RootMotionCurve> curve = RootMotionCurveFrom(clip)) {
-				into.Clips.insert_or_assign(name.Id(), std::move(*curve));
-				added++;
-			}
+			if (AddRootMotionClip(into, name, *bytes) && into.Clips.contains(name.Id())) added++;
 		}
 		return added;
 	}
@@ -303,6 +311,7 @@ namespace engine::game {
 			}
 		);
 
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		auto &drives = store.ResourceMutable<scene::RootMotionDrives>()->Bodies;
 		for (const RigMove &move : moves) {
 			const ecs::Entity body = CharacterBody(store, move.Rig);
@@ -313,8 +322,13 @@ namespace engine::game {
 				const core::CFrame rigWorld = rigPlaced != nullptr ? rigPlaced->Frame : bodyPlaced->Frame;
 				const core::Vector3 world = rigWorld.VectorToWorldSpace(move.Local.Position);
 				scene::RootMotionDrive &drive = drives[body];
-				drive.Linear.X += world.X / delta;
-				drive.Linear.Z += world.Z / delta;
+				if (scene::HasOwnUp(store, pulls, body)) {
+					const core::Vector3 up = bodyPlaced->Frame.UpVector();
+					drive.Linear = drive.Linear + (world - up * world.Dot(up)) * (1.0f / delta);
+				} else {
+					drive.Linear.X += world.X / delta;
+					drive.Linear.Z += world.Z / delta;
+				}
 				drive.YawRadiansPerSecond += scene::RootMotionYaw(move.Local) / delta;
 				continue;
 			}
@@ -332,6 +346,7 @@ namespace engine::game {
 	}
 
 	void RegisterRootMotionSystem(ecs::Scheduler &scheduler) {
+		RegisterMotionMatchingSystem(scheduler);
 		// Every store, a replica included, so `AnimationTrack.Length` reads the
 		// same everywhere. Decoding happens once per buffer revision.
 		if (!scheduler.HasSystem("animation.clip-timelines", ecs::Phase::PreSimulation)) {

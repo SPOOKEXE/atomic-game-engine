@@ -31,7 +31,8 @@ sample assignment. `Layers` is a three-bit visual mask. The nearest ancestor
 `VectorField2D` or `VectorField3D` supplies target velocity with the existing
 bounded vector sampling rules; `VelocityResponse` controls the following rate.
 With no vector field, particles retain their initial velocity plus acceleration.
-Changing samples resets the device population. Changing tint, size or
+Changing samples resets the device population, except for the drops a weather
+generates, which take a new path when they next start. Changing tint, size or
 acceleration preserves live positions.
 
 `Source` and `SourceScale` make the field draw the precipitation of a
@@ -39,7 +40,9 @@ acceleration preserves live positions.
 on a small grid of columns round the camera, so each particle shows as rain,
 snow or hail only where that phase falls, as many of them as the local rate
 asks for, carried by the local wind. `RequestedCount` caps the population,
-which stands for the heaviest rate the weather may bring. Non-empty
+which stands for the heaviest rate the weather may bring; a lighter rate draws
+fewer particles at the same opacity, up to the 72,000 drawn of a million.
+Non-empty
 `SpawnSamples` replace the generated drops; their velocities are relative to
 the air.
 

@@ -9,6 +9,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <SDL3/SDL_init.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -261,7 +262,7 @@ TEST_CASE(
 	const auto scripts = temporary.Root / "scripts";
 	// Without the chat bar, whose hint is text and so wants the fonts.
 	const auto empty = WriteScript(scripts, "empty.luau", "\n");
-	(void)WriteScript(scripts / "client/DemoCameras", "empty.client.luau", R"(
+	(void)WriteScript(scripts, "empty.client.luau", R"(
 local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 gui.ChildAdded:Connect(function(child)
 	if child.Name == "Chat" then
@@ -302,6 +303,8 @@ end)
 		if (crop == nullptr) {
 			// Empty runs retain wall pacing and deliberately never subscribe to capture.
 			REQUIRE(player.Initialise(options));
+			// Opening one can wait for ever on a sound server that does not answer.
+			CHECK(SDL_WasInit(SDL_INIT_AUDIO) == 0);
 			heap.AfterInitialise = ReadFontPackageHeap();
 			REQUIRE(player.Run() == 0);
 			heap.AfterRun = ReadFontPackageHeap();

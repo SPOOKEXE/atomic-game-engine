@@ -40,6 +40,17 @@ namespace engine::render {
 		imagegraph::Diagnostic &diagnostic
 	);
 
+	// Gives nodes of an installed graph the operations they have in `resolved`, keeping its plan,
+	// sources and resident images. `resolved` and `changed` come from imagegraph::UpdateInputs, which
+	// promises that no extent, budget or source moved. False when no such graph is installed.
+	bool EditImageGraph(
+		Renderer &renderer,
+		core::Name owner,
+		core::Name name,
+		const imagegraph::Document &resolved,
+		std::span<const size_t> changed
+	);
+
 	// Evaluates only the selected dirty dependency cone before consumers record.
 	// Publishes an ordinary texture in `owner`; unchanged calls submit no work.
 	// Images keep only the channels that differ and sample as four. Same-size updates
@@ -60,6 +71,10 @@ namespace engine::render {
 	// The content-addressed source the last Pending evaluation of this graph waits for,
 	// or an invalid name when it waits for nothing.
 	core::Name ImageGraphNeededSource(const Renderer &renderer, core::Name owner, core::Name name);
+
+	// The texture whose absence made the last evaluation of this graph Refused, or an invalid
+	// name when it did not end so. It may still be loading, or be the output of another graph.
+	core::Name ImageGraphMissingSource(const Renderer &renderer, core::Name owner, core::Name name);
 
 	// Releases this graph's intermediates and outputs without touching its sources.
 	bool DropImageGraph(Renderer &renderer, core::Name owner, core::Name name);

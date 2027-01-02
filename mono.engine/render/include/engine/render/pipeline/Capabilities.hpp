@@ -28,12 +28,10 @@ namespace engine::render {
 		bool HasIndirectDraws = false;
 		bool HasTimestamps = false;
 		bool UnifiedQueue = true;
-		bool PrefersMSL = false;
 		//@}
 
 		// Portable limits used by built-in pipelines.
 		//@{
-		uint32_t MaxSamplersPerDraw = 0;
 		uint32_t MaxColourTargets = 0;
 		//@}
 

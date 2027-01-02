@@ -120,11 +120,6 @@ namespace engine::world {
 		return found == Entries.end() ? nullptr : found->second.get();
 	}
 
-	const DataStoreAdapter *DataStorageServices::Find(const core::Name name) const {
-		const auto found = Entries.find(name.Text());
-		return found == Entries.end() ? nullptr : found->second.get();
-	}
-
 	bool DataStoreRouter::AddAdapter(const core::Name name, std::unique_ptr<DataStoreAdapter> adapter) {
 		return Services.Add(name, std::move(adapter));
 	}

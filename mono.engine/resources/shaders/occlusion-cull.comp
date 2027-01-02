@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Conservative occlusion culling. Each candidate is a world-space box; the
 // test asks whether geometry already drawn this frame provably covers every
@@ -8,6 +9,8 @@
 //
 // A survivor's resident-slot index is compacted into the late draw list. The
 // packed row never moves and the vertex stage follows the new index stream.
+#include "scene-depth.glsl"
+
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 // The pyramid is separate textures rather than one texture's mips, because a
@@ -58,7 +61,7 @@ float FarthestAt(int lod, ivec2 texel) {
 	case 10: return texelFetch(pyramid10, texel, 0).r;
 	case 11: return texelFetch(pyramid11, texel, 0).r;
 	}
-	return 1.0;
+	return DEPTH_FAR;
 }
 
 void main() {
@@ -76,7 +79,7 @@ void main() {
 	bool visible = false;
 	vec2 low = vec2(1.0);
 	vec2 high = vec2(0.0);
-	float nearest = 1.0;
+	float nearest = DEPTH_FAR;
 	for (int corner = 0; corner < 8; corner++) {
 		vec3 at = centre + extent * vec3(
 			(corner & 1) != 0 ? 1.0 : -1.0,
@@ -95,7 +98,7 @@ void main() {
 		vec2 uv = vec2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
 		low = min(low, uv);
 		high = max(high, uv);
-		nearest = min(nearest, ndc.z);
+		nearest = NearerOf(nearest, ndc.z);
 	}
 
 	if (!visible) {
@@ -113,12 +116,12 @@ void main() {
 			ivec2 size = max(ivec2(cull.Level0.xy) >> lod, ivec2(1));
 			ivec2 texelLow = clamp(ivec2(low * vec2(size)), ivec2(0), size - 1);
 			ivec2 texelHigh = clamp(ivec2(high * vec2(size)), ivec2(0), size - 1);
-			float farthest = max(
-				max(FarthestAt(lod, texelLow), FarthestAt(lod, ivec2(texelHigh.x, texelLow.y))),
-				max(FarthestAt(lod, ivec2(texelLow.x, texelHigh.y)), FarthestAt(lod, texelHigh)));
+			float farthest = FartherOf(
+				FartherOf(FarthestAt(lod, texelLow), FarthestAt(lod, ivec2(texelHigh.x, texelLow.y))),
+				FartherOf(FarthestAt(lod, ivec2(texelLow.x, texelHigh.y)), FarthestAt(lod, texelHigh)));
 			// Hidden only when the box's nearest point sits strictly behind
 			// the farthest drawn depth under it. Ties stay visible.
-			visible = nearest <= farthest;
+			visible = !Nearer(farthest, nearest);
 		}
 	}
 

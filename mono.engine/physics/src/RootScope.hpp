@@ -189,6 +189,10 @@ namespace engine::physics {
 
 	// The pipeline stages, each against one root. The public overloads without
 	// a scope run the primary root.
+	//
+	// `ApplyPersistentLoads` wakes loaded dynamic bodies, applies `RigidBody`
+	// linear and angular damping as drag, then adds their persistent forces and
+	// torques to velocities for one step. It runs immediately before integration.
 	void ApplyPersistentLoads(ecs::Store &store, const PhysicsScope &scope);
 	void IntegrateMotion(ecs::Store &store, const PhysicsScope &scope);
 	void SweepFastBodies(ecs::Store &store, const PhysicsScope &scope);

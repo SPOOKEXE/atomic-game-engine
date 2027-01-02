@@ -6,16 +6,27 @@
 // worth of globbed sources cannot be driven by one.
 
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/CoreWait.hpp>
+#include <engine/core/DriverShaders.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/OpenFiles.hpp>
+#include <engine/dashboard/Dashboard.hpp>
+#include <engine/examples/Scene.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
+#include <engine/render/Settings.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/script/ComputeJobs.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -32,6 +43,13 @@ int main(int argc, char **argv) {
 	}
 	engine::script::ConfigureComputeWorkerProgram(argv[0]);
 	engine::core::Log::Initialise("studio");
+	// Before SDL, the driver or the audio server open anything.
+	if (const uint64_t files = engine::core::RaiseOpenFileLimit(); files != 0)
+		ENGINE_INFO("up to {} files may be open", files);
+	if (const auto folder = engine::core::KeepDriverShaders(); !folder.empty())
+		ENGINE_INFO("the driver keeps its shaders in {}", folder.string());
+	if (const auto folder = engine::render::KeepShaderPrograms(); !folder.empty())
+		ENGINE_INFO("compiled shaders are kept in {}", folder.string());
 
 	// **The engine's settings and the content policy, and no `studio.*` table.**
 	// An editor already persists its own preferences in a document it owns -
@@ -42,10 +60,15 @@ int main(int argc, char **argv) {
 	// the client it is previewing for.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::examples::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
+	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);
 
 	engine::core::Arguments arguments("studio", "atomic studio - builds a game.");
 	engine::core::Config::DeclareOptions(arguments);
+
+	engine::game::DeclareScriptNetworkOptions(arguments);
 
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
@@ -95,10 +118,13 @@ int main(int argc, char **argv) {
 	arguments.Value("height", "PX", "Window height (default 900)");
 	arguments.Value("scale", "FACTOR", "Interface scale (default 1.0)");
 	arguments.Value("tick-rate", "HZ", "Simulation ticks per second while running (default 60)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value("viewports", "N", "Open N viewport panels at startup (default 1)");
 	arguments.Value("capture", "PATH", "Write the viewport's world to a BMP and carry on");
-	arguments.Value("capture-world", "NAME", "Point --capture at this scene rather than the active one");
+	arguments.Value(
+		"capture-world", "NAME", "Point --capture at this scene, such as \"Rings (client 1)\" in Play"
+	);
 	arguments.Value("team-host", "PORT", "Host a Team Create session on this port at startup (0 picks one)");
 	arguments.Value("team-join", "HOST:PORT", "Join a Team Create session at startup");
 	arguments.Value("team-name", "NAME", "Name other Team Create editors see");
@@ -134,6 +160,16 @@ int main(int argc, char **argv) {
 		"PORT",
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_PORT) + ")"
+	);
+	engine::dashboard::AddFlags(arguments, engine::dashboard::DEFAULT_STUDIO_PORT);
+	arguments.Value(
+		"device-bridge",
+		"PORT",
+		"Let programs on this machine feed virtual devices through 127.0.0.1:PORT (conventionally " +
+			std::to_string(engine::control::DEFAULT_DEVICE_BRIDGE_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge-token", "FILE", "Where the device bridge's token is (default: a private one)"
 	);
 	arguments.Value("override-assets-directory", "DIR", "Read shaders and data from here");
 
@@ -179,6 +215,8 @@ int main(int argc, char **argv) {
 	if (arguments.Has("verbose")) {
 		engine::core::Log::SetLevel(engine::core::LogLevel::Trace);
 	}
+
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -257,6 +295,17 @@ int main(int argc, char **argv) {
 	options.ScaleAuthored = arguments.Has("scale");
 	options.TickRate = arguments.GetNumber("tick-rate", options.TickRate);
 	options.TickRateAuthored = arguments.Has("tick-rate");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error, true)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
+	std::string refused;
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.ScriptAccess = std::move(*network);
+	} else {
+		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	// **`Has` then `GetInteger`, and the two-step is the opt-in.** A bare
 	// `GetInteger` with a fallback would open the port on every run, because a
@@ -270,12 +319,26 @@ int main(int argc, char **argv) {
 	options.ControlPort = arguments.Has("mcp-port")
 							  ? static_cast<int>(arguments.GetInteger("mcp-port", preferences.ControlPort))
 							  : -1;
+	if (!engine::dashboard::ReadFlags(
+			arguments, engine::dashboard::DEFAULT_STUDIO_PORT, options.DashboardPort
+		)) {
+		std::fprintf(stderr, "--dashboard-port must be a port from 0 to 65535.\n");
+		return 2;
+	}
+	if (arguments.Has("device-bridge")) {
+		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));
+		if (options.DeviceBridgePort < 0 || options.DeviceBridgePort > 65535) {
+			std::fprintf(stderr, "--device-bridge must be a port from 0 to 65535.\n");
+			return 2;
+		}
+	}
+	if (auto token = arguments.Get("device-bridge-token")) options.DeviceBridgeToken = *token;
 	options.SurfaceBounces = static_cast<int>(arguments.GetInteger("surface-bounces", 0));
 	options.Headless = arguments.Has("headless");
 	options.DataFactory = arguments.Has("data-factory");
 	options.Uncapped = arguments.Has("uncapped");
-	// A flag turns a panel on for this run, on top of what the scene had open
-	// last time (`panels.json`, applied by `Editor::TrackScenePanels`).
+	// A flag turns a panel on for this run, on top of what was open last time
+	// (`panels.json`, applied by `Editor::RestoreOpenPanels`).
 	options.ShowStatistics = arguments.Has("stats");
 	options.ShowFrameGraph = arguments.Has("graph");
 	options.FocusFrameGraph = arguments.Has("graph");
@@ -310,6 +373,7 @@ int main(int argc, char **argv) {
 	// environment sticky.
 	if (auto project = arguments.Get("rojo")) {
 		options.RojoProject = std::filesystem::path(*project);
+		// arch-waiver environment-read: a second spelling of `--rojo`, named in its help
 	} else if (const char *environment = std::getenv("ATOMIC_ROJO_PROJECT");
 			   environment != nullptr && environment[0] != '\0') {
 		options.RojoProject = std::filesystem::path(environment);
@@ -398,6 +462,8 @@ int main(int argc, char **argv) {
 
 	// The profiler's sums, averages and layout run beside the frame, not in it.
 	engine::core::FrameGraph::SetBackgroundAnalysis(true);
+	// A machine at work takes the core from the frame now and then. The graph says so.
+	engine::core::SetCoreWaitsRecorded(true);
 	const int result = editor.Run();
 	engine::core::FrameGraph::SetBackgroundAnalysis(false);
 	return result;

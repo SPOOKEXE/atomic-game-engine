@@ -2,6 +2,8 @@
 
 #include "CharacterMethods.hpp"
 
+#include "ArgumentScratch.hpp"
+
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -16,6 +18,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -45,7 +48,7 @@ namespace engine::script {
 		}
 
 		core::Vector3 ReadVector3(ScriptCall &call, size_t index, const char *method) {
-			ecs::AttributeValue value;
+			ecs::AttributeValue &value = ArgumentScratch();
 			call.ReadAttribute(index, value);
 			if (value.Type != ecs::PropertyType::Vector3 || !std::isfinite(value.Vector3.X) ||
 				!std::isfinite(value.Vector3.Y) || !std::isfinite(value.Vector3.Z)) {
@@ -91,7 +94,7 @@ namespace engine::script {
 			// Roblox turns the direction by the camera's heading. A world with
 			// no active camera (a dedicated server) leaves it as given.
 			if (call.OptionalBoolean(1, false)) direction = scene::CameraRelative(store, direction);
-			const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject());
+			const uint32_t lease = scene::ImplicitScriptDriver(store, call.Subject(), call.Source());
 			(void)scene::WriteIntent(store, call.Subject(), lease, direction, false);
 		}
 
@@ -115,7 +118,7 @@ namespace engine::script {
 			if (rig == nullptr) return;
 			if (relative) direction = scene::CameraRelative(store, direction);
 			uint32_t lease = scene::PlayerDriverOf(store, rig->Humanoid, call.Subject());
-			if (lease == 0) lease = scene::ImplicitScriptDriver(store, rig->Humanoid);
+			if (lease == 0) lease = scene::ImplicitScriptDriver(store, rig->Humanoid, call.Source());
 			(void)scene::WriteIntent(store, rig->Humanoid, lease, direction, false);
 		}
 	}
@@ -237,7 +240,7 @@ namespace engine::script {
 		if (!kind || *kind == scene::DriverKind::None || *kind == scene::DriverKind::Player) {
 			call.Raise("AcquireDriver: kind must be \"Script\", \"Bot\" or \"Replay\"");
 		}
-		const uint32_t token = scene::AcquireDriver(call.World(), humanoid, *kind, ecs::NULL_ENTITY);
+		const uint32_t token = scene::AcquireDriver(call.World(), humanoid, *kind, call.Source());
 		if (token == 0) {
 			call.ReturnNil();
 			return;
@@ -391,6 +394,7 @@ namespace engine::script {
 	void CharacterServiceSetFidelitySettings(ScriptCall &call) {
 		RequireClass(call, "CharacterService", "SetFidelitySettings");
 		RequireAuthority(call, "CharacterService:SetFidelitySettings");
+		RaiseUnlessHome(call, "character fidelity settings are");
 		ScriptValue given;
 		CodecStatus why = CodecStatus::Ok;
 		if (!call.ReadValue(0, given, why) || given.Tag != ValueTag::Map)

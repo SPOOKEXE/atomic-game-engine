@@ -16,7 +16,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 ## Connecting
 
 - The server picks the wire. `ConnectorSettings` has no matching field on purpose: two flags that must agree will
-  disagree, and the result is a silent hang. The client tries QUIC, then falls back once (`MAXIMUM_ATTEMPTS`).
+  disagree, and the result is a silent hang. The client tries QUIC, then the datagram wire. A server
+  that turns that away is there, so QUIC is asked again (`MAXIMUM_ATTEMPTS` bounds it).
 - A fallback replaces the whole session (keys, cookie and port) and is logged with the wire and the reason.
   `Advertised` only moves the first attempt: it is an unauthenticated hint.
 - `Listener` admits in this order: drop any non-handshake datagram from a stranger, answer a `Hello` with a cookie and
@@ -27,6 +28,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 - The server's confirmation tag and its signature prove different things. A relay passes the tag, so a test of the
   signature must run two exchanges, as `tests/Admission.cpp` does. A client with a pinned key refuses, never downgrades.
 - A claim that does not verify is dropped before `SetClientPolicy` is asked. A session without keys carries nothing.
+- `Standby` is a second connection that is admitted and sent no world, for a client about to go to another host. A world
+  that comes before the caller claims anything ends it. What it took over goes on through `Connector::ResumeInputs`.
 
 ## Messages
 
@@ -50,7 +53,9 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 - A component's compact form (`TypeDescriptor::Wire`) exists only on the wire. A quantised value that reaches the
   authority's store makes the server simulate the client's approximation and breaks `just determinism`.
 - The join snapshot, the delta and the audit must carry the same value, so each goes through the wire form. Choose
-  between the two forms through the existing helpers (`WriteValue`, `WriteHeldValue`) and not in a new place.
+  between the forms through the existing helpers (`WriteValue`, `WriteHeldValue`) and not in a new place.
+- A pose that stands still crosses with no loss (`WireFormat::WriteExact`) and one that moves crosses compact.
+  `Authority::StandsExact` is the one answer for the snapshot, the delta and the audit of every client.
 - A decode is exact on both ends. A hash with a tolerance is not a hash, and the audit hashes decoded values. Do not
   assume that encoding a decoded value gives the same bytes: the rotation codec sometimes does not.
 
@@ -91,17 +96,44 @@ world decided it (layout results, keyboard focus, cameras).
   unconfirmed entry. Part numbers are positions, because parts arrive twice and out of order.
 - Creations, destructions and forgets go on the reliable channel, and values do not. A tick acknowledgement cannot
   repair a lost structural change. A `Structure` message is not gated on its tick and does not count as an applied tick.
+- `Settled` is the newest publication whose changes a client holds all of, left-out rows and `Structure` messages
+  counted, and the rows of `StreamedComponents` it already had left out. Say it in the final part alone. Too low only
+  makes a message late. Too high lets one be heard before the world it names.
+- Each datagram of a tick is applied on its own, so rows that are only right together must go in one. A pose and the rows
+  that say how to read it are `AuthoritySettings::PoseCompanions`. Such a pair must fit in `ChunkBytes`. Add a component
+  there when a place without it is a place in another world's frame.
+- What a host sends beside the world goes out with `Listener::SendAfterWorld`, or it overtakes the world on a bad network.
+  The client holds it until `Settled` reaches `User::After`. Both ends bound what is held: the server keeps the rest, and
+  a client made to hold more closes the connection.
+- Everything that ends a wait is listed at `Replica::Await`. A new way for a client to change host or world needs its
+  line there and a case in `engine.replication.afterworld`.
 - Hand every refused message to `Authority::Unsent`. A delta rebuilds itself, but a snapshot chunk or a `Structure`
-  message is built once, so a lost refusal is a client that never finishes joining.
+  message is built once, so a lost refusal is a client that never finishes joining. QUIC refuses a datagram only at
+  `Flush`, so `Listener` reads `SessionPort::DroppedAtFlush` after it.
+- A tick is acknowledged whole or not at all, so its size decides whether a lossy link ever answers. `FitTick` cuts it
+  while answers are overdue and adds a message for each answer. A re-snapshot is for when that has failed too.
+- Over QUIC an `Applied` goes at once as a datagram, and the stream repeats the newest. On the stream alone one lost
+  acknowledgement holds back all that follow it.
 - An entity that comes into view did not change, so the dirty bits miss it. It is seeded into the unconfirmed set, which
   is also how the audit repairs. Keep that one path.
 - A quiet world sends nothing, and that is not a client falling behind. `ResnapshotAfterTicks` counts only ticks whose
   values went out.
+- The QUIC handshake names `PROTOCOL_VERSION`, so a client of another version is refused and told so in one round trip.
+  Past the handshake each end would drop all the other one says and neither would hear why. The refusal carries what the
+  server speaks, and `Connector::Advice` is the line for the player. The datagram wire only drops its hello, so a
+  connector refused for its version does not try it.
+- An input goes out as an `Input`, which is reliable, and again in the `InputsAgain` of the next ticks, which does not
+  wait for a lost one. `Input::Sequence` makes it count once and in order. A tick cannot: two inputs may have the same
+  one. `InputRepeats` is the sending half, so a new sender of inputs uses it.
+- A joined QUIC client sends once a tick, in `Connector::Advance`, so a host calls that after it submits. One flush
+  puts inputs before answers. An answer sent earlier in the tick took the last room of a full window from them, and BBR
+  makes the window four packets small every five seconds.
 - When the game takes input without applying it, call `HoldConsumedInput` before `ClearInputs`. Otherwise the client
   drops the input from its prediction and is pulled back.
 - A child whose parent has not arrived waits in `Waiting_`, because its row will not come again.
 - A created entity goes into the tree once it holds `Structure::Owed` rows, because a script acts on an instance as
-  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks.
+  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks. Until then
+  `world::IsArriving` says so and script reads of it are nil.
 
 ## Joining
 
@@ -133,8 +165,18 @@ world decided it (layout results, keyboard focus, cameras).
 - Above `ParallelClientThreshold` clients are published on several threads. A lane writes only its own client and
   scratch, and the bytes must not depend on the lane (`engine.replication.publishlanes`). Host hooks must be safe to
   call concurrently and must not write.
+- `Listener::Publish` seals the packets of each QUIC session in jobs (`SessionPort::Write`). The socket and the authority
+  are used by the owner alone, before and after, in the order of `Peers`.
 - Worker code has no `ENGINE_PROFILE` scope, because `FrameGraph` drops it. Add to the lane's counters instead.
-- `Capture` builds a whole world, so joins stay on the owning thread under `JoinsPerTick`.
+- A changed row that is no pose is written once for all clients in `EncodeRows`, from `ParallelClientThreshold`
+  clients on. `engine.replication.sharedwork` holds the bytes against each client writing its
+  own.
+- A blob has two halves. `CopyImage` reads the world, so it stays on the owning thread under `JoinsPerTick`.
+  `PackImage` writes and compresses the copy on a worker. Clients owed the same rows in one publish share one image.
+- `ResolveCrossings` keeps its answers until a registry or a declaration changes. Whatever it reads must move one of the
+  three revisions it compares.
+- A big type gets a `ContentRevision`. Without one, a type whose mutable pointer escaped is encoded whole every tick to
+  see whether it changed, and an audit writes it out for every client.
 
 ## The audit
 
@@ -150,6 +192,8 @@ world decided it (layout results, keyboard focus, cameras).
 - Prediction is the local player and nothing else. Nothing replays an input for a row the client does not own.
 - `SnapshotBuffer` draws the rest late, and refuses the predicted entity and the predicted index range. One entity must
   never get both: the delay would put back the lag prediction removes.
+- After `SnapshotBuffer::KeepStanding` a host records only the bodies that changed. It then has to name each body that
+  went to `Forget`, and record all of them again when it lost track or `KeepsStanding` says no.
 - A body may be dead-reckoned when the buffer runs dry only if it has a `scene::Motion` and no `scene::NetworkOwner`. The
   first is a function the authority sent; the second says another machine simulates it. The guess is bounded in time and
   in distance. No system runs on a replica for it.
@@ -162,7 +206,14 @@ world decided it (layout results, keyboard focus, cameras).
 `Rewind` records past placements and restores nothing. It takes a fractional tick, refuses what it did not record
 instead of using a neighbour, and compensates half the round trip: the input already names its tick.
 
+## Link history
+
+- `LinkHistory` holds running totals, so any window is one subtraction. Never store a rate in it.
+- One thread records and reads it: the owner of the session. A link that is replaced calls `Clear`, because the totals
+  of the next one start at zero.
+
 ## Checking a change
 
 Suites are `engine.replication.*`. After a change to publishing or the wire form, also run `just determinism` and
-`just replay-check`. Cost per client: `just simulation-publish-sweep`.
+`just replay-check`. `engine.replication.reproduction` runs a client and a server twice on every simulated network and
+compares the datagrams and rows; a difference is a clock, a thread or an unordered walk that reached the wire. Cost per client: `just bench suite.engine.replication.bench.publish`.

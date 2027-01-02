@@ -15,9 +15,19 @@ namespace engine::imagegraph {
 		}
 	}
 	bool Prepare(
-		const Document &authored,
+		const Document &document,
 		const Plan &plan,
 		std::string_view output,
+		std::span<const SourceExtent> sources,
+		ExecutionPlan &out,
+		Diagnostic &diagnostic
+	) {
+		return detail::PrepareOutputs(document, plan, {&output, 1}, sources, out, diagnostic);
+	}
+	bool detail::PrepareOutputs(
+		const Document &authored,
+		const Plan &plan,
+		std::span<const std::string_view> outputs,
 		std::span<const SourceExtent> sources,
 		ExecutionPlan &out,
 		Diagnostic &diagnostic
@@ -36,11 +46,15 @@ namespace engine::imagegraph {
 			if (!detail::CompileResolved(*document, checked, diagnostic)) return false;
 			if (checked != plan)
 				return AdmissionFailure(diagnostic, {}, "compile plan does not match the document");
-			size_t selected = 0;
-			if (output.empty()) {
-				if (document->Outputs.size() != 1)
-					return AdmissionFailure(diagnostic, {}, "select one named output explicitly");
-			} else {
+			if (outputs.empty()) return AdmissionFailure(diagnostic, {}, "no output is selected");
+			std::vector<size_t> selected;
+			for (const std::string_view output : outputs) {
+				if (output.empty()) {
+					if (document->Outputs.size() != 1)
+						return AdmissionFailure(diagnostic, {}, "select one named output explicitly");
+					selected.push_back(0);
+					continue;
+				}
 				const auto found = std::find_if(
 					document->Outputs.begin(), document->Outputs.end(), [&](const Output &binding) {
 						return binding.Name == output;
@@ -48,16 +62,20 @@ namespace engine::imagegraph {
 				);
 				if (found == document->Outputs.end())
 					return AdmissionFailure(diagnostic, {}, "selected output does not exist");
-				selected = size_t(found - document->Outputs.begin());
+				selected.push_back(size_t(found - document->Outputs.begin()));
 			}
 			const size_t bytesPerPixel = detail::StorageBytes(document->Storage);
 			ExecutionPlan execution;
-			execution.Target = plan.Outputs[selected];
-			execution.Output = selected;
+			execution.Target = plan.Outputs[selected.front()];
+			execution.Output = selected.front();
 			execution.Extents.resize(document->Nodes.size());
 			execution.Work.resize(document->Nodes.size());
 			std::vector<uint8_t> needed(document->Nodes.size());
-			needed[execution.Target] = 1;
+			std::vector<size_t> targets;
+			for (const size_t index : selected) {
+				targets.push_back(plan.Outputs[index]);
+				needed[targets.back()] = 1;
+			}
 			for (auto node = plan.Order.rbegin(); node != plan.Order.rend(); ++node)
 				if (needed[*node])
 					for (size_t input : plan.Inputs[*node])
@@ -99,14 +117,14 @@ namespace engine::imagegraph {
 					const size_t extentInput = detail::ExtentInput(node.Value);
 					if (plan.Inputs[index].size() > extentInput)
 						input = execution.Extents[plan.Inputs[index][extentInput]];
-					if (detail::MatchingInputs(node.Value))
-						for (size_t other : plan.Inputs[index]) {
-							const auto &extent = execution.Extents[other];
-							if (input.Width != extent.Width || input.Height != extent.Height)
-								return AdmissionFailure(
-									diagnostic, node.Id, "node inputs require matching canvas dimensions"
-								);
-						}
+					for (size_t slot = 0; slot < plan.Inputs[index].size(); ++slot) {
+						if (!detail::MatchingInput(node.Value, slot)) continue;
+						const auto &other = execution.Extents[plan.Inputs[index][slot]];
+						if (input.Width != other.Width || input.Height != other.Height)
+							return AdmissionFailure(
+								diagnostic, node.Id, "node inputs require matching canvas dimensions"
+							);
+					}
 					extent = detail::Extent(node.Value, input, bytesPerPixel);
 				}
 				const uint64_t work =
@@ -117,12 +135,13 @@ namespace engine::imagegraph {
 				execution.Work[index] = work;
 				execution.Extents[index] = extent;
 			}
-			execution.Order = detail::LiveOrder(plan, execution.Target, execution.Extents);
-			execution.LiveBytes = detail::LiveBytes(plan, execution.Order, execution.Extents);
-			if (execution.LiveBytes > Limits::MaximumLiveBytes)
+			execution.Order = detail::LiveOrder(plan, targets, execution.Extents);
+			const uint64_t live = detail::LiveBytes(plan, execution.Order, execution.Extents);
+			if (live > std::min<uint64_t>(Limits::MaximumLiveBytes, SIZE_MAX))
 				return AdmissionFailure(
 					diagnostic, document->Nodes[execution.Target].Id, "live image budget exceeded"
 				);
+			execution.LiveBytes = size_t(live);
 			out = std::move(execution);
 			diagnostic = {};
 			return true;

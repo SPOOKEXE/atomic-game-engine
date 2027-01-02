@@ -8,15 +8,23 @@
 #include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/BakeShader.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/MeshDerived.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "resources/TextureBand.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/Resample.hpp>
+#include <engine/assets/TextureSequence.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -73,7 +81,6 @@
 #include <iterator>
 #include <limits>
 #include <optional>
-#include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
 #include <string>
 #include <tuple>
@@ -95,14 +102,19 @@ namespace engine::render {
 	}
 
 	core::Name Renderer::Impl::TextureContentOwner(core::Name name, core::Name owner, core::Name world) {
-		static const core::Name checker(assets::BuiltinName(assets::BuiltinTexture::Checker));
+		static const auto builtins = [] {
+			std::array<core::Name, assets::BUILTIN_TEXTURE_COUNT> names;
+			for (uint8_t index = 0; index < assets::BUILTIN_TEXTURE_COUNT; index++)
+				names[index] = core::Name(assets::BuiltinName(static_cast<assets::BuiltinTexture>(index)));
+			return names;
+		}();
 		// Generated images belong to their world; Studio keeps imported assets shared.
 		const auto text = name.Text();
 		if (world.IsValid() &&
 			(text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
 			 scene::IsRenderCameraContent(text) || text.starts_with(gui::VIDEO_TEXTURE_PREFIX)))
 			return world;
-		return name == checker ? core::Name{} : owner;
+		return std::find(builtins.begin(), builtins.end(), name) != builtins.end() ? core::Name{} : owner;
 	}
 
 	bool Renderer::MeshExtentOf(const core::Name &name, core::Vector3 &out, core::Name owner) const {
@@ -131,10 +143,31 @@ namespace engine::render {
 		return true;
 	}
 
+	bool AddDerivedMesh(
+		Renderer &renderer,
+		const core::Name &name,
+		const assets::MeshData &mesh,
+		const MeshDerived &derived,
+		core::Name owner
+	) {
+		auto &state = RendererAccess::State(renderer);
+		if (state == nullptr || state->Device == nullptr || !state->Meshes.Add(name, mesh, derived, owner))
+			return false;
+		++state->ResourceEpoch;
+		return true;
+	}
+
 	bool Renderer::PatchMesh(const core::Name &name, const MeshVertexPatch &patch, core::Name owner) {
 		if (State == nullptr || !State->Meshes.Patch(name, patch, owner)) return false;
 		++State->ResourceEpoch;
 		return true;
+	}
+
+	size_t Renderer::PatchMeshes(std::span<MeshPatchOrder> orders, core::Name owner) {
+		if (State == nullptr) return 0;
+		const size_t done = State->Meshes.PatchAll(orders, owner);
+		State->ResourceEpoch += done;
+		return done;
 	}
 
 	uint64_t Renderer::MeshRevision(const core::Name &name, core::Name owner) const {
@@ -184,6 +217,10 @@ namespace engine::render {
 			std::erase_if(refusals, [&](const auto &entry) {
 				return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
 			});
+		for (Impl::ShaderEditTable &edits : State->ShaderEditTables)
+			std::erase_if(edits, [&](const auto &entry) {
+				return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
+			});
 		bool shaders = false;
 		for (auto entry = State->ShaderVariants.begin(); entry != State->ShaderVariants.end();) {
 			const uint64_t key = (entry++)->first;
@@ -231,7 +268,15 @@ namespace engine::render {
 		if (State == nullptr || State->Device == nullptr) {
 			return false;
 		}
-		if (!State->Textures.Add(name, image, owner)) return false;
+		// Every image a file, the network or a script supplies passes here or through
+		// `AddTextureBand`, so the side cap is applied whatever the caller did.
+		if (!assets::FitsGameImage(image)) {
+			assets::TextureData fitted;
+			if (!assets::FitGameImage(image, fitted) || !State->Textures.Add(name, fitted, owner))
+				return false;
+		} else if (!State->Textures.Add(name, image, owner)) {
+			return false;
+		}
 		++State->ResourceEpoch;
 		return true;
 	}
@@ -258,6 +303,8 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return TextureBandStatus::Refused;
+		// The cap of `AddTexture`. An upload in parts has no smaller copy to fall back on.
+		if (!assets::FitsGameImage(image)) return TextureBandStatus::Refused;
 		const TextureBandStatus status = State->Textures.AddBand(name, image, bandBytes, owner, layout);
 		if (status == TextureBandStatus::Added) ++State->ResourceEpoch;
 		return status;
@@ -287,34 +334,12 @@ namespace engine::render {
 		RequireOwningThread("AddTextureSequence");
 		if (!State || !State->Device || !sequence.IsValid() || sequence.FrameDurations.size() <= 256)
 			return false;
-		const uint32_t side = sequence.FrameDurations.size() <= 1024 ? 32 : 64;
-		const uint64_t width = uint64_t(sequence.Width) * side, height = uint64_t(sequence.Height) * side;
-		const uint64_t bytes = width * height * 4;
-		if (width > assets::Texture::MAXIMUM_DIMENSION || height > assets::Texture::MAXIMUM_DIMENSION ||
-			bytes > assets::TextureSequence::MAXIMUM_PIXEL_BYTES)
-			return false;
 		ENGINE_PROFILE_CAT("sequence atlas upload", core::ProfileCategory::Assets);
 		assets::TextureData image;
-		image.Width = static_cast<uint32_t>(width);
-		image.Height = static_cast<uint32_t>(height);
-		image.Format = sequence.Format;
-		image.FlipbookSide = static_cast<uint8_t>(side);
-		image.FlipbookFrames = static_cast<uint16_t>(sequence.FrameDurations.size());
-		image.FlipbookFrameDurations = std::move(sequence.FrameDurations);
-		image.Pixels.resize(static_cast<size_t>(bytes));
-		for (size_t frame = 0; frame < image.FlipbookFrames; ++frame) {
-			const size_t rowBytes = size_t(sequence.Width) * 4;
-			for (size_t row = 0; row < sequence.Height; ++row) {
-				const size_t source = (frame * sequence.Height + row) * rowBytes;
-				const size_t destination =
-					((frame / side * sequence.Height + row) * image.Width + frame % side * sequence.Width) *
-					4;
-				std::copy_n(sequence.Pixels.begin() + source, rowBytes, image.Pixels.begin() + destination);
-			}
-		}
+		if (!assets::PackTextureSequence(sequence, image)) return false;
 		if (!State->Textures.Add(name, image, owner)) return false;
 		++State->ResourceEpoch;
-		core::Metrics::Count("render.sequence.upload_bytes", bytes);
+		core::Metrics::Count("render.sequence.upload_bytes", static_cast<double>(image.Pixels.size()));
 		return true;
 	} catch (const std::bad_alloc &) {
 		return false;
@@ -381,8 +406,13 @@ namespace engine::render {
 		}
 	}
 
-	bool Renderer::Untextured() const {
-		return State != nullptr && State->UntexturedMode;
+	void Renderer::SetImpostorView(bool tinted, bool everywhere) {
+		if (State == nullptr ||
+			(State->ImpostorsTinted == tinted && State->ImpostorsEverywhere == everywhere))
+			return;
+		State->ImpostorsTinted = tinted;
+		State->ImpostorsEverywhere = everywhere;
+		++State->ResourceEpoch;
 	}
 
 	void Renderer::SetMeshLodDefaults(std::array<float, 3> minimumDistances, bool cullOffscreen) {
@@ -401,7 +431,7 @@ namespace engine::render {
 			return;
 		}
 
-		// **Normalised by the caller and checked here.** `scene::SunOf` already
+		// **Normalised by the caller and checked here.** `scene::LightingOf` already
 		// does it, and a direction of zero arriving from anywhere else would
 		// shade every surface by `dot(n, 0)` - a world that goes flat grey with
 		// nothing in the log to say why.
@@ -429,6 +459,7 @@ namespace engine::render {
 		State->FogColour = glm::vec4{lighting.FogColor.R, lighting.FogColor.G, lighting.FogColor.B, 1.0f};
 		State->FogStart = std::max(lighting.FogStart, 0.0f);
 		State->FogEnd = std::max(lighting.FogEnd, State->FogStart);
+		State->HazeDistance = std::max(lighting.HazeDistance, 0.0f);
 		State->BloomThreshold = std::max(lighting.BloomThreshold, 0.0f);
 		State->BloomIntensity = std::max(lighting.BloomIntensity, 0.0f);
 		State->BloomRadius = std::max(lighting.BloomRadius, 0.0f);
@@ -440,6 +471,7 @@ namespace engine::render {
 		State->GodRayThreshold = std::max(lighting.GodRayThreshold, 0.0f);
 		State->GodRayRadius = std::max(lighting.GodRayRadius, 0.0f);
 		State->Stars = lighting.Stars;
+		State->Aurora = lighting.Aurora;
 		State->EnvironmentState = lighting.EnvironmentState;
 		State->Volumes = lighting.Volumes;
 		State->VolumeCount = std::min(lighting.VolumeCount, State->Volumes.size());
@@ -453,6 +485,12 @@ namespace engine::render {
 		State->WorldRenderFeatures = lighting.RenderFeatures;
 		State->HalfResolutionAmbientOcclusion = lighting.HalfResolutionAmbientOcclusion;
 		State->ScreenSpaceReflections = lighting.ScreenSpaceReflections;
+		State->BouncedLight = lighting.BouncedLight;
+		State->LightProbes = lighting.LightProbes;
+		State->LightProbeCount = std::min(lighting.LightProbeCount, State->LightProbes.size());
+		State->ReflectionProbes = lighting.ReflectionProbes;
+		State->ReflectionProbeCount = std::min(lighting.ReflectionProbeCount, State->ReflectionProbes.size());
+		State->SunShade = scene::ClampedSunShadows(lighting.SunShadows);
 		State->Passes = lighting.Passes;
 		State->PassCount = std::min(lighting.PassCount, State->Passes.size());
 	}
@@ -474,6 +512,7 @@ namespace engine::render {
 		lighting.FogColor = core::Color3{State->FogColour.x, State->FogColour.y, State->FogColour.z};
 		lighting.FogStart = State->FogStart;
 		lighting.FogEnd = State->FogEnd;
+		lighting.HazeDistance = State->HazeDistance;
 		lighting.BloomThreshold = State->BloomThreshold;
 		lighting.BloomIntensity = State->BloomIntensity;
 		lighting.BloomRadius = State->BloomRadius;
@@ -485,6 +524,7 @@ namespace engine::render {
 		lighting.GodRayThreshold = State->GodRayThreshold;
 		lighting.GodRayRadius = State->GodRayRadius;
 		lighting.Stars = State->Stars;
+		lighting.Aurora = State->Aurora;
 		lighting.EnvironmentState = State->EnvironmentState;
 		lighting.Volumes = State->Volumes;
 		lighting.VolumeCount = State->VolumeCount;
@@ -498,21 +538,15 @@ namespace engine::render {
 		lighting.RenderFeatures = State->WorldRenderFeatures;
 		lighting.HalfResolutionAmbientOcclusion = State->HalfResolutionAmbientOcclusion;
 		lighting.ScreenSpaceReflections = State->ScreenSpaceReflections;
+		lighting.BouncedLight = State->BouncedLight;
+		lighting.LightProbes = State->LightProbes;
+		lighting.LightProbeCount = State->LightProbeCount;
+		lighting.ReflectionProbes = State->ReflectionProbes;
+		lighting.ReflectionProbeCount = State->ReflectionProbeCount;
+		lighting.SunShadows = State->SunShade;
 		lighting.Passes = State->Passes;
 		lighting.PassCount = State->PassCount;
 		return lighting;
-	}
-
-	core::Vector3 Renderer::SunDirection() const {
-		return core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z};
-	}
-
-	core::Color3 Renderer::SunAmbient() const {
-		return core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z};
-	}
-
-	core::Color3 Renderer::SunColor() const {
-		return core::Color3{State->Direct.x, State->Direct.y, State->Direct.z};
 	}
 
 	FlipbookCell Renderer::TextureCell(const core::Name &name, double seconds, core::Name owner) const {
@@ -526,7 +560,14 @@ namespace engine::render {
 		uint64_t AnimationSignatureOf(const RendererAccess::Impl &state, double seconds, bool drawnOnly) {
 			const uint64_t textures = state.Textures.AnimationSignature(seconds, drawnOnly);
 			const uint64_t bodies = BodyMotionSignature(state, seconds);
-			return bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+			const uint64_t foliage = FoliageMotionSignature(state, seconds);
+			const uint64_t impostors = ImpostorWorkSignature(state);
+			const uint64_t terrain = TerrainMotionSignature(state, seconds);
+			const uint64_t programs = state.Ahead == nullptr ? 0 : state.Ahead->Arrivals();
+			uint64_t moving = textures;
+			for (const uint64_t part : {bodies, foliage, impostors, terrain, programs})
+				if (part != 0) moving = scene::MixSignature(moving, part);
+			return moving;
 		}
 	}
 
@@ -550,7 +591,7 @@ namespace engine::render {
 		if (State == nullptr) {
 			return nullptr;
 		}
-		return State->Textures.Find(name, Impl::TextureContentOwner(name, owner));
+		return State->Textures.FindForHost(name, Impl::TextureContentOwner(name, owner));
 	}
 
 	uint64_t Renderer::TextureRevision() const {
@@ -562,6 +603,12 @@ namespace engine::render {
 		return State != nullptr &&
 			   State->Textures.FormatOf(name, format, Impl::TextureContentOwner(name, owner)) &&
 			   assets::IsSRGB(format);
+	}
+
+	uint64_t Renderer::SRGBTextures(std::vector<const void *> &out, uint64_t seen) const {
+		if (State != nullptr) return State->Textures.SRGBTextures(out, seen);
+		out.clear();
+		return 0;
 	}
 
 	bool
@@ -586,7 +633,8 @@ namespace engine::render {
 		std::span<const uint32_t> spirv,
 		core::Name owner,
 		std::span<const uint32_t> gbuffer,
-		std::span<const std::vector<uint32_t>> vertex
+		std::span<const std::vector<uint32_t>> vertex,
+		const scene::SurfaceShells &shells
 	) {
 		if (State == nullptr || State->Device == nullptr || !name.IsValid() || spirv.empty()) {
 			return false;
@@ -596,6 +644,7 @@ namespace engine::render {
 		hasher.Update(std::as_bytes(spirv));
 		for (const auto &stage : vertex)
 			hasher.Update(std::as_bytes(std::span(stage)));
+		if (shells.Count != 0) hasher.Update(std::as_bytes(std::span(&shells, 1)));
 		const auto hash = vertex.empty() ? assets::Hasher::Of(std::as_bytes(spirv)) : hasher.Finish();
 		const auto held = State->ShaderVariants.find(Impl::ShaderVariantKey(name, owner));
 		if (held != State->ShaderVariants.end() && held->second.CodeHash == hash) return true;
@@ -605,18 +654,13 @@ namespace engine::render {
 		// this to be a moment it controls - a content pump or a
 		// `ShaderLibrary::Refresh` - so deferring would add a second
 		// synchronisation point for a caller that already had one.
-		//
-		// **A frame is waited for first, because replacing releases.** An author
-		// editing a `ShaderScript` replaces a pipeline that the frame in flight
-		// may still be drawing through, and releasing that is a use after free
-		// inside the driver rather than an error here.
-		if (State->ShaderVariants.contains(Impl::ShaderVariantKey(name, owner))) {
-			(void)WaitForFrame();
-		}
-		if (!State->AddShaderVariant(name, spirv, owner, gbuffer, vertex)) return false;
-		State->WarmInstalled();
-		++State->ResourceEpoch;
-		return true;
+		Impl::ShaderVariant variant;
+		variant.CodeHash = hash;
+		variant.Shells = shells;
+		auto build = State->DescribeVariant(variant, name, spirv, gbuffer, vertex, false);
+		if (!build) return false;
+		ShaderBuild::RunAll(std::array{&*build});
+		return State->InstallVariant(*this, Impl::ShaderVariantKey(name, owner), variant, *build);
 	}
 
 	bool Renderer::AddMaterialShader(
@@ -624,7 +668,8 @@ namespace engine::render {
 		std::span<const uint32_t> spirv,
 		core::Name owner,
 		std::span<const uint32_t> gbuffer,
-		std::span<const std::vector<uint32_t>> vertex
+		std::span<const std::vector<uint32_t>> vertex,
+		const scene::SurfaceShells &shells
 	) {
 		for (const auto words : {spirv, gbuffer}) {
 			if (words.empty() && !spirv.empty()) continue;
@@ -633,12 +678,17 @@ namespace engine::render {
 				return false;
 			}
 		}
-		return AddShader(name, spirv, owner, gbuffer, vertex);
+		return AddShader(name, spirv, owner, gbuffer, vertex, shells);
 	}
 
 	void SetTextureStreaming(Renderer &renderer, size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
 		auto &State = RendererAccess::State(renderer);
 		if (State != nullptr) State->Textures.SetStreaming(budget, uploadPerFrame, baseSide);
+	}
+
+	void SetTextureAnisotropy(Renderer &renderer, uint32_t places) {
+		auto &State = RendererAccess::State(renderer);
+		if (State != nullptr) State->Textures.SetAnisotropy(places);
 	}
 
 	void PrewarmTexture(
@@ -652,6 +702,11 @@ namespace engine::render {
 	TextureStreaming(const Renderer &renderer, const core::Name &name, core::Name owner) {
 		const auto &State = RendererAccess::State(renderer);
 		return State == nullptr ? TextureTable::StreamState{} : State->Textures.StreamingState(name, owner);
+	}
+
+	TextureTable::StreamTotals TextureStreamingTotals(const Renderer &renderer) {
+		const auto &State = RendererAccess::State(renderer);
+		return State == nullptr ? TextureTable::StreamTotals{} : State->Textures.StreamingTotals();
 	}
 
 	size_t TextureBytes(const Renderer &renderer) {
@@ -698,14 +753,9 @@ namespace engine::render {
 		}
 
 		bool ValidCapturedLensProgram(std::span<const uint32_t> words) {
-			spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_0);
-			if (!validator.Validate(words.data(), words.size())) return false;
+			if (AdmitShaderModule(words, ShaderStage::Fragment)) return false;
 			try {
 				spirv_cross::Compiler module(words.data(), words.size());
-				const auto entries = module.get_entry_points_and_stages();
-				if (entries.size() != 1 || entries[0].execution_model != spv::ExecutionModelFragment ||
-					entries[0].name != "main")
-					return false;
 				const auto resources = module.get_shader_resources();
 				if (!resources.storage_buffers.empty() || !resources.storage_images.empty() ||
 					!resources.subpass_inputs.empty() || !resources.atomic_counters.empty() ||
@@ -872,57 +922,72 @@ namespace engine::render {
 		}
 	}
 
+	namespace {
+		// A triangle over the whole of `target`, which has to outlive what is returned.
+		SDL_GPUGraphicsPipelineCreateInfo ScreenPass(const SDL_GPUColorTargetDescription &target) {
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.target_info.color_target_descriptions = &target;
+			info.target_info.num_color_targets = 1;
+			return info;
+		}
+	}
+
+	std::optional<ShaderBuild> Renderer::Impl::DescribeScreen(
+		TargetPipeline &slot,
+		std::string subject,
+		std::span<const uint32_t> spirv,
+		const ShaderSlots &slots,
+		SDL_GPUTextureFormat format
+	) {
+		// Each build has its own, which goes with the last recipe that names it.
+		SDL_GPUShader *overlay = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		if (overlay == nullptr) return {};
+		ShaderBuild made(Device, Binary, std::move(subject));
+		const size_t fragment = made.AddProgram({.Words = spirv, .Slots = slots});
+		const size_t vertex = made.AddProgram({.Shader = overlay});
+		SDL_GPUColorTargetDescription target{};
+		target.format = format;
+		made.AddPipeline(slot, ScreenPass(target), vertex, fragment);
+		AddTwins(made);
+		return made;
+	}
+
+	std::optional<ShaderBuild> Renderer::Impl::DescribeLens(
+		LensVariant &variant, const core::Name &name, std::span<const uint32_t> spirv
+	) {
+		return DescribeScreen(
+			variant.Pipeline,
+			"lens shader '" + std::string(name.Text()) + "'",
+			spirv,
+			{.Samplers = 2, .Uniforms = 1},
+			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+		);
+	}
+
+	bool Renderer::Impl::InstallLens(
+		Renderer &renderer, uint64_t key, const LensVariant &variant, ShaderBuild &build
+	) {
+		if (!build.Take(Graphics)) return false;
+		if (const auto held = LensPipelines.find(key); held != LensPipelines.end()) {
+			(void)renderer.WaitForFrame();
+			Graphics.Release(held->second.Pipeline);
+		}
+		LensPipelines[key] = variant;
+		WarmInstalled();
+		++ResourceEpoch;
+		return true;
+	}
+
 	TargetPipeline Renderer::Impl::CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv) {
 		ENGINE_PROFILE_CAT("lens pipeline create", core::ProfileCategory::Render);
-		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
-		std::string translated;
-		if (toMsl) {
-			msl::Translation result = msl::Translate(spirv);
-			if (result.Failed) {
-				ENGINE_ERROR("lens shader '{}' cannot be translated to MSL: {}", name.Text(), result.Error);
-				return {};
-			}
-			translated = std::move(result.Source);
-		}
-
-		SDL_GPUShaderCreateInfo fragmentInfo{};
-		fragmentInfo.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
-								  : reinterpret_cast<const Uint8 *>(spirv.data());
-		fragmentInfo.code_size = toMsl ? translated.size() : spirv.size() * sizeof(uint32_t);
-		fragmentInfo.entrypoint = Binary.EntryPoint;
-		fragmentInfo.format = Binary.Format;
-		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		fragmentInfo.num_samplers = 2;
-		fragmentInfo.num_uniform_buffers = 1;
-
-		SDL_GPUShader *fragment = SDL_CreateGPUShader(Device, &fragmentInfo);
-		if (fragment == nullptr) {
-			ENGINE_ERROR("lens shader '{}': {}", name.Text(), SDL_GetError());
-			return {};
-		}
-		SDL_GPUShader *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		if (vertex == nullptr) {
-			Graphics.ReleaseShader(fragment);
-			return {};
-		}
-
-		SDL_GPUColorTargetDescription target{};
-		target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		SDL_GPUGraphicsPipelineCreateInfo info{};
-		info.vertex_shader = vertex;
-		info.fragment_shader = fragment;
-		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		info.target_info.color_target_descriptions = &target;
-		info.target_info.num_color_targets = 1;
-		const TargetPipeline pipeline = Graphics.Create(info);
-		Graphics.ReleaseShader(vertex);
-		Graphics.ReleaseShader(fragment);
-		if (pipeline == nullptr) {
-			ENGINE_ERROR("lens shader '{}' pipeline: {}", name.Text(), SDL_GetError());
-		}
-		return pipeline;
+		LensVariant variant;
+		auto build = DescribeLens(variant, name, spirv);
+		if (!build) return {};
+		ShaderBuild::RunAll(std::array{&*build});
+		return build->Take(Graphics) ? variant.Pipeline : TargetPipeline{};
 	}
 
 	bool Renderer::AddLensShader(const core::Name &name, std::span<const uint32_t> spirv, core::Name owner) {
@@ -934,22 +999,11 @@ namespace engine::render {
 		const auto held = State->LensPipelines.find(Impl::ShaderVariantKey(name, owner));
 		if (held != State->LensPipelines.end() && held->second.CodeHash == hash) return true;
 
-		const TargetPipeline pipeline = State->CreateLensPipeline(name, spirv);
-		if (!pipeline) return false;
-
-		const auto previous = State->LensPipelines.find(Impl::ShaderVariantKey(name, owner));
-		if (previous != State->LensPipelines.end()) {
-			(void)WaitForFrame();
-			State->Graphics.Release(previous->second.Pipeline);
-			previous->second = {hash, pipeline};
-		} else {
-			State->LensPipelines.emplace(
-				Impl::ShaderVariantKey(name, owner), Impl::LensVariant{hash, pipeline}
-			);
-		}
-		State->WarmInstalled();
-		++State->ResourceEpoch;
-		return true;
+		Impl::LensVariant variant{.CodeHash = hash, .Pipeline = {}};
+		auto build = State->DescribeLens(variant, name, spirv);
+		if (!build) return false;
+		ShaderBuild::RunAll(std::array{&*build});
+		return State->InstallLens(*this, Impl::ShaderVariantKey(name, owner), variant, *build);
 	}
 
 	namespace {
@@ -959,9 +1013,12 @@ namespace engine::render {
 			const ShaderBinary &binary,
 			core::Name name,
 			std::span<const uint32_t> spirv,
-			uint32_t samplers,
-			uint32_t uniforms
+			const ShaderSlots &slots
 		) {
+			if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, slots)) {
+				ENGINE_ERROR("content shader '{}': {}", name.Text(), *refused);
+				return nullptr;
+			}
 			std::string translated;
 			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
 			if (toMsl) {
@@ -981,50 +1038,11 @@ namespace engine::render {
 			info.entrypoint = binary.EntryPoint;
 			info.format = binary.Format;
 			info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			info.num_samplers = samplers;
-			info.num_uniform_buffers = uniforms;
-			SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
+			info.num_samplers = slots.Samplers;
+			info.num_uniform_buffers = slots.Uniforms;
+			SDL_GPUShader *shader = CreateDeviceShader(device, info);
 			if (shader == nullptr) ENGINE_ERROR("content shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
-		}
-
-		// A cloud compute stage from SPIR-V, shaped like the engine's own.
-		//
-		// A Metal device takes the same `msl::Translate` output the build stages
-		// for the engine's own `.comp` files, so a hook reaches Metal clouds too.
-		SDL_GPUComputePipeline *ContentCompute(
-			SDL_GPUDevice *device,
-			const ShaderBinary &binary,
-			core::Name name,
-			std::span<const uint32_t> spirv,
-			uint32_t samplers
-		) {
-			if (spirv.empty()) return nullptr;
-			std::string translated;
-			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
-			if (toMsl) {
-				msl::Translation result = msl::Translate(spirv);
-				if (result.Failed) {
-					ENGINE_ERROR(
-						"content shader '{}' cannot be translated to MSL: {}", name.Text(), result.Error
-					);
-					return nullptr;
-				}
-				translated = std::move(result.Source);
-			}
-			SDL_GPUComputePipelineCreateInfo info{};
-			info.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
-							  : reinterpret_cast<const Uint8 *>(spirv.data());
-			info.code_size = toMsl ? translated.size() : spirv.size() * sizeof(uint32_t);
-			info.entrypoint = binary.EntryPoint;
-			info.format = binary.Format;
-			info.num_samplers = samplers;
-			info.num_readwrite_storage_textures = 1;
-			info.num_uniform_buffers = 1;
-			info.threadcount_x = 8;
-			info.threadcount_y = 8;
-			info.threadcount_z = 1;
-			return SDL_CreateGPUComputePipeline(device, &info);
 		}
 	}
 
@@ -1056,7 +1074,8 @@ namespace engine::render {
 		if (variant.Layer[0] == nullptr && !variant.LayerSpirV.empty() && ParticleVertexShader != nullptr) {
 			// The layer program binds the particle texture, the shadow atlas and
 			// the layer's two depth images, and pushes four blocks.
-			SDL_GPUShader *fragment = ContentFragment(Device, Binary, shader, variant.LayerSpirV, 4, 4);
+			SDL_GPUShader *fragment =
+				ContentFragment(Device, Binary, shader, variant.LayerSpirV, {.Samplers = 4, .Uniforms = 4});
 			if (fragment != nullptr) {
 				variant.Layer = ParticleLayerPipelines(
 					ParticleVertexShader,
@@ -1088,72 +1107,82 @@ namespace engine::render {
 		if (held != State->ContentVariants.end() && held->second.CodeHash == hash) return true;
 
 		Impl::ContentVariant variant{.CodeHash = hash};
-		// Both particle programs bind a texture and the shadow atlas, and push
-		// the material, lights and local shadows.
-		SDL_GPUShader *particle = ContentFragment(State->Device, State->Binary, name, spirv[0], 2, 3);
-		SDL_GPUShader *field = ContentFragment(State->Device, State->Binary, name, spirv[1], 2, 3);
-		if (particle != nullptr && field != nullptr) {
-			// Blended and additive, each for the display target and then HDR.
-			for (size_t index = 0; index < variant.Particle.size(); ++index) {
-				SDL_GPUColorTargetDescription target = State->ContentParticleTargets[index % 2];
-				if (index >= 2) target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info = State->ContentParticleInfo;
-				info.vertex_shader = State->ParticleVertexShader;
-				info.fragment_shader = particle;
-				info.target_info.color_target_descriptions = &target;
-				variant.Particle[index] = State->Graphics.Create(info);
-			}
-			for (size_t index = 0; index < variant.Field.size(); ++index) {
-				SDL_GPUColorTargetDescription target = State->ContentFieldTarget;
-				if (index == 1) target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info = State->ContentFieldInfo;
-				info.vertex_shader = State->FieldVertexShader;
-				info.fragment_shader = field;
-				info.target_info.color_target_descriptions = &target;
-				variant.Field[index] = State->Graphics.Create(info);
-			}
+		auto build = State->DescribeContent(variant, name, spirv);
+		if (!build) return false;
+		ShaderBuild::RunAll(std::array{&*build});
+		return State->InstallContent(*this, key, variant, *build);
+	}
+
+	std::optional<ShaderBuild> Renderer::Impl::DescribeContent(
+		ContentVariant &variant, const core::Name &name, std::span<const std::span<const uint32_t>> programs
+	) {
+		if (ParticleVertexShader == nullptr || FieldVertexShader == nullptr) return {};
+		const auto words = [&](ContentProgram program) { return programs[size_t(program)]; };
+		ShaderBuild made(Device, Binary, "content shader '" + std::string(name.Text()) + "'");
+		// Both particle programs bind a texture and the shadow atlas, and push the material,
+		// lights and local shadows. An emitter's reads the depth behind it as well.
+		const size_t particle = made.AddProgram(
+			{.Words = words(ContentProgram::Particle), .Slots = {.Samplers = 3, .Uniforms = 3}}
+		);
+		const size_t field = made.AddProgram(
+			{.Words = words(ContentProgram::ParticleField), .Slots = {.Samplers = 2, .Uniforms = 3}}
+		);
+		const size_t particleVertex = made.AddProgram({.Shader = ParticleVertexShader, .Shared = true});
+		const size_t fieldVertex = made.AddProgram({.Shader = FieldVertexShader, .Shared = true});
+		// Blended and additive, each for the display target and then HDR.
+		for (size_t index = 0; index < variant.Particle.size(); ++index) {
+			SDL_GPUColorTargetDescription target = ContentParticleTargets[index % 2];
+			if (index >= 2) target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUGraphicsPipelineCreateInfo info = ContentParticleInfo;
+			info.target_info.color_target_descriptions = &target;
+			made.AddPipeline(variant.Particle[index], info, particleVertex, particle);
 		}
-		State->Graphics.ReleaseShader(particle);
-		State->Graphics.ReleaseShader(field);
+		for (size_t index = 0; index < variant.Field.size(); ++index) {
+			SDL_GPUColorTargetDescription target = ContentFieldTarget;
+			if (index == 1) target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			SDL_GPUGraphicsPipelineCreateInfo info = ContentFieldInfo;
+			info.target_info.color_target_descriptions = &target;
+			made.AddPipeline(variant.Field[index], info, fieldVertex, field);
+		}
 		// The same binding shapes `environment-clouds.comp` and
 		// `weather-reconstruct.comp` are loaded with.
-		variant.Clouds = ContentCompute(State->Device, State->Binary, name, spirv[2], 1);
-		variant.WeatherClouds = ContentCompute(State->Device, State->Binary, name, spirv[3], 4);
-		variant.LayerSpirV.assign(spirv[4].begin(), spirv[4].end());
+		if (const auto clouds = words(ContentProgram::Clouds); !clouds.empty())
+			made.AddCompute(variant.Clouds, clouds, {.Samplers = 1, .Uniforms = 1, .WrittenImages = 1});
+		if (const auto clouds = words(ContentProgram::WeatherClouds); !clouds.empty())
+			made.AddCompute(
+				variant.WeatherClouds, clouds, {.Samplers = 4, .Uniforms = 1, .WrittenImages = 1}
+			);
+		const auto layer = words(ContentProgram::ParticleLayer);
+		variant.LayerSpirV.assign(layer.begin(), layer.end());
 		// The fallback is a full-screen pass over `overlay.vert`, like a lens.
-		if (SDL_GPUShader *fallback = ContentFragment(State->Device, State->Binary, name, spirv[5], 9, 3)) {
-			if (SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0)) {
+		if (const auto fallback = words(ContentProgram::WeatherFallback); !fallback.empty())
+			if (SDL_GPUShader *overlay = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0)) {
 				SDL_GPUColorTargetDescription target{};
 				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fallback;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				variant.WeatherFallback = State->Graphics.Create(info);
-				State->Graphics.ReleaseShader(vertex);
+				const size_t vertex = made.AddProgram({.Shader = overlay});
+				const size_t fragment = made.AddProgram(
+					{.Words = fallback,
+					 .Slots = {.Samplers = 9, .Uniforms = 3},
+					 .Suffix = " weather fallback",
+					 .Optional = true}
+				);
+				made.AddPipeline(variant.WeatherFallback, ScreenPass(target), vertex, fragment);
 			}
-			State->Graphics.ReleaseShader(fallback);
+		AddTwins(made);
+		return made;
+	}
+
+	bool Renderer::Impl::InstallContent(
+		Renderer &renderer, uint64_t key, ContentVariant &variant, ShaderBuild &build
+	) {
+		if (!build.Take(Graphics)) return false;
+		if (const auto held = ContentVariants.find(key); held != ContentVariants.end()) {
+			(void)renderer.WaitForFrame();
+			ReleaseContentVariant(held->second);
 		}
-		const bool built = std::ranges::all_of(variant.Particle, &TargetPipeline::Handle) &&
-						   std::ranges::all_of(variant.Field, &TargetPipeline::Handle);
-		if (!built) {
-			ENGINE_ERROR("content shader '{}': {}", name.Text(), SDL_GetError());
-			State->ReleaseContentVariant(variant);
-			return false;
-		}
-		if (held != State->ContentVariants.end()) {
-			(void)WaitForFrame();
-			State->ReleaseContentVariant(held->second);
-			held->second = variant;
-		} else {
-			State->ContentVariants.emplace(key, variant);
-		}
-		State->WarmInstalled();
-		++State->ResourceEpoch;
+		ContentVariants[key] = std::move(variant);
+		WarmInstalled();
+		++ResourceEpoch;
 		return true;
 	}
 
@@ -1166,11 +1195,6 @@ namespace engine::render {
 		State->ContentVariants.erase(found);
 		++State->ResourceEpoch;
 		return true;
-	}
-
-	bool Renderer::HasContentShader(const core::Name &name, core::Name owner) const {
-		return State != nullptr && name.IsValid() &&
-			   State->ContentVariants.contains(Impl::ShaderVariantKey(name, owner));
 	}
 
 	bool Renderer::DropLensShader(const core::Name &name, core::Name owner) {
@@ -1188,6 +1212,11 @@ namespace engine::render {
 		return true;
 	}
 
+	bool Renderer::HasPassShader(const core::Name &name, core::Name owner) const {
+		return State != nullptr && name.IsValid() &&
+			   State->PassPipelines.contains(Impl::ShaderVariantKey(name, owner));
+	}
+
 	bool Renderer::HasLensShader(const core::Name &name, core::Name owner) const {
 		return State != nullptr && name.IsValid() &&
 			   State->LensPipelines.contains(Impl::ShaderVariantKey(name, owner));
@@ -1199,22 +1228,54 @@ namespace engine::render {
 		return found == State->LensPipelines.end() ? assets::ContentHash{} : found->second.CodeHash;
 	}
 
+	struct Renderer::Impl::ShaderEdit {
+		// Its own copy, because the library's words go with the next edit.
+		ShaderModule Module;
+		// Every word of it, for the families whose pipelines owners share, and zero otherwise.
+		assets::ContentHash Programs;
+		ShaderVariant Surface;
+		BakeVariant Bake;
+		ContentVariant Content;
+		LensVariant Lens;
+		PostProcessVariant Grade;
+		PassVariant Pass;
+		// None while another owner's edit makes the same pipelines.
+		std::optional<ShaderBuild> Build;
+		// A `bake/` surface's draw into UV space, which goes in with the surface.
+		std::optional<ShaderBuild> BakeBuild;
+
+		// Whether nothing of it is still on its way. Asked of one that has a `Build`.
+		bool Tried() const {
+			return Build->Tried() && (!BakeBuild || BakeBuild->Tried());
+		}
+		bool Is(const ShaderModule &module) const {
+			return Module.CodeHash == module.CodeHash && Module.Images == module.Images;
+		}
+	};
+
 	bool Renderer::PrepareShaders(
 		const ShaderLibrary &library,
 		std::span<const core::Name> materials,
 		std::span<const core::Name> lenses,
 		core::Name postProcess,
 		core::Name owner,
-		std::span<const core::Name> passes
+		std::span<const core::Name> passes,
+		ShaderEdits edits
 	) {
 		if (State == nullptr || State->Device == nullptr) return false;
 		const auto before = State->ResourceEpoch;
+		// The Metal path builds on this thread alone.
+		const bool behind = edits == ShaderEdits::Behind && State->Binary.Form != resources::ShaderForm::Msl;
+		if (behind) State->ReadyAhead();
+		// Without workers this is where they are made.
+		if (State->ShaderTasks) State->ShaderTasks->Poll();
 		const auto wanted = [](std::span<const core::Name> names, core::Name name) {
 			return std::find(names.begin(), names.end(), name) != names.end();
 		};
 		const auto accepted = [](const ShaderModule *module) {
 			return module != nullptr && !module->CodeHash.IsZero();
 		};
+		const std::array gradeDemand{postProcess};
 		for (auto entry = State->ShaderVariants.begin(); entry != State->ShaderVariants.end();) {
 			const auto key = (entry++)->first;
 			if (static_cast<uint32_t>(key >> 32) != owner.Id()) continue;
@@ -1236,7 +1297,93 @@ namespace engine::render {
 			if (!wanted(lenses, name) || !accepted(library.FindLens(name, owner)))
 				DropLensShader(name, owner);
 		}
-		const std::array gradeDemand{postProcess};
+		// An edit goes with what asks for it, and a caller that waits begins anew. So does one
+		// whose text became another kind, which has pipelines of its own.
+		using Family = Impl::ShaderFamily;
+		const auto forget = [&](Family family, std::span<const core::Name> asks, const auto &suits) {
+			std::erase_if(State->EditsOf(family), [&](const auto &entry) {
+				if (static_cast<uint32_t>(entry.first >> 32) != owner.Id()) return false;
+				const auto name = core::Name::FromId(static_cast<uint32_t>(entry.first));
+				const auto *module =
+					family == Family::Lens ? library.FindLens(name, owner) : library.Find(name, owner);
+				return !behind || !wanted(asks, name) || !accepted(module) || !suits(*module);
+			});
+		};
+		for (const auto names : {materials, passes})
+			for (const auto name : names) {
+				const auto *module = library.Find(name, owner);
+				if (accepted(module) && !module->Timed)
+					State->StillShaders.insert(Impl::ShaderVariantKey(name, owner));
+				else
+					State->StillShaders.erase(Impl::ShaderVariantKey(name, owner));
+			}
+		const auto any = [](const ShaderModule &) { return true; };
+		forget(Family::Surface, materials, [](const ShaderModule &module) { return !module.Content; });
+		forget(Family::Content, materials, [](const ShaderModule &module) { return module.Content; });
+		forget(Family::Pass, passes, [](const ShaderModule &module) { return module.Pass; });
+		forget(Family::Lens, lenses, any);
+		forget(Family::Grade, gradeDemand, any);
+		// **Every new material and pass of the frame in one batch.** They are installed
+		// below, where each would have been built, so the order and the refusals are the
+		// same as one after the other. Nothing else runs on this thread meanwhile, so no
+		// module or owner goes away under a build.
+		std::unordered_map<uint64_t, std::pair<Impl::ShaderVariant, std::optional<ShaderBuild>>> surfaces;
+		std::unordered_map<uint64_t, std::pair<Impl::PassVariant, std::optional<ShaderBuild>>> overlays;
+		std::vector<ShaderBuild *> builds;
+		for (const auto name : materials) {
+			const auto key = Impl::ShaderVariantKey(name, owner);
+			const auto *module = library.Find(name, owner);
+			if (!accepted(module) || module->Content || surfaces.contains(key)) continue;
+			const auto held = State->ShaderVariants.find(key);
+			const auto refused = State->ShaderRefusals[0].find(key);
+			if ((held != State->ShaderVariants.end() && held->second.CodeHash == module->CodeHash) ||
+				(refused != State->ShaderRefusals[0].end() && refused->second == module->CodeHash)) {
+				State->EditsOf(Family::Surface).erase(key);
+				continue;
+			}
+			if (behind) {
+				State->MakeBehind(*this, Family::Surface, name, owner, *module);
+				continue;
+			}
+			std::span<const std::vector<uint32_t>> vertex;
+			if (!module->VertexSpirV[0].empty()) vertex = module->VertexSpirV;
+			auto &[variant, build] = surfaces[key];
+			variant.CodeHash = module->CodeHash;
+			variant.Shells = module->Shells;
+			build = State->DescribeVariant(variant, name, module->SpirV, module->GBufferSpirV, vertex, true);
+			if (build) builds.push_back(&*build);
+		}
+		const auto passHeld = [&](uint64_t key, const ShaderModule &module) {
+			const auto held = State->PassPipelines.find(key);
+			return held != State->PassPipelines.end() && held->second.CodeHash == module.CodeHash &&
+				   (held->second.Compute != nullptr) == module.Compute &&
+				   held->second.Images == module.Images;
+		};
+		for (const auto name : passes) {
+			const auto key = Impl::ShaderVariantKey(name, owner);
+			const auto *module = library.Find(name, owner);
+			if (!accepted(module) || !module->Pass || overlays.contains(key) ||
+				module->Images.size() > scene::MAX_PASS_IMAGES)
+				continue;
+			const auto refused = State->PassRefusals.find(key);
+			if (passHeld(key, *module) ||
+				(refused != State->PassRefusals.end() && refused->second == module->CodeHash)) {
+				State->EditsOf(Family::Pass).erase(key);
+				continue;
+			}
+			if (behind) {
+				State->MakeBehind(*this, Family::Pass, name, owner, *module);
+				continue;
+			}
+			auto &[variant, build] = overlays[key];
+			variant.CodeHash = module->CodeHash;
+			variant.Images = module->Images;
+			build = State->DescribePass(variant, name, module->SpirV, module->Compute);
+			if (build) builds.push_back(&*build);
+		}
+		if (!builds.empty()) State->HoldAhead();
+		ShaderBuild::RunAll(builds);
+		if (!builds.empty()) State->HoldAhead();
 		const std::array<std::span<const core::Name>, 3> demands{materials, lenses, gradeDemand};
 		for (size_t family = 0; family < demands.size(); ++family) {
 			auto &refusals = State->ShaderRefusals[family];
@@ -1247,6 +1394,11 @@ namespace engine::render {
 			for (const auto name : demands[family]) {
 				const auto key = Impl::ShaderVariantKey(name, owner);
 				const auto *module = family == 1 ? library.FindLens(name, owner) : library.Find(name, owner);
+				const Family kind = family == 1								? Family::Lens
+									: family == 2							? Family::Grade
+									: module == nullptr || !module->Content ? Family::Surface
+																			: Family::Content;
+				if (kind == Family::Surface && State->EditsOf(kind).contains(key)) continue;
 				if (!accepted(module)) {
 					refusals.erase(key);
 					if (family == 2) ClearPostProcessShader(owner);
@@ -1268,24 +1420,26 @@ namespace engine::render {
 						held = found->second.CodeHash;
 				}
 				if (held == module->CodeHash) {
+					State->EditsOf(kind).erase(key);
 					refusals.erase(key);
 					continue;
 				}
 				const auto refused = refusals.find(key);
 				if (refused != refusals.end() && refused->second == module->CodeHash) continue;
+				// The surfaces had their turn above.
+				if (behind) {
+					if (kind != Family::Surface) State->MakeBehind(*this, kind, name, owner, *module);
+					continue;
+				}
 				std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> content{module->SpirV};
 				for (size_t index = 1; index < content.size(); ++index)
 					content[index] = module->ContentSpirV[index - 1];
+				const auto install = [&] {
+					auto &[variant, build] = surfaces.at(key);
+					return build && State->InstallVariant(*this, key, variant, *build);
+				};
 				const bool installed = family == 0 && module->Content ? AddContentShader(name, content, owner)
-									   : family == 0				  ? AddMaterialShader(
-															name,
-															module->SpirV,
-															owner,
-															module->GBufferSpirV,
-															module->VertexSpirV[0].empty()
-																				? std::span<const std::vector<uint32_t>>{}
-																				: std::span(module->VertexSpirV)
-														)
+									   : family == 0				  ? install()
 									   : family == 1 ? AddLensShader(name, module->SpirV, owner)
 													 : SetPostProcessShader(name, module->SpirV, owner);
 				// A generated layer prefix also gets its UV-space draw.
@@ -1314,25 +1468,217 @@ namespace engine::render {
 			const auto *module = library.Find(name, owner);
 			if (!accepted(module) || !module->Pass) continue;
 			const auto key = Impl::ShaderVariantKey(name, owner);
+			if (State->EditsOf(Family::Pass).contains(key)) continue;
+			if (passHeld(key, *module)) {
+				State->PassRefusals.erase(key);
+				continue;
+			}
 			const auto refused = State->PassRefusals.find(key);
 			if (refused != State->PassRefusals.end() && refused->second == module->CodeHash) continue;
-			if (AddPassShader(name, module->SpirV, owner, module->Images, module->Compute))
+			const auto built = overlays.find(key);
+			bool installed = false;
+			if (built == overlays.end())
+				installed = AddPassShader(name, module->SpirV, owner, module->Images, module->Compute);
+			else if (auto &[variant, build] = built->second; build)
+				installed = State->InstallPass(*this, key, variant, *build);
+			if (built != overlays.end()) overlays.erase(built);
+			if (installed)
 				State->PassRefusals.erase(key);
 			else
 				State->PassRefusals[key] = module->CodeHash;
 		}
+		// What is made ahead stands back for what a frame draws without so far.
+		const bool making = std::ranges::any_of(State->ShaderEditTables, [](const auto &table) {
+			return std::ranges::any_of(table, [](const auto &entry) {
+				return entry.second->Build && !entry.second->Tried();
+			});
+		});
+		if (making || library.Making()) State->HoldAhead();
 		return State->ResourceEpoch != before;
 	}
 
+	std::unordered_map<uint64_t, assets::ContentHash> &Renderer::Impl::RefusalsOf(ShaderFamily family) {
+		switch (family) {
+		case ShaderFamily::Lens:
+			return ShaderRefusals[1];
+		case ShaderFamily::Grade:
+			return ShaderRefusals[2];
+		case ShaderFamily::Pass:
+			return PassRefusals;
+		default:
+			return ShaderRefusals[0];
+		}
+	}
+
+	std::optional<ShaderBuild>
+	Renderer::Impl::DescribeEdit(ShaderFamily family, ShaderEdit &edit, const core::Name &name) {
+		const ShaderModule &own = edit.Module;
+		switch (family) {
+		case ShaderFamily::Content: {
+			edit.Content.CodeHash = own.CodeHash;
+			std::array<std::span<const uint32_t>, CONTENT_PROGRAM_COUNT> programs{own.SpirV};
+			for (size_t index = 1; index < programs.size(); ++index)
+				programs[index] = own.ContentSpirV[index - 1];
+			if (programs[0].empty() || programs[1].empty()) return {};
+			return DescribeContent(edit.Content, name, programs);
+		}
+		case ShaderFamily::Lens:
+			edit.Lens.CodeHash = own.CodeHash;
+			return DescribeLens(edit.Lens, name, own.SpirV);
+		case ShaderFamily::Grade:
+			edit.Grade.Shader = name;
+			edit.Grade.CodeHash = own.CodeHash;
+			return DescribeGrade(edit.Grade, name, own.SpirV);
+		case ShaderFamily::Pass:
+			edit.Pass.CodeHash = own.CodeHash;
+			edit.Pass.Images = own.Images;
+			return DescribePass(edit.Pass, name, own.SpirV, own.Compute);
+		default: {
+			edit.Surface.CodeHash = own.CodeHash;
+			edit.Surface.Shells = own.Shells;
+			std::span<const std::vector<uint32_t>> vertex;
+			if (!own.VertexSpirV[0].empty()) vertex = own.VertexSpirV;
+			return DescribeVariant(edit.Surface, name, own.SpirV, own.GBufferSpirV, vertex, true);
+		}
+		}
+	}
+
+	void
+	Renderer::Impl::InstallEdit(Renderer &renderer, ShaderFamily family, uint64_t key, ShaderEdit &edit) {
+		// Counted from the first owner on, so that the next may share them. The variant is moved
+		// from, as a task that is done may hold on to the edit for a while.
+		const auto share = [&](auto &variant) {
+			if (edit.Programs.IsZero()) return;
+			variant.Programs = edit.Programs;
+			variant.Users = std::make_shared<const int>();
+		};
+		bool installed = false;
+		switch (family) {
+		case ShaderFamily::Content:
+			installed = InstallContent(renderer, key, edit.Content, *edit.Build);
+			break;
+		case ShaderFamily::Lens:
+			installed = InstallLens(renderer, key, edit.Lens, *edit.Build);
+			break;
+		case ShaderFamily::Grade:
+			installed = InstallGrade(
+				renderer, core::Name::FromId(static_cast<uint32_t>(key >> 32)), edit.Grade, *edit.Build
+			);
+			break;
+		case ShaderFamily::Pass:
+			share(edit.Pass);
+			installed = InstallPass(renderer, key, edit.Pass, *edit.Build);
+			break;
+		default:
+			share(edit.Surface);
+			installed = InstallVariant(renderer, key, edit.Surface, *edit.Build);
+			if (installed && edit.BakeBuild) (void)InstallBake(key, edit.Bake, *edit.BakeBuild);
+			break;
+		}
+		if (installed)
+			RefusalsOf(family).erase(key);
+		else
+			RefusalsOf(family)[key] = edit.Module.CodeHash;
+	}
+
+	bool Renderer::Impl::ShareVariant(
+		Renderer &renderer, ShaderFamily family, uint64_t key, const ShaderEdit &edit
+	) {
+		const auto same = [&](const auto &entry) {
+			return entry.first != key && entry.second.Programs == edit.Programs;
+		};
+		if (family == ShaderFamily::Surface) {
+			const auto held = std::ranges::find_if(ShaderVariants, same);
+			if (held == ShaderVariants.end()) return false;
+			PutVariant(renderer, key, held->second);
+		} else {
+			const auto held = std::ranges::find_if(PassPipelines, same);
+			if (held == PassPipelines.end()) return false;
+			PassVariant variant = held->second;
+			variant.Images = edit.Module.Images;
+			PutPass(renderer, key, std::move(variant));
+		}
+		RefusalsOf(family).erase(key);
+		return true;
+	}
+
+	void Renderer::Impl::MakeBehind(
+		Renderer &renderer, ShaderFamily family, core::Name name, core::Name owner, const ShaderModule &module
+	) {
+		const uint64_t key = ShaderVariantKey(name, owner);
+		ShaderEditTable &edits = EditsOf(family);
+		std::shared_ptr<ShaderEdit> edit;
+		if (const auto found = edits.find(key); found != edits.end()) {
+			if (found->second->Build && !found->second->Tried()) return;
+			edit = std::move(found->second);
+			edits.erase(found);
+			if (edit->Build) {
+				// One the text has moved on from is drawn all the same: whoever drags a value makes
+				// a text every frame, and would see none of them until they stop.
+				InstallEdit(renderer, family, key, *edit);
+				if (edit->Is(module)) return;
+				edit.reset();
+			} else if (!edit->Is(module))
+				edit.reset();
+		}
+		if (edit == nullptr) {
+			edit = std::make_shared<ShaderEdit>();
+			edit->Module = module;
+			// Baked surfaces are not shared, as their second draw is a pipeline of the owner's.
+			if ((family == ShaderFamily::Surface && module.BakeSpirV.empty()) ||
+				family == ShaderFamily::Pass) {
+				assets::Hasher hasher;
+				hasher.Update(std::as_bytes(std::span(module.CodeHash.Digest)));
+				hasher.Update(std::as_bytes(std::span(module.GBufferSpirV)));
+				edit->Programs = hasher.Finish();
+			}
+		}
+		// **Studio draws one world as the edited, the played and the server's, each an owner.**
+		// The first makes the pipelines and the others take them.
+		if (!edit->Programs.IsZero()) {
+			const auto other = std::ranges::find_if(edits, [&](const auto &entry) {
+				return entry.second->Build && entry.second->Programs == edit->Programs;
+			});
+			if (other != edits.end()) {
+				if (!other->second->Tried()) {
+					edits[key] = std::move(edit);
+					return;
+				}
+				// Its owner may not be drawn any more, so whoever comes first installs it.
+				const auto [otherKey, made] = *other;
+				edits.erase(other);
+				InstallEdit(renderer, family, otherKey, *made);
+			}
+			if (ShareVariant(renderer, family, key, *edit)) return;
+		}
+		edit->Build = DescribeEdit(family, *edit, name);
+		if (!edit->Build) {
+			RefusalsOf(family)[key] = edit->Module.CodeHash;
+			return;
+		}
+		if (family == ShaderFamily::Surface && !edit->Module.BakeSpirV.empty())
+			edit->BakeBuild = DescribeBake(edit->Bake, name, edit->Module.BakeSpirV);
+		edits[key] = edit;
+		if (!ShaderTasks)
+			ShaderTasks = std::make_unique<parallel::TaskScope>(
+				"render.shader-pipelines", parallel::TaskLane::Background, core::ProfileCategory::Render
+			);
+		ShaderBuild::RunBehind(*ShaderTasks, {edit, &*edit->Build});
+		if (edit->BakeBuild) ShaderBuild::RunBehind(*ShaderTasks, {edit, &*edit->BakeBuild});
+	}
+
 	void Renderer::Impl::ReleasePass(PassVariant &variant) {
-		Graphics.Release(variant.Scratch);
-		Graphics.Release(variant.Composite);
-		if (variant.Compute != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.Compute);
+		if (variant.Users.use_count() <= 1) {
+			Graphics.Release(variant.Scratch);
+			Graphics.Release(variant.Composite);
+			if (variant.Compute != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.Compute);
+		}
 		variant = {};
 	}
 
-	bool Renderer::HasPassShader(const core::Name &name, core::Name owner) const {
-		return State != nullptr && State->PassPipelines.contains(Impl::ShaderVariantKey(name, owner));
+	namespace {
+		// What an authored pass reads: the lit image, the G-buffer and its named images.
+		constexpr ShaderSlots PASS_SLOTS{.Samplers = 10, .Uniforms = 1};
 	}
 
 	bool Renderer::AddPassShader(
@@ -1350,95 +1696,67 @@ namespace engine::render {
 			std::ranges::equal(held->second.Images, images) && (held->second.Compute != nullptr) == compute)
 			return true;
 		if (images.size() > scene::MAX_PASS_IMAGES) return false;
-		std::string translated;
-		const bool toMsl = State->Binary.Form == resources::ShaderForm::Msl;
-		if (toMsl) {
-			msl::Translation result = msl::Translate(spirv);
-			if (result.Failed) {
-				ENGINE_ERROR("pass '{}' cannot be translated to MSL: {}", name.Text(), result.Error);
-				return false;
-			}
-			translated = std::move(result.Source);
-		}
+		Impl::PassVariant variant;
+		variant.CodeHash = hash;
+		variant.Images.assign(images.begin(), images.end());
+		auto build = State->DescribePass(variant, name, spirv, compute);
+		if (!build) return false;
+		ShaderBuild::RunAll(std::array{&*build});
+		return State->InstallPass(*this, key, variant, *build);
+	}
+
+	std::optional<ShaderBuild> Renderer::Impl::DescribePass(
+		PassVariant &variant, const core::Name &name, std::span<const uint32_t> spirv, bool compute
+	) {
+		ShaderBuild made(Device, Binary, "pass '" + std::string(name.Text()) + "'");
 		if (compute) {
-			if (toMsl) {
+			if (Binary.Form == resources::ShaderForm::Msl) {
 				ENGINE_ERROR("pass '{}': compute passes need SPIR-V", name.Text());
-				return false;
+				return {};
 			}
-			SDL_GPUComputePipelineCreateInfo info{};
-			info.code = reinterpret_cast<const Uint8 *>(spirv.data());
-			info.code_size = spirv.size() * sizeof(uint32_t);
-			info.entrypoint = State->Binary.EntryPoint;
-			info.format = State->Binary.Format;
-			info.num_samplers = 10;
-			info.num_readwrite_storage_textures = 1;
-			info.num_uniform_buffers = 1;
-			info.threadcount_x = 8;
-			info.threadcount_y = 8;
-			info.threadcount_z = 1;
-			Impl::PassVariant variant{.CodeHash = hash, .Images = {images.begin(), images.end()}};
-			variant.Compute = SDL_CreateGPUComputePipeline(State->Device, &info);
-			if (variant.Compute == nullptr) {
-				ENGINE_ERROR("pass '{}': {}", name.Text(), SDL_GetError());
-				return false;
-			}
-			if (held != State->PassPipelines.end()) {
-				(void)WaitForFrame();
-				State->ReleasePass(held->second);
-			}
-			State->PassPipelines[key] = std::move(variant);
-			++State->ResourceEpoch;
-			return true;
+			ShaderSlots slots = PASS_SLOTS;
+			slots.WrittenImages = 1;
+			made.AddCompute(variant.Compute, spirv, slots);
+			return made;
 		}
-		SDL_GPUShaderCreateInfo info{};
-		info.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
-						  : reinterpret_cast<const Uint8 *>(spirv.data());
-		info.code_size = toMsl ? translated.size() : spirv.size() * sizeof(uint32_t);
-		info.entrypoint = State->Binary.EntryPoint;
-		info.format = State->Binary.Format;
-		info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		info.num_samplers = 10;
-		info.num_uniform_buffers = 1;
-		SDL_GPUShader *fragment = SDL_CreateGPUShader(State->Device, &info);
-		SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		Impl::PassVariant variant{.CodeHash = hash, .Images = {images.begin(), images.end()}};
-		if (fragment != nullptr && vertex != nullptr) {
-			SDL_GPUColorTargetDescription target{};
-			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo pipeline{};
-			pipeline.vertex_shader = vertex;
-			pipeline.fragment_shader = fragment;
-			pipeline.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			pipeline.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			pipeline.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			pipeline.target_info.color_target_descriptions = &target;
-			pipeline.target_info.num_color_targets = 1;
-			variant.Scratch = State->Graphics.Create(pipeline);
-			// Over lit by the returned alpha, leaving lit's own alpha.
-			target.blend_state.enable_blend = true;
-			target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-			target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-			target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-			target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-			target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-			target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-			variant.Composite = State->Graphics.Create(pipeline);
-		}
-		State->Graphics.ReleaseShader(fragment);
-		State->Graphics.ReleaseShader(vertex);
-		if (variant.Scratch == nullptr || variant.Composite == nullptr) {
-			ENGINE_ERROR("pass '{}': {}", name.Text(), SDL_GetError());
-			State->ReleasePass(variant);
-			return false;
-		}
-		if (held != State->PassPipelines.end()) {
-			(void)WaitForFrame();
-			State->ReleasePass(held->second);
-		}
-		State->PassPipelines[key] = variant;
-		State->WarmInstalled();
-		++State->ResourceEpoch;
+		SDL_GPUShader *overlay = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		if (overlay == nullptr) return {};
+		const size_t fragment = made.AddProgram({.Words = spirv, .Slots = PASS_SLOTS});
+		const size_t vertex = made.AddProgram({.Shader = overlay});
+		SDL_GPUColorTargetDescription target{};
+		target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		const SDL_GPUGraphicsPipelineCreateInfo pipeline = ScreenPass(target);
+		made.AddPipeline(variant.Scratch, pipeline, vertex, fragment);
+		// Over lit by the returned alpha, leaving lit's own alpha.
+		target.blend_state.enable_blend = true;
+		target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+		target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+		target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+		target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+		target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		made.AddPipeline(variant.Composite, pipeline, vertex, fragment);
+		AddTwins(made);
+		return made;
+	}
+
+	bool
+	Renderer::Impl::InstallPass(Renderer &renderer, uint64_t key, PassVariant &variant, ShaderBuild &build) {
+		if (!build.Take(Graphics)) return false;
+		// A compute stage is refused by leaving it out.
+		if (variant.Compute == nullptr && variant.Scratch == nullptr) return false;
+		PutPass(renderer, key, std::move(variant));
 		return true;
+	}
+
+	void Renderer::Impl::PutPass(Renderer &renderer, uint64_t key, PassVariant variant) {
+		if (const auto held = PassPipelines.find(key); held != PassPipelines.end()) {
+			(void)renderer.WaitForFrame();
+			ReleasePass(held->second);
+		}
+		PassPipelines[key] = std::move(variant);
+		WarmInstalled();
+		++ResourceEpoch;
 	}
 
 	bool Renderer::SetPostProcessShader(
@@ -1454,84 +1772,45 @@ namespace engine::render {
 			held->second.CodeHash == hash)
 			return true;
 
-		const bool toMsl = State->Binary.Form == resources::ShaderForm::Msl;
-		std::string translated;
-		if (toMsl) {
-			msl::Translation result = msl::Translate(spirv);
-			if (result.Failed) {
-				ENGINE_ERROR(
-					"postprocess shader '{}' cannot be translated to MSL: {}", name.Text(), result.Error
-				);
-				return false;
-			}
-			translated = std::move(result.Source);
-		}
+		Impl::PostProcessVariant variant;
+		variant.Shader = name;
+		variant.CodeHash = hash;
+		auto build = State->DescribeGrade(variant, name, spirv);
+		if (!build) return false;
+		ShaderBuild::RunAll(std::array{&*build});
+		return State->InstallGrade(*this, owner, variant, *build);
+	}
 
-		SDL_GPUShaderCreateInfo fragmentInfo{};
-		fragmentInfo.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
-								  : reinterpret_cast<const Uint8 *>(spirv.data());
-		fragmentInfo.code_size = toMsl ? translated.size() : spirv.size() * sizeof(uint32_t);
-		fragmentInfo.entrypoint = State->Binary.EntryPoint;
-		fragmentInfo.format = State->Binary.Format;
-		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-
+	std::optional<ShaderBuild> Renderer::Impl::DescribeGrade(
+		PostProcessVariant &variant, const core::Name &name, std::span<const uint32_t> spirv
+	) {
 		// **One sampler and no bound uniform buffer - `tonemap.frag`'s own
 		// shape**, matching what `CreatePipelines` declares for it. See
 		// `SetPostProcessShader`'s own header for the contract a
 		// `ShaderScript` used here is written against.
-		fragmentInfo.num_samplers = 1;
-		fragmentInfo.num_uniform_buffers = 0;
+		return DescribeScreen(
+			variant.Pipeline,
+			"postprocess shader '" + std::string(name.Text()) + "'",
+			spirv,
+			{.Samplers = 1},
+			ColourFormat()
+		);
+	}
 
-		SDL_GPUShader *fragment = SDL_CreateGPUShader(State->Device, &fragmentInfo);
-		if (fragment == nullptr) {
-			ENGINE_ERROR("postprocess shader '{}': {}", name.Text(), SDL_GetError());
-			return false;
-		}
-
-		// Reloaded rather than kept - SDL_GPU pipelines own what they need
-		// from the shader objects that built them, `InterfacePass::
-		// AddShaderVariant`'s own reason.
-		SDL_GPUShader *vertex = State->LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		if (vertex == nullptr) {
-			State->Graphics.ReleaseShader(fragment);
-			return false;
-		}
-
-		SDL_GPUColorTargetDescription target{};
-		target.format = State->ColourFormat();
-
-		SDL_GPUGraphicsPipelineCreateInfo info{};
-		info.vertex_shader = vertex;
-		info.fragment_shader = fragment;
-		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		info.target_info.color_target_descriptions = &target;
-		info.target_info.num_color_targets = 1;
-
-		const TargetPipeline pipeline = State->Graphics.Create(info);
-
-		State->Graphics.ReleaseShader(vertex);
-		State->Graphics.ReleaseShader(fragment);
-
-		if (pipeline == nullptr) {
-			ENGINE_ERROR("postprocess shader '{}' pipeline: {}", name.Text(), SDL_GetError());
-			return false;
-		}
-
+	bool Renderer::Impl::InstallGrade(
+		Renderer &renderer, core::Name owner, const PostProcessVariant &variant, ShaderBuild &build
+	) {
+		if (!build.Take(Graphics)) return false;
 		// **Waited for before replacing**, `AddShader`'s own reason: the
 		// frame in flight may still be reading through whatever pipeline
 		// this is about to release.
-		const auto previous = State->PostProcessPipelines.find(owner.Id());
-		if (previous != State->PostProcessPipelines.end()) {
-			(void)WaitForFrame();
-			State->Graphics.Release(previous->second.Pipeline);
-			previous->second = {name, hash, pipeline};
-		} else {
-			State->PostProcessPipelines.emplace(owner.Id(), Impl::PostProcessVariant{name, hash, pipeline});
+		if (const auto held = PostProcessPipelines.find(owner.Id()); held != PostProcessPipelines.end()) {
+			(void)renderer.WaitForFrame();
+			Graphics.Release(held->second.Pipeline);
 		}
-		State->WarmInstalled();
-		++State->ResourceEpoch;
+		PostProcessPipelines[owner.Id()] = variant;
+		WarmInstalled();
+		++ResourceEpoch;
 		return true;
 	}
 

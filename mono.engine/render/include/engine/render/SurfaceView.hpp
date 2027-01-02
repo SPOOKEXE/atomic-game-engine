@@ -12,7 +12,7 @@
 
 namespace engine::render {
 	// Planner outcome of a cross-world capture demand.
-	enum class PortalDemandStatus { Ready, Hidden, Invalid, Unsupported };
+	enum class PortalDemandStatus { Ready, Invalid, Unsupported };
 
 	// A mirror: a pane that shows a capture of the world, and how to take it.
 	//

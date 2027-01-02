@@ -54,6 +54,7 @@
 // @tier L11 · shared
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -247,6 +248,12 @@ namespace engine::net {
 			// the same answer, deliberately: which check failed is information
 			// about the key, and it is not owed to whoever sent the bytes.
 			//
+			// **A counter opens once.** A frame that was already opened, or one
+			// further than `REPLAY_WINDOW` behind the newest, is refused. The
+			// packet sequence is 16 bits and wraps within a session, so without
+			// this a captured frame becomes acceptable again later. A resend is
+			// sealed again under a new counter and is not a repeat.
+			//
 			// **A refusal writes nothing anywhere the caller can see.** The
 			// plaintext is produced into this Opener's own buffer and only
 			// becomes visible once the tag has verified, because a decrypted-but
@@ -263,8 +270,17 @@ namespace engine::net {
 				uint64_t counter, std::span<const std::byte> sealed, std::span<const std::byte> associatedData
 			);
 
+			// How far behind the newest frame a reordered one may still arrive.
+			static constexpr size_t REPLAY_WINDOW = 1024;
+
 		  private:
 			friend class Handshake;
+
+			// Whether `counter` was opened before or is too old to tell.
+			bool Repeats(uint64_t counter) const;
+
+			// Records a counter whose frame authenticated.
+			void Record(uint64_t counter);
 
 			// Built by Handshake, or by FromKey once it has checked the lengths.
 			Opener(std::span<const std::byte> key, std::span<const std::byte> noncePrefix);
@@ -275,6 +291,10 @@ namespace engine::net {
 			// Where a frame is opened before it is known to be genuine. Reused,
 			// so opening does not allocate per packet.
 			std::vector<std::byte> Plain;
+
+			// The counters opened so far: bit `n` is `Newest - n`.
+			std::bitset<REPLAY_WINDOW> Opened;
+			uint64_t Newest = 0;
 		};
 	};
 }

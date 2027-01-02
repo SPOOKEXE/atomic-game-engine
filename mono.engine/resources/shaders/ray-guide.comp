@@ -1,0 +1,33 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Gathers the G-buffer behind each traced pixel into one image the denoiser
+// reads many times over; see ray-guide.glsl.
+
+#include "ray-guide.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depthImage;
+layout(set = 0, binding = 1) uniform sampler2D normalImage;
+layout(set = 0, binding = 2) uniform sampler2D materialImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D guide;
+
+layout(set = 2, binding = 0) uniform GuideValues {
+	ivec4 Size;	 // the traced image, then the scene
+	vec4 Values; // x scale, y the distance the sky begins at
+} values;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
+	ivec2 at = ScenePixel(pixel, int(values.Values.x), values.Size.zw);
+	float depth = texelFetch(depthImage, at, 0).r;
+	vec4 normal = texelFetch(normalImage, at, 0);
+	if (depth >= values.Values.y || normal.a < 0.5) {
+		imageStore(guide, pixel, vec4(0.0));
+		return;
+	}
+	float roughness = texelFetch(materialImage, at, 0).r;
+	imageStore(guide, pixel, vec4(FoldNormal(normalize(normal.xyz * 2.0 - 1.0)), roughness, min(depth, 65000.0)));
+}

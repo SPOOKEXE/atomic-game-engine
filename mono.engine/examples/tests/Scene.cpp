@@ -7,12 +7,14 @@
 // is what can be: that each scene builds the *inputs* those passes need, in the
 // world, through the same bindings a game would use.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -199,10 +201,12 @@ namespace {
 				return child;
 			}
 		}
-		// A scene's own script runs from `ServerScriptService`.
-		if (const Entity scripts = store.FindFirstRoot("ServerScriptService");
-			scripts != engine::ecs::NULL_ENTITY) {
-			if (const Entity child = store.FindFirstChild(scripts, name); child != engine::ecs::NULL_ENTITY)
+		// A scene's own script runs from `ServerScriptService`, and the meshes and
+		// pictures it makes for the players are in `ReplicatedStorage`.
+		for (const std::string_view service : {"ServerScriptService", "ReplicatedStorage"}) {
+			const Entity holder = store.FindFirstRoot(service);
+			if (holder == engine::ecs::NULL_ENTITY) continue;
+			if (const Entity child = store.FindFirstChild(holder, name); child != engine::ecs::NULL_ENTITY)
 				return child;
 		}
 		return store.FindFirstRoot(name);
@@ -1041,49 +1045,6 @@ TEST_CASE("the studio's TypeScript property grid builds its tree", "[examples][s
 }
 
 namespace {
-	constexpr std::string_view PLANET_CHUNK_PREFIX = "PlanetChunk_Haven_";
-	constexpr std::string_view PLANET_MESH_PREFIX = "PlanetMesh_Haven_";
-	constexpr size_t PLANET_PATCH_RESOLUTION = 17;
-	constexpr size_t PLANET_PATCH_VERTICES = PLANET_PATCH_RESOLUTION * PLANET_PATCH_RESOLUTION;
-	constexpr size_t PLANET_PATCH_INDICES = (PLANET_PATCH_RESOLUTION - 1) * (PLANET_PATCH_RESOLUTION - 1) * 6;
-
-	size_t PlanetChunks(Store &store) {
-		size_t chunks = 0;
-		store.Each<const Visual>([&](Entity entity, const Visual &) {
-			if (store.InstanceNameOf(entity).Text().starts_with(PLANET_CHUNK_PREFIX)) {
-				chunks++;
-			}
-		});
-		return chunks;
-	}
-
-	size_t PlanetChunksAtDepth(Store &store, size_t depth) {
-		const std::string marker = "_D" + std::to_string(depth) + "_";
-		size_t chunks = 0;
-		store.Each<const Visual>([&](Entity entity, const Visual &) {
-			const std::string_view name = store.InstanceNameOf(entity).Text();
-			if (name.starts_with(PLANET_CHUNK_PREFIX) && name.find(marker) != std::string_view::npos) {
-				chunks++;
-			}
-		});
-		return chunks;
-	}
-
-	std::vector<std::array<float, 3>> PlanetVertices(Store &store) {
-		std::vector<std::array<float, 3>> points;
-		store.Each<const engine::scene::EditableMesh>([&](Entity entity,
-														  const engine::scene::EditableMesh &mesh) {
-			if (!store.InstanceNameOf(entity).Text().starts_with(PLANET_MESH_PREFIX)) {
-				return;
-			}
-			for (const engine::core::Vector3 &at : mesh.Positions) {
-				points.push_back({at.X, at.Y, at.Z});
-			}
-		});
-		std::sort(points.begin(), points.end());
-		return points;
-	}
-
 	// Every terrain chunk the scene built, as a canonical sorted list of
 	// vertex positions.
 	//
@@ -1176,170 +1137,6 @@ namespace {
 			systems.Tick(store, 1.0f / 60.0f);
 		}
 	}
-}
-
-TEST_CASE("the planet scene builds a shaded quadsphere out of quadtree leaves", "[examples][scene][planet]") {
-	const StagedAssets assets;
-
-	Store store("planet");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadScene(store, systems, ExamplePath("Planet.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// The coarse six-face globe exists before the first tick. Refinement is one
-	// transactional patch per barrier, so this bound lets the first camera
-	// selection finish without making completion depend on worker speed.
-	for (size_t tick = 0; tick < 220; tick++) {
-		systems.Tick(store, 1.0f / 60.0f);
-	}
-
-	const size_t chunks = PlanetChunks(store);
-	CHECK(chunks > 6);
-	CHECK(chunks <= 6 * 64);
-	CHECK(PlanetChunksAtDepth(store, 3) > 0);
-
-	const Entity lutEntity = InScene(store, "PlanetColourLUT_Haven");
-	REQUIRE(lutEntity != engine::ecs::NULL_ENTITY);
-	const auto *lut = store.Get<engine::scene::EditableImage>(lutEntity);
-	REQUIRE(lut != nullptr);
-	CHECK(lut->Width == 128);
-	CHECK(lut->Height == 4);
-
-	const engine::scene::ShaderText shader = engine::scene::ShaderTextOf(store, Name("PlanetSurface"));
-	REQUIRE(shader.Found);
-	CHECK(shader.Code.find("colourMap") != std::string::npos);
-	CHECK(shader.Code.find("oceanGlint") != std::string::npos);
-
-	engine::scene::ResolveMaterials(store);
-	size_t meshes = 0;
-	bool foundOcean = false;
-	bool foundLand = false;
-	store.Each<const engine::scene::EditableMesh>([&](Entity entity,
-													  const engine::scene::EditableMesh &mesh) {
-		const std::string_view meshName = store.InstanceNameOf(entity).Text();
-		if (!meshName.starts_with(PLANET_MESH_PREFIX)) {
-			return;
-		}
-		// The selector may retire a queued leaf after its mesh row was created.
-		// Only a completed mesh belongs to a current visible chunk.
-		if (mesh.Positions.empty()) {
-			return;
-		}
-
-		meshes++;
-		REQUIRE(mesh.Positions.size() == PLANET_PATCH_VERTICES);
-		REQUIRE(mesh.Normals.size() == PLANET_PATCH_VERTICES);
-		REQUIRE(mesh.UVs.size() == PLANET_PATCH_VERTICES);
-		REQUIRE(mesh.Indices.size() == PLANET_PATCH_INDICES);
-		for (size_t vertex = 0; vertex < PLANET_PATCH_RESOLUTION * PLANET_PATCH_RESOLUTION; vertex++) {
-			foundOcean |= mesh.UVs[vertex].Y < 0.5f;
-			foundLand |= mesh.UVs[vertex].Y > 0.5f;
-		}
-
-		const std::string partName =
-			std::string(PLANET_CHUNK_PREFIX) + std::string(meshName.substr(PLANET_MESH_PREFIX.size()));
-		const Entity part = InScene(store, partName);
-		REQUIRE(part != engine::ecs::NULL_ENTITY);
-		const auto *visual = store.Get<Visual>(part);
-		const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(part);
-		const auto *transform = store.Get<engine::scene::Transform>(part);
-		REQUIRE(visual != nullptr);
-		REQUIRE(appearance != nullptr);
-		REQUIRE(transform != nullptr);
-		CHECK(visual->Mesh == engine::scene::EditableMeshContentName(store, entity));
-		CHECK(appearance->ColourMap == engine::scene::EditableImageContentName(store, lutEntity));
-
-		const Entity material = engine::scene::MaterialOf(store, part);
-		REQUIRE(material != engine::ecs::NULL_ENTITY);
-		const auto *selection = store.Get<engine::scene::MaterialRef>(material);
-		REQUIRE(selection != nullptr);
-		CHECK(selection->Shader == Name("PlanetSurface"));
-
-		// The stitched surface stays outside the base radius and each cell
-		// faces away from the origin.
-		const engine::core::Vector3 centre = transform->Frame.Position;
-		for (size_t vertex = 0; vertex < PLANET_PATCH_RESOLUTION * PLANET_PATCH_RESOLUTION; vertex++) {
-			const float radius = (mesh.Positions[vertex] + centre).Magnitude();
-			CHECK(radius >= 69.99f);
-			CHECK(radius < 110.0f);
-		}
-
-		const size_t surfaceIndices = (PLANET_PATCH_RESOLUTION - 1) * (PLANET_PATCH_RESOLUTION - 1) * 6;
-		for (size_t index = 0; index < surfaceIndices; index += 3) {
-			const engine::core::Vector3 a = mesh.Positions[mesh.Indices[index]] + centre;
-			const engine::core::Vector3 b = mesh.Positions[mesh.Indices[index + 1]] + centre;
-			const engine::core::Vector3 c = mesh.Positions[mesh.Indices[index + 2]] + centre;
-			CHECK((b - a).Cross(c - a).Dot(a) > 0.0f);
-		}
-	});
-	CHECK(meshes == chunks);
-	CHECK(foundOcean);
-	CHECK(foundLand);
-}
-
-TEST_CASE("the planet quadtree follows the active camera", "[examples][scene][planet]") {
-	const StagedAssets assets;
-
-	Store store("planet.active_camera");
-	Scheduler systems;
-
-	std::string error;
-	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("Planet.luau"), error));
-
-	const Entity camera = store.CreateInstance(engine::scene::CameraClass(), "PlanetTestCamera");
-	REQUIRE(camera != engine::ecs::NULL_ENTITY);
-	store.Set<engine::scene::Transform>(
-		camera, engine::scene::Transform{engine::core::CFrame(engine::core::Vector3{0.0f, 20.0f, -150.0f})}
-	);
-	REQUIRE(store.SetParent(camera, engine::scene::WorkspaceOf(store)));
-	store.SetResource(ActiveCamera{camera});
-	REQUIRE(store.Resource<ActiveCamera>() != nullptr);
-	CHECK(store.Resource<ActiveCamera>()->Entity == camera);
-
-	for (size_t tick = 0; tick < 260; tick++) {
-		systems.Tick(store, 1.0f / 60.0f);
-	}
-	CHECK(store.Resource<ActiveCamera>()->Entity == camera);
-
-	size_t nearNegativeZ = 0;
-	size_t farPositiveZ = 0;
-	store.Each<const Visual>([&](Entity entity, const Visual &) {
-		const std::string_view name = store.InstanceNameOf(entity).Text();
-		if (name.starts_with(std::string(PLANET_CHUNK_PREFIX) + "NZ_D3_")) {
-			nearNegativeZ++;
-		}
-		if (name.starts_with(std::string(PLANET_CHUNK_PREFIX) + "PZ_D3_")) {
-			farPositiveZ++;
-		}
-	});
-
-	CHECK(nearNegativeZ > 0);
-	CHECK(farPositiveZ == 0);
-}
-
-TEST_CASE("the planet is a pure function of its seed and tick", "[examples][scene][planet]") {
-	const StagedAssets assets;
-	std::vector<std::array<float, 3>> first;
-	std::vector<std::array<float, 3>> second;
-
-	for (std::vector<std::array<float, 3>> *vertices : {&first, &second}) {
-		Store store("planet.determinism");
-		Scheduler systems;
-		std::string error;
-		REQUIRE(LoadScene(store, systems, ExamplePath("Planet.luau"), error));
-
-		for (size_t tick = 0; tick < 24; tick++) {
-			systems.Tick(store, 1.0f / 60.0f);
-		}
-		*vertices = PlanetVertices(store);
-	}
-
-	REQUIRE(!first.empty());
-	REQUIRE(first.size() == second.size());
-	CHECK(first == second);
 }
 
 TEST_CASE(
@@ -1718,17 +1515,64 @@ TEST_CASE("a scene's modules mount under a script nothing loaded", "[examples][s
 	CHECK(named == 1);
 }
 
-// A scene with no modules of its own gets none, which is every scene but four.
+// A scene with no modules of its own gets none.
 TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	const StagedAssets assets;
 
 	Store store("libraries.none");
 	engine::scene::RegisterSceneClasses();
 
-	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("RingsScene"));
+	const Entity holder = store.CreateInstance(engine::script::ScriptClass(), std::string("CubeScene"));
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 
-	CHECK(engine::examples::MountSceneLibraries(store, holder, "Rings.luau") == 0);
+	CHECK(engine::examples::MountSceneLibraries(store, holder, "Cube.luau") == 0);
+}
+
+TEST_CASE("a run gives the demo it starts attributes of its own", "[examples][scene]") {
+	using engine::core::Flags;
+	using engine::ecs::PropertyType;
+	const StagedAssets assets;
+	struct Clean {
+		~Clean() {
+			Flags::Reset();
+		}
+	} clean;
+	const auto mount = [](Store &store) {
+		std::string error;
+		REQUIRE(engine::examples::MountScene(store, ExamplePath("Rings.luau"), error));
+		const Entity program = store.FindFirstChild(store.FindFirstRoot("ServerScriptService"), "Rings");
+		REQUIRE(program != engine::ecs::NULL_ENTITY);
+		return program;
+	};
+	engine::ecs::AttributeValue held;
+	{
+		Store plain("attributes.none");
+		CHECK_FALSE(engine::ecs::GetAttribute(plain, mount(plain), Name("Scene"), held));
+	}
+
+	Flags::Reset();
+	REQUIRE(engine::examples::DeclareFlags());
+	REQUIRE(
+		Flags::Set(
+			"demo.attributes",
+			"Scene=Courtyard,Panel=false,Lamps=12.5,nonsense,=3,Empty=",
+			engine::core::FlagSource::CommandLine
+		) == engine::core::FlagStatus::Applied
+	);
+	Store store("attributes.some");
+	const Entity program = mount(store);
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Scene"), held));
+	CHECK(held.Type == PropertyType::String);
+	CHECK(held.String == "Courtyard");
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Panel"), held));
+	CHECK(held.Type == PropertyType::Bool);
+	CHECK_FALSE(held.Bool);
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Lamps"), held));
+	CHECK(held.Type == PropertyType::Double);
+	CHECK(held.Double == 12.5);
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Empty"), held));
+	CHECK(held.String.empty());
+	CHECK_FALSE(engine::ecs::GetAttribute(store, program, Name("nonsense"), held));
 }
 
 TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]") {
@@ -1772,8 +1616,46 @@ TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]")
 	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
 }
 
+TEST_CASE("the wild sounds are chosen by the place", "[examples][scene]") {
+	const StagedAssets assets;
+	Store store("wildsound.tests");
+	Scheduler systems;
+
+	std::string error;
+	const bool loaded = LoadScene(store, systems, ExamplePath("WildSoundTests.luau"), error);
+	INFO(error);
+	REQUIRE(loaded);
+	CHECK(CountNamed(store, "WildSoundTestsPassed") == 1);
+}
+
+TEST_CASE("the isle houses keep to their seed, their lot and their scale", "[examples][scene]") {
+	const StagedAssets assets;
+	Store store("islekit.tests");
+	Scheduler systems;
+
+	std::string error;
+	const bool loaded = LoadScene(store, systems, ExamplePath("IsleKitTests.luau"), error);
+	INFO(error);
+	REQUIRE(loaded);
+	CHECK(CountNamed(store, "IsleKitTestsPassed") == 1);
+}
+
 TEST_CASE("the magic scene draws its authored effects and craters the terrain", "[examples][scene]") {
 	const StagedAssets assets;
+
+	// The bare arena: the stage round it has a sky, stones and emitters of its own.
+	using engine::core::Flags;
+	struct Clean {
+		~Clean() {
+			Flags::Reset();
+		}
+	} clean;
+	Flags::Reset();
+	REQUIRE(engine::examples::DeclareFlags());
+	REQUIRE(
+		Flags::Set("demo.attributes", "Stage=false", engine::core::FlagSource::CommandLine) ==
+		engine::core::FlagStatus::Applied
+	);
 
 	Store store("magic");
 	Scheduler systems;
@@ -1897,7 +1779,10 @@ TEST_CASE("the magic scene draws its authored effects and craters the terrain", 
 TEST_CASE("every staged scene is offered by name, sorted", "[examples][scene]") {
 	const StagedAssets assets;
 
-	const std::vector<std::string> scenes = engine::examples::ExampleScenes();
+	std::vector<std::string> scenes;
+	for (const engine::examples::DemoEntry &entry :
+		 engine::examples::DemosLoader().List(engine::examples::DemoKind::Script))
+		scenes.push_back(entry.Name);
 	REQUIRE(!scenes.empty());
 
 	CHECK(std::is_sorted(scenes.begin(), scenes.end()));
@@ -1926,7 +1811,7 @@ TEST_CASE(
 	struct Files {
 		std::filesystem::path Root = engine::core::Paths::Base() / "demo-camera-fixture";
 		Files() {
-			std::filesystem::create_directories(Root / "client" / "DemoCameras");
+			std::filesystem::create_directories(Root);
 		}
 		~Files() {
 			std::filesystem::remove_all(Root);
@@ -1934,11 +1819,10 @@ TEST_CASE(
 	} files;
 	for (const bool javascript : {false, true}) {
 		const auto builder = files.Root / (javascript ? "Fixture.js" : "Fixture.luau");
-		const auto companion = files.Root / "client" / "DemoCameras" /
-							   (javascript ? "Fixture.client.js" : "Fixture.client.luau");
+		const auto companion = files.Root / (javascript ? "Fixture.client.js" : "Fixture.client.luau");
 		const auto stagedBuilder =
 			std::filesystem::path(ExamplePath(javascript ? "ForestVillage.js" : "ForestVillage.luau"));
-		const auto stagedCompanion = stagedBuilder.parent_path() / "client" / "DemoCameras" /
+		const auto stagedCompanion = stagedBuilder.parent_path() /
 									 (javascript ? "ForestVillage.client.js" : "ForestVillage.client.luau");
 		{
 			std::ofstream source(builder);

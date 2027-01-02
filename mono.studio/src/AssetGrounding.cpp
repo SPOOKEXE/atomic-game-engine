@@ -118,7 +118,6 @@ namespace studio {
 		grounding = AssetGrounding{};
 		grounding.Destination = destination;
 		grounding.RawBaseDestination = rawBaseDestination;
-		grounding.IncludeProcessed = includeProcessed;
 		grounding.RawSources.assign(rawSources.begin(), rawSources.end());
 		grounding.State =
 			includeProcessed ? AssetGroundingState::WaitingForCatalogue : AssetGroundingState::CopyingRaw;
@@ -247,10 +246,6 @@ namespace studio {
 		FinishProcessed(grounding, client);
 	}
 
-	void PumpAssetGrounding(AssetGrounding &grounding, engine::delivery::AssetClient &client) {
-		PumpAssetGrounding(grounding, &client);
-	}
-
 	void CancelAssetGrounding(AssetGrounding &grounding, engine::delivery::AssetClient *client) {
 		for (const GroundedAssetRequest &request : grounding.Requests) {
 			if (!request.Complete && client != nullptr) {
@@ -258,9 +253,5 @@ namespace studio {
 			}
 		}
 		grounding = AssetGrounding{};
-	}
-
-	void CancelAssetGrounding(AssetGrounding &grounding, engine::delivery::AssetClient &client) {
-		CancelAssetGrounding(grounding, &client);
 	}
 }

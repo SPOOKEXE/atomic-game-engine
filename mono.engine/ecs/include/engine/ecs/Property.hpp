@@ -20,10 +20,70 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace engine::ecs {
+
+	// Whether two values are the same to the last bit. Not `==` where bytes can answer: it calls the
+	// two zeros equal, and a kept minus zero is another simulation.
+	template <class Value> bool SameValue(const Value &held, const Value &wanted) {
+		if constexpr (std::is_trivially_copyable_v<Value>)
+			return std::memcmp(&held, &wanted, sizeof(Value)) == 0;
+		else
+			return held == wanted;
+	}
+
+	// The two types of a pointer-to-member: what holds it, and what it is.
+	template <auto Member> struct FieldOf;
+	// `Component` holds the member and `Value` is its type.
+	template <class C, class V, V C::*Member> struct FieldOf<Member> {
+		using Component = C;
+		using Value = V;
+	};
+
+	// Writes one member of a component, which is how a property's setter does it. A value that is there
+	// already is no write: marking it would wake every reader of the whole component. A new one is
+	// marked without letting a pointer escape, after which replication compares every row for good.
+	//
+	// Usage: `return ecs::WriteField<&Collider::Shape>(store, instance, shape);`
+	//
+	// @return False when the instance does not carry the component.
+	template <auto Member>
+	bool WriteField(Store &store, Entity instance, const typename FieldOf<Member>::Value &value) {
+		using Component = typename FieldOf<Member>::Component;
+		const Component *held = store.Get<Component>(instance);
+		if (held == nullptr) return false;
+		if (!SameValue(held->*Member, value)) store.GetMutableImmediate<Component>(instance)->*Member = value;
+		return true;
+	}
+
+	// The same for a setter that writes more than one member, or works its value out from what is held:
+	// `edit(copy)` changes a copy of the component, which replaces the held one when it differs.
+	//
+	// @return What `edit` returned, or false when the instance does not carry the component. Nothing is
+	//         written after a false.
+	template <class Component, class Edit> bool EditComponent(Store &store, Entity instance, Edit &&edit) {
+		const Component *held = store.Get<Component>(instance);
+		if (held == nullptr) return false;
+		Component next(*held);
+		// The bytes between the members too, or the comparison could tell two equal rows apart.
+		if constexpr (std::is_trivially_copyable_v<Component>)
+			std::memcpy(static_cast<void *>(&next), held, sizeof(Component));
+		if (!edit(next)) return false;
+		held = store.Get<Component>(instance);
+		if (held != nullptr && !SameValue(*held, next))
+			*store.GetMutableImmediate<Component>(instance) = std::move(next);
+		return true;
+	}
+
+	// The same for a property whose first write adds the component: sets `next` unless it is there already.
+	template <class Component> void WriteComponent(Store &store, Entity instance, const Component &next) {
+		const Component *held = store.Get<Component>(instance);
+		if (held == nullptr || !SameValue(*held, next)) store.Set(instance, next);
+	}
 
 	template <auto Member> void Classes::Property(ClassId owner, std::string_view name) {
 		using Component = typename MemberOf<decltype(Member)>::Class;
@@ -53,16 +113,8 @@ namespace engine::ecs {
 			};
 		}
 
-		// The generated setter completes its write here, so no mutable pointer
-		// escapes. Keep this immediate even inside a deferred structural query.
 		descriptor.Set = [](Store &store, Entity instance, const void *value) -> bool {
-			auto *component =
-				static_cast<Component *>(store.GetScopedMutable(instance, Components::Of<Component>()));
-			if (component == nullptr) {
-				return false;
-			}
-			component->*Member = *static_cast<const Value *>(value);
-			return true;
+			return WriteField<Member>(store, instance, *static_cast<const Value *>(value));
 		};
 
 		Declare(owner, descriptor);
@@ -107,19 +159,13 @@ namespace engine::ecs {
 		};
 
 		descriptor.Set = [](Store &store, Entity instance, const void *value) -> bool {
-			auto *component =
-				static_cast<Component *>(store.GetScopedMutable(instance, Components::Of<Component>()));
-			if (component == nullptr) {
-				return false;
-			}
 			// NaN is refused rather than stored: std::clamp passes it through, and a
 			// NaN past the bound check is a value every reader has to defend against.
 			const Value incoming = *static_cast<const Value *>(value);
 			if (std::isnan(incoming)) {
 				return false;
 			}
-			component->*Member = std::clamp(incoming, Low.Value(), High.Value());
-			return true;
+			return WriteField<Member>(store, instance, std::clamp(incoming, Low.Value(), High.Value()));
 		};
 
 		Declare(owner, descriptor);

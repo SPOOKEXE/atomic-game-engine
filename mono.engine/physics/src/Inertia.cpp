@@ -132,9 +132,9 @@ namespace engine::physics {
 	}
 
 	const collision::CompoundHull *
-	CompoundOf(const scene::Collider &collider, const scene::CollisionShapes *shapes) {
-		if (shapes == nullptr || collider.Shape != scene::ShapeKind::Compound) return nullptr;
-		const collision::CompoundHull *compound = shapes->FindCompound(collider.Geometry);
+	CompoundOf(const scene::ColliderShapes &shapes, ecs::Entity owner, const scene::Collider &collider) {
+		if (collider.Shape != scene::ShapeKind::Compound) return nullptr;
+		const collision::CompoundHull *compound = shapes.Of(owner, collider).Compound;
 		return compound != nullptr && compound->Mass.Volume > 0.0f ? compound : nullptr;
 	}
 

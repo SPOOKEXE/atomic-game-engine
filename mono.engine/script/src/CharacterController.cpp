@@ -1,5 +1,6 @@
 // See `CharacterController.hpp`.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -21,18 +22,24 @@
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
+#include <engine/scene/characters/Upright.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/water/WaterField.hpp>
+#include <engine/water/WaterStep.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +62,11 @@ namespace engine::script {
 		// looks down -Z.
 		float YawOf(const Vector3 &direction) {
 			return std::atan2(-direction.X, -direction.Z);
+		}
+
+		// `frame` as a module sees it on a body that stands along `upright`.
+		CFrame AsLevel(const CFrame &frame, const CFrame &upright) {
+			return CFrame(frame.Position) * (upright.Inverse() * frame.RotationOnly());
 		}
 
 		// `frame` turned to face `facing` about +Y, position kept.
@@ -82,8 +94,6 @@ namespace engine::script {
 			frame.Intent = scene::CommandOf(store, humanoid);
 			if (const scene::CharacterState *state = store.Get<scene::CharacterState>(humanoid))
 				frame.State = *state;
-			if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
-				frame.Gravity = gravity->Acceleration;
 			if (const scene::RootMotionDrives *drives = store.Resource<scene::RootMotionDrives>()) {
 				if (const auto drive = drives->Bodies.find(root); drive != drives->Bodies.end()) {
 					frame.RootMotion = drive->second.Linear;
@@ -91,6 +101,59 @@ namespace engine::script {
 				}
 			}
 			return true;
+		}
+
+		// Takes what pulls the character where it is, and turns it on towards standing
+		// that way. The way it stands is what the whole step counts as up.
+		void Stand(ecs::Store &store, const scene::WorldGravity &world, CharacterStepFrame &frame) {
+			const scene::Weight weight = scene::WeightOf(store, world, frame.Root, frame.Frame.Position);
+			frame.OwnUp = scene::HasOwnUp(store, world, frame.Root);
+			// A world that says nothing of gravity still pulls its characters.
+			if (frame.OwnUp || store.HasResource<scene::Gravity>()) frame.Gravity = weight.Pull;
+			if (!frame.OwnUp) return;
+			// One that was never stepped has just been put there, and stands at once.
+			const float most =
+				store.Has<scene::CharacterRoot>(frame.Root)
+					? scene::UprightingStep(scene::TiltFrom(frame.Frame, weight.Up), frame.DeltaTime)
+					: std::numeric_limits<float>::infinity();
+			frame.Frame = scene::Uprighted(frame.Frame, weight.Up, most);
+			frame.Up = frame.Frame.UpVector();
+			frame.Upright = scene::UprightOf(frame.Up);
+			// Nothing under it is written as +Y by whoever let it go.
+			if (!frame.Grounded && frame.GroundNormal == Vector3::YAxis) frame.GroundNormal = frame.Up;
+		}
+
+		// Metres round a character that water is looked for in, past its own size: enough to climb
+		// out of a pool without losing it.
+		constexpr float WATER_MARGIN = 1.5f;
+		// The least cosine between the way a character stands and the way the water lies for it to
+		// swim. One that walks a wall is in no water that lies level.
+		constexpr float WATER_UPRIGHT = 0.7f;
+
+		// Tells `frame` of the water at the character. One that is nowhere near any costs a box test.
+		//
+		// @param last    What `water::PreparedWater` gave.
+		// @param seconds The clock of the waves, or less than zero for this tick's own water.
+		void Wade(
+			ecs::Store &store,
+			const water::WaterField *&last,
+			CharacterStepFrame &frame,
+			double seconds = -1.0
+		) {
+			if (last == nullptr || !frame.Tuning.CanSwim) return;
+			const float half = frame.HalfHeight(), reach = half + WATER_MARGIN;
+			const Vector3 &middle = frame.Frame.Position;
+			if (!last->Reaches(core::AABB::FromCentre(middle, {reach, reach, reach}))) return;
+			std::optional<water::WaterField> then;
+			if (seconds >= 0.0) then = water::CompileWater(store, seconds, scene::TerrainWait::Never);
+			if (!then) last = &water::TickWater(store);
+			const water::WaterField &field = then ? *then : *last;
+			// Where the surface is when it floats, since water moves less the deeper it is.
+			const float over = half * SWIM_FLOAT_LINE;
+			const auto sample = field.Over(middle + frame.Up * over);
+			if (!sample || sample->Up.Dot(frame.Up) < WATER_UPRIGHT) return;
+			frame.Water =
+				CharacterWater{sample->Height + over, sample->Depth, sample->Velocity, sample->Normal};
 		}
 
 		// `ExternalVelocity` after `seconds` of decay. A body in the air has
@@ -106,7 +169,10 @@ namespace engine::script {
 		// The pose `frame` ends the step at: the last move's, turned to the
 		// staged facing.
 		CFrame EndPose(const CharacterStepFrame &frame) {
-			return frame.StagedFacing ? Facing(frame.Frame, *frame.StagedFacing) : frame.Frame;
+			if (!frame.StagedFacing) return frame.Frame;
+			if (!frame.OwnUp) return Facing(frame.Frame, *frame.StagedFacing);
+			const CFrame turned = frame.Upright * Facing(CFrame(), *frame.StagedFacing);
+			return CFrame(frame.Frame.Position) * turned;
 		}
 
 		// The yaw rate that turned `from` into `to` over `seconds`, in (-pi, pi]
@@ -120,6 +186,12 @@ namespace engine::script {
 			while (turn <= -PI)
 				turn += 2.0f * PI;
 			return turn / seconds;
+		}
+
+		// The spin the step gave it: about its own up, and not what righted it.
+		Vector3 SpinOf(const CharacterStepFrame &frame, const CFrame &from, const CFrame &to, float seconds) {
+			if (!frame.OwnUp) return Vector3{0.0f, YawRate(from, to, seconds), 0.0f};
+			return frame.Up * YawRate(AsLevel(from, frame.Upright), AsLevel(to, frame.Upright), seconds);
 		}
 
 		// Keeps `scene::ClimbingAffordance` on `root` matching the surface the
@@ -218,6 +290,21 @@ namespace engine::script {
 			return true;
 		}
 
+		// Tells one that swims which way it wants to go.
+		void TellStroke(CharacterAnimateFrame &frame, const Vector3 &wanted) {
+			static const core::Name SWIMMING("Swimming");
+			if (frame.State == SWIMMING) frame.MoveDirection = wanted;
+		}
+
+		// Turns the pose and the velocity of a character that stands its own way into how
+		// its module is told them.
+		void TellLevel(CharacterAnimateFrame &frame) {
+			const CFrame upright = scene::UprightOf(frame.Frame->UpVector());
+			frame.Frame = AsLevel(*frame.Frame, upright);
+			frame.Velocity = scene::IntoUpright(upright, frame.Velocity);
+			if (frame.MoveDirection) frame.MoveDirection = scene::IntoUpright(upright, *frame.MoveDirection);
+		}
+
 		size_t HandedRequests(const CharacterStepFrame &frame) {
 			return frame.State.RequestCount;
 		}
@@ -225,6 +312,17 @@ namespace engine::script {
 		// The step a character takes with no `Step` bound: level velocity
 		// dropped, gravity kept, no state change.
 		void Fall(CharacterStepFrame &frame) {
+			// Far from everybody, one that swims stays where it is instead of sinking.
+			static const core::Name SWIMMING("Swimming");
+			if (frame.State.Name == SWIMMING) {
+				frame.Velocity = {};
+				return;
+			}
+			if (frame.OwnUp) {
+				const float up = frame.Grounded ? 0.0f : frame.Velocity.Dot(frame.Up);
+				(void)frame.Move(frame.Up * up + frame.Gravity * frame.DeltaTime);
+				return;
+			}
 			const float rising = frame.Grounded ? 0.0f : frame.Velocity.Y;
 			(void)frame.Move(Vector3{0.0f, rising, 0.0f} + frame.Gravity * frame.DeltaTime);
 		}
@@ -240,6 +338,7 @@ namespace engine::script {
 		params.GroundEntity = Grounded ? GroundEntity : ecs::NULL_ENTITY;
 		// The support carries the body once a step, on its first move.
 		params.CarrySupport = Moves == 0;
+		params.Up = Up;
 		Last = physics::MoveCharacter(*World, Root, *Collider, Frame, velocity, DeltaTime, params);
 		LastRequested = velocity;
 		Tuning.StoodHipHeight = Tuning.HipHeight;
@@ -261,6 +360,28 @@ namespace engine::script {
 		if (!(level.Magnitude() > DIRECTION_EPSILON) || !std::isfinite(level.X) || !std::isfinite(level.Z))
 			return;
 		StagedFacing = level.Unit();
+	}
+
+	Vector3 CharacterStepFrame::Told(const Vector3 &world) const {
+		return OwnUp ? scene::IntoUpright(Upright, world) : world;
+	}
+
+	Vector3 CharacterStepFrame::Meant(const Vector3 &told) const {
+		return OwnUp ? Upright.VectorToWorldSpace(told) : told;
+	}
+
+	float CharacterStepFrame::HalfHeight() const {
+		const Vector3 &extent = Collider->Extent;
+		return Collider->Shape == scene::ShapeKind::Capsule ? extent.X + extent.Y : extent.Y;
+	}
+
+	float CharacterStepFrame::Radius() const {
+		const Vector3 &extent = Collider->Extent;
+		return Collider->Shape == scene::ShapeKind::Capsule ? extent.X : std::max(extent.X, extent.Z);
+	}
+
+	CFrame CharacterStepFrame::ToldFrame() const {
+		return OwnUp ? AsLevel(Frame, Upright) : Frame;
 	}
 
 	CharacterControllerBinding::CharacterControllerBinding(Runtime &runtime) : Owner(runtime) {}
@@ -291,9 +412,10 @@ namespace engine::script {
 		// Every module beside the controller under its parent (`PlayerModule`
 		// holds `AnimationGraph` and `Animations`, which `Animate` requires) and
 		// under it, by source key and whether its program is here: an edit to
-		// any of them, or a program arriving on a replica, rebinds.
+		// any of them, or one arriving on a replica, rebinds.
 		uint64_t fingerprint = module.Id * 0x9E3779B97F4A7C15ull;
 		std::vector<ecs::Entity> modules;
+		bool arriving = false;
 		if (module != ecs::NULL_ENTITY) {
 			const ecs::Entity scope =
 				store.ParentOf(module) != ecs::NULL_ENTITY ? store.ParentOf(module) : module;
@@ -311,7 +433,9 @@ namespace engine::script {
 					ActiveSourceOf(store, instance).Id() * 2 +
 					(programs.IsValid() && store.HasComponent(instance, programs) ? 1 : 0);
 				fingerprint = (fingerprint ^ (instance.Id + 0x9E37ull + (source << 20))) * 0x100000001B3ull;
+				arriving = arriving || world::IsArriving(store, instance);
 			});
+			if (arriving) fingerprint = ~fingerprint;
 		}
 		if (Checked && module == Module && fingerprint == Fingerprint) return Bound;
 
@@ -326,9 +450,14 @@ namespace engine::script {
 			runtime->UnbindCharacterController();
 			return false;
 		}
-		// A replica binds once every module's program can be read, as
-		// `RunNewScripts` waits for a script's row; its arrival changes the
-		// fingerprint and rebinds.
+		// A replica binds once every module is there and its program can be read,
+		// as `RunNewScripts` waits for a script; its arrival changes the
+		// fingerprint and rebinds. Until then `script.Parent` may read as nil, and
+		// a bind that raises is not tried again.
+		if (arriving) {
+			runtime->UnbindCharacterController();
+			return false;
+		}
 		if (store.AdoptOnly()) {
 			core::Name path;
 			std::string text, unread;
@@ -338,6 +467,7 @@ namespace engine::script {
 				return false;
 			}
 		}
+		ENGINE_PROFILE_CAT("bind character controller", core::ProfileCategory::Script);
 		std::string error;
 		// A rebind requires the edited sources again rather than handing back
 		// the modules the runtime cached the first time.
@@ -370,10 +500,18 @@ namespace engine::script {
 	bool CharacterControllerBinding::Animate(const CharacterAnimateFrame &frame) {
 		Runtime *runtime = Luau();
 		if (runtime == nullptr || !Bound) return false;
-		if (std::find(Animated.begin(), Animated.end(), frame.Humanoid) == Animated.end())
-			Animated.push_back(frame.Humanoid);
 		std::string error;
-		if (runtime->AnimateCharacter(frame, error)) return true;
+		bool animated;
+		if (std::find(Animated.begin(), Animated.end(), frame.Humanoid) == Animated.end()) {
+			// The first of a world builds the default clips and compiles the
+			// graph, and each loads its own tracks.
+			ENGINE_PROFILE_CAT("set up character animation", core::ProfileCategory::Animation);
+			Animated.push_back(frame.Humanoid);
+			animated = runtime->AnimateCharacter(frame, error);
+		} else {
+			animated = runtime->AnimateCharacter(frame, error);
+		}
+		if (animated) return true;
 		Report(error);
 		return false;
 	}
@@ -427,10 +565,13 @@ namespace engine::script {
 		);
 		// A character in storage (a template rig under ReplicatedStorage,
 		// ServerStorage or StarterPlayer) is not simulated, so it does not step.
-		const auto consider = [&](ecs::Entity row, scene::Humanoid &humanoid) {
+		std::vector<ecs::Entity> outside;
+		const auto consider = [&](ecs::Entity row, const scene::Humanoid &humanoid) {
 			// A row that arrived another way (a delta, a file, a raw `Set`) is
-			// held inside its ceiling here, as every engine write is.
-			(void)scene::ClampHealth(humanoid);
+			// held inside its ceiling below, as every engine write is. Nearly none is
+			// outside, so the rows are read here: a walk that may write them has every
+			// reader of `Humanoid` compare all of them from then on.
+			if (scene::Humanoid held = humanoid; scene::ClampHealth(held)) outside.push_back(row);
 			if (!humanoid.Enabled) return;
 			const ecs::Entity root = humanoid.RootPart == ecs::NULL_ENTITY ? row : humanoid.RootPart;
 			// A rider parked in a wormhole throat is moved by the throat. Its
@@ -450,26 +591,32 @@ namespace engine::script {
 			}
 			due.push_back(character);
 		};
-		store.Query<scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(consider);
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld, scene::Suspended>().Each(consider);
+		for (const ecs::Entity row : outside)
+			(void)scene::ClampHealth(*store.GetMutableImmediate<scene::Humanoid>(row));
 
 		for (const ecs::Entity row : riding)
 			if (scene::CharacterFidelity *fidelity = store.GetMutable<scene::CharacterFidelity>(row))
 				fidelity->LastStepTick = tick;
 
 		const float fixed = static_cast<float>(store.Time().Delta);
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
+		const water::WaterField *water = bound && !due.empty() ? water::PreparedWater(store) : nullptr;
 		size_t stepped = 0;
 		uint32_t stalest = 0;
-		for (const Due &character : due) {
+		const auto step = [&](const Due &character) {
 			CharacterStepFrame frame;
-			if (!Build(store, character.Humanoid, character.Root, frame)) continue;
+			if (!Build(store, character.Humanoid, character.Root, frame)) return;
 			const float delta = fixed * static_cast<float>(character.Ticks);
 			frame.DeltaTime = delta;
 			frame.Tier = character.Tier;
 			frame.ExternalVelocity = Decayed(frame.Tuning, delta);
+			Stand(store, pulls, frame);
 			const CFrame before = frame.Frame;
 			// A dormant character only falls and lands.
 			if (bound && character.Tier != scene::SimulationTier::Dormant) {
-				if (!binding.Step(frame)) continue;
+				Wade(store, water, frame);
+				if (!binding.Step(frame)) return;
 			} else {
 				Fall(frame);
 			}
@@ -483,13 +630,15 @@ namespace engine::script {
 
 			// The commit: pose, velocity, ground facts, facing and state together.
 			const CFrame ended = EndPose(frame);
-			if (scene::Transform *placed = store.GetMutable<scene::Transform>(character.Root))
-				placed->Frame = ended;
-			const scene::Motion motion{frame.Velocity, Vector3{0.0f, YawRate(before, ended, delta), 0.0f}};
-			if (scene::Motion *current = store.GetMutable<scene::Motion>(character.Root))
-				*current = motion;
-			else
+			// One that stands is not written, or every reader of changes would hear of it.
+			if (const auto *placed = store.Get<scene::Transform>(character.Root);
+				placed != nullptr && std::memcmp(&placed->Frame, &ended, sizeof(ended)) != 0)
+				store.GetMutable<scene::Transform>(character.Root)->Frame = ended;
+			const scene::Motion motion{frame.Velocity, SpinOf(frame, before, ended, delta)};
+			if (const auto *current = store.Get<scene::Motion>(character.Root); current == nullptr)
 				store.Set(character.Root, motion);
+			else if (std::memcmp(current, &motion, sizeof(motion)) != 0)
+				*store.GetMutableImmediate<scene::Motion>(character.Root) = motion;
 
 			scene::Humanoid committed = frame.Tuning;
 			committed.Grounded = frame.Grounded;
@@ -501,7 +650,8 @@ namespace engine::script {
 				0)
 				store.Set(character.Humanoid, committed);
 
-			const Vector3 level{frame.Velocity.X, 0.0f, frame.Velocity.Z};
+			const Vector3 told = frame.Told(frame.Velocity);
+			const Vector3 level{told.X, 0.0f, told.Z};
 			scene::CommitCharacterState(
 				store, character.Humanoid, frame.StagedState, delta, HandedRequests(frame), level.Magnitude()
 			);
@@ -509,12 +659,25 @@ namespace engine::script {
 			const bool climbing = scene::CharacterStateOf(store, character.Humanoid) == ClimbingState();
 			SetClimbing(store, character.Root, climbing ? frame.Climbed : ecs::NULL_ENTITY);
 			if (frame.Moves > 0) (void)physics::PushCharacterContacts(store, frame.Last, frame.LastRequested);
+		};
+		{
+			ENGINE_PROFILE_CAT("step characters", core::ProfileCategory::Script);
+			for (const Due &character : due) {
+				if (store.Has<scene::CharacterRoot>(character.Root)) {
+					step(character);
+					continue;
+				}
+				// Its first step also makes the rows a character is committed to.
+				ENGINE_PROFILE_CAT("first step of a character", core::ProfileCategory::Script);
+				step(character);
+			}
 		}
 
 		// Outside the walk: a structural change per root that lacked the tag.
 		for (const Due &character : due)
 			if (!store.Has<scene::CharacterRoot>(character.Root))
 				store.Set(character.Root, scene::CharacterRoot{});
+		if (!due.empty()) ENGINE_DELTA_ROWS("script.characters.step", due.size(), stepped);
 		// The most ticks any step this tick covered: the movement staleness.
 		core::Metrics::SetGauge("character.step.staleness_ticks", stalest);
 		core::Metrics::SetGauge("character.step.stepped", static_cast<double>(stepped));
@@ -535,6 +698,7 @@ namespace engine::script {
 		std::vector<CharacterAnimateFrame> frames;
 		const float fixed = static_cast<float>(store.Time().Delta);
 		const uint64_t tick = store.Time().Tick;
+		const scene::WorldGravity pulls = scene::WorldGravityOf(store);
 		const ecs::ClassId animatorClass = scene::AnimatorClass();
 		// Only characters in Workspace animate, as Roblox runs `Animate` only
 		// there; a template rig in storage costs nothing. Nor does one that rests.
@@ -569,11 +733,16 @@ namespace engine::script {
 				} else {
 					frame.State = core::Name(scene::INITIAL_CHARACTER_STATE);
 				}
+				TellStroke(frame, humanoid.MoveDirection);
+				if (frame.Frame && scene::HasOwnUp(store, pulls, root)) TellLevel(frame);
 				frames.push_back(frame);
 			}
 		);
-		for (const CharacterAnimateFrame &frame : frames)
-			binding.Animate(frame);
+		{
+			ENGINE_PROFILE_CAT("animate characters", core::ProfileCategory::Script);
+			for (const CharacterAnimateFrame &frame : frames)
+				binding.Animate(frame);
+		}
 		core::Metrics::SetGauge(
 			"character.animate.microseconds",
 			std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count()
@@ -688,10 +857,13 @@ namespace engine::script {
 		frame.DeltaTime = seconds;
 		frame.Predicting = true;
 		frame.ExternalVelocity = Decayed(character.Humanoid, seconds);
-		if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
-			frame.Gravity = gravity->Acceleration;
+		// Nobody steps a replica, so its marks are brought up to date here.
+		scene::SyncGravityControllers(store);
+		Stand(store, scene::WorldGravityOf(store), frame);
 		const CFrame before = frame.Frame;
 		if (bound) {
+			const water::WaterField *water = water::PreparedWater(store);
+			Wade(store, water, frame, character.WaterSeconds);
 			if (!binding.Step(frame)) return false;
 		} else {
 			Fall(frame);
@@ -700,13 +872,14 @@ namespace engine::script {
 		const CFrame ended = EndPose(frame);
 		character.Frame = ended;
 		character.Velocity = frame.Velocity;
-		character.Angular = Vector3{0.0f, YawRate(before, ended, seconds), 0.0f};
+		character.Angular = SpinOf(frame, before, ended, seconds);
 		character.Humanoid.StoodHipHeight = frame.Tuning.StoodHipHeight;
 		character.Humanoid.Grounded = frame.Grounded;
 		character.Humanoid.GroundNormal = frame.GroundNormal;
 		character.Humanoid.GroundEntity = frame.Grounded ? frame.GroundEntity : ecs::NULL_ENTITY;
 		character.Humanoid.MoveDirection = intent.Move;
 		character.Humanoid.ExternalVelocity = frame.ExternalVelocity;
+		character.ByWater = frame.Water.has_value();
 
 		CommitPredicted(character.State, frame.StagedState, HandedRequests(frame), seconds);
 		return true;
@@ -730,6 +903,11 @@ namespace engine::script {
 		frame.StateElapsed = character.State.Elapsed;
 		frame.Frame = character.Frame;
 		frame.Velocity = character.Velocity;
+		TellStroke(frame, character.Humanoid.MoveDirection);
+		if (const scene::Humanoid *row = store.Get<scene::Humanoid>(humanoid)) {
+			const ecs::Entity root = row->RootPart == ecs::NULL_ENTITY ? humanoid : row->RootPart;
+			if (scene::HasOwnUp(store, scene::WorldGravityOf(store), root)) TellLevel(frame);
+		}
 		frame.Grounded = character.Humanoid.Grounded;
 		frame.Predicting = true;
 		frame.DeltaTime = std::isfinite(seconds) ? std::max(seconds, 0.0f) : 0.0f;

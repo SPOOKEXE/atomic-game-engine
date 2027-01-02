@@ -40,6 +40,7 @@
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/spatial/ProxyTree.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -883,7 +884,7 @@ namespace engine::physics {
 		//
 		// @return `true` when the static set is known to be out of date.
 		bool StaticDirty() const {
-			return StaticStale;
+			return StaticStale || !Reshaped.empty();
 		}
 
 		// The store version observed by the last broadphase sync. A read query
@@ -1217,6 +1218,21 @@ namespace engine::physics {
 		// The sleepers woken since the static index was last looked at.
 		std::vector<ecs::Entity> Woken;
 
+		// Colliders whose geometry was fitted anew since then. The index still
+		// points at what they had.
+		std::vector<ecs::Entity> Reshaped;
+
+		// How many colliders are somebody's own and stay out of the shared world,
+		// and what the walk that counted them was charged, for as long as `Key`
+		// repeats. Smooth ground makes hundreds of such roots.
+		struct LocalColliderCounts {
+			std::array<uint64_t, 5> Key{};
+			size_t Total = 0;
+			size_t Dynamic = 0;
+			uint64_t Work = 0;
+		};
+		LocalColliderCounts LocalColliders;
+
 		// Set when the static set or the exclusions changed, so `Publish` asks
 		// again whether each pair with a sleeper may still touch. Pairs at rest
 		// are asked by name; see `RestingTouches`.
@@ -1245,6 +1261,8 @@ namespace engine::physics {
 		// what keeps the static index from being rebuilt every tick in a store
 		// whose dirty bits nobody clears.
 		uint64_t StaticChangeVersion = 0;
+		// The writes of `PhysicsProperties` and `Surface` seen by the last static sync.
+		uint64_t StaticSurfaceVersion = 0;
 
 		uint64_t DynamicRebuildCount = 0;
 		uint64_t StaticRebuildCount = 0;

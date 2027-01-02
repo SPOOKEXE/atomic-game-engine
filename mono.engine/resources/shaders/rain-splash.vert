@@ -19,6 +19,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	vec4 CameraUp;
 	// x the clock, y the ring's capacity, z the crown's life, w the ring's.
 	vec4 Clock;
+	// xyz the way up at the camera.
+	vec4 WorldUp;
 } frame;
 
 layout(location = 0) out vec2 outCorner;
@@ -35,14 +37,15 @@ void main() {
 	vec2 corner = vec2((gl_VertexIndex & 1) == 0 ? -1.0 : 1.0, (gl_VertexIndex & 2) == 0 ? -1.0 : 1.0);
 	outCorner = corner;
 	outKindAge = vec2(float(kind), age / life);
-	if (facing.w <= 0.0 || age < 0.0 || age > life || splash >= uint(frame.Clock.y)) {
+	// Dry ground and leaves throw drops up and show no ring.
+	if (facing.w <= 0.0 || (kind == 1u && facing.w < 1.0) || age < 0.0 || age > life || splash >= uint(frame.Clock.y)) {
 		gl_Position = vec4(-4.0, -4.0, 0.0, 1.0);
 		outWorldPosition = placed.xyz;
 		return;
 	}
 	// Rain mostly lands on level ground, so both stand on world up: the
 	// direction back up the fall would tilt a ring into the floor in wind.
-	vec3 up = vec3(0.0, 1.0, 0.0);
+	vec3 up = frame.WorldUp.xyz;
 	vec3 world;
 	if (kind == 0u) {
 		// The crown stands on the surface, six centimetres across.

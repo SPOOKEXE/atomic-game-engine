@@ -1,6 +1,7 @@
 #include "HeldCharacters.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -19,6 +20,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 
@@ -201,12 +203,12 @@ namespace engine::physics {
 					body,
 					scene::RagdollBody{controller, limbs[at].Bone, limb.Offset, static_cast<uint32_t>(at)}
 				);
-				store.GetMutable<scene::Visual>(body)->Transparency = 1.0f;
-				scene::RigidBody *weight = store.GetMutable<scene::RigidBody>(body);
+				store.GetMutableImmediate<scene::Visual>(body)->Transparency = 1.0f;
+				scene::RigidBody *weight = store.GetMutableImmediate<scene::RigidBody>(body);
 				weight->Mass = std::max(mass, 0.1f) * limb.MassShare / shares;
 				weight->LinearDamping = LIMB_LINEAR_DAMPING;
 				weight->AngularDamping = LIMB_ANGULAR_DAMPING;
-				scene::Collider *collider = store.GetMutable<scene::Collider>(body);
+				scene::Collider *collider = store.GetMutableImmediate<scene::Collider>(body);
 				collider->Layer = hold.Layer;
 				collider->Mask = hold.Mask;
 				store.Set(
@@ -277,7 +279,14 @@ namespace engine::physics {
 
 			CFrame from = RootOf(store, bodies.front());
 			from.Position = store.Get<scene::Transform>(bodies.front())->Frame.Position;
-			const std::optional<CFrame> at = FindGetUpFrame(store, root, from, hold->Mask, ignored);
+			const std::optional<CFrame> at = FindGetUpFrame(
+				store,
+				root,
+				from,
+				hold->Mask,
+				ignored,
+				scene::WeightOf(store, scene::WorldGravityOf(store), root, from.Position).Up
+			);
 			if (!at) return false;
 			const Vector3 velocity = WholeVelocity(store, bodies);
 			for (const Entity body : bodies)
@@ -384,6 +393,7 @@ namespace engine::physics {
 		const std::vector<Entity> controllers = Controllers(store);
 		if (controllers.empty()) return 0;
 		ENGINE_PROFILE_CAT("character.ragdolls.carry", core::ProfileCategory::Physics);
+		ENGINE_DELTA("physics.characters.ragdolls.carry");
 		static const core::Name LIMP(scene::RAGDOLL_STATE);
 		size_t carried = 0;
 		for (const Entity controller : controllers) {

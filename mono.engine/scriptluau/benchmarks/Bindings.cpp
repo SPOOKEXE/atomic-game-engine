@@ -13,10 +13,13 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 #include <engine/testing/Bench.hpp>
 
+#include <stdexcept>
 #include <string_view>
 
 TEST_SUITE_ID("engine.scriptluau.bench.bindings")
@@ -226,6 +229,27 @@ BENCH("C++ to Luau · 10000 Vector3 field reads, sums and Dot calls", 20) {
 	}
 }
 
+// The other value types: fields, a draw from a stream and a curve, which every
+// loop over places or colours asks for.
+BENCH("C++ to Luau · 10000 Vector2, Random and NumberSequence reads", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.values");
+		Consume(
+			Run(store, R"(
+			local a, dice, curve, total = Vector2.new(3, 4), Random.new(7), NumberSequence.new(1, 1), 0
+			for _ = 1, 10000 do
+				total += a.X + a.Y + curve:Evaluate(0.5)
+				if dice:NextNumber() >= 1 then error('draw') end
+			end
+			assert(total == 80000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
 // What a small per-actor script does each beat: read an attribute, write it
 // back, read a property.
 BENCH("C++ to Luau · 10000 attribute reads and writes", 20) {
@@ -322,4 +346,205 @@ BENCH("C++ to Luau · NoiseGridAsync start poll end", 20) {
 		Store store("bench.luau.compute");
 		Consume(RunNoiseGrid(store) ? 1 : 0);
 	}
+}
+
+// The calls that take a name and only ask: a child, an attribute and a tag that
+// are there, a child that is not, and a class.
+BENCH("C++ to Luau · 50000 lookups by name", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.lookups");
+		Consume(
+			Run(store, R"(
+			local part = Instance.new('Part')
+			local child = Instance.new('Part')
+			child.Name = 'Handle'
+			child.Parent = part
+			part:SetAttribute('Phase', 1)
+			part:AddTag('Tool')
+			part:AddTag('Missing')
+			for _ = 1, 10000 do
+				if part:FindFirstChild('Handle') ~= child or part:FindFirstChild('Missing') then error('child') end
+				if part:GetAttribute('Phase') ~= 1 or not part:HasTag('Tool') then error('part') end
+				if not part:IsA('BasePart') then error('class') end
+			end
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+// A drive that tells its paint something every tick: parts with a shader of a
+// usual length, in a world that holds the shaders of a whole demo.
+BENCH("C++ to Luau · 10000 SetMaterialParameter calls, 48 shaders", 20) {
+	Prepare();
+	(void)engine::scene::ShaderScriptClass();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.material");
+		const auto runtime = MakeLuauRuntime(store);
+		const bool finished = runtime->Run(R"(
+			local lines = {'#pragma parameter float wetness = 0', '#pragma parameter vec3 tint = 1, 1, 1'}
+			for line = 1, 200 do
+				table.insert(lines, '\tcolour += texture(noise, uv * ' .. line .. '.0).rgb * 0.01;')
+			end
+			local text = table.concat(lines, '\n')
+			for index = 1, 48 do
+				local shader = Instance.new('ShaderScript')
+				shader.Name = 'Paint' .. index
+				shader.Source = text
+				shader.Parent = game:GetService('Lighting')
+			end
+			local part = Instance.new('MeshPart')
+			local material = Instance.new('Material')
+			material.Shader = 'Paint31'
+			material.Parent = part
+			part.Parent = workspace
+			for index = 1, 10000 do
+				part:SetMaterialParameter('wetness', index / 10000)
+			end
+		)");
+		// A script that stops early would read as a fast call.
+		if (!finished) {
+			throw std::runtime_error(runtime->LastError());
+		}
+	}
+}
+
+namespace {
+	// A town that a script counts four times a second: 2,900 models under the
+	// workspace, and one part that is the last of them.
+	struct Counted {
+		Store World{"bench.luau.children"};
+		std::unique_ptr<engine::script::Runtime> Script;
+
+		explicit Counted(engine::script::HostRole role, std::string_view body) {
+			Prepare();
+			(void)engine::scene::EditableMeshClass();
+			(void)engine::scene::InstallServices(World);
+			engine::script::RuntimeLimits limits;
+			limits.Role = role;
+			Script = MakeLuauRuntime(World, limits);
+			Require(Script->Run(R"(
+				for index = 1, 580 do
+					for tree = 1, 4 do
+						local model = Instance.new('Model')
+						model.Name = 'Tree'
+						model.Parent = workspace
+					end
+					local house = Instance.new('Model')
+					house.Name = `House {index}`
+					house.Parent = workspace
+				end
+				local last = Instance.new('Part')
+				last.Name = 'Dungeon floor'
+				last.Parent = workspace
+			)"));
+			Require(Script->Run(body));
+		}
+
+		void Require(bool finished) const {
+			if (!finished) throw std::runtime_error(Script->LastError());
+		}
+
+		void Beat(int ticks) {
+			for (int tick = 0; tick < ticks; tick++) {
+				World.ClearChanges();
+				World.AdvanceTick(1.0f / 60.0f);
+				Require(Script->Heartbeat(1.0f / 60.0f));
+			}
+		}
+	};
+
+	constexpr std::string_view COUNT_HOUSES = R"(
+		game:GetService('RunService').Heartbeat:Connect(function()
+			local here = 0
+			for _, child in workspace:GetChildren() do
+				if string.sub(child.Name, 1, 6) == 'House ' then here += 1 end
+			end
+			if here ~= 580 then error(`{here} houses`) end
+		end)
+	)";
+	constexpr std::string_view ASK_CLASS = R"(
+		local children = workspace:GetChildren()
+		game:GetService('RunService').Heartbeat:Connect(function()
+			local parts = 0
+			for _, child in children do
+				if child:IsA('BasePart') then parts += 1 end
+			end
+			if parts ~= 1 then error(`{parts} parts`) end
+		end)
+	)";
+	constexpr std::string_view MOVE_PARTS = R"(
+		local parts, frames = {}, {}
+		for index = 1, 2000 do
+			local part = Instance.new('Part')
+			part.Anchored = true
+			part.Parent = workspace
+			parts[index] = part
+		end
+		local beat = 0
+		game:GetService('RunService').Heartbeat:Connect(function()
+			beat += 1
+			for index = 1, #parts do frames[index] = CFrame.new(index, beat, 0) end
+			workspace:BulkMoveTo(parts, frames)
+		end)
+	)";
+	constexpr std::string_view MOVE_VERTICES = R"(
+		local mesh = Instance.new('EditableMesh')
+		local corners = table.create(3000)
+		for index = 1, 3000 do corners[index] = mesh:AddVertex(Vector3.new(index, 0, 0)) end
+		local beat = 0
+		game:GetService('RunService').Heartbeat:Connect(function()
+			beat += 1
+			for index, corner in corners do
+				if not mesh:SetVertexPosition(corner, Vector3.new(index, beat, 0)) then error('no vertex') end
+			end
+		end)
+	)";
+	constexpr std::string_view FIND_LAST = R"(
+		game:GetService('RunService').Heartbeat:Connect(function()
+			if workspace:FindFirstChild('Dungeon floor') == nil then error('no floor') end
+		end)
+	)";
+	constexpr std::string_view FIND_FIRST = R"(
+		game:GetService('RunService').Heartbeat:Connect(function()
+			if workspace:FindFirstChild('Tree') == nil then error('no tree') end
+		end)
+	)";
+}
+
+BENCH("C++ to Luau · names of 2900 children, as a client", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), COUNT_HOUSES);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · names of 2900 children, as a server", 20) {
+	static Counted town(engine::script::HostRole{.Server = true}, COUNT_HOUSES);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · FindFirstChild, the last of 2900, as a client", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), FIND_LAST);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · FindFirstChild, the first of 2900, as a client", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), FIND_FIRST);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · IsA of 2900 children", 20) {
+	static Counted town(engine::script::HostRole::OfClient(), ASK_CLASS);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · BulkMoveTo of 2000 parts", 20) {
+	static Counted town(engine::script::HostRole{.Server = true}, MOVE_PARTS);
+	town.Beat(20);
+}
+
+BENCH("C++ to Luau · 3000 SetVertexPosition calls", 20) {
+	static Counted town(engine::script::HostRole{.Server = true}, MOVE_VERTICES);
+	town.Beat(20);
 }

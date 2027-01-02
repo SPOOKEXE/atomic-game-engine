@@ -13,6 +13,7 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -1069,8 +1070,6 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	view.SpatialStoreIdentity = world.Identity();
 	view.SpatialSnapshotSequence = 42;
 	view.SnapshotLayersKnown = true;
-	view.SnapshotScreenExpected = missingScreenHook || screenOnly;
-	view.SnapshotSpatialExpected = !screenOnly && !noGui && !unexpectedSpatial;
 	view.SnapshotScreenCommands = missingScreenHook || screenOnly;
 	view.SnapshotSpatialCommands = !emptyInterface && !screenOnly && !noGui && !unexpectedSpatial;
 	view.CaptureSpatialDepth = true;
@@ -1103,7 +1102,6 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 		prior.Operations = {begin, end};
 		interface.Submit(prior, {64, 64}, {64, 64}, world);
 		view.SpatialSnapshotSequence = 41;
-		view.SnapshotScreenExpected = true;
 		view.SnapshotScreenCommands = true;
 		view.SnapshotSpatialCommands = false;
 		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, &interface, false).Submitted);
@@ -1115,7 +1113,6 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 		CHECK(std::to_integer<uint8_t>(before.Bytes[32 * before.RowStrideBytes + 32 * 4 + 3]) > 0);
 		interface.Submit(list, {64, 64}, {64, 64}, world);
 		view.SpatialSnapshotSequence = 42;
-		view.SnapshotScreenExpected = false;
 		view.SnapshotScreenCommands = false;
 	}
 	const auto submitted = fixture.Render.Render(std::span(&view, 1), overlay, hook, false);
@@ -1273,6 +1270,64 @@ TEST_CASE("repainting only the host interface keeps the published scene texture"
 	for (int repaint = 0; repaint < 3; repaint++)
 		CHECK(draw({.HostInterface = true}) == drawn);
 	CHECK(draw({.Scene = true}) != drawn);
+}
+
+TEST_CASE("repaints of the host leave the last timed picture of a still world", "[render][gpu]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Timed()) SKIP("this device has no GPU timestamps");
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("still-world-pipeline");
+	REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
+	const auto backend = fixture.Render.Backend();
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 7;
+	view.WorldName = core::Name("still-world");
+	view.Pipeline = pipelineName;
+	render::OverlayImage overlay;
+	fixture.Render.SetProfiling(render::ProfilingTier::Full);
+	core::GpuFrameGraph::SetEnabled(true);
+	const auto read = [&](render::PresentationDamage damage, int frames) {
+		// Device frames that closed, and how many of them drew a world.
+		std::pair<uint32_t, uint32_t> closed{0, 0};
+		for (int frame = 0; frame < frames; frame++) {
+			view.Damage = damage;
+			REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(backend.Device)));
+			core::GpuFrameSample sample;
+			core::GpuFrameGraph::Drain(sample);
+			closed.first += sample.Frames;
+			closed.second += std::ranges::count_if(sample.Spans, [](const core::FrameSpan &span) {
+				return span.Name == "gpu tonemap" || span.Name == "gpu frame";
+			});
+		}
+		return closed;
+	};
+	for (const bool precise : {true, false}) {
+		INFO(precise);
+		core::GpuFrameGraph::SetPrecise(precise);
+		// Takes in what the frames before left on the device.
+		(void)read({.Scene = true}, 5);
+		(void)read({.HostInterface = true}, 1);
+		// One picture in four, however many repaints lie between them.
+		uint32_t pictures = 0;
+		for (int picture = 0; picture < 8; picture++) {
+			const auto drawn = read({.Scene = true}, 1), repainted = read({.HostInterface = true}, 5);
+			CHECK(drawn.first == drawn.second);
+			CHECK(repainted.first == repainted.second);
+			pictures += drawn.second + repainted.second;
+		}
+		CHECK(pictures == 2);
+	}
+	core::GpuFrameGraph::SetPrecise(false);
+	core::GpuFrameGraph::SetEnabled(false);
 }
 
 TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gpu][particle-light]") {

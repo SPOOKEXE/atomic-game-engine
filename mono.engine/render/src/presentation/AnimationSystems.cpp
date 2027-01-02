@@ -2,6 +2,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/Animation.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
@@ -13,6 +14,7 @@ namespace engine::render {
 			});
 			scheduler.SetCategory("evaluate-animations", core::ProfileCategory::Animation);
 		}
+		scene::RegisterFaceSystem(scheduler);
 		// Limp bones over whatever animation wrote, before anything reads a bone.
 		if (!scheduler.HasSystem("pose-ragdolls", ecs::Phase::PreRender)) {
 			scheduler.Add(

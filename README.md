@@ -15,7 +15,7 @@
 
 ## Version
 
-Current Version: **v0.27.0**
+Current Version: **v0.28.0**
 
 Project Start Date: **1st August 2026**
 
@@ -28,7 +28,7 @@ Project Start Date: **1st August 2026**
 - **Node Systems:** Integrated node systems for graph-based operational work. Works like Blueprints.
 - **Multi-Deployment:** Play singleplayer, LAN, Peer2Peer and online. The architecture supports them all.
 - **Sandboxed:** You download the engine then play any game.
-- **Multi-Platform:** Windows, Linux, MacOS, Android, IOS and VR.
+- **Multi-Platform:** Windows, Linux and macOS, with an early browser client. Android, iOS and VR are planned.
 - **Permissive License:** You can do a lot of things with this engine, with attribution of course.
 
 ## Demos
@@ -72,4 +72,28 @@ Refer to `ROADMAP.md` for what was done and we plan to do. Older completed items
 
 ## License
 
-[`Mozilla Public License 2.0 (MLP2.0)`](LICENSE)
+[`Atomic Game Engine License, Version 1.0`](LICENSE)
+
+## Platform Distributor Fee
+
+### Single-users and game companies
+
+Project releases are free for all users and companies, including monetized
+single projects.
+
+Only atomic-engine-specific game distribution platforms need to pay a fee
+(i.e. what Roblox is to their Roblox game engine). A `platform distributor`
+license is required before operating a platform that hosts 50 or more
+distinct third-party `atomic-game-engine` games and monetizes them,
+directly or indirectly (for example by selling games, or by charging
+creators a platform fee). A studio publishing only its own games, and a
+free non-monetized showcase, do not need one.
+
+For a platform license, please contact @SPOOKEXE. The fee is 10% of the
+platform operator's gross revenue from those games, as defined in
+[`LICENSE`](LICENSE).
+
+We play no part in how your platform operates but monetization changes
+that affect the fee require contact first.
+
+This applies to previous and future code versions.

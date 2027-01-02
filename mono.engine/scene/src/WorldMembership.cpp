@@ -1,8 +1,10 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -11,7 +13,9 @@
 #include <engine/scene/characters/Characters.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -24,7 +28,8 @@ namespace engine::scene {
 		using ecs::Store;
 		using ParentEntry = WorldMembershipMemo::ParentEntry;
 
-		// Past this many changed tree rows a full walk is the cheaper answer.
+		// Up to this many moved rows are always answered one by one. Past it, and
+		// past half of the tree, a full walk is the cheaper answer.
 		constexpr size_t LOCAL_SYNC_LIMIT = 4096;
 
 		// A walk's next row, whether its parent is presented, and the nearest
@@ -114,32 +119,6 @@ namespace engine::scene {
 				   store.HasComponent(entity, classes.Flag) && store.IsA(entity, classes.Viewport);
 		}
 
-		// The nearest physics-enabled ViewportFrame at or above `entity`.
-		Entity NearestSubRoot(const Store &store, Entity entity, const RootClasses &classes) {
-			if (!classes.Flag.IsValid()) return NULL_ENTITY;
-			for (Entity at = entity; at != NULL_ENTITY; at = store.ParentOf(at))
-				if (IsSubRoot(store, at, classes)) return at;
-			return NULL_ENTITY;
-		}
-
-		// Whether `entity` is a ViewportFrame or inside one.
-		bool InViewport(const Store &store, Entity entity, ecs::ClassId viewport) {
-			if (!viewport.IsValid()) return false;
-			for (Entity at = entity; at != NULL_ENTITY; at = store.ParentOf(at))
-				if (store.IsA(at, viewport)) return true;
-			return false;
-		}
-
-		// Whether `entity` is Workspace or under it. A world with no Workspace
-		// has no storage to tell apart, so everything in it is in the world.
-		bool InWorld(const Store &store, Entity entity, Entity workspace) {
-			if (workspace == NULL_ENTITY) return true;
-			for (Entity at = entity; at != NULL_ENTITY; at = store.ParentOf(at)) {
-				if (at == workspace) return true;
-			}
-			return false;
-		}
-
 		// Queues `entity` to carry or lose the markers. Structural writes wait
 		// until the walk is over. `inside` is `inWorld` in a world that has a
 		// Workspace, and false in one that has none.
@@ -180,33 +159,50 @@ namespace engine::scene {
 			}
 		}
 
-		// Records `row`'s parent. An entry already in `Parents` is updated in
-		// place; a new one waits in `NewParents` until `SettleParents`.
-		void RememberParent(WorldMembershipMemo &memo, uint64_t row, uint64_t parent) {
+		// Queues a row that is no longer an instance to lose every marker.
+		void QueueClears(const Store &store, Entity entity) {
+			if (store.Has<OutsideWorld>(entity)) Clears().push_back(entity);
+			if (store.Has<InsideWorld>(entity)) EnterClears().push_back(entity);
+			if (store.Has<Unpresented>(entity)) HideClears().push_back(entity);
+			if (store.Has<PhysicsRoot>(entity)) RootClears().push_back(entity);
+			if (store.Has<PhysicsRootMember>(entity)) MemberClears().push_back(entity);
+		}
+
+		// The entry of `row` in `Parents`, or null.
+		ParentEntry *KnownParent(WorldMembershipMemo &memo, uint64_t row) {
 			const auto known = std::lower_bound(
 				memo.Parents.begin(), memo.Parents.end(), row, [](const ParentEntry &entry, uint64_t key) {
 					return entry.Row < key;
 				}
 			);
-			if (known != memo.Parents.end() && known->Row == row)
+			return known != memo.Parents.end() && known->Row == row ? &*known : nullptr;
+		}
+
+		// Records `row`'s parent. An entry already in `Parents` is updated in
+		// place; a new one waits in `NewParents` until `SettleParents`.
+		void RememberParent(WorldMembershipMemo &memo, uint64_t row, uint64_t parent) {
+			if (ParentEntry *known = KnownParent(memo, row); known != nullptr)
 				known->Parent = parent;
 			else
 				memo.NewParents.push_back({row, parent});
 		}
 
-		// Sorts the entries `RememberParent` queued into `Parents`. A row
-		// queued twice in one sync was given the same parent both times.
+		// Records whether `row` is a ViewportFrame, and one with physics.
+		void RememberViewport(WorldMembershipMemo &memo, uint64_t row, bool viewport, bool subRoot) {
+			if (viewport)
+				memo.Viewports[row] = subRoot;
+			else if (!memo.Viewports.empty())
+				memo.Viewports.erase(row);
+		}
+
+		// Sorts the entries `RememberParent` queued into `Parents`. A sync that
+		// walks no row twice queues none twice.
 		void SettleParents(WorldMembershipMemo &memo) {
 			if (memo.NewParents.empty()) return;
 			const auto byRow = [](const ParentEntry &a, const ParentEntry &b) { return a.Row < b.Row; };
 			std::sort(memo.NewParents.begin(), memo.NewParents.end(), byRow);
-			const auto last = std::unique(
-				memo.NewParents.begin(),
-				memo.NewParents.end(),
-				[](const ParentEntry &a, const ParentEntry &b) { return a.Row == b.Row; }
-			);
 			const size_t kept = memo.Parents.size();
-			memo.Parents.insert(memo.Parents.end(), memo.NewParents.begin(), last);
+			memo.Parents.insert(memo.Parents.end(), memo.NewParents.begin(), memo.NewParents.end());
 			std::inplace_merge(
 				memo.Parents.begin(),
 				memo.Parents.begin() + static_cast<ptrdiff_t>(kept),
@@ -241,6 +237,7 @@ namespace engine::scene {
 				const bool viewport = classes.Viewport.IsValid() && store.IsA(current.Row, classes.Viewport);
 				const bool presented = inWorld || current.Presented || viewport;
 				const bool subRoot = viewport && IsSubRoot(store, current.Row, classes);
+				RememberViewport(memo, current.Row.Id, viewport, subRoot);
 				const bool physicsRoot = subRoot || (workspace != NULL_ENTITY && current.Row == workspace);
 				Decide(
 					store,
@@ -312,8 +309,10 @@ namespace engine::scene {
 
 		void FullWalk(Store &store, WorldMembershipMemo &memo, Entity workspace) {
 			ENGINE_PROFILE_CAT("world membership.walk", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.membership.tree.walk");
 			memo.Parents.clear();
 			memo.NewParents.clear();
+			memo.Viewports.clear();
 			const RootClasses classes = FindRootClasses();
 			store.Each<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
 				if (hierarchy.Parent != NULL_ENTITY) return;
@@ -364,73 +363,118 @@ namespace engine::scene {
 			return flag.IsValid() ? store.ComponentMembershipVersion(flag) : 0;
 		}
 
-		// Whether every instance class gained or lost since the last sync came
-		// with a `Hierarchy` gained or lost on the same row, which is what
-		// creating or destroying an instance does. A class taken from or given
-		// to a row that stays an instance breaks the match, and walks.
-		bool ClassesFollowInstances(const Store &store, const WorldMembershipMemo &memo) {
-			const uint64_t classes =
-				store.ComponentMembershipVersion<ecs::InstanceClass>() - memo.ClassMembership;
-			const uint64_t rows = store.ComponentMembershipVersion<Hierarchy>() - memo.HierarchyMembership;
-			return classes == rows;
+		// Takes every row whose answer may have moved since the last sync, sorted
+		// by id and each named once: rows that gained or lost their tree node,
+		// their class or the physics tag, and rows whose node or class was
+		// written. The journal keeps the writes a clear took away, and the change
+		// lists hold the ones since.
+		//
+		// @return False when the list is not whole, and every row has to be read.
+		bool TakeChanged(Store &store, std::vector<Entity> &changed) {
+			static const core::Name READER("scene.WorldMembership");
+			const std::array<ecs::ComponentId, 3> subjects{
+				ecs::Components::Of<Hierarchy>(),
+				ecs::Components::Of<ecs::InstanceClass>(),
+				ViewportPhysicsFlag()
+			};
+			const std::span<const ecs::ComponentId> all(subjects);
+			const bool complete = ecs::TakeMembership(
+				store, READER, all.first(subjects[2].IsValid() ? 3 : 2), changed, all.first(2)
+			);
+			if (!complete) return false;
+			for (const std::span<const Entity> written :
+				 {store.ChangedEntitiesOf<Hierarchy>(), store.ChangedEntitiesOf<ecs::InstanceClass>()})
+				changed.insert(changed.end(), written.begin(), written.end());
+			std::sort(changed.begin(), changed.end(), [](Entity a, Entity b) { return a.Id < b.Id; });
+			changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+			return true;
 		}
 
-		// Re-decides only subtrees whose root changed parent, plus instances
-		// created since the last sync that still have no parent. False, having
-		// changed nothing, when the change records cannot say what moved.
-		bool LocalSync(Store &store, WorldMembershipMemo &memo, Entity workspace) {
-			if (store.ComponentClearedChangeVersion<Hierarchy>() > memo.HierarchyWrites ||
-				FlagMembership(store) != memo.PhysicsFlagMembership ||
-				store.ComponentChangeVersion<ecs::InstanceClass>() != memo.ClassWrites ||
-				!ClassesFollowInstances(store, memo) || workspace.Id != memo.Workspace)
-				return false;
-			std::vector<Entity> moved;
-			bool overflow = false;
-			// A new instance with no parent wrote no `Hierarchy` change, and in
-			// a world with a Workspace it carries neither marker yet.
-			if (workspace != NULL_ENTITY) {
-				store.Query<const Hierarchy>().Without<OutsideWorld>().Without<InsideWorld>().Each(
-					[&](Entity entity, const Hierarchy &hierarchy) {
-						if (overflow || hierarchy.Parent != NULL_ENTITY) return;
-						moved.push_back(entity);
-						overflow = moved.size() > LOCAL_SYNC_LIMIT;
-					}
-				);
-			}
-			store.EachChanged<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
-				if (overflow) return;
-				const auto known = std::lower_bound(
-					memo.Parents.begin(),
-					memo.Parents.end(),
-					entity.Id,
-					[](const ParentEntry &entry, uint64_t key) { return entry.Row < key; }
-				);
-				if (known == memo.Parents.end() || known->Row != entity.Id ||
-					known->Parent != hierarchy.Parent.Id) {
-					moved.push_back(entity);
-					overflow = moved.size() > LOCAL_SYNC_LIMIT;
-				}
+		bool Holds(const std::vector<Entity> &sorted, Entity entity) {
+			return std::binary_search(sorted.begin(), sorted.end(), entity, [](Entity a, Entity b) {
+				return a.Id < b.Id;
 			});
-			if (overflow) return false;
-			for (const Entity root : moved) {
-				if (!store.Alive(root) || !store.Has<Hierarchy>(root)) continue;
-				// Moving Workspace or one of its ancestors re-roots everything.
-				if (workspace != NULL_ENTITY && (root == workspace || InWorld(store, workspace, root)))
-					return false;
+		}
+
+		// What the rows above one row say about it.
+		struct Above {
+			// Under a row that is walked itself, which answers for this one too.
+			bool Covered = false;
+			bool InWorld = false;
+			bool InViewport = false;
+			Entity SubRoot = NULL_ENTITY;
+		};
+
+		Above LookAbove(
+			const Store &store,
+			Entity row,
+			Entity workspace,
+			const RootClasses &classes,
+			const std::vector<Entity> &moved
+		) {
+			Above above;
+			// A world with no Workspace has no storage to tell apart, so
+			// everything in it is in the world.
+			above.InWorld = workspace == NULL_ENTITY || row == workspace;
+			for (Entity at = store.ParentOf(row); at != NULL_ENTITY; at = store.ParentOf(at)) {
+				if (Holds(moved, at)) {
+					above.Covered = true;
+					return above;
+				}
+				if (at == workspace) above.InWorld = true;
+				if (!classes.Viewport.IsValid() || !store.IsA(at, classes.Viewport)) continue;
+				above.InViewport = true;
+				if (above.SubRoot == NULL_ENTITY && IsSubRoot(store, at, classes)) above.SubRoot = at;
 			}
+			return above;
+		}
+
+		// Whether a listed instance has to be walked: it is new, it has another
+		// parent, or it became or stopped being a ViewportFrame or a physics
+		// root. A row whose sibling or child links changed around it has not.
+		bool Moved(const Store &store, WorldMembershipMemo &memo, Entity row, const RootClasses &classes) {
+			const ParentEntry *known = KnownParent(memo, row.Id);
+			if (known == nullptr || known->Parent != store.ParentOf(row).Id) return true;
+			const bool viewport = classes.Viewport.IsValid() && store.IsA(row, classes.Viewport);
+			const auto held = memo.Viewports.find(row.Id);
+			if ((held != memo.Viewports.end()) != viewport) return true;
+			return viewport && held->second != IsSubRoot(store, row, classes);
+		}
+
+		// Re-decides only the subtrees whose root is one of `changed` and moved.
+		// False when a full walk has to answer, or answers sooner.
+		bool LocalSync(
+			Store &store, WorldMembershipMemo &memo, Entity workspace, const std::vector<Entity> &changed
+		) {
+			ENGINE_PROFILE_CAT("world membership.local", core::ProfileCategory::ECS);
+			ENGINE_DELTA("scene.membership.moved.sync");
+			if (workspace.Id != memo.Workspace) return false;
 			const RootClasses classes = FindRootClasses();
+			const size_t limit = std::max(LOCAL_SYNC_LIMIT, memo.Parents.size() / 2);
+			std::vector<Entity> moved;
+			for (const Entity row : changed) {
+				if (store.Has<Hierarchy>(row)) {
+					if (!Moved(store, memo, row, classes)) continue;
+					moved.push_back(row);
+					if (moved.size() > limit) return false;
+					continue;
+				}
+				memo.Viewports.erase(row.Id);
+				if (!store.Alive(row)) continue;
+				QueueClears(store, row);
+				// Named as its own parent, so it counts as new if it is an
+				// instance again.
+				if (ParentEntry *known = KnownParent(memo, row.Id); known != nullptr) known->Parent = row.Id;
+			}
+			// Moving Workspace or one of its ancestors re-roots everything.
+			for (Entity at = workspace; at != NULL_ENTITY; at = store.ParentOf(at))
+				if (Holds(moved, at)) return false;
+
 			for (const Entity root : moved) {
-				if (!store.Alive(root) || !store.Has<Hierarchy>(root)) continue;
-				const Entity parent = store.ParentOf(root);
+				const Above above = LookAbove(store, root, workspace, classes, moved);
+				if (above.Covered) continue;
 				DecideSubtree(
-					store,
-					root,
-					InWorld(store, root, workspace),
-					workspace,
-					InViewport(store, parent, classes.Viewport),
-					NearestSubRoot(store, parent, classes),
-					classes,
-					memo
+					store, root, above.InWorld, workspace, above.InViewport, above.SubRoot, classes, memo
 				);
 			}
 			SettleParents(memo);
@@ -463,11 +507,20 @@ namespace engine::scene {
 
 		const Entity workspace = WorkspaceOf(store);
 		ClearScratch();
-		if (!memo.Fresh || !LocalSync(store, memo, workspace)) {
-			ClearScratch();
-			FullWalk(store, memo, workspace);
+		{
+			// Taking the list may add the journal, which moves the memo.
+			std::vector<Entity> changed;
+			const bool listed = TakeChanged(store, changed);
+			WorldMembershipMemo &memory = *store.ResourceMutable<WorldMembershipMemo>();
+			if (!listed || !memory.Fresh || !LocalSync(store, memory, workspace, changed)) {
+				ClearScratch();
+				FullWalk(store, memory, workspace);
+			}
 		}
-		Apply(store);
+		{
+			ENGINE_PROFILE_CAT("world membership.apply", core::ProfileCategory::ECS);
+			Apply(store);
+		}
 
 		// Re-read: `Apply` and `SetResource` above may have moved the memo.
 		WorldMembershipMemo &kept = *store.ResourceMutable<WorldMembershipMemo>();
@@ -504,7 +557,6 @@ namespace engine::scene {
 				{},
 				{},
 				{"aim-surface-cameras",
-				 "build-ribbons",
 				 "collect-instances",
 				 "collect-replicated",
 				 "evaluate-animations",

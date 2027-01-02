@@ -291,17 +291,4 @@ namespace engine::weather {
 		});
 		return true;
 	}
-	size_t TakeDueThunder(
-		ThunderQueue &queue, uint64_t listenerTick, std::span<ThunderArrival> output, std::string_view layer
-	) {
-		size_t count = 0;
-		std::erase_if(queue.Pending, [&](const ThunderArrival &arrival) {
-			if (count == output.size() || arrival.DueTick > listenerTick ||
-				(!layer.empty() && arrival.Event.Layer != layer))
-				return false;
-			output[count++] = arrival;
-			return true;
-		});
-		return count;
-	}
 }

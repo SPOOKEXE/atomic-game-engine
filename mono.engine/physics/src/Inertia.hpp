@@ -11,8 +11,8 @@
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <array>
 
@@ -28,10 +28,10 @@ namespace engine::physics {
 	// The tensor `inertia` of a body, given in the axes of `frame`, in world axes.
 	void TurnTensor(const float (&inertia)[6], const core::CFrame &frame, float (&out)[6]);
 
-	// The compound a collider names, or null for any other kind, one without
+	// The compound a part's collider is, or null for any other kind, one without
 	// volume, and one that has not been split yet.
 	const collision::CompoundHull *
-	CompoundOf(const scene::Collider &collider, const scene::CollisionShapes *shapes);
+	CompoundOf(const scene::ColliderShapes &shapes, ecs::Entity owner, const scene::Collider &collider);
 
 	// The inertia tensor of a compound of `mass` kilograms about its centre of
 	// mass, in its own axes.

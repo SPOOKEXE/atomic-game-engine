@@ -143,7 +143,7 @@ TEST_CASE("captured sunlight is bounded and paired across reply kinds", "[render
 		CHECK(wire == validWire);
 	}
 	// The tiny uncompressed pair keeps the sunlight immediately before its hash and payload.
-	const size_t lightOffset = wire.size() - reply.Pixels.size() - 36 - 69;
+	const size_t lightOffset = wire.size() - reply.Pixels.size() - 36 - 73;
 	for (size_t component = 0; component < 12; ++component) {
 		auto malformed = wire;
 		engine::core::ByteWriter nan;
@@ -182,6 +182,7 @@ TEST_CASE("captured local lights and fog retain bounded shading inputs", "[rende
 	lighting.FogColour = {.2f, .3f, .4f};
 	lighting.FogStart = 3;
 	lighting.FogEnd = 19;
+	lighting.HazeDistance = 700;
 	lighting.LightCount = MAX_PORTAL_CAPTURE_LIGHTS;
 	for (size_t index = 0; index < lighting.LightCount; ++index) {
 		auto &light = lighting.Lights[index];
@@ -197,7 +198,7 @@ TEST_CASE("captured local lights and fog retain bounded shading inputs", "[rende
 	REQUIRE(DecodePortalImageReply(wire, decoded, error));
 	CHECK(decoded == reply);
 	const auto original = wire;
-	for (int invalid = 0; invalid < 9; ++invalid) {
+	for (int invalid = 0; invalid < 11; ++invalid) {
 		auto bad = reply;
 		auto &light = *bad.CaptureLighting;
 		if (invalid == 0) light.LightCount++;
@@ -209,13 +210,15 @@ TEST_CASE("captured local lights and fog retain bounded shading inputs", "[rende
 		if (invalid == 6) light.Lights[1].Direction = {};
 		if (invalid == 7) light.Lights[0].ConeCosine = 2;
 		if (invalid == 8) light.LightCount = 0;
+		if (invalid == 9) light.HazeDistance = -1;
+		if (invalid == 10) light.HazeDistance = std::numeric_limits<float>::quiet_NaN();
 		CHECK_FALSE(EncodePortalImageReply(bad, wire, error));
 		CHECK(wire == original);
 	}
 	const size_t lightingOffset =
-		wire.size() - reply.Pixels.size() - 36 - 69 - 44 * MAX_PORTAL_CAPTURE_LIGHTS;
+		wire.size() - reply.Pixels.size() - 36 - 73 - 44 * MAX_PORTAL_CAPTURE_LIGHTS;
 	auto excessive = wire;
-	excessive[lightingOffset + 68] = std::byte{MAX_PORTAL_CAPTURE_LIGHTS + 1};
+	excessive[lightingOffset + 72] = std::byte{MAX_PORTAL_CAPTURE_LIGHTS + 1};
 	CHECK_FALSE(DecodePortalImageReply(excessive, decoded, error));
 	CHECK(decoded == reply);
 	PortalResidentReceipt receipt{reply.Key, reply.Scope, 1, 2, 3, reply.Width, reply.Height, lighting};
@@ -243,7 +246,7 @@ TEST_CASE(
 	REQUIRE(bytes.size() > 16);
 	CHECK(bytes[0] == std::byte{'P'});
 	CHECK(bytes[1] == std::byte{'I'});
-	CHECK(bytes[4] == std::byte{20});
+	CHECK(bytes[4] == std::byte{21});
 	CHECK(bytes[6] == std::byte{1});
 	for (size_t index = 0; index < 8; ++index) {
 		CHECK(bytes[8 + index] == std::byte(index + 1));
@@ -1488,7 +1491,7 @@ TEST_CASE("directional compressed payload preserves sample and wire limits", "[r
 
 	// Default capture lighting has seventeen floats and an empty local-light list.
 	const size_t encodingOffset = 8 + 8 + 4 + reply.Key.PortalKey.size() + 8 + 8 + 2;
-	const size_t prefixBytes = encodingOffset + 2 + 4 + 3 * 8 + 3 * 4 + 17 * 4 + 1;
+	const size_t prefixBytes = encodingOffset + 2 + 4 + 3 * 8 + 3 * 4 + 18 * 4 + 1;
 	engine::core::ByteWriter raw;
 	raw.WriteRaw(wire.data(), prefixBytes);
 	for (const auto &plane :

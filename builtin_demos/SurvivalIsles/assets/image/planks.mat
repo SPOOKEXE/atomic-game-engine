@@ -1,0 +1,8 @@
+# Floor and lining boards seen in one picture.
+colour = planks.imagegraph#colour
+normal = planks.imagegraph#normal
+packed_pbr = planks.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

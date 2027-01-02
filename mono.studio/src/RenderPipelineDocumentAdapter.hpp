@@ -1,8 +1,10 @@
 #pragma once
 
 #include <engine/core/Name.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,9 +29,15 @@ namespace studio::render_pipeline {
 		std::vector<Binding> Reads;
 		std::vector<Binding> Writes;
 		std::vector<engine::graph::NodeParameter> Parameters;
+		// Where the node stands when it is an effect put into a layer.
+		std::optional<engine::graph::EffectPlace> Place;
 	};
 
 	std::vector<AuthoredNode> AuthoredNodes(const engine::graph::PipelineDocument &document);
+
+	// The frames a world may be drawn with: the project's own, then those of the engine it does
+	// not replace.
+	std::vector<engine::core::Name> FrameChoices(const engine::graph::PipelineSet &profiles);
 
 	// The passes of a profile an effect component can attach to, in the order they
 	// run.
@@ -113,6 +121,15 @@ namespace studio::render_pipeline {
 		const engine::graph::PipelineSet &library,
 		engine::core::Name node,
 		engine::core::Name port,
+		std::string &error
+	);
+
+	// Changes the layers of a frame, or the effects put into them, with one of the
+	// functions of `graph::FrameLayers`. Refuses an order that cannot run.
+	bool ChangeLayers(
+		engine::graph::PipelineDocument &document,
+		const engine::graph::PipelineSet &library,
+		const std::function<bool(engine::graph::PipelineDocument &, std::string &)> &change,
 		std::string &error
 	);
 

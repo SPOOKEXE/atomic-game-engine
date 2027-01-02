@@ -31,7 +31,6 @@ namespace engine::render {
 			for (size_t index = 0; index < RENDER_COUNTER_COUNT; index++)
 				Totals[index] += record.Count(static_cast<RenderCounter>(index)).value_or(0);
 			if (record.Boundary != RenderBoundary::Frame) continue;
-			Total += record.Work;
 			Seen++;
 		}
 	}
@@ -39,11 +38,6 @@ namespace engine::render {
 	uint64_t RenderCounterReader::operator[](RenderCounter counter) {
 		Update();
 		return Totals[static_cast<size_t>(counter)];
-	}
-
-	const RenderWork &RenderCounterReader::Work() {
-		Update();
-		return Total;
 	}
 
 	uint64_t RenderCounterReader::Frames() {
@@ -57,7 +51,6 @@ namespace engine::render {
 		Seen = 0;
 		Missed = 0;
 		Totals = {};
-		Total = {};
 	}
 
 	RenderPassTimes::RenderPassTimes(Renderer &renderer, core::HookConsumer consumer)

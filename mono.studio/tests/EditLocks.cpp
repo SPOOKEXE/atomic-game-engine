@@ -298,10 +298,4 @@ TEST_CASE("edit turns queue in order over a path and its subtree", "[studio][edi
 		CHECK(locks.Request({}, ANA, 0.0) == Turn::Granted);
 		CHECK(locks.Held().empty());
 	}
-
-	SECTION("every turn names itself") {
-		CHECK(std::string_view(studio::Describe(Turn::Granted)) == "granted");
-		CHECK(std::string_view(studio::Describe(Turn::Queued)) == "queued");
-		CHECK(std::string_view(studio::Describe(Turn::Refused)) == "refused");
-	}
 }

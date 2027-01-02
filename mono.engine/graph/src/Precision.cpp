@@ -62,7 +62,7 @@ namespace engine::graph {
 		}();
 
 		consteval bool PrecisionsInOrder() {
-			if (std::size(PRECISIONS) != static_cast<size_t>(LAST_PRECISION) + 1) return false;
+			if constexpr (std::size(PRECISIONS) != static_cast<size_t>(LAST_PRECISION) + 1) return false;
 			for (size_t index = 0; index < std::size(PRECISIONS); ++index)
 				if (static_cast<size_t>(PRECISIONS[index].Value) != index) return false;
 			return true;

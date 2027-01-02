@@ -1,4 +1,6 @@
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/HeapProfile.hpp>
+#include <engine/core/MemoryGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -293,11 +295,11 @@ TEST_CASE("background work never holds up a tick", "[tasks]") {
 				std::this_thread::yield();
 			--now;
 		});
-	// A third of six.
-	running.acquire();
-	running.acquire();
+	// Half of six.
+	for (int held = 0; held < 3; ++held)
+		running.acquire();
 
-	// Every kind of dispatch completes while those two workers are held, twice
+	// Every kind of dispatch completes while those three workers are held, twice
 	// over, because the second is the one that would wait for a lost worker.
 	for (int pass = 0; pass < 2; ++pass) {
 		std::atomic<size_t> visited{0};
@@ -316,9 +318,55 @@ TEST_CASE("background work never holds up a tick", "[tasks]") {
 		frame.Join();
 		CHECK(quick.Value() == 7);
 	}
-	CHECK(most == 2);
+	CHECK(most == 3);
 	release = true;
 	background.Join();
+}
+
+TEST_CASE("a system with much work or many scopes never holds up another with little", "[tasks]") {
+	// One worker for background work, so what runs when is fixed.
+	Pool pool(2);
+	std::binary_semaphore started(0);
+	std::binary_semaphore release(0);
+	std::vector<int> ran;
+	{
+		TaskScope hold("hold", TaskLane::Background);
+		// A scope a task, as a system has that starts one every tick.
+		std::vector<std::unique_ptr<TaskScope>> much;
+		TaskScope little("little", TaskLane::Background);
+		TaskScope yields("yields", TaskLane::Background);
+		hold.Start("hold", [&] {
+			started.release();
+			release.acquire();
+		});
+		started.acquire();
+		for (int index = 0; index < 500; ++index)
+			much.emplace_back(std::make_unique<TaskScope>("much", TaskLane::Background))
+				->Start("much", [&ran, index] { ran.push_back(index); });
+		for (int index = 1000; index < 1005; ++index)
+			little.Start("little", [&ran, index] { ran.push_back(index); });
+		// One that goes back to the queue keeps its scope's turn, and takes no other's.
+		yields.Start("yields", [&ran]() -> Task<void> {
+			for (int index = 2000; index < 2005; ++index) {
+				ran.push_back(index);
+				co_await Yield();
+			}
+		});
+		release.release();
+		// Joining would run them here, beside the worker.
+		const auto busy = [](const auto &scope) { return scope->Outstanding() != 0; };
+		while (std::ranges::any_of(much, busy) ||
+			   little.Outstanding() + yields.Outstanding() + hold.Outstanding() != 0)
+			std::this_thread::yield();
+	}
+	REQUIRE(ran.size() == 510);
+	for (int turn = 0; turn < 5; ++turn) {
+		CHECK(ran[turn * 3] == turn);
+		CHECK(ran[turn * 3 + 1] == 1000 + turn);
+		CHECK(ran[turn * 3 + 2] == 2000 + turn);
+	}
+	for (int index = 15; index < 510; ++index)
+		CHECK(ran[index] == index - 10);
 }
 
 TEST_CASE("with no workers the thread that polls or joins does the work", "[tasks]") {
@@ -401,4 +449,33 @@ TEST_CASE("a scope names what each task waits for and reports its time", "[tasks
 	CHECK(reports == 1);
 	CHECK(engine::core::Metrics::Get("tasks.resumed").has_value());
 	CHECK(engine::core::Metrics::GetGauge("tasks.waiting").has_value());
+}
+
+TEST_CASE("what a task makes belongs to the system of its scope", "[tasks]") {
+	if (!engine::core::HeapProfile::IsCompiledIn()) SKIP("needs the allocator hooks");
+	using engine::core::FrameGraph;
+	using engine::core::ProfileCategory;
+	constexpr size_t BYTES = size_t{1} << 20;
+	const bool recorded = FrameGraph::IsEnabled();
+	for (const bool recording : {false, true}) {
+		const Pool pool(2);
+		FrameGraph::SetEnabled(recording);
+		const std::string name = recording ? "recorded memory probe" : "memory probe";
+		std::vector<char> made;
+		{
+			TaskScope scope("memory tests", TaskLane::Background, ProfileCategory::Terrain);
+			auto task = scope.Start(name, [] { return std::vector<char>(BYTES, 1); });
+			scope.Join();
+			made = task.Take();
+		}
+		std::vector<engine::core::MemoryRow> rows;
+		engine::core::AddHeapMemory(rows);
+		const auto probe =
+			std::find_if(rows.begin(), rows.end(), [&](const auto &row) { return row.Name == name; });
+		REQUIRE(probe != rows.end());
+		CHECK(probe->System == ProfileCategory::Terrain);
+		CHECK(probe->Bytes >= BYTES);
+		CHECK(made.size() == BYTES);
+	}
+	FrameGraph::SetEnabled(recorded);
 }

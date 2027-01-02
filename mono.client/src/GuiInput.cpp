@@ -1,5 +1,6 @@
 #include "GuiActions.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/gui/Typing.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -173,6 +174,7 @@ namespace client {
 		engine::gui::Router &router,
 		const GuiFrameInput &input
 	) {
+		ENGINE_PROFILE_CAT("gui input", engine::core::ProfileCategory::Interface);
 		GuiFrameEvents out;
 		RouteGuiKeyboard(store, list, router, input, out);
 		RouteGuiPointerFrame(store, list, screen, router, input, out);

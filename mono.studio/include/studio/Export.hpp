@@ -124,10 +124,11 @@ namespace studio {
 	);
 
 	// Inspects the selected world or universe, catalogue, sources, permissions, and destination.
-	// activeWorld selects the world for a WorldFile request.
+	// activeWorld selects the world for a WorldFile request. An input action map that would be
+	// ignored in the game is an error for each of its mistakes. Not inside `Universe::Enter`.
 	ExportPreflight PreflightExport(
 		const ExportRequest &request,
-		const engine::world::Universe &universe,
+		engine::world::Universe &universe,
 		const ContentSources &content,
 		const engine::delivery::AssetClient *client,
 		engine::world::WorldId activeWorld

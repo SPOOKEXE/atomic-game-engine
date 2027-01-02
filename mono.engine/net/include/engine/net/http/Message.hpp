@@ -336,6 +336,34 @@ namespace engine::net::http {
 		std::span<const std::byte> buffer, const MessageLimits &limits, Request &request, size_t &consumed
 	);
 
+	// A response's first line and headers, before anything about its body.
+	//
+	// @since v0.28
+	struct ResponseHead {
+		// The status code as written, three digits.
+		uint16_t Code = 0;
+
+		// The headers, in the order they arrived, with lowercase names.
+		std::vector<Header> Headers;
+
+		// The declared body length, or nothing.
+		std::optional<uint64_t> ContentLength;
+	};
+
+	// Parses a response up to its blank line, for a protocol switch: a 101 has
+	// no body and no length, and `ParseResponse` refuses a message without one.
+	//
+	// @param buffer The bytes received so far.
+	// @param limits The bounds to hold the parse to.
+	// @param[out] head Filled only on `Ok`.
+	// @param[out] consumed Bytes up to and including the blank line. Set only
+	//        on `Ok`.
+	// @return What happened.
+	// @since v0.28
+	ParseResult ParseResponseHead(
+		std::span<const std::byte> buffer, const MessageLimits &limits, ResponseHead &head, size_t &consumed
+	);
+
 	// Parses one response from the front of a buffer.
 	//
 	// A response with no `content-length` is refused rather than read to the

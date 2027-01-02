@@ -46,12 +46,12 @@ namespace engine::ecs {
 				// standard library - not for determinism of results, which does
 				// not depend on it, but so a pathological bucket distribution
 				// is reproducible when somebody profiles one.
-				size_t hash = 1469598103934665603ull;
+				uint64_t hash = 1469598103934665603ull;
 				for (const ComponentId id : key.Members) {
 					hash ^= id.Index;
 					hash *= 1099511628211ull;
 				}
-				return hash;
+				return static_cast<size_t>(hash);
 			}
 		};
 
@@ -102,11 +102,6 @@ namespace engine::ecs {
 			return set;
 		}
 
-		size_t Count() {
-			std::lock_guard lock(Guard);
-			return Sets.size();
-		}
-
 		// Interns `ids` and caches the result as the edge `key` out of `from`.
 		const ComponentSet &
 		InternEdge(const ComponentSet &from, uint32_t key, std::span<const ComponentId> ids) {
@@ -146,10 +141,6 @@ namespace engine::ecs {
 		// can name it. An entity with no components is not a special case.
 		static const ComponentSet &empty = ComponentSetTable::Get().Intern({});
 		return empty;
-	}
-
-	size_t ComponentSet::Count() {
-		return ComponentSetTable::Get().Count();
 	}
 
 	bool ComponentSet::Contains(ComponentId id) const {

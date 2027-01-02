@@ -1,11 +1,13 @@
 #include "interface/ViewportFrameScene.hpp"
 #include "presentation/PresentationSource.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/interface/InterfaceMesh.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -24,6 +26,10 @@ namespace engine::render {
 		// A bag or a shop shelf shows one frame per item.
 		constexpr size_t MAX_VIEWPORT_FRAMES = 64;
 		static_assert(VIEWPORT_FRAME_SLOT + MAX_VIEWPORT_FRAMES <= RENDER_CAMERA_SLOT);
+
+		// How dense the interface is taken to be drawn to tell which frames are covered. It is not
+		// known here, and too little only finds fewer.
+		constexpr float LOOSE_DENSITY = 0.5f;
 
 		// The most frames that get their first picture in one render, so opening
 		// a full bag fills over a few frames instead of holding one up.
@@ -91,6 +97,7 @@ namespace engine::render {
 		core::Name owner,
 		core::Name worldOwner
 	) {
+		ENGINE_PROFILE_CAT("viewport frames", core::ProfileCategory::Interface);
 		Entries.clear();
 		std::vector<std::vector<scene::DrawInstance>> instances;
 		std::vector<SceneTarget> targets;
@@ -115,10 +122,19 @@ namespace engine::render {
 
 		std::vector<const gui::DrawCommand *> shown;
 		shown.reserve(std::min(list.Commands.size(), MAX_VIEWPORT_FRAMES));
+		std::vector<uint8_t> unseen;
 		for (const gui::DrawCommand &command : list.Commands) {
 			if (command.Kind != gui::DrawKind::Viewport || command.Transparency >= 1.0f ||
-				command.Bounds.Width() <= 0.0f || command.Bounds.Height() <= 0.0f ||
-				std::any_of(shown.begin(), shown.end(), [&](const gui::DrawCommand *other) {
+				command.Bounds.Width() <= 0.0f || command.Bounds.Height() <= 0.0f)
+				continue;
+			// Nobody sees the picture of one behind a menu, or on a sign too far away to be drawn.
+			if (unseen.empty()) FindUnseenCommands(list, LOOSE_DENSITY, unseen);
+			if (unseen[static_cast<size_t>(&command - list.Commands.data())] != 0) continue;
+			if (command.Spatial) {
+				const auto *canvas = store.Get<gui::SpatialCanvas>(command.Collector);
+				if (canvas != nullptr && !canvas->Visible) continue;
+			}
+			if (std::any_of(shown.begin(), shown.end(), [&](const gui::DrawCommand *other) {
 					return other->Source == command.Source;
 				})) {
 				continue;
@@ -315,13 +331,13 @@ namespace engine::render {
 			}
 		}
 		for (Entry &entry : Entries) {
-			const auto owner = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &target) {
+			const auto drawn = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &target) {
 				return target.Slot == entry.Slot;
 			});
 			// A failed submit, or one still running on the device, leaves another
 			// frame's image in this slot. Present only the owner's own pixels.
-			if (owner == Targets.end() || !owner->Owner.Owns(entry.Instance.Id) ||
-				renderer.SceneTextureGeneration(entry.Slot) < owner->Owner.FirstGeneration)
+			if (drawn == Targets.end() || !drawn->Owner.Owns(entry.Instance.Id) ||
+				renderer.SceneTextureGeneration(entry.Slot) < drawn->Owner.FirstGeneration)
 				continue;
 			const SceneExtent extent = render::SceneTextureExtent(renderer, entry.Slot);
 			entry.Texture = renderer.SceneTexture(entry.Slot);

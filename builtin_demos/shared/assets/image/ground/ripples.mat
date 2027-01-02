@@ -1,0 +1,12 @@
+# Wind ripples on sand, 8 m a tile.
+colour = ripples.imagegraph#colour
+normal = ripples.imagegraph#normal
+packed_pbr = ripples.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none
+# Dry grains that flash in the sun, and light that softens the edge of shade.
+sparkle = 0.5
+sparkle_grains = 1600
+scattering = 0.2

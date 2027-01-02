@@ -43,6 +43,8 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/Name.hpp>
+#include <engine/ecs/ComponentId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/gui/DrawList.hpp>
 #include <engine/gui/Layout.hpp>
@@ -54,6 +56,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -162,6 +165,25 @@ namespace engine::gui {
 	};
 
 	namespace detail {
+		// Where the whole signature stood after one step of the scan.
+		struct SignatureMark {
+			// The component that step read. Invalid for the request itself.
+			ecs::ComponentId Component;
+			uint64_t Value = 0;
+		};
+
+		// What one step of the signature scan added up over the whole world.
+		struct SignatureSum {
+			// The step's own word for what it had read. The sum is good while it repeats.
+			uint64_t Written = 0;
+			uint64_t Sum = 0;
+			ecs::ComponentId Component;
+			// Whether the step met a row, and whether one was in flight.
+			bool Met = false;
+			bool Moving = false;
+			bool Known = false;
+		};
+
 		// Which steps of the signature scan can meet a row in one store. Good
 		// while `Store::Identity` and `Store::LayoutRevision` both repeat.
 		struct SignaturePlan {
@@ -174,6 +196,36 @@ namespace engine::gui {
 
 			// Indices into the scan's pass table, in fold order.
 			std::vector<uint8_t> Passes;
+			// One for every step of the table. They outlive a new plan, but not the store.
+			std::vector<SignatureSum> Sums;
+		};
+
+		// What one step of the scan of the collectors added up for each of them, in the
+		// order of `CollectorSums::Collectors`, with what they share at the end.
+		struct CollectorSum {
+			uint64_t Written = 0;
+			std::vector<uint64_t> Sums;
+			std::vector<uint8_t> Moving;
+			bool Known = false;
+		};
+
+		// The sums of the last scan of the collectors, good for the same ones in the same store.
+		struct CollectorSums {
+			uint64_t Store = 0;
+			std::vector<ecs::Entity> Collectors;
+			std::vector<CollectorSum> Steps;
+		};
+
+		// The sums of the last scan of what layout reads, one for every step of it.
+		struct LayoutSums {
+			// What one step read: the revision its components were at, and the sum of it.
+			struct Step {
+				uint64_t Written = 0;
+				uint64_t Sum = 0;
+				bool Known = false;
+			};
+			uint64_t Store = 0;
+			std::vector<Step> Steps;
 		};
 	}
 
@@ -203,10 +255,17 @@ namespace engine::gui {
 			// Signature scans that asked about every component family, because
 			// rows had moved since the last one.
 			size_t SignaturePlans = 0;
+			// Steps of a signature scan that walked rows, where the others took the
+			// sum they had.
+			size_t SignaturePasses = 0;
+			// Steps of the scan of what layout reads that walked rows.
+			size_t LayoutPasses = 0;
 			// Collectors walked into draw commands by `Rebuild`, and collectors
 			// whose commands it kept because nothing they read had changed.
 			size_t CollectorsWalked = 0;
 			size_t CollectorsKept = 0;
+			// Rebuilds that read no row but the canvases, since only those had changed.
+			size_t CanvasRebuilds = 0;
 		};
 
 		// One conservative changed rectangle for a collector. It contains both
@@ -273,6 +332,12 @@ namespace engine::gui {
 			return Stamp;
 		}
 
+		// What made the last `Rebuild` build: a component's name, the view or a
+		// motion, in words. It is also the name of the bar in the frame graph.
+		std::string_view RebuiltBy() const {
+			return Cause.Text();
+		}
+
 		// How many times this has rebuilt, and how many times it has been
 		// asked. The ratio is the whole point of the class, so it is readable
 		// rather than inferred from a profiler.
@@ -307,6 +372,7 @@ namespace engine::gui {
 			DamageRegions.clear();
 			DamagePrevious.clear();
 			Painted.clear();
+			RestKnown = false;
 			DamageReady = true;
 		}
 
@@ -322,9 +388,13 @@ namespace engine::gui {
 		struct PaintedCollector {
 			ecs::Entity Collector;
 			uint64_t Signature = 0;
+			// The part of `Signature` that is not of the canvases.
+			uint64_t Rest = 0;
 			// Whether the collector was walked at all. One that is hidden keeps
 			// its signature and has no commands.
 			bool Painted = false;
+			// Whether this compile builds it again rather than keeping its commands.
+			bool Build = true;
 			size_t Elements = 0;
 			//@{
 			size_t FirstCommand = 0;
@@ -351,10 +421,21 @@ namespace engine::gui {
 		bool DamageReady = true;
 		uint64_t Stamp = 0;
 		uint64_t LayoutStamp = 0;
+		// What the last scan of the world and of its layout read besides the canvases, and
+		// whether `Rebuild` made them for the list that is held.
+		uint64_t Rest = 0;
+		uint64_t LayoutRest = 0;
+		bool RestKnown = false;
 		size_t Built = 0;
 		size_t Asked = 0;
 		WorkCounters WorkDone;
 		detail::SignaturePlan Plan;
+		detail::CollectorSums CollectorSteps;
+		detail::LayoutSums LayoutSteps;
+		// The steps of this scan and of the one the list was built from.
+		std::vector<detail::SignatureMark> Marks;
+		std::vector<detail::SignatureMark> LastMarks;
+		core::Name Cause;
 		uint64_t DynamicEpoch = 0;
 		bool DynamicFresh = false;
 

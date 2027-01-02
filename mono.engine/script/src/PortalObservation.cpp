@@ -5,17 +5,9 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 
-#include <array>
-
 namespace engine::script {
 
 	namespace {
-		constexpr std::array<std::string_view, 3> HOOKS = {
-			PORTAL_ARRIVAL_OBSERVATION,
-			PORTAL_INPUT_OBSERVATION,
-			PORTAL_HANDOFF_OBSERVATION,
-		};
-
 		// Observation is process-local evidence, not world state: a snapshot keeps
 		// none of it and a restored world starts with an empty log.
 		void WriteLogs(core::ByteWriter &, const void *, size_t) {}
@@ -30,10 +22,6 @@ namespace engine::script {
 			const auto *trace = store.Get<scene::ObservationTrace>(entity);
 			return trace ? trace->Id : 0;
 		}
-	}
-
-	std::span<const std::string_view> PortalObservationHooks() {
-		return HOOKS;
 	}
 
 	std::string_view Describe(PortalInputRoute route) {

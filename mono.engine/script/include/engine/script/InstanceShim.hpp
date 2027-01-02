@@ -51,13 +51,6 @@ namespace engine::script {
 		}
 	};
 
-	// Every property of an instance that a script may discover.
-	//
-	// This allocates once while JavaScript builds a class prototype. The hot
-	// read and write paths use `ScriptableProperty` below and allocate nothing.
-	std::vector<const ecs::PropertyDescriptor *>
-	ScriptableProperties(const ecs::Store &store, ecs::Entity instance);
-
 	// One instance's property of a name, or null when a script may not see it.
 	//
 	// A non-scriptable property is not found. Otherwise its name alone would

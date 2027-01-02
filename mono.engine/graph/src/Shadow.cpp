@@ -1,5 +1,6 @@
 #include "StableFilter.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -40,6 +41,7 @@ namespace engine::graph {
 		// stays the entry point for a caller that wants the bound alone, and it
 		// is what the tests pin.
 		ENGINE_PROFILE_CAT("graph.light-bounds", core::ProfileCategory::Render);
+		ENGINE_DELTA("graph.light.bounds");
 
 		if (instances.empty()) {
 			return BoundsOfNothing();
@@ -63,6 +65,7 @@ namespace engine::graph {
 		// over the whole draw list that does not get cheaper when the camera
 		// turns away: culling decides what is *drawn*, not what is *looked at*.
 		ENGINE_PROFILE_CAT("graph.cull-bound", core::ProfileCategory::Render);
+		ENGINE_DELTA("graph.cull.bound");
 
 		if (instances.empty()) {
 			ENGINE_PROFILE_CAT("cull-bound.empty", core::ProfileCategory::Render);
@@ -76,13 +79,13 @@ namespace engine::graph {
 			visible.clear();
 			visible.reserve(instances.size());
 			core::AABB total = BoundsOf(instances[0]);
-			if (frustum.Intersects(total)) {
+			if (MaySee(frustum, instances[0], total)) {
 				visible.push_back(0);
 			}
 			for (size_t index = 1; index < instances.size(); index++) {
 				const core::AABB box = BoundsOf(instances[index]);
 				total = total.Union(box);
-				if (frustum.Intersects(box)) {
+				if (MaySee(frustum, instances[index], box)) {
 					visible.push_back(static_cast<uint32_t>(index));
 				}
 			}
@@ -115,13 +118,13 @@ namespace engine::graph {
 						chunk.Visible.clear();
 						chunk.Visible.reserve(end - begin);
 						chunk.Bounds = BoundsOf(instances[begin]);
-						if (frustum.Intersects(chunk.Bounds)) {
+						if (MaySee(frustum, instances[begin], chunk.Bounds)) {
 							chunk.Visible.push_back(static_cast<uint32_t>(begin));
 						}
 						for (size_t index = begin + 1; index < end; index++) {
 							const core::AABB box = BoundsOf(instances[index]);
 							chunk.Bounds = chunk.Bounds.Union(box);
-							if (frustum.Intersects(box)) {
+							if (MaySee(frustum, instances[index], box)) {
 								chunk.Visible.push_back(static_cast<uint32_t>(index));
 							}
 						}
@@ -149,7 +152,9 @@ namespace engine::graph {
 		return visible.size();
 	}
 
-	glm::mat4 FitDirectionalLight(const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels) {
+	glm::mat4 FitDirectionalLight(
+		const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels, uint32_t sizes
+	) {
 		const float length = direction.Magnitude();
 		if (length <= 0.0f) {
 			// The identity shadows nothing, which is the conservative answer: a
@@ -177,11 +182,12 @@ namespace engine::graph {
 
 		if (texels != 0) {
 			// A per-frame exact fit turns a moving eye rig into a moving raster
-			// grid. Round the radius in light-map-sized steps, then pad it for the
-			// half-texel centre snap below so no corner is clipped at a grid edge.
+			// grid. Round the radius up to one of a few sizes, or in light-map-sized steps,
+			// then pad it for the half-texel centre snap below so no corner is clipped at a
+			// grid edge.
 			const float texelCount = static_cast<float>(texels);
 			const float logRadius = std::log2(radius);
-			const float radiusStep = 2.0f / texelCount;
+			const float radiusStep = sizes != 0 ? 1.0f / static_cast<float>(sizes) : 2.0f / texelCount;
 			radius = std::exp2(std::ceil(logRadius / radiusStep) * radiusStep);
 			radius /= 1.0f - std::sqrt(0.5f) * 2.0f / texelCount;
 
@@ -213,6 +219,30 @@ namespace engine::graph {
 		const glm::mat4 projection = glm::orthoZO(-radius, radius, -radius, radius, 0.0f, radius * 2.0f);
 
 		return projection * view;
+	}
+
+	ShadowCasterTest::ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least)
+		: Least(texels == 0 ? 0.0f : least / float(texels)) {
+		const auto axis = [&](int row) {
+			const core::Vector3 way{light[0][row], light[1][row], light[2][row]};
+			return Axis{way, way.Magnitude(), light[3][row]};
+		};
+		Across = axis(0);
+		Up = axis(1);
+		Shortest = std::min(Across.Length, Up.Length);
+		Longest = std::max(Across.Length, Up.Length);
+	}
+
+	bool ShadowCasterTest::Casts(const scene::DrawInstance &instance) const {
+		return Casts(instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude());
+	}
+
+	bool ShadowCasterTest::Spans(const core::CFrame &frame, const core::Vector3 &half) const {
+		const auto width = [&](const Axis &axis) {
+			const core::Vector3 way = frame.VectorToObjectSpace(axis.Way);
+			return std::abs(way.X * half.X) + std::abs(way.Y * half.Y) + std::abs(way.Z * half.Z);
+		};
+		return width(Across) >= Least || width(Up) >= Least;
 	}
 
 	core::AABB DirectionalShadowDomain(const core::AABB &world, const core::Vector3 &eye, float reach) {

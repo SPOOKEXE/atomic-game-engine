@@ -77,7 +77,7 @@ diff-shaped sections have nothing to bite on here:
   the guarded division, the error path that leaves an object half-initialised.
 - **§5 Performance is to report, not to act on.** A speculative optimisation
   with no measurement is a behaviour change bought with nothing. If the area has
-  a `bench/` suite, `just bench <area>` is the sanctioned way to get a number,
+  a benchmark suite, `just bench 'suite.<area>*'` is the sanctioned way to get a number,
   against the `bench` preset. Do not write a throwaway benchmark to justify a
   change, and do not describe an improvement you have not measured.
 - **§2 Architecture** where it applies without a diff - a public header only

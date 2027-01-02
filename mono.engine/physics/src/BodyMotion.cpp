@@ -13,12 +13,14 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 
 #include <algorithm>
 #include <array>
@@ -122,10 +124,11 @@ namespace engine::physics {
 			const core::CFrame &frame,
 			const scene::Collider &collider,
 			float mass,
-			const scene::CollisionShapes *shapes,
+			const scene::ColliderShapes &shapes,
+			ecs::Entity body,
 			const core::Vector3 &impulse
 		) {
-			if (const collision::CompoundHull *compound = CompoundOf(collider, shapes)) {
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, body, collider)) {
 				float inertia[6], inverse[6] = {};
 				CompoundInertia(*compound, mass, inertia);
 				InvertSymmetric(inertia, inverse);
@@ -154,18 +157,18 @@ namespace engine::physics {
 			if (rigidBody == nullptr || rigidBody->Kind != scene::BodyKind::Dynamic || collider == nullptr ||
 				transform == nullptr)
 				return false;
-			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			const scene::ColliderShapes shapes(store);
 			const float mass =
-				scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(body), shapes);
+				scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(body), shapes, body);
 			if (!(mass > 0.0f) || !std::isfinite(mass)) return false;
 			// `Motion` is at the frame's origin, and a compound's weight is not.
 			const core::CFrame &frame = transform->Frame;
 			core::Vector3 centre = frame.Position;
-			if (const collision::CompoundHull *compound = CompoundOf(*collider, shapes))
+			if (const collision::CompoundHull *compound = CompoundOf(shapes, body, *collider))
 				centre = frame.PointToWorldSpace(compound->Mass.Centre);
 			core::Vector3 turning = angular;
 			if (position != nullptr) turning = turning + (*position - centre).Cross(impulse);
-			const core::Vector3 spin = SpinFrom(frame, *collider, mass, shapes, turning);
+			const core::Vector3 spin = SpinFrom(frame, *collider, mass, shapes, body, turning);
 			const core::Vector3 push = impulse / mass + spin.Cross(frame.Position - centre);
 			if (!Finite(spin) || !Finite(push)) return false;
 			PhysicsWorld *world = WorldOfBodyMutable(store, body);
@@ -242,6 +245,32 @@ namespace engine::physics {
 		world->Wake(body);
 		if (!store.Has<scene::Motion>(body)) store.Set<scene::Motion>(body, {});
 		return true;
+	}
+
+	size_t WakeTurnedGravity(ecs::Store &store) {
+		if (store.Query<const scene::OwnGravity>().Count() == 0) return 0;
+		// What a target drifts by while something rests on it does not count.
+		constexpr float LEAST_CHANGE = 1.0e-3f;
+		constexpr float LEAST_SHARE = 0.01f;
+		const scene::WorldGravity world = scene::WorldGravityOf(store);
+		std::vector<ecs::Entity> turned;
+		store.Query<const scene::OwnGravity, const scene::RigidBody, const scene::Transform>()
+			.With<scene::Simulated>()
+			.Without<scene::Motion>()
+			.Each([&](ecs::Entity body,
+					  const scene::OwnGravity &own,
+					  const scene::RigidBody &rigid,
+					  const scene::Transform &placed) {
+				if (rigid.Kind != scene::BodyKind::Dynamic) return;
+				const core::Vector3 pull = scene::WeightOf(store, world, body, placed.Frame.Position).Pull;
+				if ((pull - own.Pull).Magnitude() > LEAST_CHANGE + LEAST_SHARE * own.Pull.Magnitude())
+					turned.push_back(body);
+			});
+		std::sort(turned.begin(), turned.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		size_t woken = 0;
+		for (const ecs::Entity body : turned)
+			woken += SetSleeping(store, body, false) ? 1 : 0;
+		return woken;
 	}
 
 	bool SetLinearVelocity(ecs::Store &store, ecs::Entity body, const core::Vector3 &velocity) {
@@ -385,16 +414,12 @@ namespace engine::physics {
 		return true;
 	}
 
-	bool RebuildMass(ecs::Store &store, ecs::Entity body) {
-		return CanApplyLoad(store, body) && SetSleeping(store, body, false);
-	}
-
 	bool SetAppliedForce(ecs::Store &store, ecs::Entity body, const core::Vector3 &force) {
 		if (!Finite(force) || !CanApplyLoad(store, body) ||
 			(force != core::Vector3::Zero && !Wake(store, body))) {
 			return false;
 		}
-		store.GetMutable<scene::RigidBody>(body)->AppliedForce = force;
+		store.GetMutableImmediate<scene::RigidBody>(body)->AppliedForce = force;
 		return true;
 	}
 
@@ -403,7 +428,7 @@ namespace engine::physics {
 			(torque != core::Vector3::Zero && !Wake(store, body))) {
 			return false;
 		}
-		store.GetMutable<scene::RigidBody>(body)->AppliedTorque = torque;
+		store.GetMutableImmediate<scene::RigidBody>(body)->AppliedTorque = torque;
 		return true;
 	}
 
@@ -464,10 +489,6 @@ namespace engine::physics {
 		}
 	}
 
-	void ApplyPersistentLoads(ecs::Store &store) {
-		ApplyPersistentLoads(store, PrimaryScope(store));
-	}
-
 	void ApplyPersistentLoads(ecs::Store &store, const PhysicsScope &scope) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::Integration, 0);
 		PhysicsWorld *world = scope.World;
@@ -498,7 +519,7 @@ namespace engine::physics {
 			store.Set<scene::Motion>(entity, scene::Motion{});
 		}
 		const PhysicsWorkBudget *budget = scope.Budget;
-		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes shapes(store);
 		// Each row writes its own motion, so rows run on workers. The few that are
 		// loaded are noted, because waking one is the owner's to do.
 		static thread_local std::vector<ecs::Entity> ownerLoaded;
@@ -513,7 +534,7 @@ namespace engine::physics {
 			scope
 		)
 			.EachParallel(
-				[&reader, &scope, &loaded, &loadedGuard, delta, budget, shapes](
+				[&reader, &scope, &loaded, &loadedGuard, delta, budget, &shapes](
 					ecs::Entity entity,
 					scene::Motion &motion,
 					const scene::Transform &transform,
@@ -535,15 +556,16 @@ namespace engine::physics {
 					if (body.AngularDamping > 0.0f) {
 						motion.Angular = motion.Angular * std::exp(-body.AngularDamping * delta);
 					}
-					const float mass =
-						scene::MassOf(collider, body, reader.Get<scene::PhysicsProperties>(entity), shapes);
+					const float mass = scene::MassOf(
+						collider, body, reader.Get<scene::PhysicsProperties>(entity), shapes, entity
+					);
 					if (!(mass > 0.0f) || !std::isfinite(mass)) {
 						return;
 					}
 					motion.Linear = motion.Linear + body.AppliedForce * (delta / mass);
 					motion.Angular =
 						motion.Angular +
-						SpinFrom(transform.Frame, collider, mass, shapes, body.AppliedTorque * delta);
+						SpinFrom(transform.Frame, collider, mass, shapes, entity, body.AppliedTorque * delta);
 				},
 				LOAD_GRAIN
 			);

@@ -30,6 +30,7 @@ namespace engine::render {
 			IndexBuffer,
 			VertexStorage,
 			FragmentSamplers,
+			FragmentStorage,
 			VertexUniform,
 			FragmentUniform,
 			Viewport,
@@ -68,14 +69,19 @@ namespace engine::render {
 		void IndexBuffer(const SDL_GPUBufferBinding &binding, SDL_GPUIndexElementSize size);
 		void VertexStorage(uint32_t first, SDL_GPUBuffer *const *buffers, uint32_t count);
 		void FragmentSamplers(uint32_t first, const SDL_GPUTextureSamplerBinding *bindings, uint32_t count);
+		void FragmentStorage(uint32_t first, SDL_GPUBuffer *const *buffers, uint32_t count);
 		void VertexUniform(uint32_t slot, const void *bytes, uint32_t size);
 		void FragmentUniform(uint32_t slot, const void *bytes, uint32_t size);
 		void Viewport(const SDL_GPUViewport &viewport);
 		void Scissor(const SDL_Rect &scissor);
 		void Indexed(uint32_t indices, uint32_t instances, uint32_t first, int32_t offset, uint32_t instance);
+		// Without vertex or index input. No packet holds one.
+		void Corners(uint32_t corners, uint32_t instances, uint32_t instance);
 		void Indirect(SDL_GPUBuffer *arguments, uint32_t offset, uint32_t count);
 
 	  private:
+		void
+		Storage(GpuDrawPacket::Kind stage, uint32_t first, SDL_GPUBuffer *const *buffers, uint32_t count);
 		void Uniform(bool fragment, uint32_t slot, const void *bytes, uint32_t size);
 		SDL_GPUCommandBuffer *Command;
 		SDL_GPURenderPass *Pass;

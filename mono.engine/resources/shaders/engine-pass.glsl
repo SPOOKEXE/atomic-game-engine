@@ -45,6 +45,10 @@ layout(set = PASS_VALUES, binding = 0) uniform PassValues {
 	vec4 ImageScale1;
 	// xy the pixels this pass draws.
 	vec4 Output;
+	// `PassRays` of RenderTypes.hpp: a pixel's ray as [0] + u * [1] + v * [2], and the camera.
+	vec4 RayStart[3];
+	vec4 RayDirection[3];
+	vec4 Eye;
 } lighting;
 
 struct PassInput {
@@ -67,6 +71,21 @@ vec3 Albedo(vec2 uv) { return texture(passAlbedo, uv * lighting.Scale.zw).rgb; }
 float User(vec2 uv) {
 	float marker = texture(passNormal, uv * lighting.Scale.zw).a;
 	return marker > 0.17 && marker < 0.5 ? texture(passEmissive, uv * lighting.Scale.zw).a : 0.0;
+}
+
+// The camera of the picture this pass is drawn over, in this frame: the screen's, or
+// that of the `RenderCamera` the pass is under.
+vec3 CameraPosition() { return lighting.Eye.xyz; }
+// Where the ray through a pixel starts. The camera, or the pixel's own point of the near
+// plane for a projection with parallel rays.
+vec3 CameraPosition(vec2 uv) {
+	return lighting.RayStart[0].xyz + uv.x * lighting.RayStart[1].xyz + uv.y * lighting.RayStart[2].xyz;
+}
+// Which way a pixel looks in the world, one metre long.
+vec3 CameraRay(vec2 uv) {
+	return normalize(
+		lighting.RayDirection[0].xyz + uv.x * lighting.RayDirection[1].xyz + uv.y * lighting.RayDirection[2].xyz
+	);
 }
 
 #ifdef PASS_COMPUTE

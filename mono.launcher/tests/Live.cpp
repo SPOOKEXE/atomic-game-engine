@@ -26,22 +26,18 @@ TEST_SUITE_ID("launcher.live")
 using namespace launcher;
 
 namespace {
-	// The staged tree, from where a test binary is run.
+	// The staged launcher, from where a test binary is run.
 	//
 	// Tests stage into `<stage>/tests/`, which is a sibling of every program's
-	// directory - so the same `StageRoot` the launcher uses at runtime works
-	// from here without a second rule.
+	// directory - so the lookup the launcher uses at runtime works from here
+	// without a second rule.
 	//
 	// **`Paths::Base` and not the working directory.** The test runner is
 	// started from the repository root, so a working-directory answer sent
 	// every case below down its "not staged" branch and the suite passed
 	// without running any of it.
-	std::filesystem::path Stage() {
-		return StageRoot(engine::core::Paths::Base());
-	}
-
 	std::filesystem::path Self() {
-		return ProgramPath(Stage(), "launcher");
+		return engine::core::Paths::Sibling("launcher");
 	}
 }
 
@@ -75,7 +71,7 @@ TEST_CASE("a staged program describes itself over a pipe", "[launcher][live]") {
 
 TEST_CASE("asking a path that is not a program says so", "[launcher][live]") {
 	std::string failure;
-	CHECK_FALSE(ReadDescription(Stage() / "no-such-program", failure).has_value());
+	CHECK_FALSE(ReadDescription(engine::core::Paths::Base() / "no-such-program", failure).has_value());
 	CHECK(failure.find("not staged") != std::string::npos);
 
 	// The path is in the message. A launcher reporting "no client" without
@@ -142,7 +138,7 @@ TEST_CASE("starting something that is not there fails loudly", "[launcher][live]
 	Supervisor supervisor;
 	std::string failure;
 
-	CHECK_FALSE(supervisor.Start(Stage() / "no-such-program", {}, failure));
+	CHECK_FALSE(supervisor.Start(engine::core::Paths::Base() / "no-such-program", {}, failure));
 	CHECK_FALSE(failure.empty());
 	CHECK(supervisor.State() == ChildState::Failed);
 }

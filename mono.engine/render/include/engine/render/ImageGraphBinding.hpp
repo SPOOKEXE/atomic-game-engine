@@ -5,11 +5,15 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/core/ChannelLayout.hpp>
 #include <engine/core/Name.hpp>
-#include <engine/imagegraph/Document.hpp>
 #include <engine/render/ImageGraphStatistics.hpp>
 
 #include <cstdint>
 #include <string>
+
+namespace engine::imagegraph {
+	// Whole in `imagegraph/Document.hpp`, which is too much to read for every user of the renderer.
+	enum class SourceInterpretation : uint8_t;
+}
 
 namespace engine::render {
 	// Exact resident source for one authored relative path. No owner fallback occurs.
@@ -21,8 +25,8 @@ namespace engine::render {
 
 		// Content namespace used to resolve this exact resident texture.
 		core::Name Owner;
-		// Colour imports encoded colour; Data preserves normalized numeric channels.
-		imagegraph::SourceInterpretation Interpretation = imagegraph::SourceInterpretation::Colour;
+		// Colour, the default, imports encoded colour; Data preserves normalized numeric channels.
+		imagegraph::SourceInterpretation Interpretation{};
 		// The texture's name identifies its pixels, so it need only be resident while an
 		// evaluation reads it. Width, Height and Format describe it while it is not;
 		// `ImageGraphNeededSource` says when to provide it.

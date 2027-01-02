@@ -2,23 +2,6 @@
 
 namespace discord {
 
-	const char *Describe(ChannelStatus status) {
-		switch (status) {
-		case ChannelStatus::Ok:
-			return "ok";
-		case ChannelStatus::Empty:
-			return "empty";
-		case ChannelStatus::Full:
-			return "full";
-		case ChannelStatus::Closed:
-			return "closed";
-		case ChannelStatus::TooLarge:
-			return "frame too large";
-		}
-		// No default label, so adding a status is a warning here.
-		return "?";
-	}
-
 	ChannelStatus MemoryChannel::Send(std::span<const std::byte> bytes) {
 		if (!Live) {
 			return ChannelStatus::Closed;

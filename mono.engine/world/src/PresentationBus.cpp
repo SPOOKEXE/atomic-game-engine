@@ -243,13 +243,6 @@ namespace engine::world {
 		return found == Endpoints.end() ? nullptr : &*found;
 	}
 
-	const PresentationBus::Endpoint *PresentationBus::Find(const PresentationAddress &address) const {
-		const auto found = std::find_if(Endpoints.begin(), Endpoints.end(), [&](const Endpoint &endpoint) {
-			return endpoint.Address.World == address.World && endpoint.Address.Channel == address.Channel;
-		});
-		return found == Endpoints.end() ? nullptr : &*found;
-	}
-
 	PresentationOpen PresentationBus::Open(core::Name world, core::Name channel) {
 		if (std::count_if(Endpoints.begin(), Endpoints.end(), [](const auto &endpoint) {
 				return !endpoint.Host.IsValid();

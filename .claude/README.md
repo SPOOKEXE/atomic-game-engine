@@ -16,6 +16,10 @@ its own conventions.
    └─ new-module.md     scaffolding an engine module correctly
 ```
 
+What the engine can do is a second set of skills, in [`skills/`](../skills/atomic-engine/SKILL.md) at
+the root, for any agent and not only this one. `skills/atomic-engine` here is a link to its index, so one
+description is always loaded and the index points at the rest. `just skills-check` keeps them true.
+
 These sit under the rules in [`AGENTS.md`](../AGENTS.md), not beside them. A
 skill changes how something is said or approached; it does not suspend the layer
 stack, the tier rule, or your responsibility for the code.

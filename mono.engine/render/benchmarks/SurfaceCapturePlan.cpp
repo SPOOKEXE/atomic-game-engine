@@ -56,3 +56,16 @@ BENCH("surface captures · 320 visible roots · one bounce · retained buffers",
 		engine::testing::Consume(fixture.Plan.Entries.size());
 	}
 }
+
+// Too many mirrors for the frame's own goal: every step down is another walk, and
+// the plan is only made again when the camera or a mirror moves.
+BENCH("surface captures · 320 visible roots · goal of a tenth", 10) {
+	auto &fixture = Fixture();
+	auto request = fixture.Request;
+	request.PixelBudget = UINT64_MAX;
+	request.PixelGoal = fixture.Mirrors.size() * 16 * 8 / 10;
+	for (size_t iteration = 0; iteration < 10; ++iteration) {
+		engine::testing::Consume(engine::render::PlanSurfaceCaptures(request, fixture.Plan));
+		engine::testing::Consume(fixture.Plan.Entries.size());
+	}
+}

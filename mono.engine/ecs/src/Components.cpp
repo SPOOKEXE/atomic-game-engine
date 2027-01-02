@@ -1,6 +1,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 
+#include <atomic>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
@@ -46,6 +47,8 @@ namespace engine::ecs {
 			// Documentation by interned name id, independent of registration.
 			std::unordered_map<uint32_t, ComponentDoc> Docs;
 			bool Closed = false;
+			// Written under the guard and read without it.
+			std::atomic<uint64_t> Revision{1};
 		};
 
 		// Never destroyed, deliberately.
@@ -104,6 +107,7 @@ namespace engine::ecs {
 				registry.Descriptors[slot.Index] = {descriptor, noThrow};
 				registry.ByName.erase(previous);
 				registry.ByName.emplace(name.Id(), TypeEntry{slot, &slot, false});
+				registry.Revision.fetch_add(1, std::memory_order_release);
 				return slot;
 			}
 
@@ -158,6 +162,7 @@ namespace engine::ecs {
 		const ComponentId id{static_cast<uint32_t>(registry.Descriptors.size())};
 		registry.Descriptors.push_back({descriptor, noThrow});
 		registry.ByName.emplace(name.Id(), TypeEntry{id, &slot, automatic});
+		registry.Revision.fetch_add(1, std::memory_order_release);
 		slot = id;
 
 		return id;
@@ -238,6 +243,10 @@ namespace engine::ecs {
 		auto &registry = Types();
 		std::lock_guard lock(registry.Guard);
 		return registry.Descriptors.size();
+	}
+
+	uint64_t Components::Revision() {
+		return Types().Revision.load(std::memory_order_acquire);
 	}
 
 	void Components::Seal() {

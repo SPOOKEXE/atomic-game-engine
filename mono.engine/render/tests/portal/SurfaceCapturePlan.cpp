@@ -213,11 +213,11 @@ TEST_CASE(
 	CHECK(plan.Roots[1] == NO_SURFACE_CAPTURE);
 	const auto &outer = plan.Entries[0];
 	const auto &inner = plan.Entries[1];
-	CHECK(outer.Children[1] == 1);
+	CHECK(plan.ChildOf(outer, 1) == 1);
 	CHECK(outer.Arrival == 0);
 	CHECK(inner.Arrival == 1);
 	CHECK(inner.Depth == 2);
-	CHECK(inner.Children[0] == NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(inner, 0) == NO_SURFACE_CAPTURE);
 	CHECK(outer.Frame.Position.Z == Catch::Approx(-6));
 	CHECK(inner.Frame.Position.Z == Catch::Approx(8));
 	CHECK(plan.Pixels == uint64_t(outer.Width) * outer.Height + uint64_t(inner.Width) * inner.Height);
@@ -246,7 +246,7 @@ TEST_CASE("facing mirrors nest to the full path bound and no further", "[render]
 		CHECK(entry.RootSlot == 0);
 		CHECK(plan.Postorder[index] == MAX_CAPTURE_DEPTH - 1 - index);
 		if (index + 1 < MAX_CAPTURE_DEPTH) {
-			CHECK(entry.Children[(index + 1) % 2] == index + 1);
+			CHECK(plan.ChildOf(entry, (index + 1) % 2) == index + 1);
 		}
 	}
 
@@ -284,7 +284,7 @@ TEST_CASE("a root limit keeps the mirrors that cover most of the view", "[render
 	// The two nearest tie, and the lower slot wins.
 	CHECK(roots(1) == std::vector<int16_t>{1});
 	// The limit counts the view's own mirrors, not the ones inside a picture.
-	CHECK(plan.Entries[plan.Roots[1]].Children[4] != NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(plan.Entries[plan.Roots[1]], 4) != NO_SURFACE_CAPTURE);
 	CHECK(roots(0).empty());
 }
 
@@ -319,11 +319,11 @@ TEST_CASE(
 	SurfaceCapturePlan plan;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 1);
-	CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(plan.Entries[0], 1) == NO_SURFACE_CAPTURE);
 	scene.Request.MirrorDepth = 2;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 2);
-	CHECK(plan.Entries[0].Children[1] == 1);
+	CHECK(plan.ChildOf(plan.Entries[0], 1) == 1);
 
 	// A requested recursion bound permits an explicit terminal surface.
 	scene.Request.MirrorDepth = defaultMirrorDepth;
@@ -331,7 +331,7 @@ TEST_CASE(
 	scene.Request.PixelBudget = 128;
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	REQUIRE(plan.Entries.size() == 1);
-	CHECK(plan.Entries[0].Children[1] == NO_SURFACE_CAPTURE);
+	CHECK(plan.ChildOf(plan.Entries[0], 1) == NO_SURFACE_CAPTURE);
 	CHECK(plan.Pixels == 128);
 }
 
@@ -485,14 +485,14 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	scene::Camera camera;
 	camera.FieldOfViewRadians = 1.57079632679489661923f;
 	const auto matrices = scene::ResolveCamera({}, camera, 1);
-	const auto frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
+	CaptureSight sight = CaptureSight::Of(matrices.ViewProjection, 0, 0);
 
 	CaptureSlotBounds bounds;
 	REQUIRE(bounds.Build(instances, packed, COUNT));
 	CHECK(bounds.Slots.size() == COUNT);
 	CHECK(bounds.Blocks.size() == (COUNT + CaptureSlotBounds::BLOCK - 1) / CaptureSlotBounds::BLOCK);
 	std::vector<uint8_t> mask;
-	const uint32_t seen = CullCaptureSlots(bounds, frustum, mask);
+	const uint32_t seen = CullCaptureSlots(bounds, sight, mask);
 	REQUIRE(mask.size() == COUNT);
 	uint32_t marked = 0;
 	for (uint32_t slot = 0; slot < COUNT; ++slot) {
@@ -509,6 +509,40 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	}
 	CHECK(seen == marked);
 	CHECK(seen < COUNT / 2);
+
+	// The lens has cubes of 0.1 at a distance of 10 cover half a pixel of a picture 100 high, and a
+	// whole one of a picture 200 wide. What glows shows at any size.
+	for (scene::DrawInstance &row : instances)
+		row.HalfExtent = core::Vector3{0.0289f, 0.0289f, 0.0289f};
+	instances[20].EmissiveStrength = 1.0f;
+	REQUIRE(bounds.Build(instances, packed, COUNT));
+	std::vector<CaptureBlendSlot> order;
+	const auto kept = [&](uint32_t width, uint32_t height) {
+		sight = CaptureSight::Of(matrices.ViewProjection, width, height);
+		REQUIRE(OrderCaptureTransparency(instances, packed, 0, COUNT, {}, order));
+		KeepSeen(instances, sight, order);
+		const uint32_t count = CullCaptureSlots(bounds, sight, mask);
+		CHECK(order.size() == count);
+		for (const CaptureBlendSlot &slot : order)
+			CHECK(mask[slot.Slot] == 1);
+		return count;
+	};
+	const uint32_t all = kept(0, 0);
+	CHECK(all >= 4);
+	CHECK(kept(100, 100) == 1);
+	CHECK(mask[COUNT - 1 - 20] == 1);
+	CHECK(kept(200, 100) == all);
+	CHECK(kept(200, 200) == all);
+
+	// Bones may raise an arm out of the box, so a skinned row beside the frustum stays.
+	instances[0].Frame.Position = {10.9f, 0.0f, -10.0f};
+	instances[0].HalfExtent = {0.4f, 0.4f, 0.4f};
+	packed[0] = 0;
+	REQUIRE(bounds.Build(instances, packed, 1));
+	CHECK(CullCaptureSlots(bounds, sight, mask) == 0);
+	instances[0].SkinCount = 1;
+	REQUIRE(bounds.Build(instances, packed, 1));
+	CHECK(CullCaptureSlots(bounds, sight, mask) == 1);
 
 	// A packed slot naming no instance builds nothing.
 	packed[3] = COUNT;
@@ -595,7 +629,7 @@ TEST_CASE(
 	REQUIRE(PlanSurfaceCaptures(scene.Request, plan) == SurfaceCaptureStatus::Ok);
 	CHECK(plan.Roots[1] == NO_SURFACE_CAPTURE);
 	REQUIRE(plan.Roots[0] != NO_SURFACE_CAPTURE);
-	const uint16_t child = plan.Entries[plan.Roots[0]].Children[1];
+	const uint16_t child = plan.ChildOf(plan.Entries[plan.Roots[0]], 1);
 	REQUIRE(child != NO_SURFACE_CAPTURE);
 	CHECK(plan.Entries[child].Depth == 2);
 	CHECK(plan.Entries[child].Slot == 1);
@@ -613,4 +647,114 @@ TEST_CASE("a surface's rate cap drops frames rather than queueing them", "[rende
 	CHECK(DueToDraw(1.0, 0.0f, 1.0));
 	CHECK(DueToDraw(1.0, -30.0f, 1.0));
 	CHECK(DueToDraw(1.0, 120.0f, 1.0));
+}
+
+TEST_CASE("a frame's scale and pixel goal shrink a capture plan in steps", "[render][surface-capture-plan]") {
+	MirrorCaptures fixture;
+	for (SurfaceView &mirror : fixture.Mirrors) {
+		mirror.Width = 512;
+		mirror.Height = 512;
+	}
+	fixture.Request.Width = 1024;
+	fixture.Request.Height = 1024;
+	fixture.Request.Depth = 3;
+	fixture.Request.MirrorDepth = 3;
+	const auto plan = [&] {
+		SurfaceCapturePlan made;
+		REQUIRE(PlanSurfaceCaptures(fixture.Request, made) == SurfaceCaptureStatus::Ok);
+		CHECK(made.Postorder.size() == made.Entries.size());
+		return made;
+	};
+	const auto deepest = [](const SurfaceCapturePlan &made) {
+		uint32_t depth = 0;
+		for (const SurfaceCaptureEntry &entry : made.Entries)
+			depth = std::max(depth, entry.Depth);
+		return depth;
+	};
+	const SurfaceCapturePlan full = plan();
+	REQUIRE(deepest(full) == 3);
+	const uint64_t whole = SurfaceCaptureSignature(fixture.Request);
+
+	// Each level is half of the one that shows it, so its pixels fall by powers of
+	// four, and the geometry is the same.
+	fixture.Request.Scale = 0.5f;
+	const SurfaceCapturePlan halved = plan();
+	REQUIRE(halved.Entries.size() == full.Entries.size());
+	for (size_t index = 0; index < full.Entries.size(); ++index) {
+		const SurfaceCaptureEntry &before = full.Entries[index];
+		const SurfaceCaptureEntry &after = halved.Entries[index];
+		CHECK(after.Slot == before.Slot);
+		CHECK(after.Matrices.ViewProjection == before.Matrices.ViewProjection);
+		CHECK(after.Width <= std::max(1u, before.Width >> before.Depth));
+	}
+	CHECK(halved.Pixels < full.Pixels / 3);
+	CHECK(SurfaceCaptureSignature(fixture.Request) != whole);
+	// The same for mirrors whose own size is what limits them.
+	{
+		std::array<SurfaceView, 2> small = fixture.Mirrors;
+		for (SurfaceView &mirror : small)
+			mirror.Width = mirror.Height = 64;
+		SurfaceCaptureRequest request = fixture.Request;
+		request.Mirrors = small;
+		SurfaceCapturePlan made;
+		REQUIRE(PlanSurfaceCaptures(request, made) == SurfaceCaptureStatus::Ok);
+		REQUIRE(deepest(made) == 3);
+		for (const SurfaceCaptureEntry &entry : made.Entries)
+			CHECK(entry.Width == 64u >> entry.Depth);
+	}
+
+	// A goal gives up the deepest level first, then resolution, and never refuses
+	// what it can shrink. A plan that fits is the plan without a goal.
+	fixture.Request.Scale = 1.0f;
+	fixture.Request.PixelGoal = full.Pixels;
+	CHECK(plan().Pixels == full.Pixels);
+	uint32_t last = 3;
+	uint64_t shown = 0;
+	for (const SurfaceCaptureEntry &entry : full.Entries)
+		if (entry.Depth == 1) shown += uint64_t(entry.Width) * entry.Height;
+	// Down to a thirtieth of what the eye sees at once; an eighth a side is the least.
+	for (uint64_t goal = full.Pixels - 1; goal > shown / 30; goal = goal * 2 / 3) {
+		fixture.Request.PixelGoal = goal;
+		const SurfaceCapturePlan fitted = plan();
+		CHECK(fitted.Pixels <= goal);
+		REQUIRE_FALSE(fitted.Entries.empty());
+		CHECK(deepest(fitted) <= last);
+		last = deepest(fitted);
+		if (last > 1) CHECK(fitted.Entries.front().Width == full.Entries.front().Width);
+	}
+	CHECK(last == 1);
+	// Past that, the largest mirrors that fit are kept and the rest are left out.
+	{
+		std::array<SurfaceView, 6> row;
+		for (size_t index = 0; index < row.size(); ++index) {
+			row[index] = fixture.Mirrors[0];
+			row[index].Index = int16_t(index);
+			const float size = 0.3f + 0.1f * float(index);
+			row[index].PaneFirst = row[index].PaneFirst * size;
+			row[index].PaneSecond = row[index].PaneSecond * size;
+		}
+		SurfaceCaptureRequest crowded = fixture.Request;
+		crowded.Mirrors = row;
+		crowded.PixelGoal = 0;
+		crowded.Depth = crowded.MirrorDepth = 1;
+		crowded.Scale = 0.125f;
+		SurfaceCapturePlan all;
+		REQUIRE(PlanSurfaceCaptures(crowded, all) == SurfaceCaptureStatus::Ok);
+		REQUIRE(all.Entries.size() == row.size());
+		crowded.Scale = 1.0f;
+		crowded.PixelGoal = all.Pixels - 1;
+		SurfaceCapturePlan fitted;
+		REQUIRE(PlanSurfaceCaptures(crowded, fitted) == SurfaceCaptureStatus::Ok);
+		CHECK(fitted.Entries.size() == 5);
+		CHECK(fitted.Roots[0] == NO_SURFACE_CAPTURE);
+		CHECK(fitted.Pixels <= crowded.PixelGoal);
+	}
+	// One no plan can meet is reported, as a hard budget is.
+	fixture.Request.PixelGoal = 1;
+	SurfaceCapturePlan none;
+	CHECK(PlanSurfaceCaptures(fixture.Request, none) == SurfaceCaptureStatus::BudgetExceeded);
+	CHECK(none.Entries.empty());
+	fixture.Request.PixelGoal = 0;
+	fixture.Request.Scale = 0.0f;
+	CHECK(PlanSurfaceCaptures(fixture.Request, none) == SurfaceCaptureStatus::Invalid);
 }

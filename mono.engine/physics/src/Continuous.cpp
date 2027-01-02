@@ -2,6 +2,7 @@
 #include "ContactResponseInternal.hpp"
 #include "ContinuousSegments.hpp"
 #include "ConvexQuery.hpp"
+#include "Dispatch.hpp"
 #include "ObservationInternal.hpp"
 #include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
@@ -10,6 +11,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Store.hpp>
@@ -20,11 +22,12 @@
 #include <engine/physics/Integrate.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -37,21 +40,12 @@
 #include <memory>
 #include <span>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
 
 	namespace {
-		void DispatchGridRanges(
-			void *, size_t count, spatial::HashGrid::RangeDispatcher::Body body, void *bodyContext
-		) {
-			parallel::Jobs::For(
-				count, 1, [body, bodyContext](size_t begin, size_t end) { body(bodyContext, begin, end); }, 1
-			);
-		}
-
-		const spatial::HashGrid::RangeDispatcher GRID_DISPATCHER{nullptr, &DispatchGridRanges};
-
 		// The calling thread's id buffer for the continuous pass's index queries,
 		// at least `width` long so a query never overflows. The gather, overlap
 		// and island walks share it: they run one after another and none of their
@@ -72,7 +66,8 @@ namespace engine::physics {
 		// Bodies per gather batch: enough to amortise a dispatch, small enough
 		// that a clustered corner of the world spreads over several workers.
 		constexpr size_t CONTINUOUS_GATHER_BATCH = 256;
-		// Rows per worker for the per-row gather and apply passes.
+		// Rows per worker for the passes that mark and apply a row. Placing one
+		// costs more and takes `BodyRowGrain`.
 		constexpr size_t CONTINUOUS_ROW_GRAIN = 1024;
 		// A row whose body sits out this tick in the moving window.
 		constexpr uint32_t PARKED = std::numeric_limits<uint32_t>::max();
@@ -126,10 +121,10 @@ namespace engine::physics {
 			return clock == nullptr ? 0 : std::max(clock->StepInTick - 1, 0);
 		}
 
-		// How much of the tick's gravity the bodies carry ahead of this step.
-		core::Vector3 GravityAhead(const ecs::Store &store, const core::Vector3 &gravity) {
+		// For how much of the tick the bodies carry its gravity ahead of this step.
+		float GravitySecondsAhead(const ecs::Store &store) {
 			const float spent = static_cast<float>(StepsDone(store)) * PhysicsStepSeconds(store);
-			return gravity * std::max(store.Time().Delta - spent, 0.0f);
+			return std::max(store.Time().Delta - spent, 0.0f);
 		}
 
 		// Writes what the continuous islands settled on. A body carries its own
@@ -175,7 +170,7 @@ namespace engine::physics {
 			return;
 		}
 
-		const scene::CollisionShapes *baked = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes baked(store);
 		std::vector<spatial::Proxy> &proxies = PipelineInternals::ContinuousProxies(*world);
 		std::vector<ColliderRecord> &records = PipelineInternals::ContinuousRecords(*world);
 		std::vector<PlacedCollider> &shapes = PipelineInternals::ContinuousShapes(*world);
@@ -238,6 +233,8 @@ namespace engine::physics {
 		for (uint32_t &slot : slots) {
 			if (slot != PARKED) slot = static_cast<uint32_t>(bodyCount++);
 		}
+		// The bodies this pass may move come first, and the characters they may meet after.
+		const size_t movingCount = bodyCount;
 		ChargePhysicsWork(scope, PhysicsWorkStage::Continuous, bodyCount);
 		// Exact reserves first: `resize` alone may double the capacity, and the
 		// world reports what it retains.
@@ -252,76 +249,76 @@ namespace engine::physics {
 		reaches.resize(bodyCount);
 		angularLinearSpeeds.resize(bodyCount);
 
-		Scoped(
-			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-				.With<scene::Simulated>()
-				.Without<scene::CharacterRoot>(),
-			scope
-		)
-			.EachBatchEntitiesParallel(
-				[&](size_t first,
-					size_t rows,
-					const ecs::Entity *entities,
-					const scene::Transform *transforms,
-					const scene::Motion *motions,
-					const scene::Collider *colliders) {
-					for (size_t row = 0; row < rows; row++) {
-						const uint32_t written = slots[first + row];
-						if (written == PARKED) continue;
-						const scene::Transform &transform = transforms[row];
-						const scene::Motion &motion = motions[row];
-						const scene::Collider &collider = colliders[row];
-						const core::CFrame from =
-							Advanced(transform.Frame, -motion.Linear, -motion.Angular, delta);
-						const collision::ConvexHull *movingHull =
-							baked != nullptr && collider.Shape == scene::ShapeKind::Hull
-								? baked->FindHull(collider.Geometry)
-								: nullptr;
-						const collision::CompoundHull *movingCompound =
-							baked != nullptr && collider.Shape == scene::ShapeKind::Compound
-								? baked->FindCompound(collider.Geometry)
-								: nullptr;
-						const ShapeInstance moving{
-							from, collider.Extent, collider.Shape, movingHull, nullptr, movingCompound
-						};
-						const core::AABB startBounds = ShapeReach(moving);
-						const ShapeInstance ended{
-							transform.Frame,
-							collider.Extent,
-							collider.Shape,
-							movingHull,
-							nullptr,
-							movingCompound,
-						};
-						const core::AABB endBounds = ShapeReach(ended);
-						const core::Vector3 low = startBounds.Minimum - from.Position;
-						const core::Vector3 high = startBounds.Maximum - from.Position;
-						const float radius = std::max(low.Magnitude(), high.Magnitude());
-						const float angularLinearSpeed = motion.Angular.Magnitude() * radius;
-						const float angularReach = angularLinearSpeed * delta;
-						const core::Vector3 margin{angularReach, angularReach, angularReach};
-						const core::AABB envelope = startBounds.Union(endBounds);
-						proxies[written] = spatial::Proxy{
-							static_cast<uint64_t>(written),
-							core::AABB{envelope.Minimum - margin, envelope.Maximum + margin},
-							collider.Layer,
-						};
-						records[written] = ColliderRecord{entities[row], collider.Layer, collider.Mask};
-						shapes[written] = PlacedCollider{
-							moving,
-							collider.Trigger,
-							motion.Linear,
-							motion.Angular,
-							radius,
-							collider.TouchDisabled
-						};
-						thresholds[written] = ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
-						reaches[written] = (motion.Linear.Magnitude() + angularLinearSpeed) * delta;
-						angularLinearSpeeds[written] = angularLinearSpeed;
-					}
-				},
-				CONTINUOUS_ROW_GRAIN
-			);
+		{
+			ENGINE_PROFILE_CAT("physics.continuous.rows", core::ProfileCategory::Physics);
+			if (bodyCount != 0) ENGINE_DELTA("physics.sweeps.gather");
+			Scoped(
+				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+					.With<scene::Simulated>()
+					.Without<scene::CharacterRoot>(),
+				scope
+			)
+				.EachBatchEntitiesParallel(
+					[&](size_t first,
+						size_t rows,
+						const ecs::Entity *entities,
+						const scene::Transform *transforms,
+						const scene::Motion *motions,
+						const scene::Collider *colliders) {
+						for (size_t row = 0; row < rows; row++) {
+							const uint32_t written = slots[first + row];
+							if (written == PARKED) continue;
+							const scene::Transform &transform = transforms[row];
+							const scene::Motion &motion = motions[row];
+							const scene::Collider &collider = colliders[row];
+							const core::CFrame from =
+								Advanced(transform.Frame, -motion.Linear, -motion.Angular, delta);
+							const scene::ColliderGeometry geometry = baked.Of(entities[row], collider);
+							const collision::ConvexHull *movingHull = geometry.Hull;
+							const collision::CompoundHull *movingCompound = geometry.Compound;
+							const ShapeInstance moving{
+								from, collider.Extent, collider.Shape, movingHull, nullptr, movingCompound
+							};
+							const core::AABB startBounds = ShapeReach(moving);
+							const ShapeInstance ended{
+								transform.Frame,
+								collider.Extent,
+								collider.Shape,
+								movingHull,
+								nullptr,
+								movingCompound,
+							};
+							const core::AABB endBounds = ShapeReach(ended);
+							const core::Vector3 low = startBounds.Minimum - from.Position;
+							const core::Vector3 high = startBounds.Maximum - from.Position;
+							const float radius = std::max(low.Magnitude(), high.Magnitude());
+							const float angularLinearSpeed = motion.Angular.Magnitude() * radius;
+							const float angularReach = angularLinearSpeed * delta;
+							const core::Vector3 margin{angularReach, angularReach, angularReach};
+							const core::AABB envelope = startBounds.Union(endBounds);
+							proxies[written] = spatial::Proxy{
+								static_cast<uint64_t>(written),
+								core::AABB{envelope.Minimum - margin, envelope.Maximum + margin},
+								collider.Layer,
+							};
+							records[written] = ColliderRecord{entities[row], collider.Layer, collider.Mask};
+							shapes[written] = PlacedCollider{
+								moving,
+								collider.Trigger,
+								motion.Linear,
+								motion.Angular,
+								radius,
+								collider.TouchDisabled
+							};
+							thresholds[written] =
+								ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
+							reaches[written] = (motion.Linear.Magnitude() + angularLinearSpeed) * delta;
+							angularLinearSpeeds[written] = angularLinearSpeed;
+						}
+					},
+					BodyRowGrain(rowCount)
+				);
+		}
 
 		// Per body, the set joints hold it in, as the place of the set's least
 		// body.
@@ -330,7 +327,8 @@ namespace engine::physics {
 		std::vector<uint32_t> &sets = ownerSets;
 		sets.assign(bodyCount, FREE);
 		if (!jointed.empty()) {
-			parallel::Jobs::For(bodyCount, CONTINUOUS_ROW_GRAIN, [&](size_t begin, size_t end) {
+			ENGINE_PROFILE_CAT("physics.continuous.sets", core::ProfileCategory::Physics);
+			parallel::Jobs::For(bodyCount, BodyRowGrain(bodyCount), [&](size_t begin, size_t end) {
 				for (size_t body = begin; body < end; body++) {
 					const uint32_t at = FindJointed(jointed, LeadOf(*world, records[body].Owner));
 					if (at != FREE) sets[body] = FindJointed(jointed, jointed[at].Set);
@@ -358,17 +356,14 @@ namespace engine::physics {
 					if ((windowed || sharedRows) &&
 						(PhysicsBodyParked(budget, entity) || !InScopeRow(store, entity, scope)))
 						return;
+					const scene::ColliderGeometry geometry = baked.Of(entity, collider);
 					const ShapeInstance standing{
 						transform.Frame,
 						collider.Extent,
 						collider.Shape,
-						baked != nullptr && collider.Shape == scene::ShapeKind::Hull
-							? baked->FindHull(collider.Geometry)
-							: nullptr,
+						geometry.Hull,
 						nullptr,
-						baked != nullptr && collider.Shape == scene::ShapeKind::Compound
-							? baked->FindCompound(collider.Geometry)
-							: nullptr,
+						geometry.Compound,
 					};
 					const core::AABB bounds = ShapeReach(standing);
 					const float radius = std::max(
@@ -431,8 +426,9 @@ namespace engine::physics {
 			proxies[body].Bounds =
 				core::AABB{proxies[body].Bounds.Minimum - by, proxies[body].Bounds.Maximum + by};
 		}
-		const scene::Gravity *gravity = chosen ? store.Resource<scene::Gravity>() : nullptr;
-		const core::Vector3 falling = gravity == nullptr ? core::Vector3::Zero : gravity->Acceleration;
+		const scene::WorldGravity pulls = chosen ? scene::WorldGravityOf(store) : scene::WorldGravity{};
+		const bool uneven = pulls.Round() || (chosen && store.Query<const scene::OwnGravity>().Count() != 0);
+		const float secondsAhead = GravitySecondsAhead(store);
 		const SweepTables tables{
 			store,
 			*world,
@@ -445,8 +441,10 @@ namespace engine::physics {
 			dynamicSweep ? &movingIndex : nullptr,
 			delta,
 			rulesPass,
-			GravityAhead(store, falling),
-			falling,
+			pulls.Flat * secondsAhead,
+			pulls.Flat,
+			uneven ? &pulls : nullptr,
+			secondsAhead,
 		};
 		if (dynamicSweep) {
 			ENGINE_PROFILE_CAT("physics.continuous.index", core::ProfileCategory::Physics);
@@ -653,6 +651,11 @@ namespace engine::physics {
 						out.Candidates++;
 						// A lower body that moves reports this pair from its own query.
 						if (second < first && !(reaches[second] <= 0.0f)) continue;
+						if (is(second, SweepMode::Character) && !continuous) continue;
+						// What joints hold together never stops itself. The links of a
+						// chain all overlap, so this comes before the look-ups below.
+						const bool held = sets[first] != FREE || sets[second] != FREE;
+						if (held && sets[first] == sets[second]) continue;
 						if (moving.Trigger || shapes[second].Trigger ||
 							!PairMeets(*world, records[first], records[second]) ||
 							(rulesPass &&
@@ -666,9 +669,6 @@ namespace engine::physics {
 						const size_t low = first < second ? first : second;
 						const size_t high = first < second ? second : first;
 						const PlacedCollider &other = shapes[second];
-						if (is(second, SweepMode::Character) && !continuous) continue;
-						const bool held = sets[first] != FREE || sets[second] != FREE;
-						if (held && sets[first] == sets[second]) continue;
 						const float relativeReach =
 							((moving.LinearVelocity - other.LinearVelocity).Magnitude() +
 							 angularLinearSpeeds[first] + angularLinearSpeeds[second]) *
@@ -792,32 +792,39 @@ namespace engine::physics {
 		std::vector<uint32_t> &listStart = ownerListStart;
 		std::vector<uint32_t> &listCount = ownerListCount;
 		std::vector<uint64_t> &walkCost = ownerWalkCost;
-		struct Overlaps {
-			std::vector<std::pair<uint32_t, uint32_t>> Pairs;
-			// Each walked body's moving hits, from `listStart` for `listCount`.
-			std::vector<uint32_t> Moving;
-		};
-		static thread_local std::vector<Overlaps> ownerOverlaps;
-		std::vector<Overlaps> &overlaps = ownerOverlaps;
+		// Per batch, each walked body's moving hits, from `listStart` for `listCount`.
+		static thread_local std::vector<std::vector<uint32_t>> ownerOverlaps;
+		std::vector<std::vector<uint32_t>> &overlaps = ownerOverlaps;
 		bool listedNeighbours = false;
 		parents.resize(bodyCount);
 		for (size_t body = 0; body < bodyCount; body++)
 			parents[body] = static_cast<uint32_t>(body);
+		// Both may run on any number of workers at once. A parent is never above its
+		// body and only ever replaced by a lower one, so whoever reads an old value
+		// still climbs to the root.
 		const auto rootOf = [&](uint32_t body) {
-			while (parents[body] != body) {
-				parents[body] = parents[parents[body]];
-				body = parents[body];
+			const auto at = [&](uint32_t of) { return std::atomic_ref<uint32_t>(parents[of]); };
+			for (;;) {
+				const uint32_t parent = at(body).load(std::memory_order_relaxed);
+				if (parent == body) return body;
+				const uint32_t above = at(parent).load(std::memory_order_relaxed);
+				if (above != parent) at(body).store(above, std::memory_order_relaxed);
+				body = above;
 			}
-			return body;
 		};
 		const auto join = [&](uint32_t first, uint32_t second) {
-			const uint32_t firstRoot = rootOf(first);
-			const uint32_t secondRoot = rootOf(second);
-			// The lower root wins, so the partition never depends on order.
-			if (firstRoot < secondRoot)
-				parents[secondRoot] = firstRoot;
-			else if (secondRoot < firstRoot)
-				parents[firstRoot] = secondRoot;
+			for (;;) {
+				first = rootOf(first);
+				second = rootOf(second);
+				if (first == second) return;
+				// The lower root wins, so the root of a set is its lowest body
+				// whatever order it was joined in.
+				if (first > second) std::swap(first, second);
+				uint32_t expected = second;
+				if (std::atomic_ref<uint32_t>(parents[second])
+						.compare_exchange_strong(expected, first, std::memory_order_relaxed))
+					return;
+			}
 		};
 		// A continuous body may meet anything in its reach, so it is joined with
 		// all of it, and so are the members of one assembly.
@@ -851,9 +858,7 @@ namespace engine::physics {
 				[&](size_t firstBatch, size_t lastBatch) {
 					const std::span<uint64_t> found = WorkerFoundScratch(candidateWidth);
 					for (size_t batch = firstBatch; batch < lastBatch; batch++) {
-						std::vector<std::pair<uint32_t, uint32_t>> &pairs = overlaps[batch].Pairs;
-						std::vector<uint32_t> &moving = overlaps[batch].Moving;
-						pairs.clear();
+						std::vector<uint32_t> &moving = overlaps[batch];
 						moving.clear();
 						const size_t begin = batch * CONTINUOUS_GATHER_BATCH;
 						const size_t end = std::min(begin + CONTINUOUS_GATHER_BATCH, bodyCount);
@@ -875,9 +880,7 @@ namespace engine::physics {
 									moving.push_back(static_cast<uint32_t>(other));
 								if (other == body || (other < body && reaches[other] > 0.0f)) continue;
 								if (reaches[other] > 0.0f || named[other] != 0 || roams(body))
-									pairs.emplace_back(
-										static_cast<uint32_t>(body), static_cast<uint32_t>(other)
-									);
+									join(static_cast<uint32_t>(body), static_cast<uint32_t>(other));
 							}
 							listCount[body] = static_cast<uint32_t>(moving.size()) - listStart[body];
 						}
@@ -885,9 +888,6 @@ namespace engine::physics {
 				},
 				2
 			);
-			for (size_t batch = 0; batch < overlapBatches; batch++)
-				for (const auto &[first, second] : overlaps[batch].Pairs)
-					join(first, second);
 			listedNeighbours = true;
 		}
 
@@ -1069,8 +1069,8 @@ namespace engine::physics {
 						// The walk below filters by the frozen body's mask before
 						// anything else; the kept hits carry every layer.
 						const spatial::LayerMask mask = records[fixedIndex].Mask;
-						const uint32_t *list = overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].Moving.data() +
-											   listStart[fixedIndex];
+						const uint32_t *list =
+							overlaps[fixedIndex / CONTINUOUS_GATHER_BATCH].data() + listStart[fixedIndex];
 						for (uint32_t at = 0; at < listCount[fixedIndex]; at++) {
 							const uint32_t movingIndexValue = list[at];
 							if (proxies[movingIndexValue].Layers.Overlaps(mask) && !resweep(movingIndexValue))
@@ -1233,13 +1233,12 @@ namespace engine::physics {
 		// writes only its own Transform. The pass runs even when nothing was
 		// swept: visiting the column mutably escapes it, as the serial walk did,
 		// and replication reads that escape.
-		uint64_t swept = 0;
+		static thread_local std::vector<uint32_t> ownerHalted;
+		std::vector<uint32_t> &halted = ownerHalted;
+		halted.clear();
 		for (size_t body = 0; body < bodyCount; body++)
-			swept += fractions[body] < 1.0f ? 1 : 0;
-		// Each stopped row writes its owner into its packed slot; the slots are
-		// compacted and sorted after the walk.
-		std::vector<StoppedBody> &stopped = PipelineInternals::ContinuousStopped(*world);
-		stopped.assign(swept > 0 ? bodyCount : 0, StoppedBody{});
+			if (fractions[body] < 1.0f) halted.push_back(static_cast<uint32_t>(body));
+		const uint64_t swept = halted.size();
 		Scoped(
 			store.Query<scene::Transform, const scene::Motion, const scene::Collider>()
 				.With<scene::Simulated>()
@@ -1249,14 +1248,13 @@ namespace engine::physics {
 			.EachBatchEntitiesParallel(
 				[&](size_t first,
 					size_t rows,
-					const ecs::Entity *entities,
+					const ecs::Entity *,
 					scene::Transform *transforms,
 					const scene::Motion *,
 					const scene::Collider *) {
 					for (size_t row = 0; row < rows; row++) {
 						const uint32_t body = slots[first + row];
 						if (body == PARKED || fractions[body] >= 1.0f) continue;
-						stopped[body] = StoppedBody{entities[row], fractions[body], stopNormals[body]};
 						transforms[row].Frame = Advanced(
 							shapes[body].Shape.Frame,
 							shapes[body].LinearVelocity,
@@ -1268,7 +1266,10 @@ namespace engine::physics {
 				CONTINUOUS_ROW_GRAIN
 			);
 
-		std::erase_if(stopped, [](const StoppedBody &body) { return body.Owner == ecs::NULL_ENTITY; });
+		std::vector<StoppedBody> &stopped = PipelineInternals::ContinuousStopped(*world);
+		for (const uint32_t body : halted)
+			if (body < movingCount)
+				stopped.push_back(StoppedBody{records[body].Owner, fractions[body], stopNormals[body]});
 		std::sort(stopped.begin(), stopped.end(), [](const StoppedBody &a, const StoppedBody &b) {
 			return a.Owner.Id < b.Owner.Id;
 		});
@@ -1282,8 +1283,7 @@ namespace engine::physics {
 		}
 		// A stopped body turns too: the solver takes its speed before the tick
 		// is over.
-		for (size_t body = 0; swept > 0 && body < bodyCount; body++) {
-			if (fractions[body] >= 1.0f) continue;
+		for (const uint32_t body : halted) {
 			const PlacedCollider &shape = shapes[body];
 			const float moved = delta * fractions[body];
 			turns.push_back(
@@ -1294,8 +1294,9 @@ namespace engine::physics {
 			);
 		}
 		if (turns.size() > turnsBefore) {
+			const float before = static_cast<float>(StepsDone(store)) * delta;
 			for (size_t turn = turnsBefore; turn < turns.size(); turn++)
-				turns[turn].Seconds += static_cast<float>(StepsDone(store)) * delta;
+				turns[turn].Seconds += before;
 			// Stable, so each body's turns stay in the order they happened.
 			std::stable_sort(turns.begin(), turns.end(), [](const PathTurn &a, const PathTurn &b) {
 				return a.Owner.Id < b.Owner.Id;

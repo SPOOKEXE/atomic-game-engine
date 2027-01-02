@@ -1,9 +1,11 @@
 #include <engine/ecs/Schema.hpp>
 #include <engine/replication/Protocol.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -71,6 +73,9 @@ namespace engine::replication {
 			return !reader.Failed();
 		}
 
+		// The least a name takes: its length and one letter.
+		constexpr size_t MINIMUM_NAME_BYTES = 4 + 1;
+
 		void WriteOrigin(core::ByteWriter &writer, const MessageOrigin &origin) {
 			const bool away = origin.Steps != std::array<int64_t, 3>{};
 			writer.WriteBool(away);
@@ -119,6 +124,8 @@ namespace engine::replication {
 			return "disputed";
 		case MessageKind::Schemas:
 			return "schemas";
+		case MessageKind::InputsAgain:
+			return "inputs again";
 		}
 		return "?";
 	}
@@ -144,16 +151,21 @@ namespace engine::replication {
 		writer.WriteUInt64(chunk.Revision);
 		writer.WriteUInt32(chunk.TotalBytes);
 		writer.WriteUInt32(chunk.Offset);
+		writer.WriteUInt32(chunk.Structures);
 		WriteOrigin(writer, chunk.Origin);
 		WriteBytes(writer, chunk.Bytes);
 	}
 
-	void MarkFinal(std::span<std::byte> message) {
+	void MarkFinal(std::span<std::byte> message, uint64_t settled) {
 		// The front, four ticks and revisions, and the part number.
 		constexpr size_t FINAL_AT =
 			sizeof(uint16_t) + sizeof(uint8_t) + 4 * sizeof(uint64_t) + sizeof(uint16_t);
-		if (PeekMessageKind(message) == MessageKind::Delta && message.size() > FINAL_AT)
-			message[FINAL_AT] = std::byte{1};
+		constexpr size_t FINAL_BYTES = sizeof(uint8_t) + sizeof(uint64_t);
+		if (PeekMessageKind(message) != MessageKind::Delta || message.size() < FINAL_AT + FINAL_BYTES) return;
+		core::ByteWriter fields;
+		fields.WriteBool(true);
+		fields.WriteUInt64(settled);
+		std::ranges::copy(fields.Bytes(), message.begin() + FINAL_AT);
 	}
 
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta) {
@@ -165,6 +177,8 @@ namespace engine::replication {
 
 		writer.WriteUInt16(delta.Part);
 		writer.WriteBool(delta.Final);
+		writer.WriteUInt64(delta.Settled);
+		writer.WriteUInt32(delta.Structures);
 		writer.WriteUInt64(delta.ConsumedInput);
 		WriteOrigin(writer, delta.Origin);
 
@@ -182,6 +196,7 @@ namespace engine::replication {
 	void WriteMessage(core::ByteWriter &writer, const Structure &structure) {
 		WriteFront(writer, MessageKind::Structure);
 		writer.WriteUInt64(structure.Tick);
+		writer.WriteUInt64(structure.Revision);
 		WriteEntities(writer, structure.Created);
 		WriteEntities(writer, structure.Destroyed);
 		WriteEntities(writer, structure.Forgotten);
@@ -191,15 +206,44 @@ namespace engine::replication {
 	void WriteMessage(core::ByteWriter &writer, const Input &input) {
 		WriteFront(writer, MessageKind::Input);
 		writer.WriteUInt64(input.Tick);
+		writer.WriteUInt64(input.Sequence);
 		WriteBytes(writer, input.Bytes);
+	}
+
+	void WriteMessage(core::ByteWriter &writer, const InputsAgain &again) {
+		WriteFront(writer, MessageKind::InputsAgain);
+		writer.WriteUInt64(again.First);
+		writer.WriteUInt8(static_cast<uint8_t>(again.Inputs.size()));
+		writer.WriteUInt64(again.Inputs.empty() ? 0 : again.Inputs.front().Tick);
+		// A held key makes the same input every tick, so each is written as the
+		// bytes in the middle that the one before it does not have.
+		std::span<const std::byte> before;
+		uint64_t tick = again.Inputs.empty() ? 0 : again.Inputs.front().Tick;
+		for (const Input &input : again.Inputs) {
+			const std::span<const std::byte> bytes = input.Bytes;
+			const size_t shared = std::min(before.size(), bytes.size());
+			size_t front = 0;
+			while (front < shared && before[front] == bytes[front])
+				front++;
+			size_t back = 0;
+			while (back < shared - front &&
+				   before[before.size() - 1 - back] == bytes[bytes.size() - 1 - back])
+				back++;
+			writer.WriteUInt16(static_cast<uint16_t>(input.Tick - tick));
+			writer.WriteUInt8(static_cast<uint8_t>(bytes.size()));
+			writer.WriteUInt8(static_cast<uint8_t>(front));
+			writer.WriteUInt8(static_cast<uint8_t>(back));
+			writer.WriteRaw(bytes.data() + front, bytes.size() - front - back);
+			before = bytes;
+			tick = input.Tick;
+		}
 	}
 
 	std::optional<MessageKind> PeekMessageKind(std::span<const std::byte> message) {
 		core::ByteReader reader(message);
 		const uint16_t version = reader.ReadUInt16();
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || version != PROTOCOL_VERSION ||
-			kind > static_cast<uint8_t>(MessageKind::Schemas)) {
+		if (reader.Failed() || version != PROTOCOL_VERSION || kind >= MESSAGE_KINDS) {
 			return std::nullopt;
 		}
 		return static_cast<MessageKind>(kind);
@@ -225,6 +269,7 @@ namespace engine::replication {
 
 	void WriteMessage(core::ByteWriter &writer, const User &user) {
 		WriteFront(writer, MessageKind::User);
+		writer.WriteUInt64(user.After);
 		WriteBytes(writer, user.Bytes);
 	}
 
@@ -260,15 +305,21 @@ namespace engine::replication {
 		writer.WriteUInt64(applied.Revision);
 		writer.WriteUInt64(applied.ConsumedInput);
 		writer.WriteUInt8(applied.Lanes);
+		writer.WriteUInt64(applied.Settled);
 	}
 
-	bool ReadMessage(core::ByteReader &reader, Message &message) {
+	bool ReadMessage(core::ByteReader &reader, Message &message, MessageNames names) {
+		// An invalid name is one this message may not bring.
+		const auto nameOf = [names](std::string_view text) {
+			return names == MessageNames::Any || core::Name::Exists(text) ? core::Name(text) : core::Name{};
+		};
+
 		if (reader.ReadUInt16() != PROTOCOL_VERSION) {
 			return false;
 		}
 
 		const uint8_t kind = reader.ReadUInt8();
-		if (reader.Failed() || kind > static_cast<uint8_t>(MessageKind::Schemas)) {
+		if (reader.Failed() || kind >= MESSAGE_KINDS) {
 			return false;
 		}
 
@@ -290,7 +341,8 @@ namespace engine::replication {
 				return false;
 			read.Schema.Bytes.resize(count);
 			reader.ReadRaw(read.Schema.Bytes.data(), count);
-			read.Schema.Component = core::Name(name);
+			read.Schema.Component = nameOf(name);
+			if (!read.Schema.Component.IsValid()) return false;
 			break;
 		}
 
@@ -309,12 +361,15 @@ namespace engine::replication {
 			read.Chunk.Revision = reader.ReadUInt64();
 			read.Chunk.TotalBytes = reader.ReadUInt32();
 			read.Chunk.Offset = reader.ReadUInt32();
+			read.Chunk.Structures = reader.ReadUInt32();
 			if (!ReadOrigin(reader, read.Chunk.Origin) || !ReadBytes(reader, read.Chunk.Bytes)) {
 				return false;
 			}
 
 			const uint64_t end = static_cast<uint64_t>(read.Chunk.Offset) + read.Chunk.Bytes.size();
-			if (end > read.Chunk.TotalBytes) {
+			// The receiver allocates the total from the first chunk it sees, so a
+			// total no unpacked snapshot could come from is refused here.
+			if (end > read.Chunk.TotalBytes || read.Chunk.TotalBytes > MAXIMUM_SNAPSHOT_BYTES) {
 				return false;
 			}
 			break;
@@ -327,21 +382,26 @@ namespace engine::replication {
 			read.Delta.BaselineRevision = reader.ReadUInt64();
 			read.Delta.Part = reader.ReadUInt16();
 			read.Delta.Final = reader.ReadBool();
+			read.Delta.Settled = reader.ReadUInt64();
+			read.Delta.Structures = reader.ReadUInt32();
 			read.Delta.ConsumedInput = reader.ReadUInt64();
 
 			if (!ReadOrigin(reader, read.Delta.Origin) || read.Delta.Part >= MAXIMUM_PARTS) {
 				return false;
 			}
 
+			// A name of one letter, and a count for each of the other five fields.
+			constexpr size_t LEAST_COMPONENT_BYTES = 6 * sizeof(uint32_t) + 1;
 			const uint32_t components = reader.ReadUInt32();
-			if (reader.Failed() || components > MAXIMUM_ENTRIES) {
+			if (reader.Failed() || components > MAXIMUM_ENTRIES ||
+				components > reader.Remaining() / LEAST_COMPONENT_BYTES) {
 				return false;
 			}
 
 			read.Delta.Components.reserve(components);
 			for (uint32_t index = 0; index < components; index++) {
 				ComponentDelta component;
-				component.Component = reader.ReadName();
+				component.Component = nameOf(reader.ReadString());
 				if (reader.Failed() || !component.Component.IsValid()) {
 					return false;
 				}
@@ -363,6 +423,7 @@ namespace engine::replication {
 
 		case MessageKind::Structure:
 			read.Structure.Tick = reader.ReadUInt64();
+			read.Structure.Revision = reader.ReadUInt64();
 			if (reader.Failed() || !ReadEntities(reader, read.Structure.Created) ||
 				!ReadEntities(reader, read.Structure.Destroyed) ||
 				!ReadEntities(reader, read.Structure.Forgotten) || !ReadBytes(reader, read.Structure.Owed) ||
@@ -374,16 +435,53 @@ namespace engine::replication {
 
 		case MessageKind::Input:
 			read.Input.Tick = reader.ReadUInt64();
+			read.Input.Sequence = reader.ReadUInt64();
 			if (reader.Failed() || !ReadBytes(reader, read.Input.Bytes)) {
 				return false;
 			}
 			break;
+
+		case MessageKind::InputsAgain: {
+			InputsAgain &again = read.InputsAgain;
+			again.First = reader.ReadUInt64();
+			const uint8_t count = reader.ReadUInt8();
+			uint64_t tick = reader.ReadUInt64();
+			if (reader.Failed() || count < 2 || count > MAXIMUM_REPEATED_INPUTS || again.First == 0 ||
+				again.First > std::numeric_limits<uint64_t>::max() - count) {
+				return false;
+			}
+			again.Inputs.resize(count);
+			std::span<const std::byte> before;
+			for (size_t index = 0; index < count; index++) {
+				Input &input = again.Inputs[index];
+				const uint16_t later = reader.ReadUInt16();
+				const size_t size = reader.ReadUInt8();
+				const size_t front = reader.ReadUInt8();
+				const size_t back = reader.ReadUInt8();
+				if (reader.Failed() || size > MAXIMUM_REPEATED_INPUT_BYTES || front > before.size() ||
+					back > before.size() - front || front + back > size ||
+					later > std::numeric_limits<uint64_t>::max() - tick || (index == 0 && later != 0)) {
+					return false;
+				}
+				tick += later;
+				input.Tick = tick;
+				input.Sequence = again.First + index;
+				input.Bytes.resize(size);
+				std::ranges::copy(before.first(front), input.Bytes.begin());
+				std::ranges::copy(before.last(back), input.Bytes.end() - static_cast<ptrdiff_t>(back));
+				const size_t middle = size - front - back;
+				if (middle > 0 && !reader.ReadRaw(input.Bytes.data() + front, middle)) return false;
+				before = input.Bytes;
+			}
+			break;
+		}
 
 		case MessageKind::Applied:
 			read.Applied.Tick = reader.ReadUInt64();
 			read.Applied.Revision = reader.ReadUInt64();
 			read.Applied.ConsumedInput = reader.ReadUInt64();
 			read.Applied.Lanes = reader.ReadUInt8();
+			read.Applied.Settled = reader.ReadUInt64();
 			if (reader.Failed()) return false;
 			break;
 
@@ -395,6 +493,7 @@ namespace engine::replication {
 			break;
 
 		case MessageKind::User:
+			read.User.After = reader.ReadUInt64();
 			if (!ReadBytes(reader, read.User.Bytes)) {
 				return false;
 			}
@@ -404,13 +503,13 @@ namespace engine::replication {
 			read.Signatures.Tick = reader.ReadUInt64();
 
 			const uint32_t components = reader.ReadUInt32();
-			if (reader.Failed() || components > MAXIMUM_ENTRIES) {
+			if (reader.Failed() || components > reader.Remaining() / MINIMUM_NAME_BYTES) {
 				return false;
 			}
 
 			read.Signatures.Components.reserve(components);
 			for (uint32_t index = 0; index < components; index++) {
-				const core::Name component = reader.ReadName();
+				const core::Name component = nameOf(reader.ReadString());
 				if (reader.Failed() || !component.IsValid()) {
 					return false;
 				}

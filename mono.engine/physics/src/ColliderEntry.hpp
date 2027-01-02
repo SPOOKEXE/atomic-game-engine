@@ -9,8 +9,8 @@
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <cstdint>
@@ -29,7 +29,7 @@ namespace engine::physics {
 		uint64_t index,
 		std::vector<ColliderRecord> &records,
 		std::vector<PlacedCollider> &shapes,
-		const scene::CollisionShapes *baked,
+		const scene::ColliderShapes &baked,
 		ecs::Entity entity,
 		const scene::Transform &transform,
 		const scene::Collider &collider,
@@ -52,23 +52,19 @@ namespace engine::physics {
 		// `Transform` this loop has just read. See `PlacedCollider`, which
 		// carries the measurement.
 		//
-		// The table is looked up only for the kinds that name one, so a
+		// The table is looked up only for the kinds that name a shape, so a
 		// world of boxes pays nothing for a feature it does not use.
-		const collision::ConvexHull *hull = nullptr;
-		const collision::TriangleMesh *mesh = nullptr;
-		const collision::CompoundHull *compound = nullptr;
-		if (baked != nullptr) {
-			if (collider.Shape == scene::ShapeKind::Hull) {
-				hull = baked->FindHull(collider.Geometry);
-			} else if (collider.Shape == scene::ShapeKind::Mesh) {
-				mesh = baked->FindMesh(collider.Geometry);
-			} else if (collider.Shape == scene::ShapeKind::Compound) {
-				compound = baked->FindCompound(collider.Geometry);
-			}
-		}
+		const scene::ColliderGeometry geometry = baked.Of(entity, collider);
 
 		PlacedCollider placed{
-			ShapeInstance{transform.Frame, collider.Extent, collider.Shape, hull, mesh, compound},
+			ShapeInstance{
+				transform.Frame,
+				collider.Extent,
+				collider.Shape,
+				geometry.Hull,
+				geometry.Mesh,
+				geometry.Compound
+			},
 			collider.Trigger,
 			core::Vector3::Zero,
 			core::Vector3::Zero,

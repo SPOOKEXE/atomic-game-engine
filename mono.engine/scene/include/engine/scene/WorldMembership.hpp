@@ -28,8 +28,9 @@
 //
 // Kept by `SyncWorldMembership`, a sweep in the same spirit as `SyncRendered`:
 // derived from the tree, never maintained by reparent hooks. After the first
-// full walk it re-walks only the subtrees whose parent changed, and walks
-// everything again when it cannot tell what changed.
+// full walk it reads a `MembershipJournal` of what was added, moved or
+// destroyed and re-walks only those subtrees. It walks everything again after a
+// load, when another Workspace answers, or when most of the tree is new.
 //
 // @tier L7 · shared
 
@@ -38,6 +39,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -107,6 +109,17 @@ namespace engine::scene {
 		ecs::Entity Root;
 	};
 
+	// On a part every host makes for itself from a replicated recipe: a chunk of
+	// generated ground, a plant's trunk. Such a part is local to its host, and
+	// local parts are left out of an authority's physics because nobody else has
+	// them. These the others do have, so physics takes them in.
+	//
+	// The class that makes such parts lists it. Whatever makes them must place
+	// the same shapes from the same recipe on every host, on the same tick.
+	//
+	// @since v0.28
+	struct HostDerived {};
+
 	// The name of the tag a ViewportFrame carries while `PhysicsEnabled` is
 	// true. Registered by `gui`; read here by name.
 	inline constexpr const char *VIEWPORT_PHYSICS_COMPONENT = "gui.ViewportPhysicsEnabled";
@@ -171,6 +184,10 @@ namespace engine::scene {
 		// Rows a subtree walk met that `Parents` did not hold yet, merged into
 		// it at the end of the sync. Empty between syncs.
 		std::vector<ParentEntry> NewParents;
+		// Each ViewportFrame by entity id, and whether it was a physics root.
+		// Its class or its tag may change with its parent staying, and
+		// everything below it is then answered again.
+		std::unordered_map<uint64_t, bool> Viewports;
 		// Size of `Parents` after its last prune.
 		size_t ParentsKept = 0;
 	};

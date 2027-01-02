@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -125,6 +126,7 @@ namespace engine::delivery {
 
 	  private:
 		friend class GroupCodec;
+		friend class GroupExpander;
 
 		Dictionary() = default;
 
@@ -232,10 +234,46 @@ namespace engine::delivery {
 		static std::optional<std::vector<std::byte>>
 		Decompress(std::span<const std::byte> frame, const Dictionary &dictionary, uint64_t expectedBytes);
 
-		// The largest payload this will decompress into, as a backstop.
+		// The largest payload this will decompress into.
 		//
-		// The manifest bound is the real check; this catches a manifest that is
-		// itself absurd before the allocator does.
-		static constexpr uint64_t MAXIMUM_PAYLOAD_BYTES = 4ull * 1024 * 1024 * 1024;
+		// **A real bound and not only a backstop.** A client that pinned no
+		// publisher key takes the one its server names, so a hostile server
+		// signs whatever weight it likes. Twice the largest video, which is the
+		// largest asset the engine reads.
+		static constexpr uint64_t MAXIMUM_PAYLOAD_BYTES = 512ull * 1024 * 1024;
+	};
+
+	// Expands one frame as it arrives, without holding the payload.
+	//
+	// The same trust as `GroupCodec::Decompress`: the length comes from the
+	// signed manifest, and a frame that expands to more or fewer bytes fails.
+	//
+	// @since v0.28
+	class GroupExpander {
+	  public:
+		// Takes expanded bytes in order. Returning false ends the frame.
+		using Sink = std::function<bool(std::span<const std::byte>)>;
+
+		// @param dictionary What the frame was compressed against, or null.
+		// @param expectedBytes The bundle's uncompressed length, from the
+		//        manifest.
+		// @param sink Where the payload goes.
+		GroupExpander(const Dictionary *dictionary, uint64_t expectedBytes, Sink sink);
+		~GroupExpander();
+		GroupExpander(const GroupExpander &) = delete;
+		GroupExpander &operator=(const GroupExpander &) = delete;
+
+		// Feeds the next compressed bytes.
+		//
+		// @return False once the frame is invalid, too long or refused by the
+		//         sink. Stays false.
+		bool Append(std::span<const std::byte> frame);
+
+		// Whether the frame ended having produced exactly the expected bytes.
+		bool Finished() const;
+
+	  private:
+		struct State;
+		std::unique_ptr<State> Data;
 	};
 }

@@ -2,6 +2,7 @@
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
 #include "ShapeSupport.hpp"
+#include "StepUndo.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
@@ -34,15 +35,15 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace engine::physics {
 	namespace {
 		// Version 2 adds `RegionMetres`, the window turn and the region quota;
-		// version 1 reads defaults.
-		constexpr uint8_t SERIALIZER_VERSION = 2;
+		// version 3 the failures and the tick to try again at. An older one reads
+		// defaults.
+		constexpr uint8_t SERIALIZER_VERSION = 3;
 		const char *StageName(PhysicsWorkStage stage) {
 			switch (stage) {
 			case PhysicsWorkStage::None:
@@ -109,6 +110,8 @@ namespace engine::physics {
 				writer.WriteUInt8(static_cast<uint8_t>(budgets[index].ExhaustedStage));
 				writer.WriteUInt64(budgets[index].WindowTurn);
 				writer.WriteUInt64(budgets[index].RegionQuota);
+				writer.WriteUInt32(budgets[index].Failures);
+				writer.WriteUInt64(budgets[index].RetryTick);
 			}
 		}
 		void ReadBudgets(core::ByteReader &reader, void *destination, size_t count) {
@@ -122,7 +125,7 @@ namespace engine::physics {
 			for (size_t index = 0; index < count; ++index) {
 				PhysicsWorkBudget budget;
 				const uint8_t version = reader.ReadUInt8();
-				if (version != 1 && version != SERIALIZER_VERSION) {
+				if (version < 1 || version > SERIALIZER_VERSION) {
 					reader.Fail();
 					return;
 				}
@@ -142,8 +145,7 @@ namespace engine::physics {
 				budget.Blocked = blocked != 0;
 				budget.InProgress = inProgress != 0;
 				const auto stage = reader.ReadUInt8();
-				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::Welds) ||
-					(!budget.Blocked && stage != 0)) {
+				if (reader.Failed() || stage > static_cast<uint8_t>(PhysicsWorkStage::Welds)) {
 					reader.Fail();
 					return;
 				}
@@ -152,7 +154,16 @@ namespace engine::physics {
 					budget.WindowTurn = reader.ReadUInt64();
 					budget.RegionQuota = reader.ReadUInt64();
 				}
+				if (version >= 3) {
+					budget.Failures = reader.ReadUInt32();
+					budget.RetryTick = reader.ReadUInt64();
+				}
 				if (reader.Failed()) return;
+				// A stage is named by a failure alone.
+				if (!budget.Blocked && budget.Failures == 0 && stage != 0) {
+					reader.Fail();
+					return;
+				}
 				if (budget.InProgress) {
 					budget.Blocked = true;
 					budget.InProgress = false;
@@ -198,8 +209,7 @@ namespace engine::physics {
 			budget->Blocked = true;
 			budget->InProgress = false;
 		}
-		std::string failure =
-			"physics work budget exhausted; recreate store or restore an earlier complete snapshot";
+		std::string failure = "physics work budget exhausted";
 		if (budget != nullptr) {
 			failure += "; stage=";
 			failure += StageName(budget->ExhaustedStage);
@@ -216,7 +226,7 @@ namespace engine::physics {
 			failure += StageName(stage);
 			failure += "; counters unavailable";
 		}
-		throw std::runtime_error(failure);
+		throw PhysicsWorkExhausted(failure);
 	}
 
 	void ChargePhysicsWork(ecs::Store &store, PhysicsWorkStage stage, uint64_t units) {
@@ -593,71 +603,23 @@ namespace engine::physics {
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
-			store.Query<const scene::EditableMesh>().Count(),
+			scene::ShapedCollidersOf(store).MeshCount(),
 			limits.EditableMeshes,
 			"editable meshes"
 		);
-		// Resident geometry is bounded by `GeometryElements`. Admitting it reads
-		// one size per array, so that is the work charged: charging every
-		// resident element against the per-tick work budget made a streamed
-		// terrain of a few dozen chunks exhaust it on admission alone, every tick.
-		uint64_t geometry = 0;
-		auto admitGeometry = [&](size_t elements) {
-			if (elements > limits.GeometryElements - geometry)
-				FailPhysicsWork(store, PhysicsWorkStage::Admission);
-			geometry += elements;
-			ChargePhysicsWork(store, PhysicsWorkStage::Admission, 1);
-		};
+		// Resident geometry is bounded by `GeometryElements`. It is counted as it
+		// comes and goes, so a tick pays the same however much there is: the shapes
+		// that are baked, and what the bake reads of the meshes a collider names. One
+		// that is only drawn, and the normals, UVs and colours of any, are no physics
+		// work.
 		const auto *shapes = scene::CollisionShapesOf(store);
-		if (shapes != nullptr) {
-			admitGeometry(shapes->Hulls.size());
-			admitGeometry(shapes->Meshes.size());
-			admitGeometry(shapes->Compounds.size());
-			for (const auto &compound : shapes->Compounds) {
-				for (const auto &hull : compound.Shape.Hulls) {
-					admitGeometry(hull.Points.size());
-					admitGeometry(hull.Faces.size());
-					admitGeometry(hull.Loops.size());
-				}
-			}
-			for (const auto &hull : shapes->Hulls) {
-				admitGeometry(hull.Shape.Points.size());
-				admitGeometry(hull.Shape.Faces.size());
-				admitGeometry(hull.Shape.Loops.size());
-			}
-			for (const auto &mesh : shapes->Meshes) {
-				admitGeometry(mesh.Shape.Vertices.size());
-				admitGeometry(mesh.Shape.Indices.size());
-				admitGeometry(mesh.Shape.TriangleBounds.size());
-				admitGeometry(mesh.Shape.Hierarchy.size());
-				admitGeometry(mesh.Shape.HierarchyTriangles.size());
-			}
-		}
-		if (const auto *ledger = store.Resource<scene::EditableMeshCollision>())
-			admitGeometry(ledger->Rows.size());
-		// Only meshes a collider names, and only what the collision bake reads:
-		// a mesh that is only drawn, and the normals, UVs, colours and alphas
-		// of any mesh, are never collided, so they are not physics work.
-		std::unordered_set<core::Name> collided;
-		// Only colliders in Workspace. A mesh in storage that a Workspace part
-		// names is still admitted below through the name it collides under.
-		const std::span<const ecs::Entity> editable = scene::ShapedCollidersOf(store).Editable();
-		ChargePhysicsWork(store, PhysicsWorkStage::Admission, editable.size());
-		for (const ecs::Entity entity : editable)
-			if (!store.Has<scene::PhysicsRootMember>(entity))
-				collided.insert(store.Get<scene::Collider>(entity)->Geometry);
-		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
-			if (!collided.contains(scene::EditableMeshContentName(store, owner))) return;
-			// A split mesh collides through its cells, which are counted as theirs.
-			if (scene::EditableMeshSplitsCollision(store, owner, mesh)) return;
-			admitGeometry(mesh.Positions.size());
-			admitGeometry(mesh.Indices.size());
-		});
+		const uint64_t geometry = (shapes != nullptr ? shapes->ElementCount() : 0) +
+								  scene::ShapedCollidersOf(store).ResidentElements();
+		if (geometry > limits.GeometryElements) FailPhysicsWork(store, PhysicsWorkStage::Admission);
 	}
 	// Charges, before the refresh runs, for the editable-mesh collision shapes
-	// it is about to build, from the same demand the refresh reads. One demand
-	// pass and one mesh walk with binary lookups, so the reservation stays
-	// linear in a world that streams hundreds of meshes beside many colliders.
+	// it is about to build, from the same list the refresh reads: the meshes that
+	// changed, and none of those that stand there.
 	// Returns the sorted instance ids whose bake waits for a later tick.
 	std::vector<uint64_t> ReserveEditableMeshWork(ecs::Store &store) {
 		// Splitting a mesh works on a grid of one size, so it costs about the
@@ -666,67 +628,31 @@ namespace engine::physics {
 		constexpr uint64_t COMPOUND_SPLIT_WORK = 3'000'000;
 		std::vector<uint64_t> deferred;
 		if (!PhysicsWorkActive(store)) return deferred;
-		// The same demand the refresh will act on, so nothing is reserved for
-		// a shape it will not build.
-		std::vector<scene::EditableMeshCollisionDemand> demand;
-		scene::CollectEditableMeshCollisionDemand(store, demand);
-		ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, demand.size() + 1);
-		if (demand.empty()) return deferred;
-
-		const auto *ledger = store.Resource<scene::EditableMeshCollision>();
-		const bool ledgerSorted =
-			ledger != nullptr &&
-			std::is_sorted(ledger->Rows.begin(), ledger->Rows.end(), [](const auto &left, const auto &right) {
-				return left.Instance < right.Instance;
-			});
-		const auto *shapes = scene::CollisionShapesOf(store);
-		store.Each<const scene::EditableMesh>([&](ecs::Entity owner, const scene::EditableMesh &mesh) {
-			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 1);
-			const auto wanted = std::lower_bound(
-				demand.begin(),
-				demand.end(),
-				owner.Id,
-				[](const scene::EditableMeshCollisionDemand &row, uint64_t id) { return row.Instance < id; }
-			);
-			if (wanted == demand.end() || wanted->Instance != owner.Id || mesh.Positions.empty()) return;
-			const bool wantsHull = wanted->Hull;
-			const bool wantsCompound = wanted->Compound;
-
-			bool current = false;
-			if (ledger != nullptr) {
-				if (ledgerSorted) {
-					const auto row = std::lower_bound(
-						ledger->Rows.begin(),
-						ledger->Rows.end(),
-						owner.Id,
-						[](const scene::EditableMeshCollision::Baked &baked, uint64_t id) {
-							return baked.Instance < id;
-						}
-					);
-					current = row != ledger->Rows.end() && row->Instance == owner.Id &&
-							  row->Revision == mesh.Revision;
-				} else {
-					// The refresh canonicalizes the ledger; an unsorted one is a
-					// restored or tool-authored ledger seen once.
-					for (const auto &row : ledger->Rows) {
-						ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 1);
-						if (row.Instance == owner.Id && row.Revision == mesh.Revision) {
-							current = true;
-							break;
-						}
-					}
-				}
-			}
-			if (current && shapes != nullptr) {
-				const core::Name name = scene::EditableMeshContentName(store, owner);
-				if (shapes->FindMesh(name) && (!wantsHull || shapes->FindHull(name)) &&
-					(!wantsCompound || shapes->FindCompound(name)))
-					return;
-			}
+		// A copy, because a charge writes the budget and a bake is not far off.
+		const std::span<const uint64_t> listed = scene::ShapedCollidersMet(store).Unsettled();
+		const std::vector<uint64_t> unsettled(listed.begin(), listed.end());
+		// Not charged for the list itself: a world that was just loaded lists every
+		// mesh, and what has to wait may not hang on that.
+		ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 1);
+		for (const uint64_t id : unsettled) {
+			const ecs::Entity owner{id};
+			const auto *wish = store.Resource<scene::ShapedColliders>()->WishOf(id);
+			const auto *held = store.Alive(owner) ? store.Get<scene::EditableMesh>(owner) : nullptr;
+			if (wish == nullptr || wish->Shapes == 0 || held == nullptr || held->Positions.empty() ||
+				held->Indices.size() < 3)
+				continue;
+			const scene::EditableMesh &mesh = *held;
+			const bool wantsHull = wish->Hulls != 0;
+			const bool wantsCompound = wish->Compounds != 0;
+			if (scene::EditableMeshBaked(store, id, *wish) &&
+				(!wantsCompound || scene::CollisionShapesOf(store)->FindCompound(
+									   scene::EditableMeshContentName(store, owner)
+								   ) != nullptr))
+				continue;
 			// A split mesh bakes empty; its cells are charged as meshes of their own.
 			if (scene::EditableMeshSplitsCollision(store, owner, mesh) && !wantsHull && !wantsCompound) {
 				ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 1);
-				return;
+				continue;
 			}
 			const uint64_t points = mesh.Positions.size();
 			const auto *budget = PhysicsWorkBudgetOf(store);
@@ -744,12 +670,11 @@ namespace engine::physics {
 			// beside this tick's other bakes waits for a later tick.
 			if (cost > share) FailPhysicsWork(store, PhysicsWorkStage::EditableMesh);
 			if (budget->Used > share || cost > share - budget->Used) {
-				deferred.push_back(owner.Id);
-				return;
+				deferred.push_back(id);
+				continue;
 			}
 			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, cost);
-		});
-		std::sort(deferred.begin(), deferred.end());
+		}
 		return deferred;
 	}
 

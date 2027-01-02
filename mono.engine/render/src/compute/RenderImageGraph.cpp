@@ -1,12 +1,23 @@
+#include "RenderSettings.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "compute/ImageGraphFusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
+#include "resources/DeviceShaders.hpp"
+#include "resources/ShaderPrograms.hpp"
 
+#include <engine/assets/WorkLog.hpp>
+#include <engine/core/Clock.hpp>
+#include <engine/core/Config.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Channels.hpp>
+#include <engine/imagegraph/Kernels.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 
 #include <algorithm>
@@ -75,7 +86,7 @@ namespace engine::render {
 			return signature;
 		}
 		// Beside a kind's options in Control[3] (noise, voronoi, normal map,
-		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-nodes.glsl.
+		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-kinds.glsl.
 		constexpr uint32_t SEAMLESS_BIT = 256;
 
 		bool OneChannel(assets::TextureFormat format) {
@@ -150,7 +161,8 @@ namespace engine::render {
 					if constexpr (std::is_same_v<T, imagegraph::Resize> ||
 								  std::is_same_v<T, imagegraph::Transform> ||
 								  std::is_same_v<T, imagegraph::Warp> ||
-								  std::is_same_v<T, imagegraph::Lookup>)
+								  std::is_same_v<T, imagegraph::Lookup> ||
+								  std::is_same_v<T, imagegraph::Project>)
 						out.Control[1] = value.Filter == imagegraph::Sampling::Bilinear;
 					// Generators read an optional Vector input of any size.
 					const auto generator = [&](uint32_t seed) {
@@ -214,6 +226,32 @@ namespace engine::render {
 						};
 						generator(value.Seed);
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Phasor>) {
+						out.Control[3] =
+							static_cast<uint32_t>(value.Profile) | (value.Seamless ? SEAMLESS_BIT : 0);
+						out.Values[0] = {
+							static_cast<float>(value.Scale),
+							static_cast<float>(value.Frequency),
+							static_cast<float>(value.Bandwidth),
+							static_cast<float>(value.Impulses)
+						};
+						out.Values[1] = {
+							static_cast<float>(
+								std::remainder(value.Degrees, 360.0) * std::numbers::pi / 180.0
+							),
+							static_cast<float>(value.Turn * std::numbers::pi / 180.0),
+							static_cast<float>(value.TurnScale),
+							0
+						};
+						generator(value.Seed);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Polar>)
+						out.Values[0] = {
+							static_cast<float>(value.CentreX),
+							static_cast<float>(value.CentreY),
+							static_cast<float>(std::remainder(value.Degrees, 360.0) / 360.0),
+							static_cast<float>(value.Radius)
+						};
 					if constexpr (std::is_same_v<T, imagegraph::Ramp>) {
 						out.Control[3] = static_cast<uint32_t>(value.Factor) |
 										 static_cast<uint32_t>(value.Interpolation) << 4;
@@ -271,8 +309,78 @@ namespace engine::render {
 							static_cast<float>(value.OffsetY)
 						};
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Project>) {
+						const auto projector = imagegraph::ProjectorOf(value);
+						out.Control[3] = static_cast<uint32_t>(value.Wrap);
+						out.Region = {static_cast<int32_t>(value.Shape), node.Inputs.size() == 3, 0, 0};
+						out.Values[0] = {
+							static_cast<float>(value.Minimum),
+							static_cast<float>(value.Maximum),
+							static_cast<float>(value.SizeX),
+							static_cast<float>(value.SizeY)
+						};
+						out.Values[1] = {
+							static_cast<float>(value.Sharpness),
+							static_cast<float>(value.Facing),
+							static_cast<float>(projector.Reach),
+							0
+						};
+						const std::array<double, 3> centre{value.CentreX, value.CentreY, value.CentreZ};
+						for (size_t row = 0; row < 3; ++row)
+							out.StopColours[row] = {
+								static_cast<float>(projector.Rows[row][0]),
+								static_cast<float>(projector.Rows[row][1]),
+								static_cast<float>(projector.Rows[row][2]),
+								static_cast<float>(centre[row])
+							};
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Curves>) {
+						const auto knots = imagegraph::CurveKnots(value);
+						out.Control[3] = value.Channels;
+						out.Region = {static_cast<int32_t>(knots.size()), 0, 0, 0};
+						for (size_t knot = 0; knot < knots.size(); ++knot)
+							for (size_t part = 0; part < 3; ++part)
+								out.StopColours[knot][part] = static_cast<float>(knots[knot][part]);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::NormalBlend>) {
+						out.Region = {0, node.Inputs.size() == 2, 0, 0};
+						out.Values[0][0] = static_cast<float>(value.Strength);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Reduce>) {
+						out.Control[3] = static_cast<uint32_t>(value.Map) | uint32_t(value.Channels) << 4;
+						out.Region = {0, node.Inputs.size() == 2, 0, 0};
+						out.Values[0][0] = static_cast<float>(value.Threshold);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Scatter>) {
+						const auto radians = [](double degrees) {
+							return static_cast<float>(
+								std::remainder(degrees, 360.0) * std::numbers::pi / 180.0
+							);
+						};
+						// The stamp is read between its pixels and held at its edges.
+						out.Control[1] = 1;
+						out.Region = {
+							static_cast<int32_t>(value.Seed),
+							node.Inputs.size() == 2,
+							static_cast<int32_t>(value.Copies),
+							static_cast<int32_t>(value.Cells)
+						};
+						out.Values[0] = {
+							static_cast<float>(value.SizeX),
+							static_cast<float>(value.SizeY),
+							static_cast<float>(value.SizeRandom),
+							radians(value.DegreesRandom)
+						};
+						out.Values[1] = {
+							radians(value.Degrees),
+							static_cast<float>(value.Depth),
+							static_cast<float>(value.Lean),
+							static_cast<float>(std::ceil(0.5 * std::hypot(value.SizeX, value.SizeY)))
+						};
+					}
 					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
-								  std::is_same_v<T, imagegraph::MeshCapsules>)
+								  std::is_same_v<T, imagegraph::MeshCapsules> ||
+								  std::is_same_v<T, imagegraph::MeshMap>)
 						return Refuse(
 							diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 						);
@@ -324,7 +432,8 @@ namespace engine::render {
 			description.usage = usage;
 			description.width = image.Extent.Width;
 			description.height = image.Extent.Height;
-			description.layer_count_or_depth = description.num_levels = 1;
+			description.layer_count_or_depth = 1;
+			description.num_levels = image.Levels;
 			description.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			SDL_GPUTexture *texture = gpu::CreateTexture(device, &description, image.Storage.Layout);
 			if (texture) {
@@ -386,10 +495,14 @@ namespace engine::render {
 			const size_t slot = FormatSlot(formats, narrow.Format);
 			return slot < Count && usable[slot] ? narrow : StoreChannels(full, {});
 		}
-		ImageGraphGpuImage Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage) {
+		ImageGraphGpuImage
+		Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage, uint32_t levels = 1) {
 			return {
-				{extent.Width, extent.Height, size_t(extent.Width) * extent.Height * storage.BytesPerPixel},
-				storage
+				{extent.Width,
+				 extent.Height,
+				 static_cast<size_t>(storage.ChainBytes(extent.Width, extent.Height, levels))},
+				storage,
+				levels
 			};
 		}
 		// What a node's result needs. `full` is BYTE_FORMAT or WIDE_FORMAT.
@@ -408,7 +521,11 @@ namespace engine::render {
 			SDL_GPUTextureFormat full,
 			const core::ChannelLayout &layout
 		) {
-			return Image(extent, Stored(PUBLICATIONS, state.Drawable, full, layout));
+			return Image(
+				extent,
+				Stored(PUBLICATIONS, state.Drawable, full, layout),
+				GeneratedLevels(extent.Width, extent.Height)
+			);
 		}
 		// The row pass behind a blur: the blurred image's channels, always wide.
 		ImageGraphGpuImage ScratchImage(const ImageGraphGpuState &state, const ImageGraphGpuImage &output) {
@@ -437,7 +554,8 @@ namespace engine::render {
 			return space == imagegraph::OutputSpace::SRGB ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
 														  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		}
-		// Puts a finished image into its publication. `full` is the output's PublicationFormat.
+		// Puts a finished image into its publication and fills the smaller levels. `full` is the output's
+		// PublicationFormat.
 		bool Publish(
 			SDL_GPUCommandBuffer *command,
 			const ImageGraphGpuState &state,
@@ -449,25 +567,29 @@ namespace engine::render {
 			SDL_GPUTextureFormat full
 		) {
 			const bool decode = full == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-			if (decode || stored.Storage != published.Storage)
-				return RecordImageGraphPublication(
-					command,
-					state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
-					sampler,
-					source,
-					target,
-					decode,
-					{.Stored = published.Storage.Selection()}
+			if (decode || stored.Storage != published.Storage) {
+				if (!RecordImageGraphPublication(
+						command,
+						state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
+						sampler,
+						source,
+						target,
+						decode,
+						{.Stored = published.Storage.Selection()}
+					))
+					return false;
+			} else {
+				auto *pass = SDL_BeginGPUCopyPass(command);
+				if (!pass) return false;
+				SDL_GPUTextureLocation from{}, to{};
+				from.texture = source;
+				to.texture = target;
+				SDL_CopyGPUTextureToTexture(
+					pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
 				);
-			auto *pass = SDL_BeginGPUCopyPass(command);
-			if (!pass) return false;
-			SDL_GPUTextureLocation from{}, to{};
-			from.texture = source;
-			to.texture = target;
-			SDL_CopyGPUTextureToTexture(
-				pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
-			);
-			SDL_EndGPUCopyPass(pass);
+				SDL_EndGPUCopyPass(pass);
+			}
+			if (published.Levels > 1) SDL_GenerateMipmapsForGPUTexture(command, target);
 			return true;
 		}
 		void
@@ -475,6 +597,15 @@ namespace engine::render {
 			if (!texture) return;
 			gpu::ReleaseTexture(device, texture);
 			state.Profile.ResidentBytes -= std::min<uint64_t>(state.Profile.ResidentBytes, bytes);
+		}
+
+		// A row of the GPU frame graph: `gpu imagegraph nebula#image`, and what part of it.
+		std::string SpanName(core::Name published, std::string_view part) {
+			std::string_view graph = published.Text();
+			if (const size_t scheme = graph.find("://"); scheme != std::string_view::npos)
+				graph.remove_prefix(scheme + 3);
+			std::string name("gpu imagegraph ");
+			return name.append(graph).append(part);
 		}
 	}
 
@@ -535,25 +666,56 @@ namespace engine::render {
 		}
 		const auto now = std::chrono::steady_clock::now();
 		std::erase_if(Scratches, [&](const Scratch &scratch) {
-			if (now - scratch.Used < JOB_IDLE) return false;
+			if (now - scratch.Used < Bound.Idle) return false;
 			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
 			return true;
 		});
-		for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; ++slot) {
+		for (uint32_t slot = 0; slot < SubmissionTimestamps::SLOTS; ++slot) {
 			if (!Timestamps.Pending(slot)) continue;
 			std::array<double, VulkanTimestamps::MARKS> times{};
 			uint32_t count = 0;
 			if (!Timestamps.Collect(slot, times.data(), count)) continue;
+			// The marks are the start, the end of the nodes and, when it published, of the copy.
 			if (count >= 2) {
-				const double microseconds = VulkanTimestamps::Between(times.data(), 0, 1) / 1000.0;
-				core::GpuFrameGraph::Report("gpu imagegraph", static_cast<float>(microseconds / 1000.0));
-				if (TimingSequences[slot] >= Profile.GpuTimingSequence) {
-					Profile.GpuTimingSequence = TimingSequences[slot];
+				const TimedWork &timed = TimedWorks[slot];
+				const double microseconds = VulkanTimestamps::Between(times.data(), 0, count - 1) / 1000.0;
+				const double nodes = VulkanTimestamps::Between(times.data(), 0, 1);
+				if (core::GpuFrameGraph::IsEnabled()) {
+					using imagegraph_gpu_detail::SpanName;
+					core::GpuFrameGraph::Report(
+						SpanName(timed.Asset, timed.Sequence != 0 ? "" : " slice"),
+						static_cast<float>(nodes / 1.0e6)
+					);
+					if (count >= 3)
+						core::GpuFrameGraph::Report(
+							SpanName(timed.Asset, " publish"),
+							static_cast<float>(VulkanTimestamps::Between(times.data(), 1, 2) / 1.0e6)
+						);
+				}
+				if (timed.Sequence > Profile.GpuTimingSequence) {
+					Profile.GpuTimingSequence = timed.Sequence;
 					Profile.GpuMicroseconds = microseconds;
 				}
+				// The passes ran somewhere between the submission and this reading of
+				// their timestamps, which is all the processor's clock knows.
+				assets::WorkSample work;
+				work.Asset = timed.Asset.Text();
+				work.Stage = assets::WorkStage::GpuGraph;
+				work.StartNanoseconds = timed.SubmittedNanoseconds;
+				work.EndNanoseconds = core::Clock::Nanoseconds();
+				work.GpuNanoseconds = static_cast<uint64_t>(microseconds * 1000.0);
+				work.BytesOut = timed.Bytes;
+				assets::WorkLog::Process().Record(std::move(work));
 			}
-			TimingSequences[slot] = 0;
 		}
+		Collected = std::chrono::steady_clock::now();
+	}
+	void ImageGraphGpuState::CollectDue(SDL_GPUDevice *device) {
+		const bool full =
+			std::all_of(PendingSubmissions.begin(), PendingSubmissions.end(), [](const Pending &pending) {
+				return pending.Fence != nullptr;
+			});
+		if (full || std::chrono::steady_clock::now() - Collected >= Bound.Poll) Collect(device);
 	}
 	SDL_GPUTexture *ImageGraphGpuState::TakeScratch(SDL_GPUDevice *device, const ImageGraphGpuImage &image) {
 		const auto now = std::chrono::steady_clock::now();
@@ -585,14 +747,14 @@ namespace engine::render {
 		SDL_GPUDevice *device, const ImageGraphGpuDocument &keep, size_t wanted
 	) {
 		const auto fits = [&] {
-			return Profile.ResidentBytes <= imagegraph::Limits::MaximumRetainedBytes &&
-				   wanted <= imagegraph::Limits::MaximumRetainedBytes - Profile.ResidentBytes;
+			return Profile.ResidentBytes <= Bound.Resident &&
+				   wanted <= Bound.Resident - Profile.ResidentBytes;
 		};
 		if (fits()) return;
 		const auto now = std::chrono::steady_clock::now();
 		std::vector<std::pair<uint64_t, ImageGraphGpuDocument *>> resting;
 		for (auto &[key, graph] : Documents) {
-			if (&graph == &keep || now - graph.Changed < JOB_IDLE) continue;
+			if (&graph == &keep || now - graph.Changed < Bound.Idle) continue;
 			if (std::any_of(graph.Nodes.begin(), graph.Nodes.end(), [](const auto &node) {
 					return node.Texture != nullptr;
 				}))
@@ -631,7 +793,112 @@ namespace engine::render {
 		}
 		graph = {};
 	}
+	ImageGraphProgram::~ImageGraphProgram() {
+		if (SDL_GPUComputePipeline *made = Pipeline.exchange(nullptr))
+			SDL_ReleaseGPUComputePipeline(Device, made);
+	}
+	const ImageGraphFusedPlan *ImageGraphGpuState::Fuse(
+		SDL_GPUDevice *device,
+		const ShaderBinary &binary,
+		ImageGraphGpuDocument &graph,
+		const ImageGraphFusionInput &input
+	) {
+		// Without a worker the frame itself would have to wait for the compiler.
+		if (input.Order.size() < 2 || parallel::Jobs::WorkerCount() == 0 ||
+			!core::Config::Read(settings::IMAGEGRAPH_FUSION).Boolean)
+			return nullptr;
+		const uint64_t key = ImageGraphFusionKey(input);
+		auto plan = std::ranges::find(graph.Fused, key, &ImageGraphFusedPlan::Key);
+		if (plan == graph.Fused.end()) {
+			if (graph.Fused.size() < MAXIMUM_FUSED)
+				plan = graph.Fused.emplace(graph.Fused.end());
+			else
+				plan = std::ranges::min_element(graph.Fused, {}, &ImageGraphFusedPlan::Used);
+			*plan = {};
+			plan->Key = key;
+		}
+		plan->Used = ++FusedClock;
+		if (plan->Refused) return nullptr;
+		if (plan->Seen < Bound.FuseAfter) {
+			if (++plan->Seen < Bound.FuseAfter) return nullptr;
+			plan->Passes = FuseImageGraph(input);
+			plan->Refused = std::ranges::all_of(plan->Passes, [](const ImageGraphFusedPass &pass) {
+				return pass.Source.empty();
+			});
+			if (plan->Refused) return nullptr;
+			std::erase_if(Programs, [](const auto &entry) { return entry.second.expired(); });
+			struct Order {
+				std::shared_ptr<ImageGraphProgram> Program;
+				std::string Source;
+				uint32_t Reads = 0, Writes = 0;
+			};
+			std::vector<Order> orders;
+			for (ImageGraphFusedPass &pass : plan->Passes) {
+				auto &program = plan->Programs.emplace_back();
+				if (pass.Source.empty()) continue;
+				auto &known =
+					Programs[ShaderPrograms::KeyOf(ShaderStage::Compute, pass.Source, ShaderEffort::Full)];
+				const std::string source = std::exchange(pass.Source, {});
+				program = known.lock();
+				if (program != nullptr) continue;
+				known = program = std::make_shared<ImageGraphProgram>(device);
+				orders.push_back(
+					{program,
+					 source,
+					 static_cast<uint32_t>(pass.Reads.size()),
+					 static_cast<uint32_t>(pass.Writes.size())}
+				);
+			}
+			if (!Making) Making.emplace("render.imagegraph", parallel::TaskLane::Background);
+			// One after another: nothing waits for them, and the frame needs the cores.
+			if (!orders.empty())
+				(void)Making->Start(
+					"render.imagegraph-fuse",
+					[device, binary, orders = std::move(orders), &cancelled = Making->CancelFlag()] {
+						for (const Order &order : orders) {
+							if (cancelled.load()) return;
+							const auto words = ShaderPrograms::Shared()->Make(
+								ShaderStage::Compute,
+								order.Source,
+								"imagegraph-fused.comp",
+								ShaderEffort::Full
+							);
+							SDL_GPUComputePipeline *made = nullptr;
+							if (!words->Failed) {
+								SDL_GPUComputePipelineCreateInfo info{};
+								info.code = reinterpret_cast<const uint8_t *>(words->SpirV.data());
+								info.code_size = words->SpirV.size() * sizeof(uint32_t);
+								info.entrypoint = binary.EntryPoint;
+								info.format = binary.Format;
+								info.num_samplers = order.Reads;
+								info.num_readwrite_storage_textures = order.Writes;
+								info.num_uniform_buffers = 1;
+								info.threadcount_x = info.threadcount_y = 8;
+								info.threadcount_z = 1;
+								made = CreateDeviceCompute(device, info);
+							}
+							// The one-node shader goes on drawing such a graph, so this is no error.
+							if (made == nullptr)
+								ENGINE_WARN(
+									"an image graph keeps one dispatch a node: {}",
+									words->Failed ? words->Error : std::string(SDL_GetError())
+								);
+							order.Program->Refused.store(made == nullptr);
+							order.Program->Pipeline.store(made);
+						}
+					}
+				);
+		}
+		for (const auto &program : plan->Programs) {
+			if (program == nullptr || program->Pipeline.load() != nullptr) continue;
+			plan->Refused = program->Refused.load();
+			return nullptr;
+		}
+		return &*plan;
+	}
+
 	void ImageGraphGpuState::Shutdown(SDL_GPUDevice *device, TextureTable &table) {
+		Making.reset();
 		AbandonJob(device);
 		if (JobFence) SDL_ReleaseGPUFence(device, JobFence);
 		JobFence = nullptr;
@@ -641,6 +908,7 @@ namespace engine::render {
 			ReleaseDocument(device, table, graph);
 		}
 		Documents.clear();
+		Programs.clear();
 		for (Pending &pending : PendingSubmissions) {
 			if (pending.Fence) SDL_ReleaseGPUFence(device, pending.Fence);
 			for (size_t index = 0; index < pending.Count; ++index)
@@ -663,7 +931,8 @@ namespace engine::render {
 		Drawable = {};
 		Profile = {};
 		Sequence = 0;
-		TimingSequences = {};
+		TimedWorks = {};
+		Collected = {};
 	}
 
 	SDL_GPUComputePipeline *Renderer::Impl::ImageGraphPipeline(SDL_GPUTextureFormat format) {
@@ -697,6 +966,7 @@ namespace engine::render {
 			for (std::string_view metric :
 				 {"render.imagegraph.cache_hits",
 				  "render.imagegraph.dispatches",
+				  "render.imagegraph.fused_dispatches",
 				  "render.imagegraph.command_buffers",
 				  "render.imagegraph.published_bytes",
 				  "render.imagegraph.allocated_bytes",
@@ -725,6 +995,7 @@ namespace engine::render {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "SetImageGraph");
 		ENGINE_PROFILE_CAT("imagegraph install", core::ProfileCategory::Images);
+		ENGINE_DELTA("render.imagegraph.install");
 		using namespace imagegraph_gpu_detail;
 		if (!State || !State->Device || !name.IsValid())
 			return Refuse(diagnostic, {}, "renderer or graph name unavailable");
@@ -823,6 +1094,36 @@ namespace engine::render {
 		}
 	}
 
+	bool EditImageGraph(
+		Renderer &renderer,
+		core::Name owner,
+		core::Name name,
+		const imagegraph::Document &resolved,
+		std::span<const size_t> changed
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "EditImageGraph");
+		using namespace imagegraph_gpu_detail;
+		if (!State) return false;
+		const auto found = State->ImageGraphs.Documents.find(Key(owner, name));
+		if (found == State->ImageGraphs.Documents.end()) return false;
+		auto &graph = found->second;
+		if (graph.Nodes.size() != resolved.Nodes.size()) return false;
+		for (const size_t index : changed)
+			if (index >= graph.Nodes.size() ||
+				graph.Document.Nodes[index].Value.index() != resolved.Nodes[index].Value.index() ||
+				graph.Document.Nodes[index].Id != resolved.Nodes[index].Id)
+				return false;
+		// The next evaluation finds the new signatures and draws only what they reach. A sliced
+		// evaluation of the old values is given up there for the same reason.
+		for (const size_t index : changed) {
+			auto &node = graph.Document.Nodes[index];
+			node.Value = resolved.Nodes[index].Value;
+			graph.Nodes[index].AuthoredSignature = Signature(node);
+		}
+		return true;
+	}
+
 	// Starts, continues or finishes the one resident-free evaluation. Every image is
 	// allocated from the job's pool as its node begins and returned after its last reader,
 	// so the live set stays near Execution.LiveBytes whatever the node count.
@@ -842,14 +1143,14 @@ namespace engine::render {
 		const auto now = std::chrono::steady_clock::now();
 		const auto fail = [&](std::string_view node, std::string_view message) {
 			state.AbandonJob(Device);
-			state.JobRetryAt = now + ImageGraphGpuState::JOB_IDLE;
+			state.JobRetryAt = now + state.Bound.Idle;
 			Refuse(diagnostic, node, message);
 			return ImageGraphEvaluation::Refused;
 		};
 		const bool mine = job.Graph == &graph && job.Published == request.Published;
 		if (mine) job.Touched = now;
 		if (job.Graph && !mine) {
-			if (now - job.Touched < ImageGraphGpuState::JOB_IDLE) return ImageGraphEvaluation::Pending;
+			if (now - job.Touched < state.Bound.Idle) return ImageGraphEvaluation::Pending;
 			state.AbandonJob(Device);
 		}
 		if (state.JobFence) {
@@ -913,11 +1214,13 @@ namespace engine::render {
 		};
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
 		if (!command) return fail({}, "GPU command acquisition failed");
+		const uint32_t timingSlot = state.Timestamps.Begin(command);
 		const auto cancel = [&](std::string_view node, std::string_view message) {
 			SDL_CancelGPUCommandBuffer(command);
+			state.Timestamps.Abandon(timingSlot);
 			return fail(node, message);
 		};
-		uint64_t budget = ImageGraphGpuState::JOB_SLICE_WORK, dispatches = 0;
+		uint64_t budget = state.Bound.SliceWork, dispatches = 0;
 		while (budget > 0 && job.Position < job.Execution.Order.size()) {
 			const size_t index = job.Execution.Order[job.Position];
 			const auto &node = graph.Document.Nodes[index];
@@ -994,6 +1297,7 @@ namespace engine::render {
 				}
 			++job.Position;
 		}
+		state.Timestamps.Mark(timingSlot, command);
 		job.Dispatches += dispatches;
 		const bool finished = job.Position == job.Execution.Order.size();
 		SDL_GPUTexture *publicationTarget = nullptr;
@@ -1015,9 +1319,11 @@ namespace engine::render {
 				Release(Device, publicationTarget, published.Extent.Bytes, state);
 				return cancel({}, "GPU publication recording failed");
 			}
+			state.Timestamps.Mark(timingSlot, command);
 		}
 		if (dispatches == 0 && !finished) {
 			SDL_CancelGPUCommandBuffer(command);
+			state.Timestamps.Abandon(timingSlot);
 			return ImageGraphEvaluation::Pending;
 		}
 		ImageGraphGpuState::Reservation reservation;
@@ -1032,8 +1338,14 @@ namespace engine::render {
 				state.Cancel(Textures, reservation);
 				Release(Device, publicationTarget, published.Extent.Bytes, state);
 			}
+			state.Timestamps.Abandon(timingSlot);
 			return fail({}, "GPU submission failed");
 		}
+		state.Timestamps.Submitted(timingSlot);
+		if (timingSlot < SubmissionTimestamps::SLOTS)
+			state.TimedWorks[timingSlot] = {
+				request.Published, core::Clock::Nanoseconds(), finished ? published.Extent.Bytes : 0
+			};
 		++state.Profile.CommandBuffers;
 		state.Profile.ComputeDispatches += dispatches;
 		core::Metrics::Count("render.imagegraph.dispatches", dispatches);
@@ -1080,6 +1392,13 @@ namespace engine::render {
 		return found == State->ImageGraphs.Documents.end() ? core::Name{} : found->second.NeededSource;
 	}
 
+	core::Name ImageGraphMissingSource(const Renderer &renderer, core::Name owner, core::Name name) {
+		const auto &State = RendererAccess::State(renderer);
+		if (!State) return {};
+		const auto found = State->ImageGraphs.Documents.find(imagegraph_gpu_detail::Key(owner, name));
+		return found == State->ImageGraphs.Documents.end() ? core::Name{} : found->second.MissingSource;
+	}
+
 	ImageGraphEvaluation EvaluateImageGraph(
 		Renderer &renderer,
 		core::Name owner,
@@ -1099,7 +1418,7 @@ namespace engine::render {
 		if (!State || !State->Device || !publishedTexture.IsValid())
 			return refuse({}, "renderer or output name unavailable");
 		auto &state = State->ImageGraphs;
-		state.Collect(State->Device);
+		state.CollectDue(State->Device);
 		const auto found = state.Documents.find(Key(owner, name));
 		if (found == state.Documents.end()) return refuse({}, "imagegraph is not installed for this owner");
 		auto &graph = found->second;
@@ -1116,6 +1435,7 @@ namespace engine::render {
 			outputIndex = static_cast<size_t>(selected - graph.Document.Outputs.begin());
 		}
 		graph.NeededSource = {};
+		graph.MissingSource = {};
 		const size_t targetIndex = graph.Plan.Outputs[outputIndex];
 		const auto space = graph.Document.Outputs[outputIndex].Space;
 		const auto format = graph.Document.Outputs[outputIndex].Format;
@@ -1142,8 +1462,10 @@ namespace engine::render {
 				if (binding->ContentAddressed)
 					sourceFormats[index] = binding->Format;
 				else if (!sourceTextures[index] ||
-						 !State->Textures.FormatOf(binding->Texture, sourceFormats[index], binding->Owner))
+						 !State->Textures.FormatOf(binding->Texture, sourceFormats[index], binding->Owner)) {
+					graph.MissingSource = binding->Texture;
 					return refuse(graph.Document.Nodes[index].Id, "resident source is unavailable");
+				}
 				if (binding->Owner == owner && binding->Texture == publishedTexture)
 					return refuse(
 						graph.Document.Nodes[index].Id, "an output cannot be its own resident source"
@@ -1218,7 +1540,10 @@ namespace engine::render {
 		if (pending == state.PendingSubmissions.end()) return ImageGraphEvaluation::Pending;
 		const auto started = std::chrono::steady_clock::now();
 		std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumNodes> textures{};
+		ENGINE_DELTA("render.imagegraph.evaluate");
 		std::array<ImageGraphGpuUniforms, imagegraph::Limits::MaximumNodes> uniforms{};
+		// Which nodes this evaluation works out, and which of them it needs a new texture for.
+		std::array<uint8_t, imagegraph::Limits::MaximumNodes> drawn{};
 		std::array<uint8_t, imagegraph::Limits::MaximumNodes> allocated{};
 		// What each node writes: its resident image where that fits, a new one otherwise.
 		std::array<ImageGraphGpuImage, imagegraph::Limits::MaximumNodes> images{};
@@ -1232,7 +1557,7 @@ namespace engine::render {
 		uint64_t executionSignature = Fold(graph.GeometrySignature, targetIndex);
 		ImageGraphGpuImage published;
 		SDL_GPUCommandBuffer *command = nullptr;
-		uint32_t timingSlot = VulkanTimestamps::NO_SLOT;
+		uint32_t timingSlot = SubmissionTimestamps::NO_SLOT;
 		const auto cleanup = [&] {
 			if (committed) return;
 			if (command) {
@@ -1299,39 +1624,45 @@ namespace engine::render {
 				);
 			}
 			imagegraph::ChannelLayouts(graph.Document, graph.Plan, sourceLayouts, state.Layouts);
-			size_t newBytes = 0;
-			std::array<ImageGraphGpuImage, ImageGraphGpuState::MAXIMUM_SCRATCHES> newScratches{};
-			size_t newScratchCount = 0;
+			std::array<uint8_t, imagegraph::Limits::MaximumNodes> fits{};
 			for (size_t index : execution.Order) {
-				const auto &extent = execution.Extents[index];
 				const auto &resident = graph.Nodes[index];
 				const auto &layout = state.Layouts[index];
-				images[index] = IntermediateImage(state, extent, intermediateFormat, layout);
-				allocated[index] =
-					!resident.Texture || !Fits(resident.Image, images[index], intermediateFormat, layout);
-				if (allocated[index])
-					newBytes += images[index].Extent.Bytes;
-				else
-					images[index] = resident.Image;
-				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
-					const auto scratch = ScratchImage(state, images[index]);
-					const bool held =
-						std::any_of(state.Scratches.begin(), state.Scratches.end(), [&](const auto &kept) {
-							return kept.Image == scratch;
-						});
-					const auto counted = newScratches.begin() + static_cast<ptrdiff_t>(newScratchCount);
-					if (!held && newScratchCount < newScratches.size() &&
-						std::find(newScratches.begin(), counted, scratch) == counted) {
-						newScratches[newScratchCount++] = scratch;
-						newBytes += scratch.Extent.Bytes;
-					}
+				images[index] =
+					IntermediateImage(state, execution.Extents[index], intermediateFormat, layout);
+				if (!Fits(resident.Image, images[index], intermediateFormat, layout)) continue;
+				images[index] = resident.Image;
+				fits[index] = resident.Texture != nullptr;
+			}
+			// Only what the output still lacks is drawn. A fused shader leaves nodes without an image,
+			// and one of those counts for nothing until a node that is drawn reads it.
+			const auto stale = [&](size_t index) {
+				return !fits[index] || graph.Nodes[index].AcceptedSignature != signatures[index];
+			};
+			drawn[targetIndex] = stale(targetIndex);
+			for (auto node = execution.Order.rbegin(); node != execution.Order.rend(); ++node) {
+				if (!drawn[*node]) continue;
+				const bool moved = graph.Nodes[*node].ComputedSignature != signatures[*node];
+				for (const size_t input : graph.Plan.Inputs[*node]) {
+					drawn[input] |= uint8_t(stale(input));
+					auto &read = graph.Nodes[input];
+					if (moved && (!drawn[input] || read.ComputedSignature == signatures[input]))
+						read.Kept = true;
 				}
+			}
+			std::vector<size_t> drawing;
+			drawing.reserve(execution.Order.size());
+			std::array<uint8_t, imagegraph::Limits::MaximumNodes> kept{};
+			for (size_t index : execution.Order) {
+				if (!drawn[index]) continue;
+				drawing.push_back(index);
+				kept[index] = index == targetIndex || graph.Nodes[index].Kept;
 				const auto input = graph.Plan.Inputs[index].empty()
-									   ? extent
+									   ? execution.Extents[index]
 									   : execution.Extents[graph.Plan.Inputs[index][0]];
 				if (!Uniforms(
 						graph.Document.Nodes[index],
-						extent,
+						execution.Extents[index],
 						input,
 						sourceFormats[index],
 						uniforms[index],
@@ -1339,6 +1670,42 @@ namespace engine::render {
 					)) {
 					cleanup();
 					return ImageGraphEvaluation::Refused;
+				}
+			}
+			const ImageGraphFusedPlan *fused = nullptr;
+			if (execution.PixelWork <= state.Bound.ResidentWork)
+				fused = state.Fuse(
+					State->Device,
+					State->Binary,
+					graph,
+					{drawing, graph.Plan.Inputs, uniforms, images, kept, intermediateFormat == WIDE_FORMAT}
+				);
+			// The nodes whose image this evaluation writes.
+			std::array<uint8_t, imagegraph::Limits::MaximumNodes> written{};
+			if (fused != nullptr) {
+				for (const ImageGraphFusedPass &pass : fused->Passes)
+					for (const uint32_t index : pass.Writes)
+						written[index] = 1;
+			} else
+				written = drawn;
+			size_t newBytes = 0;
+			std::array<ImageGraphGpuImage, ImageGraphGpuState::MAXIMUM_SCRATCHES> newScratches{};
+			size_t newScratchCount = 0;
+			for (size_t index : drawing) {
+				allocated[index] = written[index] && !fits[index];
+				if (allocated[index]) newBytes += images[index].Extent.Bytes;
+				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
+					const auto scratch = ScratchImage(state, images[index]);
+					const bool held =
+						std::any_of(state.Scratches.begin(), state.Scratches.end(), [&](const auto &spare) {
+							return spare.Image == scratch;
+						});
+					const auto counted = newScratches.begin() + static_cast<ptrdiff_t>(newScratchCount);
+					if (!held && newScratchCount < newScratches.size() &&
+						std::find(newScratches.begin(), counted, scratch) == counted) {
+						newScratches[newScratchCount++] = scratch;
+						newBytes += scratch.Extent.Bytes;
+					}
 				}
 			}
 			const auto &outputLayout = state.Layouts[targetIndex];
@@ -1357,11 +1724,11 @@ namespace engine::render {
 			}
 			// A graph that keeps changing stays resident and redraws only its moving cone, rather
 			// than being sliced from nothing every frame, while a still one holds the budget.
-			if (execution.PixelWork <= ImageGraphGpuState::RESIDENT_WORK)
+			if (execution.PixelWork <= state.Bound.ResidentWork)
 				state.EvictResting(State->Device, graph, newBytes);
-			if (execution.PixelWork > ImageGraphGpuState::RESIDENT_WORK ||
-				state.Profile.ResidentBytes > imagegraph::Limits::MaximumRetainedBytes ||
-				newBytes > imagegraph::Limits::MaximumRetainedBytes - state.Profile.ResidentBytes) {
+			if (execution.PixelWork > state.Bound.ResidentWork ||
+				state.Profile.ResidentBytes > state.Bound.Resident ||
+				newBytes > state.Bound.Resident - state.Profile.ResidentBytes) {
 				const uint64_t signature = Fold(publicationSignature, executionSignature);
 				const auto result = State->AdvanceImageGraphJob(
 					{graph, publishedTexture, signature, publicationSignature, outputIndex},
@@ -1378,9 +1745,7 @@ namespace engine::render {
 			}
 			for (size_t index : execution.Order) {
 				const auto *source = std::get_if<imagegraph::Source>(&graph.Document.Nodes[index].Value);
-				if (!source || sourceTextures[index] ||
-					(!allocated[index] && graph.Nodes[index].AcceptedSignature == signatures[index]))
-					continue;
+				if (!source || sourceTextures[index] || !drawn[index]) continue;
 				cleanup();
 				graph.NeededSource = SourceBinding(graph, *source)->Texture;
 				return ImageGraphEvaluation::Pending;
@@ -1420,10 +1785,8 @@ namespace engine::render {
 				return refuse({}, "GPU command acquisition failed");
 			}
 			timingSlot = state.Timestamps.Begin(command);
-			state.Timestamps.Mark(command);
-			uint64_t dispatches = 0;
-			for (size_t index : execution.Order) {
-				if (!allocated[index] && graph.Nodes[index].AcceptedSignature == signatures[index]) continue;
+			uint64_t dispatches = 0, fusedDispatches = 0;
+			const auto draw = [&](size_t index) {
 				std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumInputs> inputs{};
 				inputs.fill(State->FallbackTexture);
 				if (sourceTextures[index]) inputs[0] = sourceTextures[index];
@@ -1458,11 +1821,43 @@ namespace engine::render {
 					recorded = recorded && record(textures[index], images[index], pass);
 				} else
 					recorded = record(textures[index], images[index], uniforms[index]);
-				if (!recorded) {
-					cleanup();
-					return refuse(graph.Document.Nodes[index].Id, "GPU compute recording failed");
+				return recorded;
+			};
+			const auto drawFused = [&](const ImageGraphFusedPass &pass, const ImageGraphProgram &program) {
+				std::array<SDL_GPUTexture *, ImageGraphFusionLimits::READS> reads{};
+				std::array<SDL_GPUTexture *, ImageGraphFusionLimits::WRITES> writes{};
+				for (size_t binding = 0; binding < pass.Reads.size(); ++binding)
+					reads[binding] = textures[pass.Reads[binding]];
+				for (size_t binding = 0; binding < pass.Writes.size(); ++binding)
+					writes[binding] = textures[pass.Writes[binding]];
+				PackImageGraphNumbers(pass, uniforms, state.Numbers);
+				++dispatches;
+				++fusedDispatches;
+				return RecordFusedImageGraphPass(
+					command,
+					program.Pipeline.load(),
+					State->Textures.PixelSampler(),
+					std::span(reads).first(pass.Reads.size()),
+					std::span(writes).first(pass.Writes.size()),
+					state.Numbers,
+					execution.Extents[pass.Nodes.front()]
+				);
+			};
+			const auto refuseDraw = [&](size_t index) {
+				cleanup();
+				return refuse(graph.Document.Nodes[index].Id, "GPU compute recording failed");
+			};
+			if (fused != nullptr) {
+				for (size_t at = 0; at < fused->Passes.size(); ++at) {
+					const ImageGraphFusedPass &pass = fused->Passes[at];
+					const auto &program = fused->Programs[at];
+					if (program != nullptr ? !drawFused(pass, *program) : !draw(pass.Nodes.front()))
+						return refuseDraw(pass.Nodes.front());
 				}
-			}
+			} else
+				for (const size_t index : drawing)
+					if (!draw(index)) return refuseDraw(index);
+			state.Timestamps.Mark(timingSlot, command);
 			if (!Publish(
 					command,
 					state,
@@ -1476,7 +1871,7 @@ namespace engine::render {
 				cleanup();
 				return refuse({}, "GPU publication recording failed");
 			}
-			state.Timestamps.Mark(command);
+			state.Timestamps.Mark(timingSlot, command);
 			SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			command = nullptr; // SDL consumes the command buffer even when submission fails.
 			if (!fence) {
@@ -1485,14 +1880,28 @@ namespace engine::render {
 			}
 			pending->Fence = fence;
 			state.Timestamps.Submitted(timingSlot);
-			if (timingSlot < VulkanTimestamps::SLOTS) state.TimingSequences[timingSlot] = ++state.Sequence;
+			if (timingSlot < SubmissionTimestamps::SLOTS)
+				state.TimedWorks[timingSlot] = {
+					publishedTexture, core::Clock::Nanoseconds(), published.Extent.Bytes, ++state.Sequence
+				};
 			const auto retire = [&](SDL_GPUTexture *texture, size_t bytes) {
 				if (!texture) return;
 				pending->Retired[pending->Count] = texture;
 				pending->Bytes[pending->Count++] = bytes;
 			};
-			for (size_t index : execution.Order) {
+			graph.FusedRun = fused != nullptr ? graph.FusedRun + 1 : 0;
+			for (size_t index : drawing) {
 				auto &resident = graph.Nodes[index];
+				resident.ComputedSignature = signatures[index];
+				if (!written[index]) {
+					// Kept for a while, as a change of what moves brings the one-node shader back.
+					if (graph.FusedRun < state.Bound.ReleaseAfter) continue;
+					retire(resident.Texture, resident.Image.Extent.Bytes);
+					resident.Texture = nullptr;
+					resident.AcceptedSignature = 0;
+					resident.Image = images[index];
+					continue;
+				}
 				if (allocated[index]) retire(resident.Texture, resident.Image.Extent.Bytes);
 				resident.Texture = textures[index];
 				resident.Image = images[index];
@@ -1519,6 +1928,7 @@ namespace engine::render {
 			++state.Profile.Evaluations;
 			++state.Profile.CommandBuffers;
 			state.Profile.ComputeDispatches += dispatches;
+			state.Profile.FusedDispatches += fusedDispatches;
 			state.Profile.CopiedBytes += published.Extent.Bytes;
 			state.Profile.CpuRecordingMicroseconds =
 				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
@@ -1527,6 +1937,7 @@ namespace engine::render {
 			graph.Changed = std::chrono::steady_clock::now();
 			committed = true;
 			core::Metrics::Count("render.imagegraph.dispatches", dispatches);
+			core::Metrics::Count("render.imagegraph.fused_dispatches", fusedDispatches);
 			core::Metrics::Count("render.imagegraph.command_buffers", 1);
 			core::Metrics::Count("render.imagegraph.published_bytes", published.Extent.Bytes);
 			diagnostic = {};

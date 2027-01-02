@@ -1,0 +1,586 @@
+# What `just bench` can measure and does not find by itself.
+#
+# Every demo is `demo.<file name>` and every suite `suite.<its TEST_SUITE_ID>`
+# without a line here. An entry adds to one of them, or is a new one:
+#
+#   id        lower case words with dots. The first is demo, server, link or suite.
+#             Never use an id again for something else: the history goes by it
+#   covers    what it says about the engine
+#   tags      sets it belongs to. `just bench @core` measures one
+#   base      takes everything but the tags from another entry
+#   scene     below builtin_demos, for a server or a link
+#   flags     settings by name, as `--flag NAME=VALUE` takes them
+#   args, env more of the command line and the environment
+#   seconds   measured, 60 when it is not said
+#   pipeline  below builtin_demos. A demo's header names its own
+#   was       ids it had before, so that it keeps its history
+#
+# To set a second implementation beside the first, give it a base and the
+# setting that chooses it. `just bench --check` reads this file.
+
+# The core set. The big worlds say how fast the engine is: they use most of it at once.
+
+[[entry]]
+id = "demo.island"
+seconds = 30
+tags = ["core", "big", "ground", "plants", "water"]
+covers = "A far world with ground, plants, rivers and a sea"
+
+[[entry]]
+id = "demo.oasis"
+seconds = 30
+tags = ["core", "big", "ground", "water"]
+covers = "Shores of every kind in an open ocean"
+
+[[entry]]
+id = "demo.rally"
+seconds = 30
+tags = ["core", "big", "bodies", "plants"]
+covers = "A car on a long road through a wood"
+
+[[entry]]
+id = "demo.icethrone"
+seconds = 30
+tags = ["core", "big", "light"]
+covers = "A palace of ice with its people and its sound"
+
+[[entry]]
+id = "demo.space-demo"
+seconds = 30
+tags = ["core", "big", "light", "effects"]
+covers = "A film of far apart sets with hard cuts"
+
+[[entry]]
+id = "demo.tuft"
+seconds = 30
+tags = ["core", "big", "plants", "bodies", "water"]
+covers = "A film of a furry creature through six landscapes"
+
+# Cloth, and what is made to be too much for a frame.
+
+[[entry]]
+id = "demo.cloth"
+seconds = 30
+tags = ["core", "big", "cloth"]
+covers = "Cloth, strands and garments"
+
+[[entry]]
+id = "demo.clothbench"
+seconds = 30
+tags = ["core", "big", "cloth"]
+covers = "Every cloth behaviour, a station each"
+
+[[entry]]
+id = "demo.stressphysics"
+seconds = 30
+tags = ["core", "big", "bodies", "stress"]
+covers = "A hundred thousand blocks that fall and slide"
+
+[[entry]]
+id = "demo.stressparticles"
+seconds = 30
+tags = ["core", "big", "effects", "stress"]
+covers = "More particles than a game shows"
+
+[[entry]]
+id = "demo.stressmirrors"
+seconds = 30
+tags = ["core", "big", "worlds", "stress"]
+covers = "A ball of mirrors over a disco floor"
+
+[[entry]]
+id = "demo.planet.flight"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Flight" }
+tags = ["big"]
+covers = "Down from space to a planet, along its ground and out again"
+
+[[entry]]
+id = "demo.planet.fall"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Fall", "client.shader-edits-behind" = "true" }
+seconds = 45
+tags = ["big"]
+covers = "Falls on three woods of a planet and flies along them. Its longest frame says how a wood comes"
+
+[[entry]]
+id = "demo.planet.forest"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Temperate Forest,Eye=2" }
+seconds = 30
+covers = "A wood on a planet, seen on foot"
+
+[[entry]]
+id = "demo.planet.shore"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Tropical Shore,Eye=2" }
+seconds = 30
+covers = "A shore on a planet, seen on foot"
+
+[[entry]]
+id = "demo.planet.orbit"
+base = "demo.planet"
+flags = { "demo.attributes" = "View=Temperate Forest,Eye=240000" }
+seconds = 30
+covers = "A planet from 240 km up, where it fills half the picture"
+
+[[entry]]
+id = "demo.lighting.courtyard"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=Courtyard,Panel=false" }
+seconds = 30
+tags = ["core", "big", "light"]
+covers = "Ray traced light"
+was = ["demo.raytracedcourtyard"]
+
+# What the big worlds do not show: no renderer, and a server with a client.
+
+[[entry]]
+id = "server.stressphysics"
+scene = "StressPhysics/StressPhysics.luau"
+tags = ["core", "bodies", "stress"]
+covers = "A physics tick with no renderer"
+
+[[entry]]
+id = "link.rings"
+scene = "Rings/Rings.luau"
+flags = { "demo.attributes" = "Stage=false" }
+tags = ["core", "net"]
+covers = "Moving parts sent to a client each tick"
+
+[[entry]]
+id = "link.streamedtown"
+scene = "StreamedTown/StreamedTown.luau"
+tags = ["core", "net"]
+covers = "Cells of a town sent to a client"
+
+# Demos of one feature each, for a change to that feature.
+
+[[entry]]
+id = "demo.empty"
+covers = "What the engine costs with nothing in it"
+
+[[entry]]
+id = "demo.terrain"
+tags = ["ground"]
+covers = "Ground that arrives while the camera looks"
+
+[[entry]]
+id = "demo.mixedforest"
+tags = ["plants"]
+covers = "Many plants near and far"
+
+[[entry]]
+id = "demo.water"
+tags = ["water"]
+covers = "A water step that is shown on the card"
+
+[[entry]]
+id = "demo.particles"
+tags = ["effects"]
+covers = "Particles and transparency"
+
+[[entry]]
+id = "demo.lighting.lampfield"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=LampField,Panel=false" }
+tags = ["light"]
+covers = "Many lamps with shadows"
+was = ["demo.lightingstress"]
+
+[[entry]]
+id = "demo.lighting.neonhall"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=NeonHall,Panel=false" }
+tags = ["light"]
+covers = "Ray traced mirrors and glass"
+was = ["demo.neonmirrorhall"]
+
+[[entry]]
+id = "demo.lighting.mirrorroom"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=MirrorRoom,Panel=false" }
+pipeline = "Lighting/MirrorRoom.pipeline"
+tags = ["light"]
+covers = "The reference path tracer"
+was = ["demo.pathtracedroom"]
+
+[[entry]]
+id = "demo.lighting.causeway"
+base = "demo.lighting"
+flags = { "demo.attributes" = "Scene=Causeway,Panel=false" }
+tags = ["light"]
+covers = "Sky, haze, clouds and glowing lanterns"
+was = ["demo.environment"]
+
+[[entry]]
+id = "demo.wormholehub"
+tags = ["worlds"]
+covers = "Several worlds seen through doors"
+
+[[entry]]
+id = "demo.mirrors-4-worlds"
+tags = ["worlds"]
+covers = "Many views of many worlds"
+
+[[entry]]
+id = "demo.imagecomposer"
+tags = ["compute"]
+covers = "Image graphs evaluated on the card"
+
+[[entry]]
+id = "demo.crowdstress"
+tags = ["bodies", "stress"]
+covers = "Many animated characters"
+
+[[entry]]
+id = "demo.stressscripts"
+tags = ["scripts", "stress"]
+covers = "The script machine and its bindings"
+
+[[entry]]
+id = "demo.interface"
+tags = ["interface"]
+covers = "Text and layout"
+
+# Variants that set two implementations side by side.
+
+[[entry]]
+id = "demo.terrain.one-queue"
+base = "demo.terrain"
+flags = { "render.gpu-queues" = "off" }
+tags = ["queues"]
+covers = "The terrain with all its work on one GPU queue"
+
+[[entry]]
+id = "demo.particles.one-queue"
+base = "demo.particles"
+flags = { "render.gpu-queues" = "off" }
+tags = ["queues"]
+covers = "The particles with all their work on one GPU queue"
+
+[[entry]]
+id = "demo.renderfeaturesdemo.eight-views"
+base = "demo.renderfeaturesdemo"
+args = ["--worlds", "8", "--view-spacing", "0"]
+tags = ["views"]
+covers = "One frame of eight cameras on eight worlds"
+
+# Demos made to be too much for a frame.
+
+[[entry]]
+id = "demo.stresschurn"
+tags = ["stress"]
+covers = "Instances made and destroyed all the time"
+
+[[entry]]
+id = "demo.pbrtextureinstancestress"
+tags = ["stress"]
+
+[[entry]]
+id = "demo.pbrtextureuniquestress"
+args = ["--texture-budget-mib", "9216"]
+tags = ["stress"]
+covers = "4K textures that do not fit the default budget"
+
+[[entry]]
+id = "server.serverdefault"
+scene = "ServerDefault/ServerDefault.luau"
+tags = ["net"]
+covers = "The world a server starts with"
+
+[[entry]]
+id = "link.replicationstress"
+scene = "ReplicationStress/ReplicationStress.luau"
+tags = ["net", "stress"]
+covers = "More moving rows than a link carries"
+
+# Function benchmarks that measure nothing, or little, until a variable is set.
+# Their other variables are at the top of each source, for `just bench ID --env NAME=VALUE`.
+
+[[entry]]
+id = "suite.engine.render.bench.recording-batch"
+env = { MONO_RENDER_RECORDING_PROFILE = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.data-capture-gpu-profile"
+env = { MONO_DATA_CAPTURE_PROFILE = 1, MONO_DATA_CAPTURE_PROFILE_CAPTURES = 30 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.gpu-texture-atlas"
+env = { MONO_GPU_ATLAS_REPORT = 1 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.gpu-particle-field"
+env = { MONO_GPU_PARTICLE_FIELD_REPORT = 1 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.imagegraph-gpu"
+env = { MONO_GPU_IMAGEGRAPH_REPORT = 1 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.computegraph"
+env = { ATOMIC_RENDER_GPU_QUEUES = "serial", MONO_COMPUTEGRAPH_REPORT = 1, MONO_COMPUTEGRAPH_PRESET = "bench" }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.particles"
+env = { MONO_ORDINARY_PARTICLE_REPORT = 1 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.particle-meshes"
+env = { MONO_PARTICLE_MESH_REPORT = 1 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.decals"
+env = { MONO_DECAL_REPORT = 1 }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.grid-composite"
+env = { MONO_GRID_COMPOSITE_REPORT = 1, MONO_GRID_COMPOSITE_FRAMES = 120, MONO_GRID_COMPOSITE_PRESET = "bench" }
+args = ["--samples", "1"]
+
+[[entry]]
+id = "suite.engine.render.bench.pipeline-admission"
+env = { MONO_BENCH_MEMORY = 0, VK_DRIVER_FILES = "/dev/null", VK_ICD_FILENAMES = "/dev/null" }
+
+[[entry]]
+id = "suite.engine.render.bench.ray-consumers"
+env = { MONO_RAY_GPU_BENCH = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.ray-consumers.volume-noise"
+base = "suite.engine.render.bench.ray-consumers"
+env = { MONO_RAY_GPU_BENCH_CASE = "volume", MONO_RAY_GPU_BENCH_SCENE = "complex", MONO_RAY_GPU_BENCH_VOLUME_WORKLOAD = "noise_scale_4" }
+covers = "The noise of a ray traced volume alone"
+
+[[entry]]
+id = "suite.engine.render.bench.ray-consumers.tornado"
+base = "suite.engine.render.bench.ray-consumers"
+env = { MONO_RAY_GPU_BENCH_CASE = "environment", MONO_RAY_GPU_BENCH_SCENE = "complex", MONO_RAY_GPU_BENCH_ENVIRONMENT_WORKLOAD = "tornado" }
+covers = "The cloud deck of a tornado, ray traced"
+
+[[entry]]
+id = "suite.engine.render.bench.wormholes"
+env = { MONO_WORMHOLE_GPU_BENCH = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.render-hooks"
+env = { MONO_RENDER_HOOK_BENCH = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.portal-ambient.directional"
+base = "suite.engine.render.bench.portal-ambient"
+env = { MONO_PORTAL_CODEC_DIRECTIONAL = 1 }
+covers = "The light of a portal sent with its direction"
+
+[[entry]]
+id = "suite.engine.render.bench.weather-gpu.device"
+base = "suite.engine.render.bench.weather-gpu"
+env = { MONO_WEATHER_GPU_BENCH = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+covers = "Clouds made, summed and shadowed on the card"
+
+[[entry]]
+id = "suite.engine.render.bench.scriptcomputebridge"
+env = { ATOMIC_RENDER_GPU_QUEUES = "serial", MONO_C01_GPU = 1, MONO_C01_MEMORY = 0, MONO_C01_PRESET = "bench" }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.physics.bench.stress-replay"
+env = { MONO_STRESS_REPLAY = "../../stress-moments" }
+args = ["--samples", "1", "--warmup-samples", "0"]
+covers = "Moments of StressPhysics run again, with a hash of the answer. The first run plays the demo to write them"
+
+[[entry]]
+id = "suite.engine.physics.bench.stress-replay.cube"
+base = "suite.engine.physics.bench.stress-replay"
+env = { MONO_STRESS_REPLAY_SCENE = "cube" }
+covers = "The same for the landing and the heap of Cube"
+
+[[entry]]
+id = "suite.engine.deform.bench.cloth-replay"
+env = { MONO_CLOTH_REPLAY = "../../cloth-steps/ClothBench", MONO_CLOTH_REPLAY_REPEATS = 20, MONO_CLOTH_REPLAY_PHASES = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+covers = "Captured cloth steps run again, by phase and with a hash of the answer"
+
+[[entry]]
+id = "suite.engine.physics.bench.million-parts"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.physics.bench.raycast"
+env = { MONO_PHYSICS_RAYCAST_BENCH = 1, MONO_PHYSICS_RAYCAST_MEMORY = 0 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.physics.bench.characterqueries"
+env = { MONO_CHARACTER_QUERIES_BENCH = 1, MONO_CHARACTER_QUERIES_MEMORY = 0 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.physics.bench.rigid-quality"
+env = { MONO_RIGID_QUALITY = 1 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.game.bench.weatherground"
+env = { MONO_WEATHER_GROUND_BENCH = 1, MONO_WEATHER_GROUND_MEMORY = 0 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.studio.bench.viewportqueries"
+env = { MONO_VIEWPORT_QUERIES_BENCH = 1, MONO_VIEWPORT_QUERIES_MEMORY = 0 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.core.bench.instrumentation"
+env = { ATOMIC_METRICS_LOOKUP_PROFILE = 1 }
+args = ["--samples", "5"]
+
+[[entry]]
+id = "suite.engine.ecs.bench.removal"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.unified.bench.procedural-delivery"
+env = { MONO_PROCEDURAL_DELIVERY_B0 = 1, MONO_BENCH_MEMORY = 0, MONO_PROCEDURAL_DELIVERY_ROOT = "bench/procedural-delivery" }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.unified.bench.procedural-delivery.latency"
+base = "suite.unified.bench.procedural-delivery"
+env = { MONO_PROCEDURAL_DELIVERY_B0 = 0, MONO_PROCEDURAL_DELIVERY_LATENCY = 1 }
+covers = "How long one delivery of a made scene takes, over many"
+
+[[entry]]
+id = "suite.engine.graph.bench.pipelinecatalogue.startup"
+base = "suite.engine.graph.bench.pipelinecatalogue"
+env = { MONO_RENDER_CATALOGUE_COHORT = "startup", MONO_BENCH_MEMORY = 0 }
+args = ["--samples", "1", "--warmup-samples", "0"]
+covers = "The render nodes registered for the first time in a process"
+
+[[entry]]
+id = "suite.tool.assetc.bench.procedural-pipeline"
+env = { MONO_PROCEDURAL_B0 = 1, MONO_PROCEDURAL_B0_TRIALS = 128, MONO_PROCEDURAL_B0_ROOT = "." }
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.script.bench.playergui"
+env = { MONO_PLAYERGUI_PROJECTION_REPORT = 1 }
+
+[[entry]]
+id = "suite.client.bench.gui-pointer"
+env = { MONO_GUI_POINTER_MEMORY = 0, VK_DRIVER_FILES = "/dev/null", VK_ICD_FILENAMES = "/dev/null" }
+args = ["--samples", "101"]
+
+# Function benchmarks that take minutes with the usual nine samples.
+
+[[entry]]
+id = "suite.client.bench.update-cadence.native"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.client.bench.update-cadence.town"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.network.bench.discovery"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.impostorcost"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.reflections"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.instancegroups"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.terraincost"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.gpu-bodies"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.replication.bench.cellsoverlink"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.server.bench.celltravel"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.server.bench.shardtown"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.unified.bench.cellcache"
+args = ["--samples", "1", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.physics.bench.stepping"
+args = ["--samples", "3", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.physics.bench.solver"
+args = ["--samples", "3", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.game.bench.documents"
+args = ["--samples", "3", "--warmup-samples", "0"]
+
+[[entry]]
+id = "suite.engine.render.bench.rayarrival"
+args = ["--samples", "3", "--warmup-samples", "0"]
+
+# Left out of patterns and tags. Its own id still runs one.
+
+[[skip]]
+id = "suite.engine.physics.bench.cell-size-counterbalance"
+why = "Many minutes, to choose the size of a grid cell"
+
+[[skip]]
+id = "suite.engine.physics.bench.cell-sizes"
+why = "Many minutes, to choose the size of a grid cell"
+
+[[skip]]
+id = "suite.engine.physics.bench.pile-cells"
+why = "Many minutes, to choose the size of a grid cell"
+
+[[skip]]
+id = "suite.engine.deform.bench.cloth-replay"
+why = "Wants the steps that `just cloth-capture` writes"
+
+[[skip]]
+id = "demo.virtualhands"
+why = "Shows nothing without a hand tracker"
+
+[[skip]]
+id = "demo.datafactorydemo"
+why = "Waits for a data factory to drive it"
+
+[[skip]]
+id = "demo.datafactoryadvanceddemo"
+why = "Waits for a data factory to drive it"
+
+[[skip]]
+id = "demo.datafactorypackagedemo"
+why = "Waits for a data factory to drive it"

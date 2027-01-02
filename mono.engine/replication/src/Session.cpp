@@ -21,6 +21,8 @@ namespace engine::replication {
 		// resend is never worth more than the next one.
 		case MessageKind::GroupSignatures:
 		case MessageKind::Disputed:
+		// Each input in it is on the reliable channel as well.
+		case MessageKind::InputsAgain:
 			return net::ChannelKind::Unreliable;
 
 		case MessageKind::Schemas:
@@ -61,6 +63,10 @@ namespace engine::replication {
 	void Session::Disconnect(double nowSeconds) {
 		(void)nowSeconds;
 		Link_.Close(net::DisconnectReason::Requested);
+	}
+
+	net::ConnectionStats Session::LinkStats() const {
+		return Link_.Stats();
 	}
 
 	float Session::RoundTripMilliseconds() const {

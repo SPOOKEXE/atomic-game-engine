@@ -1,3 +1,4 @@
+#include <engine/core/FrameReaders.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 
 #include <algorithm>
@@ -20,8 +21,11 @@ namespace engine::core {
 			// closed one.
 			size_t FrameBegin = 0;
 			std::pair<size_t, size_t> LastClosed{0, 0};
-			// End of the last placed span in the open device frame.
-			float Cursor = 0.0f;
+			// End of the last span with a start in the open device frame, and the
+			// spans in it that came without one.
+			float PlacedEnd = 0.0f;
+			std::vector<size_t> Unplaced;
+			GpuFrameReader Reader;
 		};
 
 		GpuState &SharedGpu() {
@@ -29,7 +33,22 @@ namespace engine::core {
 			return state;
 		}
 
+		// Puts the ranges with no start of their own behind all that have one.
+		// Producers with command buffers of their own report in any order, and one
+		// placed at the front would lie over the passes that really ran there.
+		void PlaceRest(GpuState &state) {
+			float cursor = state.PlacedEnd;
+			for (const size_t index : state.Unplaced) {
+				state.Pending[index].StartMilliseconds = cursor;
+				cursor += state.Pending[index].Milliseconds;
+			}
+			state.Unplaced.clear();
+			state.PlacedEnd = 0.0f;
+		}
+
 		constexpr size_t MAXIMUM_PENDING = 65536;
+		// How many ranges wait for a panel while `SetGpuFrameReader` has one that reads them too.
+		constexpr size_t MAXIMUM_PENDING_BESIDE_READER = 16384;
 
 		std::atomic<bool> Enabled{false};
 		std::atomic<bool> Precise{false};
@@ -48,7 +67,8 @@ namespace engine::core {
 		state.Pending.clear();
 		state.Frames = 0;
 		state.Dropped = 0;
-		state.Cursor = 0.0f;
+		state.PlacedEnd = 0.0f;
+		state.Unplaced.clear();
 		state.FrameBegin = 0;
 		state.LastClosed = {0, 0};
 	}
@@ -76,12 +96,16 @@ namespace engine::core {
 		}
 		FrameSpan span;
 		span.Name = InternGpu(state, name);
-		span.StartMilliseconds = startMilliseconds >= 0.0f ? startMilliseconds : state.Cursor;
+		span.StartMilliseconds = std::max(startMilliseconds, 0.0f);
 		span.Milliseconds = milliseconds;
 		span.SelfMilliseconds = milliseconds;
 		span.Category = ProfileCategory::Gpu;
 		span.Reported = true;
-		state.Cursor = std::max(state.Cursor, span.StartMilliseconds + milliseconds);
+		if (startMilliseconds >= 0.0f) {
+			state.PlacedEnd = std::max(state.PlacedEnd, startMilliseconds + milliseconds);
+		} else {
+			state.Unplaced.push_back(state.Pending.size());
+		}
 		state.Pending.push_back(span);
 	}
 
@@ -90,9 +114,36 @@ namespace engine::core {
 		GpuState &state = SharedGpu();
 		std::lock_guard lock(state.Lock);
 		state.Frames++;
-		state.Cursor = 0.0f;
+		PlaceRest(state);
 		state.LastClosed = {state.FrameBegin, state.Pending.size()};
 		state.FrameBegin = state.Pending.size();
+		if (!state.Reader) return;
+		const auto [first, last] = state.LastClosed;
+		state.Reader(std::span<const FrameSpan>(state.Pending).subspan(first, last - first));
+		if (first < MAXIMUM_PENDING_BESIDE_READER) return;
+		state.Pending.erase(
+			state.Pending.begin(), state.Pending.begin() + static_cast<std::ptrdiff_t>(first)
+		);
+		state.Frames = 1;
+		state.LastClosed = {0, last - first};
+		state.FrameBegin = state.Pending.size();
+	}
+
+	void SetGpuFrameReader(GpuFrameReader reader) {
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		state.Reader = std::move(reader);
+	}
+
+	void GpuFrameGraph::SkipDeviceFrame() {
+		if (!IsEnabled()) return;
+		GpuState &state = SharedGpu();
+		std::lock_guard lock(state.Lock);
+		// From the back, so the places still to be erased stay right. A drain may have
+		// taken the front of the open frame, and it places what it takes.
+		for (auto index = state.Unplaced.rbegin(); index != state.Unplaced.rend(); ++index)
+			state.Pending.erase(state.Pending.begin() + static_cast<std::ptrdiff_t>(*index));
+		state.Unplaced.clear();
 	}
 
 	void GpuFrameGraph::ReportDropped(size_t count) {
@@ -107,6 +158,7 @@ namespace engine::core {
 		GpuState &state = SharedGpu();
 		{
 			std::lock_guard lock(state.Lock);
+			PlaceRest(state);
 			into.Spans.swap(state.Pending);
 			into.Frames = state.Frames;
 			into.Dropped = state.Dropped;

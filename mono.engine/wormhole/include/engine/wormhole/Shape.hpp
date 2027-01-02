@@ -168,8 +168,6 @@ namespace engine::wormhole {
 	// the disc's flat face, the box's rectangle, the prism's triangle. A
 	// lower bound of the Euclidean distance outside, so it can be sphere traced.
 	double OpeningDistance(const WormholeShape &shape, double x, double y);
-	// Distance to the mouth shape's cross-section at height w (squash applied).
-	double ThroatDistance(const WormholeShape &shape, Double4 point);
 	// The 4D field whose zero set is the surface. Positive off the solid side.
 	double SurfaceDistance(const WormholeShape &shape, Double4 point);
 	// Unit surface normal by central differences, scaled to FeatureLength.

@@ -114,6 +114,18 @@ namespace engine::collision {
 	TriangleMesh
 	BuildTriangleMesh(std::span<const core::Vector3> vertices, std::span<const uint32_t> indices);
 
+	// A copy of a mesh with every vertex moved to `(vertex - centre) * stretch`.
+	//
+	// The same triangles under the same numbers, and the same box tree, so it
+	// costs one pass over them where a build sorts.
+	//
+	// @param mesh    The mesh to copy.
+	// @param centre  The point that lands on the origin.
+	// @param stretch What each axis is multiplied by. All above zero.
+	// @since v0.28
+	TriangleMesh
+	RefitMesh(const TriangleMesh &mesh, const core::Vector3 &centre, const core::Vector3 &stretch);
+
 	// Every triangle whose own bound overlaps `box`, by index.
 	//
 	// Traverses the mesh's immutable local hierarchy. Results are sorted by
@@ -124,6 +136,13 @@ namespace engine::collision {
 	// @param out  Where the indices are written, in ascending order.
 	// @return How many were written, which is capped at `out.size()`.
 	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out);
+
+	// Every triangle whose own bound overlaps `box`, however many there are, for a
+	// caller that must not lose one: `OverlapTriangles` drops what its buffer
+	// cannot hold.
+	//
+	// @param out Cleared, then filled in ascending order.
+	void CollectOverlaps(const TriangleMesh &mesh, const core::AABB &box, std::vector<uint32_t> &out);
 
 	// What `OverlapTriangles` does for one box.
 	struct OverlapCost {

@@ -26,6 +26,18 @@ mono_add_library(testrunner
 
 if(TARGET test_testrunner)
 	target_include_directories(test_testrunner PRIVATE "${CMAKE_SOURCE_DIR}/mono.build/testmain")
+
+	# A benchmark binary with a few cases, for the choice of suites and cases.
+	set(bench_selection_fixture_dir "${MONO_STAGE_ROOT}/tests/fixtures")
+	file(MAKE_DIRECTORY "${bench_selection_fixture_dir}")
+	add_executable(bench_selection_fixture "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/BenchCases.cpp")
+	target_link_libraries(bench_selection_fixture PRIVATE Engine::benchmain)
+	target_compile_options(bench_selection_fixture PRIVATE ${MONO_COMPILE_OPTIONS})
+	set_source_files_properties(tests/BenchmarkSelection.cpp PROPERTIES
+		COMPILE_DEFINITIONS "BENCH_SELECTION_FIXTURE_PATH=\"$<TARGET_FILE:bench_selection_fixture>\"")
+	set_target_properties(bench_selection_fixture PROPERTIES
+		RUNTIME_OUTPUT_DIRECTORY "${bench_selection_fixture_dir}")
+	add_dependencies(test_testrunner bench_selection_fixture)
 endif()
 
 add_executable(testrunner app/main.cpp)

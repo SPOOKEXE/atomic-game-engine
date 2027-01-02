@@ -308,7 +308,7 @@ namespace engine::physics {
 		// The rows are read by index, so each has to sit at its field's place and a
 		// boundary's rows have to be together and fit one record.
 		constexpr bool FieldsAreOrdered() {
-			if (std::size(FIELDS) != PHYSICS_FIELD_COUNT) return false;
+			if constexpr (std::size(FIELDS) != PHYSICS_FIELD_COUNT) return false;
 			for (size_t at = 0; at < std::size(FIELDS); at++) {
 				if (static_cast<size_t>(FIELDS[at].Field) != at) return false;
 				if (at > 0 && FIELDS[at].Boundary < FIELDS[at - 1].Boundary) return false;

@@ -17,7 +17,7 @@ compatibility path and leave it running when finished.
 For the compatibility path, call `lifecycle_inspect`, pause the selected world
 with the `all_systems` scope, and retain the returned tick, epoch, and version.
 Run `script_check`, then submit a pinned `atomic.data-script.v1` package from
-`mono.engine/examples/assets/scripts/DataFactoryPackageDemo.luau`. Use the
+`builtin_demos/DataFactoryPackageDemo/DataFactoryPackageDemo.luau`. Use the
 exact paused tick, epoch, and version, plus a unique `operation_id`.
 The package replaces only its owned `DataFactoryPackageDemo` workspace subtree.
 

@@ -129,6 +129,11 @@ cmake --preset ci && cmake --build .cache/build/ci -j
 - [ ] **Is the cost proportional to what changed, or to how much exists?** A
       pass over every entity to find the three that moved is the shape to
       notice.
+- [ ] **Does a still world update nothing?** Stand still and read the update
+      profiler (`just updates ID`, or Studio's Updates panel). What still runs
+      has a reason, and new work that repeats has a mark that counts what was
+      new. The ways out are in
+      [`PROFILING.md`](PROFILING.md#what-is-updated-in-a-frame).
 - [ ] **Is instrumentation itself in the measurement?** A reserve, a
       reallocation or a log line inside the timed region distorts what it
       reports. A diagnostic helper called from a system counts - `CountMatching`
@@ -147,6 +152,21 @@ cmake --preset ci && cmake --build .cache/build/ci -j
       map built once, or a `switch` on an enum the caller already has.
       `InstanceIndex` in `LuauInstances.cpp` searches `SIGNAL_MEMBERS` this
       way. `just smellscan --rule compare-chain` lists candidates.
+
+### Sent to the card and drawn
+
+The reasons are in [`PROFILING.md`](PROFILING.md#what-the-card-is-sent-and-what-it-draws).
+
+- [ ] **Does a still camera send nothing?** Read the traffic by label. Data that
+      did not change stays resident on the card.
+- [ ] **Does a change send only itself?** Changed ranges, not the whole buffer,
+      gathered into one copy pass for the frame.
+- [ ] **Does anything wait for the card?** Poll, and keep the last answer.
+- [ ] **Does each pass leave out what its own view cannot show?** Out of view,
+      under a pixel, behind something plain, see-through, or not there at all.
+      Glow, bones and authored shaders reach past their box.
+- [ ] **Is the picture the same?** Compared with the noise between two runs of
+      one build, and with a test where the thing just comes into view.
 
 ### Cascaded presentation caches
 

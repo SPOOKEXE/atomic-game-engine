@@ -53,8 +53,10 @@ TEST_CASE("a program stream opens with the facts its own header states", "[video
 	CHECK_THAT(info.AudioStartSeconds, WithinAbs(0.524967 - 0.54, 1.0e-5));
 
 	// An MPEG audio frame opens with eleven set bits.
-	REQUIRE(clip->AudioStream().size() > 2);
-	CHECK(clip->AudioStream()[0] == std::byte{0xFF});
+	const std::vector<std::byte> track = clip->ReadAudio();
+	REQUIRE(track.size() > 2);
+	CHECK(track.size() == clip->AudioBytes());
+	CHECK(track[0] == std::byte{0xFF});
 
 	CHECK(clip->FrameAt(-1.0) == 0);
 	CHECK(clip->FrameAt(0.039) == 0);

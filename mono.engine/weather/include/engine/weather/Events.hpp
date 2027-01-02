@@ -10,7 +10,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 namespace engine::core {
@@ -168,14 +167,5 @@ namespace engine::weather {
 		uint64_t elapsedSeconds,
 		uint32_t elapsedFractionQ32,
 		double fractionalSeconds = 0.0
-	);
-	// Copies due sounds when the layer's base rate has remained unchanged since emission.
-	// Rate-edit consumers use RemainingThunderSeconds. Empty layer assumes one shared clock.
-	// Caller capacity bounds removal; arrivals for other layer clocks remain queued.
-	[[nodiscard]] size_t TakeDueThunder(
-		ThunderQueue &queue,
-		uint64_t listenerTick,
-		std::span<ThunderArrival> output,
-		std::string_view layer = {}
 	);
 }

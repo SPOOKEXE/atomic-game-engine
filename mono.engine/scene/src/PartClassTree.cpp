@@ -4,11 +4,23 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/InstanceGroup.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
@@ -41,8 +53,22 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc FOG_EFFECT_PROPERTY_DOCS[] = {
 			{"Color", "Fog colour at full strength."},
 			{"Start", "Camera distance where fog begins, in metres."},
-			{"End", "Camera distance where fog reaches full strength, in metres."},
+			{"End",
+			 "Camera distance where fog reaches full strength, in metres. Unused with a HazeDistance."},
+			{"HazeDistance",
+			 "Metres of haze, as air has: past Start it takes 63 percent of what is left of a thing's colour "
+			 "every so many metres and never all of it. 0 fades in a line up to End."},
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+		};
+
+		constexpr ecs::PropertyDoc AURORA_EFFECT_PROPERTY_DOCS[] = {
+			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
+			{"Brightness", "HDR brightness of the brightest curtains, 0 to 20."},
+			{"Cover", "How much of the sky has curtains, 0 to 1."},
+			{"Speed", "How fast they drift and flicker, 0 to 100. Zero holds them still."},
+			{"Color", "Light of the lower edge of a curtain."},
+			{"CrownColor", "Light of its top, which only the strong parts reach."},
+			{"Seed", "Seed that picks the layout of the curtains."},
 		};
 
 		constexpr ecs::PropertyDoc STARS_EFFECT_PROPERTY_DOCS[] = {
@@ -106,6 +132,10 @@ namespace engine::scene {
 				effects[index] = Describe(static_cast<SurfaceEffect>(index));
 			}
 			ecs::EnumTable::Register(SurfaceEffectEnum().Text(), effects);
+
+			// What a stack of biomes chooses from, for `ScatterService`.
+			for (const StyleEnum *const one : ShellEnums())
+				ecs::EnumTable::Register(one->Name, one->Members);
 
 			// The alpha modes, by the same rule: a member list registered once
 			// so a script setting `.AlphaMode = "Transparency"` is checked against it.
@@ -494,6 +524,19 @@ namespace engine::scene {
 				swipes[index] = Describe(static_cast<SwipeDirection>(index));
 			}
 			ecs::EnumTable::Register("SwipeDirection", swipes);
+
+			// The names `VirtualDeviceService` takes and answers with.
+			const auto describe = []<class Enum>(Enum) {
+				std::array<std::string_view, static_cast<size_t>(Enum::Count)> names{};
+				for (size_t index = 0; index < names.size(); index++) {
+					names[index] = Describe(static_cast<Enum>(index));
+				}
+				return names;
+			};
+			ecs::EnumTable::Register("VirtualDeviceDefinitions", describe(VirtualDeviceMultiplicity{}));
+			ecs::EnumTable::Register("VirtualDeviceValueType", describe(VirtualDeviceValueType{}));
+			ecs::EnumTable::Register("VirtualDeviceStatus", describe(VirtualDeviceStatus{}));
+
 			ecs::EnumTable::Register(
 				"PreferredInput", std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
 			);
@@ -529,6 +572,9 @@ namespace engine::scene {
 				std::array<std::string_view, 7>{
 					"Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"
 				}
+			);
+			ecs::EnumTable::Register(
+				"CameraProjection", std::array<std::string_view, 3>{"Perspective", "Orthographic", "Oblique"}
 			);
 			// `Player.CameraMode` and `StarterPlayer.CameraMode`, in
 			// `scene::PlayerCameraMode`'s order.
@@ -723,17 +769,20 @@ namespace engine::scene {
 			const ecs::ClassId cloudComputeClass = ecs::Classes::Register("CloudCompute", instance, cloud);
 			ecs::Classes::Alias("Clouds", cloudComputeClass);
 			ecs::Classes::Alias("CloudProcedural", cloudComputeClass);
-			// Shadows are their own piece, authored as a child of the cloud that
-			// draws a weather field (a `CloudCompute` linked through `Source`, or
-			// the `WeatherCompute` itself), so they can be switched off or removed
-			// without touching the cloud. They replace that weather's own shadow
-			// settings.
+			// `FoldCloudShadows` moves the settings of this child to the cloud.
 			const std::array cloudShadows{ecs::Components::Of<CloudShadows>()};
 			const ecs::ClassId cloudShadowsClass =
 				ecs::Classes::Register("CloudShadows", instance, cloudShadows);
+			ecs::Classes::Retire(
+				cloudShadowsClass,
+				"Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, "
+				"ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute."
+			);
 
 			const std::array volume{ecs::Components::Of<Volume>(), ecs::Components::Of<VolumeSource>()};
-			const ecs::ClassId volumeClass = ecs::Classes::Register("Volume", pvInstance, volume);
+			const ecs::ClassId volumeClass = ecs::Classes::Register("FogVolume", pvInstance, volume);
+			// The name it had once, which saved worlds and scripts have.
+			ecs::Classes::Alias("Volume", volumeClass);
 			const std::array physicalParticles{
 				ecs::Components::Of<PhysicalParticleField>(), ecs::Components::Of<PhysicalParticleSource>()
 			};
@@ -957,6 +1006,9 @@ namespace engine::scene {
 			ecs::Classes::Property<&FogEffect::Color>(fogEffect, "Color");
 			ecs::Classes::Property<&FogEffect::Start>(fogEffect, "Start");
 			ecs::Classes::Property<&FogEffect::End>(fogEffect, "End");
+			ecs::Classes::ClampedProperty<&FogEffect::HazeDistance, 0.0f, MAXIMUM_HAZE_DISTANCE>(
+				fogEffect, "HazeDistance"
+			);
 			ecs::Classes::Property<&FogEffect::Enabled>(fogEffect, "Enabled");
 			ecs::Classes::Document(bloomEffect, BLOOM_EFFECT_PROPERTY_DOCS);
 			ecs::Classes::Document(depthOfFieldEffect, DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS);
@@ -966,7 +1018,7 @@ namespace engine::scene {
 				TagDeclaredProperties(effect, core::Name("Rendering"));
 				TagProperty(effect, "Enabled", "Behavior");
 			}
-			for (const std::string_view property : {"Color", "Start", "End"})
+			for (const std::string_view property : {"Color", "Start", "End", "HazeDistance"})
 				TagProperty(fogEffect, property, "Lighting");
 
 			// Append new classes so existing authored class ids retain their order.
@@ -1031,6 +1083,41 @@ namespace engine::scene {
 			RegisterWeatherVortexProperties(weatherVortex);
 			TagDeclaredProperties(weatherVortex, core::Name("Weather"));
 			TagProperty(weatherVortex, "Enabled", "Behavior");
+			// Plants held as batches. Appended to keep existing class ids.
+			RegisterFoliageClasses(instance, pvInstance);
+			// Water bodies. Appended to keep existing class ids.
+			RegisterWaterClasses(pvInstance, instance);
+			// Motion matching, retargeting, faces and feet. Appended likewise.
+			RegisterMotionMatchingClasses(instance, trackClass);
+			RegisterRetargetingClasses(instance);
+			RegisterFaceClasses(instance);
+			RegisterFootLockClasses(instance);
+			// Ray tracing under Lighting. Appended likewise.
+			RegisterRaytraceOptionsClass(instance);
+			// Curtains in the sky. Appended likewise.
+			const ecs::ClassId auroraEffect = ecs::Classes::Register(
+				"AuroraEffect", instance, std::array{ecs::Components::Of<AuroraEffect>()}
+			);
+			ecs::Classes::Property<&AuroraEffect::Enabled>(auroraEffect, "Enabled");
+			ecs::Classes::ClampedProperty<&AuroraEffect::Brightness, 0.0f, 20.0f>(auroraEffect, "Brightness");
+			ecs::Classes::ClampedProperty<&AuroraEffect::Cover, 0.0f, 1.0f>(auroraEffect, "Cover");
+			ecs::Classes::ClampedProperty<&AuroraEffect::Speed, 0.0f, 100.0f>(auroraEffect, "Speed");
+			ecs::Classes::Property<&AuroraEffect::Color>(auroraEffect, "Color");
+			ecs::Classes::Property<&AuroraEffect::CrownColor>(auroraEffect, "CrownColor");
+			ecs::Classes::Property<&AuroraEffect::Seed>(auroraEffect, "Seed");
+			ecs::Classes::Document(auroraEffect, AURORA_EFFECT_PROPERTY_DOCS);
+			TagDeclaredProperties(auroraEffect, core::Name("Rendering"));
+			TagProperty(auroraEffect, "Enabled", "Behavior");
+			TagProperty(auroraEffect, "Color", "Lighting");
+			TagProperty(auroraEffect, "CrownColor", "Lighting");
+			// A box of water. Appended likewise.
+			RegisterWaterVolumeClass();
+			// Boxes of baked light. Appended likewise.
+			RegisterLightProbeVolumeClass(pvInstance);
+			// One look at many places. Appended likewise.
+			RegisterInstanceGroupClasses(instance, pvInstance);
+			// What is reflected indoors. Appended likewise.
+			RegisterReflectionProbeClass(pvInstance);
 
 			return part;
 		}

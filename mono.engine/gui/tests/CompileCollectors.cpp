@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.gui.compilecollectors")
@@ -27,6 +28,11 @@ using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
 
 namespace {
+	// Read by nothing here. To gain or lose it moves a row to another table.
+	struct Bystander {
+		int32_t Value = 0;
+	};
+
 	constexpr deep_fixture::Shape SMALL{.Screens = 5, .Depth = 6, .Rows = 5, .Cells = 6};
 
 	// One world, its compiler and what the viewer is doing.
@@ -165,8 +171,27 @@ namespace {
 			store.SetParent(screen, nest ? other : side.Home);
 			break;
 		}
-		default:
+		case 15:
 			if (!wholeWindow) store.DestroyInstance(element);
+			break;
+		case 16:
+			if (store.Get<Bystander>(element) == nullptr)
+				store.Set(element, Bystander{});
+			else
+				store.Remove<Bystander>(element);
+			break;
+		default:
+			// A sign in the world, as large as the eye's distance has it.
+			if (value % 5 == 0)
+				store.Remove<SpatialCanvas>(screen);
+			else {
+				SpatialCanvas canvas;
+				canvas.Visible = value % 7 != 0;
+				canvas.Size = {
+					static_cast<float>(200 + value % 600) + 0.3f, static_cast<float>(100 + value % 400)
+				};
+				store.Set(screen, canvas);
+			}
 			break;
 		}
 		side.Request.Seconds = step * 0.016;
@@ -191,6 +216,88 @@ TEST_CASE("only the collector that changed is walked again", "[gui][compile]") {
 	side.World.Data->GetMutable<Label>(side.World.HudLabel)->Text = "Coins 1251";
 	REQUIRE(side.Rebuild());
 	CHECK(side.List.Commands().CollectorRanges.size() >= SMALL.Screens);
+}
+
+TEST_CASE("a clock that ticks in one label has only the labels read again", "[gui][compile]") {
+	Side side("gui_collectors.clock");
+	Store &store = *side.World.Data;
+	REQUIRE(side.Rebuild());
+	const auto write = [&](std::string text) {
+		Label label = *store.Get<Label>(side.World.HudLabel);
+		label.Text = std::move(text);
+		store.Set(side.World.HudLabel, label);
+	};
+	const auto walked = [&](const auto &edit) {
+		const Compiled::WorkCounters before = side.List.Work();
+		edit();
+		side.Rebuild();
+		const Compiled::WorkCounters &after = side.List.Work();
+		return std::pair{
+			after.SignaturePasses - before.SignaturePasses, after.LayoutPasses - before.LayoutPasses
+		};
+	};
+	write("Coins 1");
+	side.Rebuild();
+	const auto still = walked([] {});
+	CHECK(still.second == 0);
+
+	// A colour is nothing to the layout, so its scan walks only what can be written unseen.
+	const auto colour = walked([&] {
+		Background background = *store.Get<Background>(side.World.HudLabel);
+		background.Transparency = 0.5f;
+		store.Set(side.World.HudLabel, background);
+	});
+	// The scans of the world, of the collectors and of the layout, a step more in each.
+	const auto clock = walked([&] { write("Coins 2"); });
+	CHECK(clock.first <= 2 * still.first + 2);
+	CHECK(clock.second <= colour.second + 1);
+
+	// A label that goes to another screen changes whose every row is.
+	const size_t before = side.List.Work().CollectorsWalked;
+	store.SetParent(side.World.HudLabel, side.World.Screens[1]);
+	REQUIRE(side.Rebuild());
+	CHECK(side.List.Work().CollectorsWalked == before + 2);
+	write("Coins 3");
+	REQUIRE(side.Rebuild());
+	CHECK(side.List.Work().CollectorsWalked == before + 3);
+}
+
+TEST_CASE("an eye that flies past signs has only their canvases read again", "[gui][compile]") {
+	Side side("gui_collectors.flight");
+	Store &store = *side.World.Data;
+	const auto fly = [&](float width) {
+		for (size_t index = 0; index < 2; index++) {
+			SpatialCanvas canvas;
+			canvas.Size = {width + static_cast<float>(index), 90.0f};
+			store.Set(side.World.Screens[index], canvas);
+		}
+	};
+	fly(300.0f);
+	REQUIRE(side.Rebuild());
+	side.Rebuild();
+	const Compiled::WorkCounters before = side.List.Work();
+
+	// Rows that trade places change nothing that is drawn.
+	std::vector<Entity> elements;
+	store.Each<const Element>([&](Entity entity, const Element &) { elements.push_back(entity); });
+	for (size_t index = 0; index < elements.size(); index += 3)
+		store.Set(elements[index], Bystander{});
+	CHECK_FALSE(side.Rebuild());
+
+	fly(340.0f);
+	REQUIRE(side.Rebuild());
+	CHECK(side.List.RebuiltBy() == "gui rebuilt by gui.SpatialCanvas");
+	CHECK(side.List.Work().CanvasRebuilds == before.CanvasRebuilds + 1);
+	CHECK(side.List.Work().CollectorsWalked == before.CollectorsWalked + 2);
+	CHECK(side.List.Work().Layouts == before.Layouts + 1);
+
+	// Another change on the same frame is not missed for it.
+	fly(380.0f);
+	store.GetMutable<Label>(side.World.HudLabel)->Text = "Coins 1252";
+	store.GetMutable<Background>(side.World.HudLabel)->Transparency = 0.4f;
+	REQUIRE(side.Rebuild());
+	CHECK(side.List.Work().CanvasRebuilds == before.CanvasRebuilds + 1);
+	CHECK_FALSE(side.Rebuild());
 }
 
 TEST_CASE("a second compiler's screen size does not leak into kept collectors", "[gui][compile]") {
@@ -218,14 +325,16 @@ TEST_CASE("keeping unchanged collectors matches a compile from nothing", "[gui][
 	Side fresh("gui_collectors.fresh");
 	std::mt19937 random(seed);
 	for (int step = 0; step < 100; step++) {
-		const uint32_t kind = random() % 16, pick = random(), value = random();
+		const uint32_t kind = random() % 20, pick = random(), value = random();
 		CAPTURE(step, kind, pick, value);
 		Edit(kept, kind, pick, value, step);
 		Edit(fresh, kind, pick, value, step);
 		kept.Rebuild();
-		fresh.List.Invalidate();
+		// Not `Invalidate`, which leaves the sums of the scans.
+		fresh.List = {};
 		fresh.Rebuild();
 		CheckSame(kept, fresh);
 	}
 	CHECK(kept.List.Work().CollectorsKept > 0);
+	CHECK(kept.List.Work().CanvasRebuilds > 0);
 }

@@ -24,7 +24,6 @@ namespace studio {
 	}
 
 	void PlayedSounds::Learn(engine::ecs::Store &store) {
-		Packaged.Load(store, Catalogue, engine::audio::AudioFormat{});
 		engine::scene::PublishSoundLengths(store, Catalogue.Lengths());
 	}
 
@@ -38,15 +37,16 @@ namespace studio {
 	}
 
 	void PlayedSounds::Sync(
-		engine::ecs::Store &store, engine::audio::Device &device, engine::core::Vector3 listener
+		engine::ecs::Store &store, engine::audio::Device &device, const engine::core::CFrame &camera
 	) {
 		Silence(device.Mixer(), store.Identity());
 		Stages[store.Identity()].Sync(
 			store,
 			device.Mixer(),
 			Catalogue,
-			client::ResolveListener(store, listener),
-			device.Format().SampleRate
+			client::ResolveListener(store, camera.Position),
+			device.Format().SampleRate,
+			camera.RightVector()
 		);
 	}
 
@@ -68,11 +68,13 @@ namespace studio {
 						   (RunOf(shown) || RunForReplica(shown)) && !IsPaused(shown);
 		if (heard) {
 			const ViewportState *viewport = ExtraAt(FocusedViewport);
-			const auto listener = viewport ? viewport->Frame.Position : CameraFrame.Position;
+			const engine::core::CFrame listener = viewport ? viewport->Frame : CameraFrame;
 			// A client's own world and not its authority's: it holds the server's sounds
 			// and those its local scripts made.
 			Universe->Enter(shown, [&](engine::ecs::Store &store) {
-				if (State->Sounds.WantsDevice(store)) {
+				// It asks every sound of the world, so not once there is a device.
+				const bool open = WeatherAudio_ && WeatherAudio_->Device;
+				if (!open && State->Sounds.WantsDevice(store)) {
 					if (!WeatherAudio_) WeatherAudio_ = std::make_unique<WeatherAudio>();
 					(void)WeatherAudio_->Open();
 				}

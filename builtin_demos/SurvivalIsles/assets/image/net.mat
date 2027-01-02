@@ -1,0 +1,8 @@
+# Knotted twine with holes of 4 cm.
+colour = net.imagegraph#colour
+normal = net.imagegraph#normal
+packed_pbr = net.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

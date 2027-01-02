@@ -72,7 +72,7 @@ namespace engine::deform {
 	}
 
 	// Measured: a 16 x 16 sheet with the default shear and bend strengths,
-	// hung by its top edge at standard gravity, lengthens by about 19 times
+	// hung by its top edge at 196.2 m/s², lengthens by about 19 times
 	// its unscaled stretch compliance.
 	float SpringCompliance(float strength) {
 		return 1.0f / (19.0f * std::max(strength, 1e-4f));
@@ -103,7 +103,7 @@ namespace engine::deform {
 		return material;
 	}
 
-	// The lab's pick (mono.complexsims, S20): a knee half way and a spring
+	// The lab's pick (mono.complexsims): a knee half way and a spring
 	// 0.03 of the link's compliance held the never-tearing ladder's heaviest
 	// ball under 3 x rest under both solvers; a knee three quarters of the
 	// way let XPBD past it.

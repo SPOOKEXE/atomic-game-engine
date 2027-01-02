@@ -109,9 +109,9 @@ function(_mono_add_shaders name target defines)
 	# than tracking real include edges. The cache avoids recompiling unchanged
 	# inputs while retaining these dependencies, so a shared fragment edit cannot
 	# leave a stale `.spv` that surfaces as a pipeline that will not create.
-	file(GLOB_RECURSE shader_headers CONFIGURE_DEPENDS "${source_dir}/*.glsl")
+	file(GLOB_RECURSE shader_headers CONFIGURE_DEPENDS "${source_dir}/*.glsl" "${source_dir}/*.h")
 
-	if(NOT MONO_GLSLC)
+	if(NOT MONO_GLSLC AND NOT EMSCRIPTEN)
 		message(FATAL_ERROR
 			"${name} owns shaders but no glslc was resolved.\n"
 			"  A client-tier module was configured with MONO_BUILD_CLIENT off, "
@@ -126,8 +126,15 @@ function(_mono_add_shaders name target defines)
 		list(APPEND define_flags "-D${define}")
 	endforeach()
 
+	# A browser build has no compiler that runs here. It takes the words the native build made
+	# of the same sources, and mono.browserclient packs them.
+	set(compiled "${sources}")
+	if(EMSCRIPTEN)
+		set(compiled "")
+	endif()
+
 	set(outputs "")
-	foreach(shader IN LISTS sources)
+	foreach(shader IN LISTS compiled)
 		get_filename_component(shader_name "${shader}" NAME)
 		set(spv "${stage}/${shader_name}.spv")
 		get_source_file_property(shader_options "${shader}" MONO_GLSLC_OPTIONS)
@@ -138,7 +145,8 @@ function(_mono_add_shaders name target defines)
 		add_custom_command(
 			OUTPUT "${spv}"
 			COMMAND "${CMAKE_COMMAND}"
-				"-DMONO_SHADER_CACHE=${CMAKE_SOURCE_DIR}/.cache/shaders"
+				"-DMONO_SHADER_ROOT=${CMAKE_SOURCE_DIR}"
+				"-DMONO_SHADER_CACHE=${MONO_SHADER_CACHE_DIR}"
 				"-DMONO_SHADER_COMPILER=${MONO_GLSLC}"
 				"-DMONO_SHADER_COMPILER_ID=${MONO_GLSLC_ID}"
 				"-DMONO_SHADER_SOURCE=${shader}"
@@ -179,11 +187,31 @@ function(_mono_add_shaders name target defines)
 		list(APPEND outputs "${msl}")
 	endforeach()
 
-	# A named handle for `cmake --build --target engine_resources_shaders`. A
-	# program does not depend on it: it names the compiled files below instead,
-	# which is what lets Ninja decide the staging is already done.
+	# Compiled for the check alone: a shader that glslc or Metal refuses fails the build of
+	# every program that would have carried its source.
 	add_custom_target(${target}_shaders DEPENDS ${outputs})
-	set_property(TARGET ${target} PROPERTY MONO_SHADER_DIR "${stage}")
+
+	# What a program reads is the source, and it compiles each shader the first time it needs
+	# one. It has to compile what the build checked, so the defines and the shaders built with
+	# the optimiser travel as `settings.txt`.
+	set(readable "")
+	set(settings "")
+	foreach(file IN LISTS sources shader_headers)
+		file(RELATIVE_PATH relative "${source_dir}" "${file}")
+		list(APPEND readable "${relative}")
+		get_source_file_property(shader_options "${file}" MONO_GLSLC_OPTIONS)
+		if(shader_options MATCHES "-O")
+			string(APPEND settings "optimise ${relative}\n")
+		endif()
+	endforeach()
+	foreach(define IN LISTS defines)
+		string(REPLACE "=" " " define "${define}")
+		string(APPEND settings "define ${define}\n")
+	endforeach()
+	file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/shadersettings/${name}.txt" CONTENT "${settings}" @ONLY)
+	set_property(TARGET ${target} PROPERTY MONO_SHADER_DIR "${source_dir}")
+	set_property(TARGET ${target} PROPERTY MONO_SHADER_SOURCES "${readable}")
+	set_property(TARGET ${target} PROPERTY MONO_SHADER_SETTINGS "${CMAKE_BINARY_DIR}/shadersettings/${name}.txt")
 	set_property(TARGET ${target} PROPERTY MONO_SHADER_OUTPUTS "${outputs}")
 
 	# **A module's staging directory is reconciled here, not merely written
@@ -204,6 +232,32 @@ function(_mono_add_shaders name target defines)
 	_mono_prune_directory("${stage}" "${expected}")
 
 	set_property(GLOBAL APPEND PROPERTY MONO_SHADER_MODULES "${name}")
+endfunction()
+
+# Copies one module's shader sources to `<stage>/shaders/<module>` and answers the copies.
+#
+# Every copy is a declared output, so a null build is null and a deleted file comes back.
+# The compiled forms are inputs, so a source is staged only once it is known to compile.
+# The folder is removed first, or a renamed shader would stay beside its replacement.
+function(_mono_stage_shader_sources module_target stage out)
+	get_target_property(name ${module_target} MONO_MODULE_NAME)
+	get_target_property(dir ${module_target} MONO_SHADER_DIR)
+	get_target_property(sources ${module_target} MONO_SHADER_SOURCES)
+	get_target_property(settings ${module_target} MONO_SHADER_SETTINGS)
+	get_target_property(compiled ${module_target} MONO_SHADER_OUTPUTS)
+	set(folder "${stage}/shaders/${name}")
+	set(staged ${sources} settings.txt)
+	list(TRANSFORM staged PREPEND "${folder}/")
+	list(TRANSFORM sources PREPEND "${dir}/")
+	add_custom_command(
+		OUTPUT ${staged}
+		COMMAND ${CMAKE_COMMAND} -E rm -rf "${folder}"
+		COMMAND ${CMAKE_COMMAND} -E copy_directory "${dir}" "${folder}"
+		COMMAND ${CMAKE_COMMAND} -E copy "${settings}" "${folder}/settings.txt"
+		DEPENDS ${sources} "${settings}" ${compiled}
+		COMMENT "Staging shaders into ${folder}"
+		VERBATIM)
+	set(${out} "${staged}" PARENT_SCOPE)
 endfunction()
 
 # Everything in `directory` that is not named in `keep`, deleted.
@@ -252,6 +306,8 @@ endfunction()
 # build that does.
 if(WIN32)
 	set(MONO_PLATFORM windows)
+elseif(EMSCRIPTEN)
+	set(MONO_PLATFORM web)
 elseif(ANDROID)
 	set(MONO_PLATFORM android)
 elseif(IOS)
@@ -264,7 +320,7 @@ else()
 	message(FATAL_ERROR "Unknown platform. Add it to MONO_PLATFORM in MonoLibrary.cmake.")
 endif()
 
-set(MONO_ALL_PLATFORMS windows linux macos android ios posix)
+set(MONO_ALL_PLATFORMS windows linux macos android ios web posix)
 
 # `posix` is a family rather than a platform: everything except Windows. It
 # exists so that an implementation genuinely shared by Linux, macOS, Android and
@@ -274,6 +330,9 @@ set(MONO_ALL_PLATFORMS windows linux macos android ios posix)
 # A specific platform directory still wins where the shared one is wrong; both
 # would compile, so do not put two implementations of the same symbol in
 # platform/posix/ and platform/linux/.
+#
+# A page is in the family too. Emscripten has the calls, and those a page cannot serve, such
+# as starting a process, fail the way they fail on a machine that refuses them.
 if(WIN32)
 	set(MONO_PLATFORM_FAMILY windows)
 else()
@@ -297,6 +356,16 @@ function(_mono_select_platform_sources variable)
 			list(APPEND kept "${source}")
 		endif()
 	endforeach()
+	# src/platform/web/A/B.cpp stands in for src/A/B.cpp and for src/platform/posix/A/B.cpp. A page lacks whole systems that every
+	# other platform has, so a second folder of the common case would be the same file five times.
+	if(MONO_PLATFORM STREQUAL "web")
+		foreach(source IN LISTS kept)
+			if(source MATCHES "^(.*/src)/platform/web/(.+)$")
+				list(REMOVE_ITEM kept "${CMAKE_MATCH_1}/${CMAKE_MATCH_2}"
+					"${CMAKE_MATCH_1}/platform/posix/${CMAKE_MATCH_2}")
+			endif()
+		endforeach()
+	endif()
 	set(${variable} "${kept}" PARENT_SCOPE)
 endfunction()
 
@@ -321,6 +390,14 @@ set(MONO_PCH_HEADERS
 	"<filesystem>" "<functional>" "<memory>" "<optional>" "<span>" "<string>"
 	"<string_view>" "<unordered_map>" "<utility>" "<vector>"
 	"${CMAKE_CURRENT_LIST_DIR}/pch/Catch2.hpp")
+
+# What the shared .gch files hold on top of the list above (see
+# mono_share_precompiled_headers). All of it is third-party or standard, because
+# an edit to any header in a .gch recompiles every object that uses it.
+set(MONO_SHARED_PCH_HEADERS
+	"<atomic>" "<cassert>" "<charconv>" "<deque>" "<iomanip>" "<limits>" "<map>" "<numbers>"
+	"<ostream>" "<set>" "<sstream>" "<stdexcept>" "<system_error>" "<unordered_set>" "<variant>"
+	"<glm/gtc/matrix_transform.hpp>" "<glm/gtc/quaternion.hpp>")
 
 # Whichever of the two header-amortising strategies this preset asked for.
 #
@@ -379,9 +456,72 @@ function(_mono_batch_headers target sources unity_allowed)
 			UNITY_BUILD_BATCH_SIZE ${MONO_UNITY_BATCH})
 		_mono_keep_spdlog_sources_apart("${sources}")
 		_mono_keep_windows_sources_apart("${sources}")
+	elseif(MONO_SHARED_PCH)
+		set_property(GLOBAL APPEND PROPERTY MONO_SHARED_PCH_TARGETS ${target})
 	elseif(MONO_PCH AND source_count GREATER pch_min_sources)
 		target_precompile_headers(${target} PRIVATE ${MONO_PCH_HEADERS})
 	endif()
+endfunction()
+
+# Two .gch files for the whole tree instead of one per target.
+#
+# GCC accepts a .gch in any object compiled with the same code generation flags,
+# as long as no macro the .gch tested or used is defined differently. So one is
+# enough for every library (-fPIC) and one for every test binary (-fPIE), and
+# neither may see a per-target define such as ENGINE_LOG_CATEGORY.
+#
+# Measured on `dev` over 160 random first-party objects, three interleaved rounds:
+# 20.7% less CPU (libraries 16.9%, tests 22.8%). The pair costs about 9 CPU-seconds
+# to build and 298 MB in each build tree, and is never stored in ccache.
+#
+# Call it after every target exists: it needs the finished dependency graph. A
+# target that does not reach `core` lacks core's GLM_ defines, so GCC would refuse
+# the file; it compiles without one. So does a benchmark, which has its own -O.
+# `-Winvalid-pch`, which CMake passes, names any target that stops matching.
+function(mono_share_precompiled_headers)
+	get_property(targets GLOBAL PROPERTY MONO_SHARED_PCH_TARGETS)
+	if(NOT targets)
+		return()
+	endif()
+	get_target_property(coreDefines engine_core INTERFACE_COMPILE_DEFINITIONS)
+
+	# A source each, because no source may be compiled twice (`buildoverlap`).
+	# They link vendors only: linking `core`, which uses the .gch, would be a cycle.
+	add_library(mono_pch_library OBJECT EXCLUDE_FROM_ALL "${MONO_LIBRARY_DIR}/pch/Library.cpp")
+	target_link_libraries(mono_pch_library PRIVATE glm::glm)
+	if(TARGET Catch2::Catch2)
+		add_library(mono_pch_test OBJECT EXCLUDE_FROM_ALL "${MONO_LIBRARY_DIR}/pch/Test.cpp")
+		target_link_libraries(mono_pch_test PRIVATE glm::glm Catch2::Catch2)
+		# An object library gets -fPIC; the test executables it stands for get -fPIE.
+		set_target_properties(mono_pch_test PROPERTIES POSITION_INDEPENDENT_CODE OFF)
+		target_compile_options(mono_pch_test PRIVATE -fPIE)
+	endif()
+	foreach(holder IN ITEMS mono_pch_library mono_pch_test)
+		if(TARGET ${holder})
+			# The vendored PCHs stay off, so this is set per target.
+			set_target_properties(${holder} PROPERTIES DISABLE_PRECOMPILE_HEADERS OFF)
+			target_compile_definitions(${holder} PRIVATE ${coreDefines})
+			target_compile_options(${holder} PRIVATE ${MONO_COMPILE_OPTIONS})
+			target_precompile_headers(${holder} PRIVATE ${MONO_PCH_HEADERS} ${MONO_SHARED_PCH_HEADERS})
+		endif()
+	endforeach()
+
+	foreach(target IN LISTS targets)
+		get_target_property(type ${target} TYPE)
+		get_target_property(links ${target} LINK_LIBRARIES)
+		_mono_transitive_deps("${target};${links}" reached)
+		if(NOT engine_core IN_LIST reached)
+			continue()
+		elseif(type STREQUAL "STATIC_LIBRARY")
+			set(holder mono_pch_library)
+		elseif("Catch2::Catch2" IN_LIST links)
+			set(holder mono_pch_test)
+		else()
+			continue()
+		endif()
+		set_target_properties(${target} PROPERTIES DISABLE_PRECOMPILE_HEADERS OFF)
+		target_precompile_headers(${target} REUSE_FROM ${holder})
+	endforeach()
 endfunction()
 
 # A source that includes spdlog directly is left out of the concatenation.
@@ -623,11 +763,10 @@ function(mono_add_tests name)
 	set(target test_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::testmain Catch2::Catch2)
-	# MONO_SOURCE_ROOT locates checked-in fixtures. `__FILE__` cannot: with
-	# CCACHE_BASEDIR it is relative to the build directory, so it only resolves
-	# when a suite happens to run from there.
-	target_compile_definitions(${target} PRIVATE
-		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	# Checked-in fixtures are found through `engine::testing::SourceRoot()`. A
+	# define with the checkout path here would keep every test object out of the
+	# cache the other checkouts share; `buildoverlap --check` refuses one.
+	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
 	_mono_bind_profile_owner(${target} ${name})
 	target_compile_options(${target} PRIVATE ${MONO_COMPILE_OPTIONS})
 	if(MONO_COMPILE_DEFINITIONS)
@@ -683,7 +822,33 @@ function(mono_add_tests name)
 	_mono_stage_moltenvk(${target} "${_mono_test_all_deps}" "${MONO_STAGE_ROOT}/tests")
 
 	add_test(NAME ${name} COMMAND ${target})
-	set_property(GLOBAL APPEND PROPERTY MONO_ALL_TEST_TARGETS ${target})
+endfunction()
+
+# A libFuzzer program for one of a module's readers.
+#
+#   mono_add_fuzzer(<target> SOURCES <files> INSTRUMENT <engine targets> [LINK <targets>])
+#
+# INSTRUMENT names every module the input runs through. They are built with coverage
+# and sanitizers themselves, so a reader spread over a module needs no list of its
+# files, and an undefined operation in one stops the run as a crash does.
+function(mono_add_fuzzer target)
+	cmake_parse_arguments(ARG "" "" "SOURCES;INSTRUMENT;LINK" ${ARGN})
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "${target} requires Clang with libFuzzer")
+	endif()
+	set(checks -fno-sanitize-recover=undefined -fno-omit-frame-pointer -O1 -g)
+	foreach(module IN LISTS ARG_INSTRUMENT)
+		get_target_property(done ${module} MONO_FUZZ_INSTRUMENTED)
+		if(NOT done)
+			target_compile_options(${module} PRIVATE -fsanitize=fuzzer-no-link,address,undefined ${checks})
+			set_target_properties(${module} PROPERTIES MONO_FUZZ_INSTRUMENTED ON)
+		endif()
+	endforeach()
+	add_executable(${target} ${ARG_SOURCES})
+	target_link_libraries(${target} PRIVATE ${ARG_INSTRUMENT} ${ARG_LINK})
+	target_compile_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined ${checks})
+	target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -711,10 +876,7 @@ function(mono_add_benchmarks name)
 	set(target bench_${name})
 	add_executable(${target} ${sources})
 	target_link_libraries(${target} PRIVATE ${ARG_DEPS} Engine::benchmain)
-	# MONO_SOURCE_ROOT for the reason test executables carry it: with
-	# CCACHE_BASEDIR `__FILE__` is relative to the build directory.
-	target_compile_definitions(${target} PRIVATE
-		ENGINE_LOG_CATEGORY="${name}" MONO_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+	target_compile_definitions(${target} PRIVATE ENGINE_LOG_CATEGORY="${name}")
 	_mono_bind_profile_owner(${target} ${name})
 	_mono_batch_headers(${target} "${sources}" FALSE)
 
@@ -756,20 +918,21 @@ function(mono_add_benchmarks name)
 	endif()
 	_mono_transitive_deps("${ARG_DEPS}" _mono_bench_all_deps)
 	_mono_stage_moltenvk(${target} "${_mono_bench_all_deps}" "${MONO_STAGE_ROOT}/bench")
-	set_property(GLOBAL APPEND PROPERTY MONO_ALL_BENCH_TARGETS ${target})
 endfunction()
 
 # ---------------------------------------------------------------------------
 # mono_add_program
 # ---------------------------------------------------------------------------
 #
-# A program is a thin main over libraries. It stages into its own directory -
-# binary, shared libraries and the shaders of every module it links, and nothing
-# else. A server/ directory that has grown a shaders/ folder is a link-line
-# mistake anyone can see.
+# A program is a thin main over libraries. It stages into its own directory - binary,
+# typefaces and the shaders of every module it links, and nothing else. A server/ directory
+# that has grown a shaders/ folder is a link-line mistake anyone can see.
+#
+# STANDALONE marks one that ships. With MONO_SINGLE_FILE it is staged as a binary alone and
+# carries those files, and the demos where it runs them, inside itself (`Bundle.cmake`).
 function(mono_add_program name)
 	cmake_parse_arguments(ARG
-		""
+		"NO_STAGED_ICON;STANDALONE"
 		"TIER;SOURCE"
 		"DEPS;VENDOR;ALLOW_TIER_ESCAPE"
 		${ARGN})
@@ -818,7 +981,14 @@ function(mono_add_program name)
 		RUNTIME_OUTPUT_DIRECTORY "${stage}"
 		LIBRARY_OUTPUT_DIRECTORY "${stage}")
 
-	if(ARG_TIER STREQUAL "client")
+	_mono_transitive_deps("${ARG_DEPS}" all_deps)
+	if(ARG_STANDALONE AND MONO_SINGLE_FILE)
+		_mono_bundle_dependencies(${target} "${ARG_TIER}" "${ARG_NO_STAGED_ICON}" "${all_deps}")
+		return()
+	endif()
+
+	# `NO_STAGED_ICON` is for a program that reads none.
+	if(ARG_TIER STREQUAL "client" AND NOT ARG_NO_STAGED_ICON)
 		# Name the staged file itself, so a null build stays null and a deleted
 		# icon is restored without relinking the program.
 		set(icon_source "${CMAKE_SOURCE_DIR}/assets/small-icon.png")
@@ -834,53 +1004,18 @@ function(mono_add_program name)
 		add_dependencies(${target} ${name}_stage_icon)
 	endif()
 
-	# The staged directory has to be runnable as it stands, which means the
-	# loader must find the shared libraries *there* and not in the build tree.
-	#
-	# BUILD_WITH_INSTALL_RPATH is the load-bearing part: without it CMake adds
-	# every link directory to the build rpath, the binary silently resolves
-	# SDL3 out of mono.vendor/sdl/, and the staged tree looks self-contained
-	# right up until somebody copies it somewhere else.
-	if(APPLE)
-		set_target_properties(${target} PROPERTIES
-			BUILD_WITH_INSTALL_RPATH TRUE
-			INSTALL_RPATH "@executable_path")
-	elseif(UNIX)
-		set_target_properties(${target} PROPERTIES
-			BUILD_WITH_INSTALL_RPATH TRUE
-			INSTALL_RPATH "$ORIGIN")
-	endif()
-
 	# Shaders reach a program the same way code does: only from modules it links.
-	_mono_transitive_deps("${ARG_DEPS}" all_deps)
-	set(shader_commands "")
 	set(shader_modules "")
-	set(shader_inputs "")
 	set(shader_staged "")
 	foreach(dep IN LISTS all_deps)
 		get_target_property(dir ${dep} MONO_SHADER_DIR)
-		if(NOT dir OR dir STREQUAL "dir-NOTFOUND")
+		if(NOT dir)
 			continue()
 		endif()
 		get_target_property(module ${dep} MONO_MODULE_NAME)
-		get_target_property(compiled ${dep} MONO_SHADER_OUTPUTS)
 		list(APPEND shader_modules "${module}")
-		list(APPEND shader_inputs ${compiled})
-		# Every file this copy will produce, named. See the custom command
-		# below for why they are named rather than left implicit.
-		foreach(file IN LISTS compiled)
-			get_filename_component(file_name "${file}" NAME)
-			list(APPEND shader_staged "${stage}/shaders/${module}/${file_name}")
-		endforeach()
-		# `rm -rf` before the copy, so the staged directory is the module's
-		# directory rather than the union of every one it has ever been. A copy
-		# alone leaves a renamed shader staged beside its replacement, and the
-		# renderer opens files by name - so the stale one loads and nothing says
-		# which of the two it got. The whole directory is a handful of kilobytes,
-		# so it costs nothing to be exact on the builds that do run it.
-		list(APPEND shader_commands
-			COMMAND ${CMAKE_COMMAND} -E rm -rf "${stage}/shaders/${module}"
-			COMMAND ${CMAKE_COMMAND} -E copy_directory "${dir}" "${stage}/shaders/${module}")
+		_mono_stage_shader_sources(${dep} "${stage}" module_staged)
+		list(APPEND shader_staged ${module_staged})
 	endforeach()
 
 	# A module this program no longer links leaves a whole directory behind, and
@@ -889,32 +1024,9 @@ function(mono_add_program name)
 	# reason: the link row is known here and changes to it re-run the configure.
 	_mono_prune_directory("${stage}/shaders" "${shader_modules}")
 
-	if(shader_commands)
-		# **Every staged file is a declared output, and that is what makes a
-		# null build null.** This was an `add_custom_target` carrying the
-		# commands directly, which Ninja has no choice but to run every time: a
-		# target with no output is a target that can never be up to date. It was
-		# most of the 0.09 s null build, so it cost nothing measurable - but a
-		# build that always has something to do hides the one that does not, and
-		# the next thing added beside it inherits the same blindness.
-		#
-		# Naming the copies rather than a stamp file is the part that matters
-		# for correctness. `just shader-check` and `just check-server-is-headless`
-		# both read the staged tree, and a stamp says only "the copy ran once":
-		# delete one `.spv` from the stage and a stamp-guarded build hands the
-		# missing file straight back. With the files themselves as outputs,
-		# Ninja restores anything removed and re-copies whenever a compiled
-		# shader is newer, which is the same guarantee the old always-run target
-		# gave for a fraction of the work.
-		#
-		# A target of its own rather than a POST_BUILD command, so that a
-		# shader-only edit still stages without the program relinking.
-		add_custom_command(
-			OUTPUT ${shader_staged}
-			${shader_commands}
-			DEPENDS ${shader_inputs}
-			COMMENT "Staging shaders into ${stage}/shaders"
-			VERBATIM)
+	if(shader_staged)
+		# A target of its own rather than a POST_BUILD command, so that a shader-only edit
+		# still stages without the program relinking.
 		add_custom_target(${name}_stage_shaders ALL DEPENDS ${shader_staged})
 
 		# The program depends on the staging, not the other way round.
@@ -930,7 +1042,7 @@ function(mono_add_program name)
 
 	# The vendored typefaces, for a program that draws an interface.
 	#
-	# Same rule as SDL below: staged because the program links the thing that
+	# Same rule as the shaders: staged because the program links the thing that
 	# reads them, not because somebody remembered. A program with no `ui` on its
 	# link line has nothing that opens a .ttf, and staging three megabytes of
 	# fonts into a dedicated server would be three megabytes of a claim that it
@@ -962,31 +1074,59 @@ function(mono_add_program name)
 		endforeach()
 	endif()
 
-	# SDL3 is a shared library; it has to sit beside the binary that loads it.
-	if(TARGET SDL3-shared)
-		list(FIND all_deps SDL3-shared links_sdl)
-		if(links_sdl GREATER_EQUAL 0)
-			# On Linux the binary asks the loader for the soname - libSDL3.so.0 -
-			# and never for the versioned file, so the soname file is the one
-			# copy staged. `copy_if_different` follows the symlink, so a second
-			# copy under the versioned name would be a second whole library.
-			if(UNIX AND NOT APPLE)
-				set(sdl_file "$<TARGET_SONAME_FILE:SDL3-shared>")
-			else()
-				set(sdl_file "$<TARGET_FILE:SDL3-shared>")
-			endif()
-			add_custom_command(TARGET ${target} POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${sdl_file}" "${stage}"
-				VERBATIM)
-		endif()
-	endif()
-
 	_mono_stage_moltenvk(${target} "${all_deps}" "${stage}")
 endfunction()
 
+# Gives a program that ships as one file what `mono_add_program` would have staged beside it.
+function(_mono_bundle_dependencies target tier no_icon all_deps)
+	if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT MSVC)
+		# The compiler's runtime is newer than what an older distribution has.
+		target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+	endif()
+
+	set(carries FALSE)
+	if(tier STREQUAL "client" AND NOT no_icon)
+		mono_bundle_file("${CMAKE_SOURCE_DIR}/assets/small-icon.png" icon.png)
+		set(carries TRUE)
+	endif()
+	if("engine_ui" IN_LIST all_deps OR "engine_render" IN_LIST all_deps)
+		file(GLOB fonts CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/mono.vendor/fonts/*.ttf")
+		foreach(font IN LISTS fonts)
+			get_filename_component(font_name "${font}" NAME)
+			mono_bundle_file("${font}" "fonts/${font_name}")
+		endforeach()
+		set(carries TRUE)
+	endif()
+	foreach(dep IN LISTS all_deps)
+		get_target_property(dir ${dep} MONO_SHADER_DIR)
+		if(NOT dir)
+			continue()
+		endif()
+		get_target_property(module ${dep} MONO_MODULE_NAME)
+		get_target_property(sources ${dep} MONO_SHADER_SOURCES)
+		get_target_property(settings ${dep} MONO_SHADER_SETTINGS)
+		foreach(source IN LISTS sources)
+			mono_bundle_file("${dir}/${source}" "shaders/${module}/${source}")
+		endforeach()
+		mono_bundle_file("${settings}" "shaders/${module}/settings.txt")
+		set_property(GLOBAL APPEND PROPERTY MONO_BUNDLE_CHECKS ${dep}_shaders)
+		set(carries TRUE)
+	endforeach()
+	if(APPLE AND "MoltenVK-runtime" IN_LIST all_deps)
+		get_target_property(driver MoltenVK-runtime MONO_RUNTIME_FILE)
+		mono_bundle_file("${driver}" libMoltenVK.dylib)
+		set(carries TRUE)
+	endif()
+	if("engine_examples" IN_LIST all_deps)
+		mono_bundle_program(${target} DEMOS)
+	elseif(carries)
+		mono_bundle_program(${target})
+	endif()
+endfunction()
+
 # A Vulkan presentation executable on Apple needs the portability driver beside
-# it. The renderer links the imported runtime only to declare that packaging
-# edge; SDL opens it dynamically, from the path `Renderer::Initialise` names.
+# it. The renderer names the runtime only to declare that packaging edge; SDL
+# opens it dynamically, from the path `Renderer::Initialise` names.
 #
 # `deps` comes from _mono_transitive_deps, which resolves aliases, so the test
 # is for the real target name rather than `MoltenVK::Runtime`.
@@ -994,9 +1134,9 @@ function(_mono_stage_moltenvk target deps stage)
 	if(NOT APPLE OR NOT "MoltenVK-runtime" IN_LIST deps)
 		return()
 	endif()
+	get_target_property(driver MoltenVK-runtime MONO_RUNTIME_FILE)
 	add_custom_command(TARGET ${target} POST_BUILD
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different
-			"$<TARGET_FILE:MoltenVK::Runtime>" "${stage}"
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${driver}" "${stage}"
 		VERBATIM)
 endfunction()
 
@@ -1033,21 +1173,7 @@ endfunction()
 # Stages the engine's built-in shaders where a renderer test or benchmark opens
 # them. The resources module owns both the compile target and the path layout.
 function(_mono_stage_renderer_shaders target stage)
-	get_target_property(shader_dir engine_resources MONO_SHADER_DIR)
-	get_target_property(shader_inputs engine_resources MONO_SHADER_OUTPUTS)
-	set(shader_staged "")
-	foreach(shader IN LISTS shader_inputs)
-		get_filename_component(shader_name "${shader}" NAME)
-		list(APPEND shader_staged "${stage}/shaders/resources/${shader_name}")
-	endforeach()
-
-	add_custom_command(
-		OUTPUT ${shader_staged}
-		COMMAND ${CMAKE_COMMAND} -E rm -rf "${stage}/shaders/resources"
-		COMMAND ${CMAKE_COMMAND} -E copy_directory "${shader_dir}" "${stage}/shaders/resources"
-		DEPENDS ${shader_inputs}
-		COMMENT "Staging renderer shaders into ${stage}/shaders"
-		VERBATIM)
+	_mono_stage_shader_sources(engine_resources "${stage}" shader_staged)
 	add_custom_target(${target}_stage_shaders DEPENDS ${shader_staged})
 	add_dependencies(${target} ${target}_stage_shaders)
 endfunction()

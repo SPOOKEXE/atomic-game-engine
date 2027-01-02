@@ -126,6 +126,9 @@ namespace client {
 		frame.Width = width;
 		frame.Height = height;
 		frame.EyeSlot = view.Slot;
+		constexpr auto DOORWAY = graph::RecursionSource::Doorway;
+		frame.Recursion = Renderer.RecursionOf(view.Pipeline)[static_cast<size_t>(DOORWAY)];
+		frame.Pipeline = Renderer.InnerPipeline(view.Pipeline, DOORWAY);
 
 		static thread_local std::vector<Guest> guests;
 		static thread_local std::vector<scene::DrawInstance> bodies;
@@ -180,7 +183,9 @@ namespace client {
 			if (!room.Ready) return {};
 			const core::Vector2 extent{float(picture.Target->Width), float(picture.Target->Height)};
 			Universe_->Enter(room.World, [&](ecs::Store &store) {
-				render::CollectWorldCamera(store, picture, extent, packet->Camera);
+				render::CollectWorldCamera(
+					store, picture, extent, packet->Camera, false, packet->Interface.FontPackageForCompile()
+				);
 				render::CollectSurfaceViews(store, packet->Surfaces, &picture, packet->Frame.Slots);
 			});
 			if (!render::BindWorldView(

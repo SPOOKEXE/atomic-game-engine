@@ -4,7 +4,9 @@
 
 #include <AssetProfiler.hpp>
 #include <AssetProfilerSort.hpp>
+#include <algorithm>
 #include <array>
+#include <string_view>
 #include <utility>
 
 TEST_SUITE_ID("studio.assetprofiler")
@@ -56,6 +58,46 @@ TEST_CASE("the asset profiler measures host and GPU residency per asset", "[stud
 			CHECK(studio::TextureFootprint(texture).GpuResidentBytes == (8 + 2 + 1) * deviceStride);
 		}
 	}
+}
+
+TEST_CASE(
+	"the asset profiler lists what the program made beside what was delivered", "[studio][assetprofiler]"
+) {
+	using engine::core::Name;
+	const std::vector<engine::render::AssetResidencyStatistics> resident{
+		{.Name = Name("island.sand"),
+		 .DeviceBytes = 640,
+		 .ResidentInstances = 3,
+		 .StagedInstances = 1,
+		 .StagedBytes = 96},
+		{.Name = Name("shared"), .DeviceBytes = 50, .ResidentInstances = 2},
+		{.Name = Name("shared"), .Texture = true, .DeviceBytes = 1024},
+	};
+	std::vector<studio::AssetProfileSortRow> rows = studio::AssetProfileRows(
+		{{.Name = "shared", .Kind = "texture", .PulledBytes = 10, .GpuResidentBytes = 4096, .Updates = 1},
+		 {.Name = "steps.ogg", .Kind = "audio", .PulledBytes = 7, .CpuResidentBytes = 70}},
+		resident
+	);
+	REQUIRE(rows.size() == 4);
+
+	// A streamed texture is counted by the levels it holds, not by its whole chain.
+	CHECK(rows[0].GpuResidentBytes == 1024);
+	CHECK(rows[0].PulledBytes == 10);
+	CHECK(rows[0].Delivered);
+	CHECK(rows[1].CpuResidentBytes == 70);
+
+	const auto sand = std::ranges::find(rows, "island.sand", &studio::AssetProfileSortRow::Name);
+	REQUIRE(sand != rows.end());
+	CHECK_FALSE(sand->Delivered);
+	CHECK(sand->Kind == "mesh");
+	CHECK(sand->GpuResidentBytes == 640);
+	CHECK(sand->CpuResidentBytes == 640);
+	CHECK(sand->ResidentInstances == 3);
+	CHECK(sand->StagedBytes == 96);
+
+	// A mesh and a texture of one name stay two rows.
+	CHECK(std::ranges::count(rows, "shared", &studio::AssetProfileSortRow::Name) == 2);
+	CHECK(studio::AssetProfileRows({}, {}).empty());
 }
 
 TEST_CASE("the asset profiler sorts every column with stable tie breaks", "[studio][assetprofiler]") {

@@ -29,7 +29,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -43,16 +46,27 @@ namespace engine::scene {
 	// One per world, as a resource. A world with no mesh colliders in it holds an
 	// empty one and costs nothing.
 	//
+	// **Tables share the shapes, not the rows.** A program bakes delivered content once
+	// and gives it to every world it has open, and a room of detailed meshes is a
+	// hundred megabytes. A copied table holds the same shapes, and a shape set by its
+	// pointer is the one the caller has.
+	//
 	// @since v0.17
 	struct CollisionShapes {
 		// One named convex hull.
 		struct HullRow {
-			// What the authored shape is called. The key the linear search
-			// below compares.
+			// What the authored shape is called.
 			core::Name Name;
 
-			// The hull itself.
-			collision::ConvexHull Shape;
+			// The hull itself, never null.
+			std::shared_ptr<const collision::ConvexHull> Shape;
+
+			// Which bake of it this is, from `NextEdition`.
+			uint64_t Edition = 0;
+
+			// Made here from a value, so it may be written over while no copy of the
+			// table shares it.
+			bool Own = false;
 		};
 
 		// One named triangle mesh.
@@ -60,8 +74,15 @@ namespace engine::scene {
 			// What the authored shape is called.
 			core::Name Name;
 
-			// The mesh itself.
-			collision::TriangleMesh Shape;
+			// The mesh itself, never null.
+			std::shared_ptr<const collision::TriangleMesh> Shape;
+
+			// Which bake of it this is, from `NextEdition`.
+			uint64_t Edition = 0;
+
+			// Made here from a value, so it may be written over while no copy of the
+			// table shares it.
+			bool Own = false;
 		};
 
 		// One named set of convex hulls.
@@ -69,22 +90,27 @@ namespace engine::scene {
 			// The mesh it was split from, and what a `Collider` names.
 			core::Name Name;
 
-			// The hulls and the tree over them.
-			collision::CompoundHull Shape;
+			// The hulls and the tree over them, never null.
+			std::shared_ptr<const collision::CompoundHull> Shape;
+
+			// Which bake of it this is, from `NextEdition`.
+			uint64_t Edition = 0;
+
+			// Made here from a value, so it may be written over while no copy of the
+			// table shares it.
+			bool Own = false;
 		};
 
-		// **A vector and a linear search, not a map**, which is `SurfaceTable`'s
-		// decision and holds here for its reason and one more. The reason: an
-		// unordered container's walk order is the allocator's, and
-		// `physics/AGENTS.md` refuses one anywhere in a system. The extra one: a
-		// world has a handful of distinct collision shapes however many parts use
-		// them, because the whole point of naming them is that they are shared -
-		// so the search is over single digits and a hash would cost more than it
-		// saved.
+		// The shapes, in the order they came but for those moved into a gap. Written by
+		// the functions below only, which keep the index the names are found by.
+		//
+		// **Static colliders hold pointers to the shapes.** A row that comes or goes
+		// moves none of them, so a ray asked between the arrival of a mesh and the next
+		// step does not read a freed one. See `ReleaseReplaced` for a row set again or gone.
 		//@{
-		std::vector<HullRow> Hulls;
-		std::vector<MeshRow> Meshes;
-		std::vector<CompoundRow> Compounds;
+		std::deque<HullRow> Hulls;
+		std::deque<MeshRow> Meshes;
+		std::deque<CompoundRow> Compounds;
 		//@}
 
 		// Adds or replaces a hull.
@@ -95,8 +121,14 @@ namespace engine::scene {
 		// already had.
 		//
 		// @param name  What a `Collider::Geometry` will say.
-		// @param shape The hull, in the part's own object space.
+		// @param shape The hull, in the space the drawn mesh is authored in. A
+		//              part that draws it fits it to its size: `FittedShapes`.
 		void SetHull(core::Name name, collision::ConvexHull shape);
+
+		// The same with a hull that others may hold too. Nothing happens, and `Edition`
+		// stays, when the row already has this one.
+		// @since v0.28
+		void SetHull(core::Name name, std::shared_ptr<const collision::ConvexHull> shape);
 
 		// Adds or replaces a triangle mesh, per `SetHull`.
 		//
@@ -104,15 +136,24 @@ namespace engine::scene {
 		// this replaces, and `RefreshCompoundShapes` splits the new one.
 		//
 		// @param name  What a `Collider::Geometry` will say.
-		// @param shape The mesh, in the part's own object space.
+		// @param shape The mesh, in the space of the drawn mesh, per `SetHull`.
 		void SetMesh(core::Name name, collision::TriangleMesh shape);
+
+		// The same with a mesh that others may hold too, per `SetHull`. The compound
+		// stays when the row already has this one.
+		// @since v0.28
+		void SetMesh(core::Name name, std::shared_ptr<const collision::TriangleMesh> shape);
 
 		// Adds or replaces a compound, per `SetHull`.
 		//
 		// @param name  What a `Collider::Geometry` will say.
-		// @param shape The hulls, in the part's own object space.
+		// @param shape The hulls, in the space of the drawn mesh, per `SetHull`.
 		// @since v0.27
 		void SetCompound(core::Name name, collision::CompoundHull shape);
+
+		// The same with a compound that others may hold too, per `SetHull`.
+		// @since v0.28
+		void SetCompound(core::Name name, std::shared_ptr<const collision::CompoundHull> shape);
 
 		// The hull under a name, or nothing.
 		//
@@ -122,24 +163,31 @@ namespace engine::scene {
 		// which is a decision a default here would have taken away.
 		//
 		// @param name The name to resolve.
-		// @return A pointer into `Hulls`, invalidated by the next `SetHull`, or
-		//         `nullptr`.
+		// @return A pointer good until `ReleaseReplaced`, once the name was set again or
+		//         forgotten. `nullptr` when there is none.
 		const collision::ConvexHull *FindHull(core::Name name) const;
 
 		// The triangle mesh under a name, or nothing. See `FindHull`.
 		//
 		// @param name The name to resolve.
-		// @return A pointer into `Meshes`, invalidated by the next `SetMesh`, or
-		//         `nullptr`.
+		// @return A pointer as `FindHull` gives it, or `nullptr`.
 		const collision::TriangleMesh *FindMesh(core::Name name) const;
 
 		// The compound under a name, or nothing. See `FindHull`.
 		//
 		// @param name The name to resolve.
-		// @return A pointer into `Compounds`, invalidated by the next
-		//         `SetCompound` or `SetMesh`, or `nullptr`.
+		// @return A pointer as `FindHull` gives it, or `nullptr`. The next `SetMesh`
+		//         forgets the compound.
 		// @since v0.27
 		const collision::CompoundHull *FindCompound(core::Name name) const;
+
+		// The same with which bake it is, for whoever keeps something made from it.
+		// @since v0.28
+		//@{
+		const HullRow *HullRowOf(core::Name name) const;
+		const MeshRow *MeshRowOf(core::Name name) const;
+		const CompoundRow *CompoundRowOf(core::Name name) const;
+		//@}
 
 		// Drops every shape registered under a name, if any are.
 		//
@@ -158,6 +206,39 @@ namespace engine::scene {
 		// @since v0.19
 		void Forget(core::Name name);
 
+		// Lets go of the shapes that were forgotten or had another put in their place,
+		// which are kept because a static collider may still point to them. Call it once
+		// nothing does.
+		// @since v0.28
+		//@{
+		bool HoldsReplaced() const {
+			return !Replaced.empty();
+		}
+		void ReleaseReplaced() {
+			Replaced.clear();
+		}
+		//@}
+
+		// A number that grows with every shape set or forgotten. No two tables of a
+		// process share one unless one is a copy of the other.
+		// @since v0.28
+		uint64_t Edition() const {
+			return Changes.empty() ? ChangesFrom : Changes.back().Edition;
+		}
+
+		// The next edition, for a shape made from one of these that has to be told
+		// apart from every other. Any thread.
+		// @since v0.28
+		static uint64_t NextEdition();
+
+		// Lists the names set or forgotten since `Edition` was `seen`.
+		//
+		// @param names Added to, with a name once for each change.
+		// @return False when that is not known: the table is not the one `seen` was
+		//         read from, or too much has happened since.
+		// @since v0.28
+		bool ChangedSince(uint64_t seen, std::vector<core::Name> &names) const;
+
 		// How many shapes of each kind are registered.
 		//@{
 		size_t HullCount() const {
@@ -172,6 +253,50 @@ namespace engine::scene {
 			return Compounds.size();
 		}
 		//@}
+
+		// Elements of every array the shapes hold, and one for each shape: how much
+		// geometry is resident, without a walk over it.
+		// @since v0.28
+		uint64_t ElementCount() const {
+			return Elements;
+		}
+
+	  private:
+		struct Change {
+			core::Name Name;
+			uint64_t Edition = 0;
+		};
+
+		// Where the shapes of one name are in the three lists.
+		struct Places {
+			static constexpr uint32_t NOWHERE = ~uint32_t(0);
+			uint32_t Hull = NOWHERE;
+			uint32_t Mesh = NOWHERE;
+			uint32_t Compound = NOWHERE;
+		};
+
+		uint64_t Note(core::Name name);
+		template <class Row, class Shape>
+		void Put(std::deque<Row> &rows, uint32_t Places::*kind, core::Name name, Shape shape);
+		template <class Row, class Shape>
+		bool Share(
+			std::deque<Row> &rows, uint32_t Places::*kind, core::Name name, std::shared_ptr<const Shape> shape
+		);
+		template <class Row> void Drop(std::deque<Row> &rows, uint32_t Places::*kind, core::Name name);
+		template <class Row>
+		const Row *Look(const std::deque<Row> &rows, uint32_t Places::*kind, core::Name name) const;
+
+		// Streamed ground alone has hundreds of shapes, and each is asked for by name
+		// at every bake. Only looked up in, never walked.
+		std::unordered_map<core::Name, Places> Index;
+		uint64_t Elements = 0;
+
+		// Shapes no row has any more. See `ReleaseReplaced`.
+		std::vector<std::shared_ptr<const void>> Replaced;
+
+		// The latest changes, oldest first, and the edition before the first.
+		std::vector<Change> Changes;
+		uint64_t ChangesFrom = NextEdition();
 	};
 
 	// Bakes a hull and a triangle mesh from one set of points and indices.
@@ -195,7 +320,7 @@ namespace engine::scene {
 	//
 	// @param into    The table to write into.
 	// @param name    What a `Collider::Geometry` will say.
-	// @param points  The vertices, in the part's own object space.
+	// @param points  The vertices, in the space of the drawn mesh.
 	// @param indices Three per triangle, into `points`.
 	// @since v0.19
 	void BakeCollisionShapes(

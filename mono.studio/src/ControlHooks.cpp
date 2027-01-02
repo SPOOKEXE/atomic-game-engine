@@ -2,11 +2,14 @@
 
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
 
 #include <engine/control/features/DataScene.hpp>
+#include <engine/control/features/Network.hpp>
 #include <engine/control/features/Script.hpp>
 #include <engine/control/features/Universe.hpp>
+#include <engine/control/features/UpdateCounts.hpp>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
@@ -21,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 
 namespace studio {
 	using nlohmann::json;
@@ -96,7 +100,7 @@ namespace studio {
 		};
 		struct StudioControlManifest {
 			std::array<PermanentHook, 6> Factory;
-			std::array<PermanentHook, 8> Interactive;
+			std::array<PermanentHook, 10> Interactive;
 		};
 		const StudioControlManifest manifest{
 			.Factory =
@@ -126,6 +130,36 @@ namespace studio {
 				PermanentHook{"builtin.build", [this] { ControlSurface.AddBuildTools(); }},
 				PermanentHook{"builtin.resources", [this] { ControlSurface.AddStandardResources(); }},
 				PermanentHook{"builtin.prompts", [this] { ControlSurface.AddStandardPrompts(); }},
+				PermanentHook{
+					"studio.network",
+					[this] {
+						engine::control::AddNetworkTools(
+							ControlSurface,
+							{.History =
+								 [this] {
+									 const PlayLink *link = InspectedLink();
+									 return link == nullptr ? nullptr : &link->History();
+								 },
+							 .Clients = {},
+							 .Network = [this]() -> const engine::net::NetworkSetup & {
+								 return Settings.Network;
+							 },
+							 .Change = [this](const engine::net::NetworkProfile &to) { SimulateNetwork(to); },
+							 .Interrupt = [this](double seconds) { InterruptNetwork(seconds); }},
+							true
+						);
+					}
+				},
+				PermanentHook{
+					"studio.updates",
+					[this] {
+						ControlSurface.Add(
+							engine::control::UpdateCountsTool({.Unit = "frame", .Collect = [this] {
+																   KeepCountingUpdates(State->Updates);
+															   }})
+						);
+					}
+				},
 				PermanentHook{"builtin.discovery", [this] { ControlSurface.AddDiscoveryTools(); }},
 			},
 		};
@@ -155,7 +189,7 @@ namespace studio {
 			// A factory session owns world state and lifecycle. Ordinary Studio
 			// universe tools would mutate the same world outside that session.
 			install(manifest.Factory);
-			FactoryHost->InstallTools({.Surface = ControlSurface, .RendererReady = true});
+			FactoryHost->InstallTools({.Surface = ControlSurface});
 			return;
 		}
 
@@ -308,6 +342,10 @@ namespace studio {
 							}
 							return json{{"queued", true}, {"bytes", event.Text.size()}};
 						}
+						case engine::control::InputAutomationKind::GamepadButton:
+						case engine::control::InputAutomationKind::GamepadAxis:
+							failure = "the editor takes no gamepad input";
+							return json(nullptr);
 						}
 						failure = "input event is unknown";
 						return json(nullptr);

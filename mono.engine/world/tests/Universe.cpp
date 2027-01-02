@@ -1,6 +1,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -163,6 +164,48 @@ TEST_CASE("a world is created under a unique, non-empty name and found by it", "
 	REQUIRE_FALSE(nameless.IsValid());
 	REQUIRE(status == WorldStatus::NoName);
 	REQUIRE(universe.Count() == 1);
+}
+
+TEST_CASE("a world built on another thread is installed whole", "[world]") {
+	engine::world::Universe universe;
+	const auto gone = universe.Create({.Name = Name("gone")});
+	REQUIRE(universe.Create({.Name = Name("town")}).IsValid());
+	REQUIRE(universe.Destroy(gone) == engine::world::WorldStatus::Ok);
+
+	Entity marker;
+	std::unique_ptr<engine::world::World> built;
+	std::thread([&] {
+		built = std::make_unique<engine::world::World>(
+			engine::world::WorldId{}, engine::world::WorldSettings{.Name = Name("built"), .TickRate = 30.0}
+		);
+		marker = built->Storage().Create("marker");
+	}).join();
+
+	// A refusal says why and leaves the world with its builder.
+	engine::world::WorldStatus status = engine::world::WorldStatus::Ok;
+	CHECK_FALSE(universe.Install(std::move(built), Name("town"), &status).IsValid());
+	CHECK(status == engine::world::WorldStatus::NameTaken);
+	CHECK_FALSE(universe.Install(std::move(built), Name{}, &status).IsValid());
+	CHECK(status == engine::world::WorldStatus::NoName);
+	REQUIRE(built != nullptr);
+
+	const auto installed = universe.Install(std::move(built), Name("place"), &status);
+	CHECK(status == engine::world::WorldStatus::Ok);
+	CHECK(built == nullptr);
+	CHECK(installed == gone);
+	CHECK(universe.Find(Name("place")) == installed);
+	CHECK(universe.NameOf(installed) == Name("place"));
+	CHECK(universe.SettingsOf(installed).TickRate == 30.0);
+	REQUIRE(universe.Enter(installed, [&](Store &store) {
+		CHECK(store.Name() == "place");
+		CHECK(store.Alive(marker));
+		(void)store.Create("written here");
+	}) == engine::world::WorldStatus::Ok);
+	universe.Tick(1.0f / 30.0f);
+	CHECK(universe.StatisticsOf(installed).Ticks == 1);
+
+	CHECK_FALSE(universe.Install(nullptr, Name("nothing"), &status).IsValid());
+	CHECK(status == engine::world::WorldStatus::NoSuchWorld);
 }
 
 TEST_CASE("renaming a world preserves its identity and bus memberships", "[world]") {
@@ -330,7 +373,7 @@ TEST_CASE("a world selects a rendering profile by stable name", "[world]") {
 	Universe universe;
 	const WorldId id = universe.Create(Named("world.lit"));
 
-	CHECK(universe.SettingsOf(id).RenderingProfile == Name("Default PBR"));
+	CHECK(universe.SettingsOf(id).RenderingProfile == Name("DefaultPBR"));
 	CHECK(universe.SetRenderingProfile(id, Name("Cinematic")) == WorldStatus::Ok);
 	CHECK(universe.SettingsOf(id).RenderingProfile == Name("Cinematic"));
 	CHECK(universe.SetRenderingProfile(WorldId{999}, Name("Missing")) == WorldStatus::NoSuchWorld);
@@ -724,6 +767,14 @@ TEST_CASE("small world batches stay on the driver unless dispatch is forced", "[
 	const auto has = [](const std::vector<std::string> &names, std::string_view wanted) {
 		return std::find(names.begin(), names.end(), wanted) != names.end();
 	};
+	const auto inLane = [](const RecordedTree &tree, std::string_view child) {
+		return std::ranges::any_of(tree.Edges, [&](const std::pair<std::string, std::string> &edge) {
+			return engine::core::IsWorkerLane(edge.first) && edge.second == child;
+		});
+	};
+	const auto hasLanes = [](const RecordedTree &tree) {
+		return std::ranges::any_of(tree.Names, engine::core::IsWorkerLane);
+	};
 	const auto hasEdge = [](const RecordedTree &tree, std::string_view parent, std::string_view child) {
 		return std::find(
 				   tree.Edges.begin(), tree.Edges.end(), std::pair<std::string, std::string>{parent, child}
@@ -735,20 +786,21 @@ TEST_CASE("small world batches stay on the driver unless dispatch is forced", "[
 	const RecordedTree alone = tickWith(1, 0.0f);
 	CHECK(has(alone.Names, "worlds (driver)"));
 	CHECK_FALSE(has(alone.Names, "worlds (serial)"));
-	CHECK_FALSE(has(alone.Names, "worlds (pinned workers)"));
+	CHECK_FALSE(hasLanes(alone));
 
 	// A new pair has no measured cost yet and stays on the driver. Its first
 	// tick establishes the estimate used by the next frame.
 	const RecordedTree cheapPair = tickWith(2, 0.05f);
 	CHECK(has(cheapPair.Names, "worlds (driver)"));
-	CHECK_FALSE(has(cheapPair.Names, "worlds (pinned workers)"));
+	CHECK_FALSE(hasLanes(cheapPair));
 
 	// A zero floor forces the pair onto its assigned lanes. Each
 	// world records on its worker and its spans join the driver's graph after.
 	const RecordedTree pair = tickWith(2, 0.0f);
-	CHECK(has(pair.Names, "worlds (pinned workers)"));
+	CHECK(has(pair.Names, "jobs.join.assigned"));
 	CHECK_FALSE(has(pair.Names, "worlds (serial)"));
-	CHECK(hasEdge(pair, "worlds (pinned workers)", "world.branch.0"));
+	CHECK(inLane(pair, "world.branch.0"));
+	CHECK(inLane(pair, "world.branch.1"));
 	CHECK(hasEdge(pair, "world.branch.0", "World::Tick"));
 	CHECK(hasEdge(pair, "World::Tick", "ecs.systems"));
 	CHECK(hasEdge(pair, "World::Tick", "tick setup"));
@@ -781,10 +833,12 @@ TEST_CASE("world ticks keep stable assigned workers", "[world]") {
 
 	for (size_t index = 0; index < worldCount; index++) {
 		const WorldId id = universe.Create(Named(("world.thread." + std::to_string(index)).c_str()));
-		universe.Enter(id, [&owners, &moved, index](Store &store, Scheduler &systems) {
+		universe.Enter(id, [&owners, &moved, driver, index](Store &store, Scheduler &systems) {
 			store.Set<Counter>(store.Create(), Counter{});
-			systems.Add("observe", Phase::Simulation, [&owners, &moved, index](Store &) {
+			systems.Add("observe", Phase::Simulation, [&owners, &moved, driver, index](Store &) {
 				const std::thread::id current = std::this_thread::get_id();
+				// The driver does the lane of a worker that is slow to come free.
+				if (current == driver) return;
 				if (owners[index] == std::thread::id{}) {
 					owners[index] = current;
 				} else if (owners[index] != current) {
@@ -794,14 +848,19 @@ TEST_CASE("world ticks keep stable assigned workers", "[world]") {
 		});
 	}
 
-	for (int frame = 0; frame < 10; frame++) {
+	// Ten ticks, and on a busy machine as many more as it takes for each world to
+	// have met its worker.
+	const auto unmet = [&] {
+		return std::find(owners.begin(), owners.end(), std::thread::id{}) != owners.end();
+	};
+	for (int frame = 0; frame < 10 || (frame < 1000 && unmet()); frame++) {
 		universe.Tick(1.0f / 60.0f);
 	}
 
 	std::set<std::thread::id> distinct;
 	for (size_t index = 0; index < worldCount; index++) {
 		CHECK(moved[index] == 0);
-		CHECK(owners[index] != driver);
+		CHECK(owners[index] != std::thread::id{});
 		distinct.insert(owners[index]);
 	}
 	CHECK(distinct.size() == pinned);

@@ -4,7 +4,8 @@
 // complete mesh residency contract.
 
 // Renderer meshes share one vertex buffer and one index buffer.
-// Growth rebuilds both buffers. `Drop` and `DropOwner` release meshes.
+// Growth makes larger buffers and copies the old ones into them on the device.
+// `Drop` and `DropOwner` release meshes.
 //
 // `Add` accumulates on the host and `Flush` sends what is new, so the cost of
 // admitting a batch of meshes is one transfer of the batch rather than one
@@ -13,12 +14,15 @@
 // @tier L12 · client
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/GrowingArray.hpp>
 #include <engine/core/Name.hpp>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -27,11 +31,11 @@
 
 struct SDL_GPUBuffer;
 struct SDL_GPUCommandBuffer;
-struct SDL_GPUCopyPass;
 struct SDL_GPUDevice;
 struct SDL_GPUTransferBuffer;
 
 namespace engine::render {
+	struct MeshDerived;
 
 	// Where one run of triangles sits in the shared buffers.
 	//
@@ -138,6 +142,14 @@ namespace engine::render {
 		std::optional<std::pair<core::Vector3, core::Vector3>> Fit;
 	};
 
+	// One mesh of `MeshTable::PatchAll`: what `Patch` takes, and what it answered.
+	// @since v0.28
+	struct MeshPatchOrder {
+		core::Name Name;
+		MeshVertexPatch Patch;
+		bool Done = false;
+	};
+
 	// Outcome of copying resident mesh data to CPU-owned storage.
 	enum class MeshCopyStatus : uint8_t {
 		Copied,
@@ -145,6 +157,23 @@ namespace engine::render {
 		OverLimit,
 		Packed,
 		Invalid,
+	};
+
+	// One float4 shader channel of a resident mesh, vertex by vertex.
+	struct MeshChannel {
+		const float *First = nullptr;
+		// Floats from one vertex to the next.
+		size_t Stride = 0;
+		size_t Count = 0;
+
+		explicit operator bool() const {
+			return First != nullptr;
+		}
+
+		// The four floats of one vertex below `Count`.
+		const float *operator[](size_t vertex) const {
+			return First + vertex * Stride;
+		}
 	};
 
 	// One registered mesh.
@@ -159,6 +188,11 @@ namespace engine::render {
 		// shadow pass draws this and binds nothing.
 		MeshRange Whole;
 
+		// The same triangles over corners that meet once in each place, for a pass that asks for
+		// places alone: a cube has 8 of them and not 24. Only the built-in shapes have one, as a
+		// world holds a hundred thousand of those. No indices where there is none.
+		MeshRange Corners;
+
 		// One run per material, in the order the mesh declared them.
 		//
 		// Empty for a mesh with no submeshes, which is every built-in: a
@@ -172,8 +206,20 @@ namespace engine::render {
 		std::vector<std::array<float, 4>> Colours;
 		//@}
 
-		// Immutable cluster pages built with this residency entry.
-		std::vector<MeshCluster> Clusters;
+		// How much of a texture, in texture coordinates, one mesh unit covers: over
+		// the whole mesh, and over each run. Zero when that is not known, as for a
+		// packed mesh or one whose coordinates were patched. Mip residency reads it.
+		//@{
+		float UvDensity = 0.0f;
+		std::vector<float> RunUvDensity;
+		//@}
+
+		// Cluster pages built with this residency entry. A patch that moves vertices leaves
+		// their boxes and areas behind: read them after `MeshTable::BoundClusters`.
+		//@{
+		mutable std::vector<MeshCluster> Clusters;
+		mutable bool ClustersBehind = false;
+		//@}
 
 		// The middle of the mesh's own bounding box, in mesh space.
 		//
@@ -208,13 +254,27 @@ namespace engine::render {
 		// Number of palette entries a skinned instance must provide.
 		uint16_t JointCount = 0;
 
-		// Which of the four float4 shader channels this mesh carries. Absent
+		// Which of `assets::MeshData::Attributes` this mesh carries. Absent
 		// channels read as zero.
 		uint8_t AttributeMask = 0;
-		// The first of this mesh's records in the table's channel values, one
-		// record of sixteen floats per vertex. Meaningless with no mask; see
-		// `MeshTable::AttributeValuesOf`.
+		// The first of this mesh's records in the table's channel values: four
+		// floats for each channel of `AttributeMask`, vertex by vertex.
+		// Meaningless with no mask; see `MeshTable::ChannelOf`.
 		uint32_t AttributeFirst = 0;
+
+		// Whether a picture draws `Whole` at once and in white, and not one run after the
+		// other: there are none, or the vertices bring the colours the runs would have.
+		bool DrawnWhole() const {
+			return Runs.empty() || (AttributeMask & (1u << assets::MeshData::PAINT)) != 0;
+		}
+
+		// The morph targets of this mesh, or null for one without any. Another
+		// pointer is another set, so a reader keeps what it built from one.
+		std::shared_ptr<const std::vector<assets::MorphTarget>> Morphs;
+
+		// Under which key `MeshTable` lets equal meshes share this entry's run, or zero for a
+		// run that is only this entry's.
+		uint64_t Content = 0;
 
 		// Whether this entry uses the packed-vertex buffer.
 		bool Packed = false;
@@ -243,6 +303,9 @@ namespace engine::render {
 		// holds a world three times: as edited, as served and as joined.
 		static constexpr size_t MAXIMUM_VERTICES = 16u * 1024u * 1024u;
 
+		// The most records of channel values, which every vertex with all four fills.
+		static constexpr size_t MAXIMUM_ATTRIBUTE_RECORDS = MAXIMUM_VERTICES * 4;
+
 		// The same, for indices.
 		static constexpr size_t MAXIMUM_INDICES = 64u * 1024u * 1024u;
 
@@ -255,6 +318,14 @@ namespace engine::render {
 		// what lets `Upload` keep writing with `cycle` false: a reused run is
 		// past nothing, but it is provably nobody's.
 		static constexpr size_t DEFERRED_FRAMES = 3;
+
+		// The most bytes one submission of the table sends to the device.
+		//
+		// **From the bus.** What comes after a submission on the queue waits until
+		// it is done. An upload was measured at 25 GB/s on an RTX 4090, so this is
+		// 0.7 ms there, and under 3 ms on a bus a quarter as fast. The meshes of
+		// one demo's track are 143 MB, which in one go would be 6 ms.
+		static constexpr size_t SUBMISSION_BYTES = 16u * 1024u * 1024u;
 
 		// What `Claim` answers when no free run will do.
 		static constexpr size_t NOWHERE = static_cast<size_t>(-1);
@@ -288,17 +359,27 @@ namespace engine::render {
 		// `DEFERRED_FRAMES`. That is what makes a mesh a script rewrites every
 		// frame cost a bounded amount of the table rather than a copy per frame.
 		//
+		// **Equal bytes are held once**, whatever their names and owners: their entries share
+		// one run, on the host and on the device, until one of them is patched.
+		//
 		// @param name The name a `DrawInstance` will ask for.
 		// @param mesh The geometry. An invalid one is refused.
 		// @param owner The exact content namespace, or empty for shared content.
 		// @return `false` for an invalid mesh or a table that would overflow.
 		bool Add(const core::Name &name, const assets::MeshData &mesh, core::Name owner = {});
+		// The same with what is read out of the mesh made ahead, by `DeriveMesh` in
+		// `src/resources/MeshDerived.hpp`.
+		// @since v0.28
+		bool Add(
+			const core::Name &name, const assets::MeshData &mesh, const MeshDerived &derived, core::Name owner
+		);
 		// Registers validated packed geometry without expanding its vertex attributes.
 		bool AddPacked(const core::Name &name, const PackedMeshData &mesh, core::Name owner = {});
 
 		// Rewrites part of a resident mesh's vertices where they already sit.
 		//
-		// **No new run, no index change.** The host copy is overwritten and
+		// **No new run, no index change**, except for a mesh that shares its run, which is
+		// given its own first. The host copy is overwritten and
 		// only the patched vertices are marked for the next upload. A frame
 		// already submitted read its copy before this one's transfer, because
 		// the copy pass is ordered after it on the queue. Bounds and cluster
@@ -306,8 +387,15 @@ namespace engine::render {
 		//
 		// @return `false`, changing nothing, for an unknown or packed entry, a
 		//         range past its vertices, a span of the wrong length or an
-		//         attribute channel the entry does not carry.
+		//         attribute channel the entry does not carry, or when a shared entry
+		//         finds no room for its own run.
 		bool Patch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner = {});
+		// `Patch` for each order in turn, with the vertices written side by side on the
+		// workers. A world of cloth moves dozens of meshes a frame.
+		//
+		// @return How many were done.
+		// @since v0.28
+		size_t PatchAll(std::span<MeshPatchOrder> orders, core::Name owner = {});
 
 		// Uploads whatever `Add` has accumulated.
 		//
@@ -325,13 +413,35 @@ namespace engine::render {
 		//         geometry rather than with none.
 		bool Flush();
 
-		// Records this frame's pending mesh-residency delta into the command buffer
-		// owned by the render graph. A quiet node still advances the deferred-run
-		// clock, because retirement is measured in rendered frames.
+		// Sends this frame's pending mesh-residency delta ahead of the draws in the
+		// command buffer owned by the render graph. A quiet node still advances the
+		// deferred-run clock, because retirement is measured in rendered frames.
+		//
+		// A delta of up to `SUBMISSION_BYTES` is recorded into `command`, and
+		// `Settle` is owed once that one was handed in. A larger one, or one that
+		// needs a larger buffer, is submitted here in pieces of its own.
 		//
 		// @param command The frame command buffer that consumes the resident rows.
+		//        It must be submitted after this call and before the next one.
 		// @return `false` when a device allocation or transfer operation failed.
+		//         What was on the device before is still there and still right, and
+		//         all of the delta is sent again by the next call.
 		bool Record(SDL_GPUCommandBuffer *command);
+
+		// Says what became of the command buffer last given to `Record`. One that
+		// was never submitted sent nothing, so its delta is owed again.
+		void Settle(bool submitted);
+
+		// Submissions the table made of its own, and the most bytes it ever put
+		// into one command buffer, its own or a frame's.
+		//@{
+		size_t SubmissionCount() const {
+			return Submissions;
+		}
+		size_t LargestSubmissionBytes() const {
+			return LargestSubmission;
+		}
+		//@}
 
 		// How many device uploads have happened.
 		//
@@ -402,6 +512,11 @@ namespace engine::render {
 		size_t HostPackedByteCount() const {
 			return HostPackedVertices.size();
 		}
+		// What the CPU's copies of all meshes take of its memory.
+		size_t HostHeldBytes() const {
+			return HostVertices.HeldBytes() + HostIndices.HeldBytes() + HostPackedVertices.HeldBytes() +
+				   HostAttributeValues.HeldBytes();
+		}
 		size_t PackedResidentBytes() const {
 			return PackedCapacity;
 		}
@@ -411,17 +526,28 @@ namespace engine::render {
 		//@}
 		//@}
 
-		// One channel-carrying mesh's values, sixteen floats per vertex, or
-		// empty for a mesh with no channels.
-		std::span<const float> AttributeValuesOf(const MeshEntry &mesh) const {
-			const size_t first = size_t(mesh.AttributeFirst) * 16, count = size_t(mesh.VertexCount) * 16;
-			if (mesh.AttributeMask == 0 || first + count > HostAttributeValues.size()) return {};
-			return std::span(HostAttributeValues).subspan(first, count);
+		// One shader channel of a mesh, or an empty one for a channel the mesh does not
+		// carry. Good until the table changes.
+		MeshChannel ChannelOf(const MeshEntry &mesh, uint32_t channel) const {
+			const uint32_t bit = 1u << channel, mask = mesh.AttributeMask;
+			const size_t stride = size_t(std::popcount(mask)) * 4, first = size_t(mesh.AttributeFirst) * 4;
+			if ((mask & bit) == 0 || first + mesh.VertexCount * stride > HostAttributeValues.size())
+				return {};
+			return {
+				HostAttributeValues.data() + first + size_t(std::popcount(mask & (bit - 1))) * 4,
+				stride,
+				mesh.VertexCount
+			};
 		}
 
-		// Channel records written but not yet sent, and channel bytes sent in
-		// all. Adding or patching one mesh moves these by that mesh's records,
-		// never by every resident mesh's.
+		// Host floats held for the channels of every mesh, room for more included.
+		size_t ResidentAttributeFloats() const {
+			return HostAttributeValues.size();
+		}
+
+		// Channel records written but not yet sent, one for each channel of a
+		// vertex, and channel bytes sent in all. Adding or patching one mesh moves
+		// these by that mesh's records, never by every resident mesh's.
 		//@{
 		size_t PendingAttributeRecordCount() const {
 			return Total(DirtyAttributes);
@@ -436,6 +562,11 @@ namespace engine::render {
 		// Unknown names resolve to the fallback mesh; this never returns null.
 		const MeshEntry &Resolve(const core::Name &name, core::Name owner = {}) const;
 
+		// Brings the boxes and areas of a mesh's clusters up to its patched vertices. Only the
+		// choice of a level on the device reads them, so a patch does not. On the thread that
+		// draws.
+		void BoundClusters(const MeshEntry &entry) const;
+
 		// Whether a name has been registered.
 		//
 		// @param name The name.
@@ -447,6 +578,13 @@ namespace engine::render {
 		// Monotonically changes when this exact resident mesh is replaced. Zero
 		// means the name is not resident for the requested owner.
 		uint64_t RevisionOf(const core::Name &name, core::Name owner = {}) const;
+
+		// Another number whenever any mesh came, changed or went. While it stands, an entry
+		// that `Resolve` gave is the same one and says the same.
+		// @since v0.28
+		uint64_t Edition() const {
+			return ContentRevision;
+		}
 
 		// Copies exact resident geometry without reading back the GPU. Explicit limits
 		// keep a control request from copying an arbitrarily large content mesh.
@@ -471,6 +609,16 @@ namespace engine::render {
 			return Entries.size();
 		}
 
+		// Device bytes of one entry: vertices, channel values and indices. Entries
+		// that share a run split it, so a sum over the table counts it once.
+		uint64_t ResidentBytes(const MeshEntry &entry) const;
+
+		// Calls `visit(name, bytes)` for every entry of every owner, in no order.
+		template <class Visit> void EachResident(Visit &&visit) const {
+			for (const auto &[key, entry] : Entries)
+				visit(core::Name::FromId(static_cast<uint32_t>(key)), ResidentBytes(entry));
+		}
+
 		// The shared buffers, for binding.
 		//@{
 		SDL_GPUBuffer *Vertices() const {
@@ -485,7 +633,7 @@ namespace engine::render {
 		// The shader channel table `editable-attributes.glsl` reads: a row
 		// count, the word the values start at, one `{first vertex, vertex
 		// count, first record, mask}` row per mesh with channels sorted by
-		// first vertex, then sixteen floats per record. Exists after the first
+		// first vertex, then four floats per record. Exists after the first
 		// upload, with zero rows when no mesh has channels.
 		SDL_GPUBuffer *Attributes() const {
 			return AttributeBuffer;
@@ -496,22 +644,62 @@ namespace engine::render {
 		std::vector<uint32_t> BuildAttributeWords() const;
 
 	  private:
-		bool Upload(SDL_GPUCommandBuffer *command);
-		bool UploadAttributes(SDL_GPUCopyPass *copy);
+		// Host bytes on their way to a place in a device buffer.
+		struct Parcel {
+			const std::byte *From = nullptr;
+			SDL_GPUBuffer *To = nullptr;
+			size_t Offset = 0;
+			size_t Bytes = 0;
+			const char *Label = nullptr;
+		};
+
+		// Sends every dirty run, into `frame` when it is small and moves no buffer.
+		// Without a frame, always in submissions of its own.
+		bool Upload(SDL_GPUCommandBuffer *frame);
+		// Lays the parcels end to end in the staging buffer. `bytes` is their sum,
+		// at most `SUBMISSION_BYTES`.
+		bool Stage(std::span<const Parcel> parcels, size_t bytes);
 		// The row count, the first value word and the rows, without the
 		// padding up to `AttributeRowCapacity` or the values.
 		std::vector<uint32_t> BuildAttributeHeader() const;
-		// Gives a channel-carrying entry's records back and marks the rows
-		// for resending. Does nothing for an entry with no channels.
-		void ReleaseAttributes(const MeshEntry &entry);
+		// Where a mesh's bytes start: a vertex, an index and a record of channel values.
+		struct Room {
+			size_t Vertex = 0;
+			size_t Index = 0;
+			size_t Attribute = 0;
+		};
+		// A run that equal meshes share, and how many entries hold it.
+		struct SharedRun {
+			Room At;
+			size_t Vertices = 0;
+			size_t Indices = 0;
+			uint8_t Mask = 0;
+			size_t Holders = 0;
+		};
+		// Finds room for a mesh, or changes nothing and returns `false` when the table is full.
+		bool Reserve(size_t vertices, size_t indices, size_t records, Room &room);
+		// Puts an entry in the place of the one of that name, whose run is given back.
+		void Install(const core::Name &name, core::Name owner, MeshEntry entry);
+		// Gives an entry's run back, unless another entry still shares it.
+		void ReleaseRun(const MeshEntry &entry);
+		// Moves an entry off a shared run, so its bytes can be written. `false` when full.
+		bool TakeOwnRun(MeshEntry &entry);
+		// The two halves of a patch. The first checks it and does all but the vertices, and
+		// may move every run. The second writes them, and touches only that entry.
+		//@{
+		MeshEntry *AdmitPatch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner);
+		void WritePatch(MeshEntry &entry, const MeshVertexPatch &patch);
+		//@}
+
+		// Fills in `MeshEntry::Corners` where that saves enough. False with no room for them.
+		bool AddCorners(MeshEntry &entry, const assets::MeshData &mesh);
 		bool AttributesPending() const {
 			return AttributeRowsDirty || !DirtyAttributes.empty();
 		}
 		SDL_GPUBuffer *AttributeBuffer = nullptr;
 		size_t AttributeCapacity = 0;
 		// Rows the device table has room for before the values. **Grown
-		// geometrically, because growing moves every value** and resends the
-		// whole table; between growths an arrival sends its rows and records.
+		// geometrically, because growing moves every value** into a new buffer.
 		size_t AttributeRowCapacity = 0;
 		size_t AttributeUploadBytes = 0;
 		// A mesh with channels arrived or left, so the rows are resent. True
@@ -525,7 +713,7 @@ namespace engine::render {
 		// The upload staging buffer, kept between uploads and mapped with
 		// cycling: creating one per upload cost up to 2.5 ms a frame in
 		// ClothBench, where every deformed mesh is resent each frame. Grown
-		// geometrically to the largest upload seen.
+		// geometrically up to `SUBMISSION_BYTES`, which no piece exceeds.
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		size_t StagingCapacity = 0;
 
@@ -538,6 +726,10 @@ namespace engine::render {
 
 		// Device uploads performed. See `UploadCount`.
 		size_t Uploads = 0;
+
+		// See `SubmissionCount` and `LargestSubmissionBytes`.
+		size_t Submissions = 0;
+		size_t LargestSubmission = 0;
 
 		// Flushes performed, which is frames the table was asked to settle.
 		//
@@ -589,6 +781,17 @@ namespace engine::render {
 		std::vector<Span> DirtyAttributes;
 		//@}
 
+		// What the last frame command was given, until `Settle` says it ran.
+		struct CarriedRuns {
+			std::vector<Span> Vertices;
+			std::vector<Span> Indices;
+			std::vector<Span> PackedBytes;
+			std::vector<Span> Attributes;
+			bool AttributeRows = false;
+			bool Any = false;
+		};
+		CarriedRuns Carried;
+
 		// Takes `count` contiguous slots from a free list, or `NOWHERE`.
 		//
 		// First fit over blocks old enough to reuse, splitting what is left. See
@@ -609,13 +812,16 @@ namespace engine::render {
 		// How many slots a list of spans covers.
 		static size_t Total(const std::vector<Span> &spans);
 
-		std::vector<assets::MeshVertex> HostVertices;
-		std::vector<uint32_t> HostIndices;
-		std::vector<std::byte> HostPackedVertices;
-		// Channel values, sixteen floats per record; free lists and dirty spans
+		// They grow in the middle of a frame, so growing may not copy them.
+		core::GrowingArray<assets::MeshVertex> HostVertices{MAXIMUM_VERTICES};
+		core::GrowingArray<uint32_t> HostIndices{MAXIMUM_INDICES};
+		core::GrowingArray<std::byte> HostPackedVertices{MAXIMUM_VERTICES * sizeof(assets::MeshVertex)};
+		// Channel values, four floats per record; free lists and dirty spans
 		// count records.
-		std::vector<float> HostAttributeValues;
+		core::GrowingArray<float> HostAttributeValues{MAXIMUM_ATTRIBUTE_RECORDS * 4};
 		std::unordered_map<uint64_t, MeshEntry> Entries;
+		// The runs that a mesh with the same bytes may share, by `MeshEntry::Content`.
+		std::unordered_map<uint64_t, SharedRun> Shared;
 		MeshEntry Fallback;
 		uint64_t ContentRevision = 0;
 		bool Dirty = false;

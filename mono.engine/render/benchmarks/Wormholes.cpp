@@ -2,7 +2,7 @@
 // march steps per lensed pixel, the lens pass's GPU time and the cube
 // captures' GPU time (`wormholes.cubes`), from the renderer's pass timings.
 //
-// Device work is opt-in (MONO_WORMHOLE_GPU_BENCH=1, `just wormhole-gpu-bench`)
+// Device work is opt-in (MONO_WORMHOLE_GPU_BENCH=1, `just bench suite.engine.render.bench.wormholes`)
 // so CPU benchmark batches stay headless. Frames are paced to a capped rate.
 
 #include "RenderHookNames.hpp"
@@ -188,7 +188,7 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 
 	render::OverlayImage overlay;
 	const core::Name lensPass("wormholes");
-	const core::Name cubePass("wormholes.cubes");
+	const core::Name cubePass("wormholes.cubes"), farPass("wormholes.far");
 	double lensMilliseconds = 0.0;
 	double cubeMilliseconds = 0.0;
 	uint32_t lensSamples = 0;
@@ -207,7 +207,7 @@ BENCH("wormhole lens and cubes | 4 mixed mouths", 1) {
 				lensMilliseconds += milliseconds;
 				++lensSamples;
 			}
-			if (const double milliseconds = times.Gpu(cubePass); milliseconds > 0.0) {
+			if (const double milliseconds = times.Gpu(cubePass) + times.Gpu(farPass); milliseconds > 0.0) {
 				cubeMilliseconds += milliseconds;
 				++cubeSamples;
 			}

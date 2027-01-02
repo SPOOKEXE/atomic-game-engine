@@ -1,3 +1,5 @@
+#include <engine/core/Profiling.hpp>
+
 #include <cmath>
 #include <studio/PluginReload.hpp>
 #include <utility>
@@ -230,6 +232,7 @@ namespace studio {
 	PluginReloadBatch PluginReloadTracker::Pump(std::span<const PluginReloadRoot> roots, double nowSeconds) {
 		PluginReloadBatch batch;
 		if (!Initialized || nowSeconds >= NextPollSeconds) {
+			ENGINE_PROFILE_CAT("plugin file watch", engine::core::ProfileCategory::Assets);
 			Poll(roots, nowSeconds, batch);
 			NextPollSeconds = nowSeconds + Config.PollIntervalSeconds;
 		}

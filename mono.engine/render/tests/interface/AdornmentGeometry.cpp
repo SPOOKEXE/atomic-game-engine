@@ -25,7 +25,10 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.adornmentgeometry")
 TEST_DEPENDS("engine.gui.adornments")
@@ -388,6 +391,39 @@ TEST_CASE("host lines follow a world's adornments and count as a change", "[rend
 	AdornmentGeometry other;
 	other.Build(world.Data, lines);
 	CHECK(other.Revision() != geometry.Revision());
+}
+
+TEST_CASE("host faces are held and count as a change when replaced", "[render][adornmentgeometry]") {
+	World world("adornment_geometry.hosted");
+	AdornmentGeometry geometry;
+	const auto faces = [](float height) {
+		std::vector<engine::render::AdornmentFace> made(3);
+		made[0].Corners[0].Y = height;
+		return std::make_shared<const std::vector<engine::render::AdornmentFace>>(std::move(made));
+	};
+	const auto first = faces(1.0f);
+	geometry.Build(world.Data, {}, first);
+	CHECK_FALSE(geometry.Empty());
+	CHECK(geometry.Faces().empty());
+	CHECK(geometry.HostFaces().data() == first->data());
+	const uint64_t revision = geometry.Revision();
+	CHECK(revision != 0);
+	geometry.Build(world.Data, {}, first);
+	CHECK(geometry.Revision() == revision);
+
+	geometry.Build(world.Data, {}, faces(2.0f));
+	const uint64_t second = geometry.Revision();
+	CHECK(second != revision);
+	REQUIRE(geometry.HostFaces().size() == 3);
+	CHECK(geometry.HostFaces()[0].Corners[0].Y == 2.0f);
+
+	// An empty list is none at all.
+	geometry.Build(world.Data);
+	CHECK(geometry.Empty());
+	const uint64_t none = geometry.Revision();
+	CHECK(none != second);
+	geometry.Build(world.Data, {}, std::make_shared<const std::vector<engine::render::AdornmentFace>>());
+	CHECK(geometry.Revision() == none);
 }
 
 namespace {

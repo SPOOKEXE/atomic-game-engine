@@ -34,6 +34,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/DataFactory.hpp>
 #include <engine/world/Universe.hpp>
@@ -42,6 +43,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -58,6 +60,7 @@
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
 #include <studio/Plugins.hpp>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("studio.plugins")
@@ -65,6 +68,11 @@ TEST_DEPENDS("engine.scripthost.scripting")
 
 namespace studio {
 	struct FactoryPluginProbe {
+		// Applies the runs queued so far, as the next frame does.
+		static void ApplyRuns(Editor &editor) {
+			editor.ApplyPendingRunActions();
+		}
+
 		static void Step(Editor &editor, float frameSeconds) {
 			editor.Simulate(frameSeconds);
 		}
@@ -82,7 +90,7 @@ namespace studio {
 			return *editor.FactoryHost->Session();
 		}
 		static void InstallTools(Editor &editor, engine::control::Surface &surface) {
-			editor.FactoryHost->InstallTools({surface, false});
+			editor.FactoryHost->InstallTools({surface});
 		}
 		static void Open(Editor &editor, engine::world::WorldId world, Entity script) {
 			editor.OpenScriptTab(world, script);
@@ -1237,6 +1245,114 @@ TEST_CASE("stopping the active world unloads Studio plugins before destroying it
 	std::ifstream settings(studio::PluginSettingsPath(editor.ScriptPlugins.front()));
 	REQUIRE(settings);
 	CHECK(nlohmann::json::parse(settings).at("runOnly") == true);
+}
+
+// Studio's plugins stay on the world they were started against when another
+// one becomes active, as an import makes it. Stopping or removing that world
+// must take them off first and put them on the active one.
+TEST_CASE("a world that is not active takes no Studio plugin with it", "[studio][plugins]") {
+	engine::scene::EnsureClassTree();
+	engine::parallel::Jobs::Start(1);
+	Folder folder;
+	const auto path = folder.Root / "config" / "plugins" / "other-world";
+	std::filesystem::create_directories(path);
+	std::ofstream(path / "plugin.json") << R"({"name":"Other World"})";
+	std::ofstream(path / "main.luau")
+		<< "local mark = workspace:FindFirstChildOfClass('Part')\n"
+		   "plugin.Unloading:Connect(function()\n"
+		   "\tplugin:SetSetting(mark.Name, workspace:FindFirstChild(mark.Name) == mark)\n"
+		   "end)\n";
+
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto make = [&](const char *name) {
+		const auto world = editor.Universe->Create({.Name = Name(name)});
+		editor.Universe->Enter(world, [&](Store &store) {
+			const Entity workspace = engine::scene::InstallServices(store);
+			(void)engine::gui::InstallGuiServices(store);
+			REQUIRE(store.SetParent(store.CreateInstance(engine::scene::PartClass(), name), workspace));
+		});
+		return world;
+	};
+	const auto running = [&](engine::world::WorldId world) {
+		REQUIRE(editor.ScriptPlugins.size() == 1);
+		INFO(editor.ScriptPlugins.front().Error);
+		CHECK(editor.ScriptPlugins.front().Running);
+		CHECK(editor.ScriptPlugins.front().World == world);
+	};
+	const auto unloadedFrom = [&](const char *name) {
+		std::ifstream settings(studio::PluginSettingsPath(editor.ScriptPlugins.front()));
+		REQUIRE(settings);
+		CHECK(nlohmann::json::parse(settings).value(name, false));
+	};
+
+	const auto first = make("First");
+	editor.Active = first;
+	editor.SelectionWorld = first;
+	editor.LoadPlugins();
+	running(first);
+	REQUIRE(editor.BeginRun(first, studio::RunMode::Server));
+
+	const auto second = make("Second");
+	editor.Active = second;
+	editor.EndRun(first);
+	running(second);
+	unloadedFrom("First");
+
+	const auto third = make("Third");
+	editor.Active = third;
+	editor.RemoveWorld(second);
+	CHECK_FALSE(editor.Universe->NameOf(second).IsValid());
+	running(third);
+	unloadedFrom("Second");
+}
+
+// `--demo` with a world file and `--run`: the file is still being read when the
+// startup worlds begin, so its own run has to follow the import.
+TEST_CASE("an imported startup demo begins in the asked run mode", "[studio][import]") {
+	engine::scene::EnsureClassTree();
+	engine::parallel::Jobs::Start(1);
+	Folder folder;
+	const auto path = folder.Root / "Late.aworld";
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	editor.Commands = std::make_unique<studio::CommandLog>(*editor.Universe);
+	const auto start = editor.Universe->Create({.Name = Name("Late")});
+	editor.Universe->Enter(start, [](Store &store) {
+		(void)engine::scene::InstallServices(store);
+		(void)engine::gui::InstallGuiServices(store);
+	});
+	std::string error;
+	const bool exported = engine::game::ExportWorld(*editor.Universe, start, path, error);
+	INFO(error);
+	REQUIRE(exported);
+
+	// Starting a run gives its viewport the focus.
+	ImGui::CreateContext();
+	struct ContextScope {
+		~ContextScope() {
+			ImGui::DestroyContext();
+		}
+	} context;
+	const auto import = [&](studio::RunMode mode) {
+		editor.DemoRunMode = mode;
+		REQUIRE(editor.ImportWorldFile(path));
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (editor.WorldImportInProgress() && std::chrono::steady_clock::now() < until) {
+			editor.PumpWorldImport();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE_FALSE(editor.WorldImportInProgress());
+		studio::FactoryPluginProbe::ApplyRuns(editor);
+		return editor.ModeOf(editor.Active);
+	};
+	CHECK(import(studio::RunMode::Server) == studio::RunMode::Server);
+	CHECK(editor.Active != start);
+	CHECK(editor.ModeOf(start) == studio::RunMode::Edit);
+	// The mode is for that one world: a later import opens for editing.
+	CHECK(editor.DemoRunMode == studio::RunMode::Edit);
+	CHECK(import(studio::RunMode::Edit) == studio::RunMode::Edit);
 }
 
 TEST_CASE("playtest plugin close reload waits for world removal", "[studio][plugins]") {
@@ -2549,6 +2665,7 @@ TEST_CASE("Luau and JavaScript plugins configure the same viewport grid", "[stud
 		"plugin.SetViewportOption('Grid Offset X', 12)\n"
 		"plugin.SetViewportOption('Grid Colour', '#336699')\n"
 		"plugin.SetViewportOption('Particles', false)\n"
+		"plugin.SetViewportOption('Baked Probes', true)\n"
 		"local bar = plugin.CreateToolbar('Grid Controls')\n"
 		"plugin.CreateDropdown(bar, 'Spacing', '', {'Fine', 'Coarse'}, 1, function() end)\n"
 		"assert(plugin.GetViewportOption('Grid Step') == 2.5)\n"
@@ -2556,6 +2673,7 @@ TEST_CASE("Luau and JavaScript plugins configure the same viewport grid", "[stud
 		"assert(plugin.GetViewportOption('Grid Offset X') == 12)\n"
 		"assert(plugin.GetViewportOption('Grid Colour') == '336699FF')\n"
 		"assert(plugin.GetViewportOption('Particles') == false)\n"
+		"assert(plugin.GetViewportOption('Baked Probes') == true)\n"
 	);
 	folder.AddWithMain(
 		"grid-js",
@@ -3383,7 +3501,8 @@ TEST_CASE("every example plugin loads, answers its buttons and unloads", "[studi
 	Folder folder;
 	studio::Editor editor;
 	Store store("example-plugins");
-	std::vector<LoadedPlugin> plugins = DiscoverPlugins(STUDIO_EXAMPLE_PLUGINS);
+	std::vector<LoadedPlugin> plugins =
+		DiscoverPlugins(engine::testing::SourceRoot() / "mono.studio/plugins");
 	REQUIRE(plugins.size() == 5);
 	StartPlugins(plugins, store, [&editor, &store](LoadedPlugin &plugin) {
 		return studio::MakePluginSurface(editor, plugin, store);

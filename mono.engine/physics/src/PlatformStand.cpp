@@ -1,5 +1,6 @@
 #include "HeldCharacters.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
@@ -51,11 +52,12 @@ namespace engine::physics {
 		}
 	}
 
-	std::optional<CFrame> FindPlatformStandEnd(const ecs::Store &store, Entity root, const CFrame &from) {
+	std::optional<CFrame> FindPlatformStandEnd(ecs::Store &store, Entity root, const CFrame &from) {
 		const auto *collider = store.Get<scene::Collider>(root);
 		if (collider == nullptr) return std::nullopt;
 		const std::array<Entity, 1> self{root};
-		return FindGetUpFrame(store, root, from, collider->Mask, self);
+		const Vector3 up = scene::WeightOf(store, scene::WorldGravityOf(store), root, from.Position).Up;
+		return FindGetUpFrame(store, root, from, collider->Mask, self, up);
 	}
 
 	size_t StepPlatformStands(ecs::Store &store) {
@@ -127,17 +129,18 @@ namespace engine::physics {
 			!store.Has<scene::Collider>(root) || scene::ConstrainedAssembly(store, root).size() != 1)
 			return false;
 		ENGINE_PROFILE_CAT("character.platform.predict", core::ProfileCategory::Physics);
+		ENGINE_DELTA("physics.characters.platform.predict");
 		const scene::Transform placed = *store.Get<scene::Transform>(root);
 		const scene::RigidBody body = *store.Get<scene::RigidBody>(root);
 		const std::optional<scene::Motion> moving = Kept<scene::Motion>(store, root);
 		const bool stepped = store.Has<scene::CharacterRoot>(root);
 
 		Vector3 falling = linear;
-		if (const auto *gravity = store.Resource<scene::Gravity>())
-			falling = falling + gravity->Acceleration * store.Time().Delta;
+		falling = falling + scene::WeightOf(store, scene::WorldGravityOf(store), root, frame.Position).Pull *
+								store.Time().Delta;
 		store.GetMutable<scene::Transform>(root)->Frame = frame;
 		if (body.Kind != scene::BodyKind::Dynamic)
-			store.GetMutable<scene::RigidBody>(root)->Kind = scene::BodyKind::Dynamic;
+			store.GetMutableImmediate<scene::RigidBody>(root)->Kind = scene::BodyKind::Dynamic;
 		if (stepped) store.Remove<scene::CharacterRoot>(root);
 		store.Set(root, scene::Motion{falling, angular});
 
@@ -151,7 +154,7 @@ namespace engine::physics {
 		}
 
 		*store.GetMutable<scene::Transform>(root) = placed;
-		if (body.Kind != scene::BodyKind::Dynamic) *store.GetMutable<scene::RigidBody>(root) = body;
+		if (body.Kind != scene::BodyKind::Dynamic) *store.GetMutableImmediate<scene::RigidBody>(root) = body;
 		if (stepped) store.Set(root, scene::CharacterRoot{});
 		Restore(store, root, moving);
 		return advanced;

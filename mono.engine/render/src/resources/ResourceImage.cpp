@@ -464,10 +464,13 @@ namespace engine::render {
 			slot.Image.Observation = observation;
 			slot.Image.SnapshotId = captureSource.SnapshotId;
 			const glm::mat4 camera = captureSource.CameraFrame.ToMatrix();
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
+			for (glm::length_t column = 0; column < 4; ++column)
+				for (glm::length_t row = 0; row < 4; ++row)
 					slot.Image.CameraWorldFromCamera[column * 4 + row] = camera[column][row];
-			slot.Image.CameraFieldOfViewRadians = captureSource.Camera.FieldOfViewRadians;
+			// Zero says the rays are parallel; the projection says how much they cover.
+			slot.Image.CameraFieldOfViewRadians = scene::HasVanishingPoint(captureSource.Camera)
+													  ? captureSource.Camera.FieldOfViewRadians
+													  : 0.0f;
 			slot.Image.CameraProjectionAvailable = captureSource.ProjectionAvailable;
 			slot.Image.CameraProjection = captureSource.Projection;
 			slot.Image.CameraNearPlane = captureSource.Camera.NearPlane;

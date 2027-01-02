@@ -6,8 +6,8 @@
 # across two tiers. A format owned by one of them is a format the other two
 # reimplement, and rule 6's version of that is two descriptions of one thing.
 #
-# Nothing here draws, listens on a socket or opens a window, and the link line
-# is the proof rather than a claim: no SDL, no `net`, no `render`.
+# Nothing here draws or opens a window, and the link line is the proof rather
+# than a claim: no SDL, no `render`.
 
 mono_add_library(game
 	TIER shared
@@ -29,6 +29,8 @@ mono_add_library(game
 		# fixed-step barrier and solves them once before either world publishes.
 		Engine::physics
 		Engine::weather
+		Engine::vegetation
+		Engine::water
 
 		# L7. `scene::RegisterSceneClasses` is what makes `Part` a name a
 		# document can carry. Named rather than left to a caller: a reader that
@@ -46,6 +48,11 @@ mono_add_library(game
 		# a game file names its classes and this module resolves the names, so
 		# a tree a file can carry is a tree this target has to know about.
 		Engine::gui
+
+		# L8, `shared`. `InputActionMap` is a class a world document can name, and
+		# `StartWorldScripts` gives a client's world its named actions before the
+		# first script reads one.
+		Engine::inputactions
 
 		# L9. `script::SourceCache` is where a document's script text lands, and
 		# it is the field `script/Instances.hpp` predicted this version would
@@ -103,8 +110,41 @@ mono_add_library(game
 		# that says where sounds are and never plays one.
 		Engine::audiocodec
 
+		# L11, `shared`. `HttpRequests.cpp` and `WebSockets.cpp` are what stands
+		# behind `HttpService` and `WebSocketService`. `script` is below `net` and cannot, and the three
+		# programs that run scripts would otherwise each hold the list of what a
+		# script may reach.
+		Engine::net
+
 	# MIT-licensed ZIP reader/writer. Private so no archive-library type enters
 	# the project-format API. `Project.cpp` supplies all limits and path policy;
 	# miniz supplies the byte codec and streaming callbacks.
 	VENDOR Vendor::miniz
+
+	# For the same reason as the list in `net`: a program that gives its scripts no
+	# network does not link it.
+	NO_UNITY
+		src/Destination.cpp
+		src/HttpRequests.cpp
+		src/ScriptNetwork.cpp
+		src/WebSockets.cpp
 )
+
+# The suites stand up peers of their own, with certificates made on the spot.
+if(TARGET test_game)
+	target_link_libraries(test_game PRIVATE Vendor::asio Vendor::mbedtls)
+endif()
+
+option(MONO_FUZZ_SHARDS "Build the messages of split worlds with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_SHARDS)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_SHARDS requires Clang with libFuzzer")
+	endif()
+	# The readers are in four modules, so `just shard-fuzz` builds all of them with
+	# `-fsanitize=fuzzer-no-link,address,undefined`.
+	add_executable(fuzz_shard_messages fuzz/ShardMessages.cpp)
+	target_link_libraries(fuzz_shard_messages PRIVATE Engine::game)
+	target_link_options(fuzz_shard_messages PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_shard_messages PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()

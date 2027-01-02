@@ -18,6 +18,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceDiagnostic.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -35,6 +36,13 @@ namespace engine::script {
 	// @param limits What bounds a script.
 	// @return The runtime.
 	std::unique_ptr<Runtime> MakeLuauRuntime(ecs::Store &store, const RuntimeLimits &limits = {});
+
+	// How many programs this process has compiled. Runtimes share byte code, so a
+	// program a second world starts leaves this where it was.
+	//
+	// @threadsafe
+	// @since v0.28
+	uint64_t CompiledLuauChunks();
 
 	// Type-checks one bounded package source under the package-only vocabulary.
 	// The check never opens a VM or reaches a world, so a refusal can happen

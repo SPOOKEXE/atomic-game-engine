@@ -128,12 +128,6 @@ namespace studio {
 		Refused,
 	};
 
-	// Returns a stable, human-readable name for a turn.
-	//
-	// @param turn The turn to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(Turn turn);
-
 	// How long a grant is honoured and how many may wait.
 	//
 	// @since v0.13
@@ -248,9 +242,6 @@ namespace studio {
 		std::span<const Waiting> Queue() const {
 			return Waiters;
 		}
-
-		// Empties the table.
-		void Clear();
 
 	  private:
 		// Everybody in the queue who may now go, removed from it as they are.

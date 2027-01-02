@@ -95,7 +95,8 @@ namespace engine::net {
 		//
 		// **Only the reliable channel is visible here**, since it is the only
 		// one the far side acknowledges. Unreliable loss on the way out is not
-		// reported by anything and is not measured by this.
+		// reported by anything and is not measured by this. Under QUIC every
+		// packet is acknowledged and this counts them all.
 		//
 		// @since v0.15
 		uint64_t SendsLost = 0;
@@ -138,6 +139,9 @@ namespace engine::net {
 		// Each channel's gaps are found in that channel's own numbering and
 		// summed here. A gap measured across two counters that advance at
 		// different rates is not a gap.
+		//
+		// Always zero under QUIC, which reports only what this end sent and lost:
+		// read `SendsLost` there.
 		uint64_t PacketsLost = 0;
 
 		// Round trip in milliseconds, smoothed.

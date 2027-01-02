@@ -456,9 +456,10 @@ namespace engine::scene {
 			store.DestroyInstance(child);
 		store.Remove<Simulated>(pattern);
 		store.Remove<Motion>(pattern);
-		if (Bounds *bounds = store.GetMutable<Bounds>(pattern)) bounds->HalfExtent = cell * 0.5f;
-		store.GetMutable<Collider>(pattern)->Extent = cell * 0.5f;
-		if (RigidBody *body = store.GetMutable<RigidBody>(pattern)) body->Mass /= static_cast<float>(count);
+		if (Bounds *bounds = store.GetMutableImmediate<Bounds>(pattern)) bounds->HalfExtent = cell * 0.5f;
+		store.GetMutableImmediate<Collider>(pattern)->Extent = cell * 0.5f;
+		if (RigidBody *body = store.GetMutableImmediate<RigidBody>(pattern))
+			body->Mass /= static_cast<float>(count);
 
 		const ecs::ClassId weldClass = ecs::Classes::Find(core::Name("WeldConstraint"));
 		const auto weld = [&](Entity first, Entity second) {

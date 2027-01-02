@@ -1,6 +1,7 @@
 #include "fixtures/GroundProbe.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -128,6 +129,64 @@ TEST_CASE("headless storm schedules stable copied events through changed-only co
 	const auto query = weather::QueryWeather(first, firstProvider, {});
 	REQUIRE(query);
 	CHECK(query->Precipitation.SnowMillimetresPerHour + query->Precipitation.HailMillimetresPerHour == 4);
+}
+
+TEST_CASE("a name or a parent wakes the weather only where a storm takes its path from it", "[weather]") {
+	struct Counting {
+		Counting() {
+			core::DeltaProfile::SetEnabled(true);
+		}
+		~Counting() {
+			core::DeltaProfile::SetEnabled(false);
+		}
+	} counting;
+	// The passes over every layer that preparing the weather once takes.
+	const auto passes = [](ecs::Store &store) {
+		// A new path is taken at the start of a tick, once the storm has lived the last one.
+		store.AdvanceTick(0.0f);
+		core::DeltaProfile::Reset();
+		weather::PrepareWeatherRuntime(store, true);
+		core::DeltaProfile::EndFrame();
+		core::DeltaSample sample;
+		core::DeltaProfile::Read(sample);
+		uint64_t hits = 0;
+		for (const auto &source : sample.Sources)
+			if (source.Name == "weather.layers.all.compile") hits += source.Total.Hits;
+		return hits;
+	};
+
+	ecs::Store store("weather.names");
+	const auto provider = Storm(store);
+	const auto folder = store.CreateInstance(ecs::Classes::Find(core::Name("Folder")), "Folder");
+	const auto other = store.CreateInstance(ecs::Classes::Find(core::Name("Folder")), "Other");
+	CHECK(passes(store) == 1);
+	Step(store, provider, 1);
+	CHECK(passes(store) == 0);
+
+	const auto layer = [&] {
+		const auto &layers = store.Resource<weather::WeatherRuntimeCache>()->Layers;
+		REQUIRE(layers.size() == 1);
+		return layers.front().Layer;
+	};
+	const std::string alone = layer();
+	store.SetParent(provider, folder);
+	CHECK(passes(store) == 1);
+	const std::string held = layer();
+	CHECK(held != alone);
+	store.SetInstanceName(folder, "Renamed");
+	CHECK(passes(store) == 1);
+	CHECK(layer() != held);
+
+	store.Destroy(provider);
+	CHECK(passes(store) == 1);
+	store.SetInstanceName(other, "Changed");
+	store.SetParent(other, folder);
+	CHECK(passes(store) == 0);
+	// A storm that comes later is found, under the names of that time.
+	const auto later = Storm(store);
+	store.SetParent(later, other);
+	CHECK(passes(store) == 1);
+	CHECK(layer().find("Changed") != std::string::npos);
 }
 
 TEST_CASE("storm checkpoints preserve event identity and replicas only receive thunder", "[weather]") {
@@ -745,7 +804,7 @@ TEST_CASE(
 TEST_CASE("a volume sourced from weather scales its density by the sampled channel", "[weather]") {
 	ecs::Store store("weather.volume");
 	const auto provider = Storm(store);
-	const auto volume = store.CreateInstance(ecs::Classes::Find(core::Name("Volume")), "Rain Shaft");
+	const auto volume = store.CreateInstance(ecs::Classes::Find(core::Name("FogVolume")), "Rain Shaft");
 	scene::Volume shape;
 	shape.Density = 0.5f;
 	store.Set(volume, shape);
@@ -775,6 +834,27 @@ TEST_CASE("a volume sourced from weather scales its density by the sampled chann
 	CHECK(store.Get<scene::VolumeFieldSample>(volume) == nullptr);
 	REQUIRE(scene::ResolveVolumes(store, resolved) == 1);
 	CHECK(resolved[0].Density == 0.5f);
+}
+
+TEST_CASE("the shadow settings of a script's CloudShadows child reach its cloud each tick", "[weather]") {
+	scene::RegisterSceneClasses();
+	weather::RegisterWeatherRuntimeComponents();
+	scene::RegisterWeatherClockComponents();
+	ecs::Store store("weather.cloud_shadows");
+	const auto cloud = store.CreateInstance(ecs::Classes::Find(core::Name("CloudCompute")), "Layer");
+	scene::InstallServices(store);
+	REQUIRE(store.SetParent(cloud, store.FindFirstRoot("Lighting")));
+	const auto child = store.CreateInstance(ecs::Classes::Find(core::Name("CloudShadows")), "Shadows");
+	REQUIRE(store.SetParent(child, cloud));
+	ecs::Scheduler scheduler;
+	weather::RegisterWeatherRuntimeSystem(scheduler);
+	for (const float strength : {0.25f, 0.5f}) {
+		REQUIRE(store.SetProperty(child, core::Name("Strength"), &strength, sizeof(strength)));
+		scheduler.Tick(store, 1.0f / 60.0f);
+		REQUIRE(store.Has<scene::CloudShadows>(cloud));
+		CHECK(store.Get<scene::CloudShadows>(cloud)->Strength == strength);
+		CHECK(scene::EnvironmentOf(store).Weather.ShadowStrength == strength);
+	}
 }
 
 TEST_CASE("a tornado takes over the wind, pressure and condensate of its layer", "[weather]") {

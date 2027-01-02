@@ -37,18 +37,17 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *pass = store.GetMutable<RenderPass>(instance);
 				SurfaceAppearance values;
-				if (pass == nullptr ||
-					!ParseMaterialParameters(*static_cast<const std::string *>(value), values))
-					return false;
-				std::copy(
-					std::begin(values.MaterialParameters),
-					std::end(values.MaterialParameters),
-					std::begin(pass->Parameters)
-				);
-				pass->ParameterMask = values.MaterialParameterMask;
-				return true;
+				if (!ParseMaterialParameters(*static_cast<const std::string *>(value), values)) return false;
+				return ecs::EditComponent<RenderPass>(store, instance, [&](RenderPass &pass) {
+					std::copy(
+						std::begin(values.MaterialParameters),
+						std::end(values.MaterialParameters),
+						std::begin(pass.Parameters)
+					);
+					pass.ParameterMask = values.MaterialParameterMask;
+					return true;
+				});
 			};
 			return property;
 		}
@@ -72,12 +71,12 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *pass = store.GetMutable<RenderPass>(instance);
 				const core::Name named = *static_cast<const core::Name *>(value);
-				for (size_t index = 0; pass != nullptr && index < STAGES.size(); ++index) {
+				for (size_t index = 0; index < STAGES.size(); ++index) {
 					if (named != core::Name(STAGES[index])) continue;
-					pass->Stage = static_cast<PassStage>(index);
-					return true;
+					return ecs::WriteField<&RenderPass::Stage>(
+						store, instance, static_cast<PassStage>(index)
+					);
 				}
 				return false;
 			};
@@ -94,6 +93,7 @@ namespace engine::scene {
 			ecs::Classes::Property<&RenderPass::Output>(pass, "Output");
 			ecs::EnumTable::Register("PassStage", STAGES);
 			ecs::Classes::Computed(pass, PassStageProperty());
+			ecs::Classes::Property<&RenderPass::ScreenFixed>(pass, "ScreenFixed");
 			ecs::Classes::ClampedProperty<&RenderPass::Scale, 0.125f, 1.0f>(pass, "Scale");
 			ecs::Classes::Property<&RenderPass::Order>(pass, "Order");
 			ecs::Classes::Property<&RenderPass::Composite>(pass, "Composite");
@@ -104,6 +104,7 @@ namespace engine::scene {
 				  "Demand",
 				  "Output",
 				  "Stage",
+				  "ScreenFixed",
 				  "Scale",
 				  "Order",
 				  "Composite",
@@ -119,12 +120,16 @@ namespace engine::scene {
 				{"Stage",
 				 "Lighting runs after deferred lighting; Transparent runs after transparent draws, before "
 				 "tone mapping."},
+				{"ScreenFixed",
+				 "What the pass draws belongs to the screen and not to the world, such as drops on a "
+				 "windscreen; it is then drawn at full size after a temporal upscaler."},
 				{"Scale",
 				 "Resolution of a non-composite pass's image, as a share of the screen, 0.125 to 1."},
 				{"Order", "Run order within the stage; lower runs first."},
 				{"Composite",
 				 "Draw over the scene by alpha; off draws into a scratch image the next pass reads."},
-				{"Enabled", "Whether the pass runs."},
+				{"Enabled",
+				 "Whether the pass runs. One that is off keeps its shader ready to be switched on."},
 				{"Parameters", "Values for the shader's declared parameters, as text."},
 			};
 			ecs::Classes::Document(pass, PASS_PROPERTY_DOCS);
@@ -162,6 +167,7 @@ namespace engine::scene {
 				.Demand = pass.Demand,
 				.Output = pass.Output,
 				.Stage = pass.Stage,
+				.ScreenFixed = pass.ScreenFixed,
 				.Scale = pass.Scale,
 				.Composite = pass.Composite
 			};
@@ -172,14 +178,27 @@ namespace engine::scene {
 	}
 
 	size_t DemandedPassShaders(ecs::Store &store, std::vector<core::Name> &out) {
-		out.clear();
-		store.Each<const RenderPass>([&](ecs::Entity, const RenderPass &pass) {
-			if (pass.Enabled && pass.Shader.IsValid()) out.push_back(pass.Shader);
-		});
-		std::sort(out.begin(), out.end(), [](const core::Name &left, const core::Name &right) {
+		const auto before = [](const core::Name &left, const core::Name &right) {
 			return left.Id() < right.Id();
+		};
+		const auto sortUnique = [&before](std::vector<core::Name> &names) {
+			std::sort(names.begin(), names.end(), before);
+			names.erase(std::unique(names.begin(), names.end()), names.end());
+		};
+		out.clear();
+		std::vector<core::Name> off;
+		store.Each<const RenderPass>([&](ecs::Entity, const RenderPass &pass) {
+			if (pass.Shader.IsValid()) (pass.Enabled ? out : off).push_back(pass.Shader);
 		});
-		out.erase(std::unique(out.begin(), out.end()), out.end());
+		sortUnique(out);
+		if (off.empty()) return out.size();
+		sortUnique(off);
+		std::erase_if(off, [&](const core::Name &name) {
+			return std::binary_search(out.begin(), out.end(), name, before);
+		});
+		off.resize(std::min(off.size(), MAX_IDLE_PASS_SHADERS));
+		out.insert(out.end(), off.begin(), off.end());
+		std::sort(out.begin(), out.end(), before);
 		return out.size();
 	}
 }

@@ -19,157 +19,6 @@
         return copy.textContent.replace(/\s+/g, " ").trim();
     }
 
-    function headingId(heading) {
-        const anchor = heading.querySelector("a.anchor[id]");
-        return heading.id || (anchor && anchor.id) || "";
-    }
-
-    function trackContents(headings, content, details, wide) {
-        let pendingFrame = null;
-        let current = null;
-        let contentsHeight = null;
-        const summary = details.querySelector("summary");
-
-        function update() {
-            pendingFrame = null;
-            const viewportHeight = document.documentElement.clientHeight;
-            const contentStyle = window.getComputedStyle(content);
-            const contentScrollRange = content.scrollHeight - content.clientHeight;
-            const scrollsContent = /^(auto|scroll)$/.test(contentStyle.overflowY) && contentScrollRange > 1;
-            const contentBounds = content.getBoundingClientRect();
-            if (wide.matches) {
-                const bottom = Math.min(viewportHeight,
-                    contentBounds.top + content.clientTop + content.clientHeight);
-                const top = Math.max(0, details.getBoundingClientRect().top);
-                const available = Math.max(0, bottom - top - 16) + "px";
-                if (available !== contentsHeight) {
-                    details.style.setProperty("--reading-toc-available-height", available);
-                    contentsHeight = available;
-                }
-            }
-            let viewportTop = scrollsContent ? Math.max(0, contentBounds.top + content.clientTop) : 0;
-            const viewportBottom = scrollsContent ?
-                Math.min(viewportHeight, contentBounds.top + content.clientTop + content.clientHeight) : viewportHeight;
-            const header = document.getElementById("top");
-            if (header) {
-                const position = window.getComputedStyle(header).position;
-                const bounds = header.getBoundingClientRect();
-                if ((position === "fixed" || position === "sticky") && bounds.top <= viewportTop) {
-                    viewportTop = Math.max(viewportTop, bounds.bottom);
-                }
-            }
-            const readingLine = viewportTop + Math.min(64, Math.max(0, viewportBottom - viewportTop) * 0.15);
-            let selected = headings[0];
-            for (const heading of headings) {
-                if (heading.element.getBoundingClientRect().top > readingLine) {
-                    break;
-                }
-                selected = heading;
-            }
-            const documentScroll = document.scrollingElement;
-            const documentScrollRange = documentScroll ? documentScroll.scrollHeight - viewportHeight : 0;
-            const atEnd = scrollsContent ? content.scrollTop >= contentScrollRange - 2 :
-                documentScrollRange > 1 && documentScroll.scrollTop >= documentScrollRange - 2;
-            if (atEnd) {
-                selected = headings[headings.length - 1];
-            }
-            if (selected === current) {
-                return;
-            }
-            if (current) {
-                current.link.removeAttribute("aria-current");
-            }
-            selected.link.setAttribute("aria-current", "location");
-            current = selected;
-            if (wide.matches && details.open && !details.matches(":hover") &&
-                !details.contains(document.activeElement)) {
-                const bounds = details.getBoundingClientRect();
-                const linkBounds = selected.link.getBoundingClientRect();
-                const visibleTop = Math.max(0, bounds.top + details.clientTop,
-                    summary.getBoundingClientRect().bottom) + 8;
-                const visibleBottom = Math.min(viewportHeight,
-                    bounds.top + details.clientTop + details.clientHeight) - 8;
-                if (linkBounds.top < visibleTop) {
-                    details.scrollTop += linkBounds.top - visibleTop;
-                } else if (linkBounds.bottom > visibleBottom) {
-                    details.scrollTop += linkBounds.bottom - visibleBottom;
-                }
-            }
-        }
-
-        function schedule() {
-            if (pendingFrame === null) {
-                pendingFrame = window.requestAnimationFrame(update);
-            }
-        }
-
-        content.addEventListener("scroll", schedule, { passive: true });
-        window.addEventListener("scroll", schedule, { passive: true });
-        window.addEventListener("hashchange", schedule);
-        window.addEventListener("resize", schedule);
-        window.addEventListener("load", schedule, { once: true });
-        schedule();
-    }
-
-    // Builds the "On this page" outline, unless Doxygen already drew its own panel.
-    function addContents(textblock) {
-        const contents = textblock.parentElement;
-        if (document.getElementById("page-nav") ||
-            contents.children.length !== 1 || contents.firstElementChild !== textblock ||
-            textblock.querySelector(".docs-home") || contents.querySelector(".toc, .reading-toc")) {
-            return;
-        }
-        const headings = Array.from(textblock.querySelectorAll("h1, h2"))
-            .map(function (heading) {
-                return { element: heading, label: headingLabel(heading), id: headingId(heading) };
-            })
-            .filter(function (heading) { return heading.label.length > 0; });
-        if (headings.filter(function (heading) { return heading.id.length > 0; }).length < 4) {
-            return;
-        }
-
-        const details = document.createElement("details");
-        details.className = "reading-toc";
-        const summary = document.createElement("summary");
-        summary.id = unusedId("reading-contents-title");
-        summary.textContent = "On this page";
-        details.appendChild(summary);
-        const navigation = document.createElement("nav");
-        navigation.setAttribute("aria-labelledby", summary.id);
-        const list = document.createElement("ol");
-        const hasTopLevel = headings.some(function (heading) { return heading.element.tagName === "H1"; });
-        headings.forEach(function (heading) {
-            if (!heading.id) {
-                const slug = heading.label.toLowerCase().normalize("NFKD")
-                    .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-")
-                    .replace(/^-|-$/g, "").slice(0, 80);
-                heading.id = unusedId("section-" + (slug || "heading"));
-                heading.element.id = heading.id;
-            }
-            const item = document.createElement("li");
-            if (hasTopLevel && heading.element.tagName === "H2") {
-                item.className = "reading-toc-subsection";
-            }
-            const link = document.createElement("a");
-            link.href = "#" + encodeURIComponent(heading.id);
-            link.textContent = heading.label;
-            heading.link = link;
-            item.appendChild(link);
-            list.appendChild(item);
-        });
-        navigation.appendChild(list);
-        details.appendChild(navigation);
-        contents.insertBefore(details, textblock);
-        contents.classList.add("reading-layout");
-        const wide = window.matchMedia("(min-width: 1200px)");
-        details.open = wide.matches;
-        wide.addEventListener("change", function (event) { details.open = event.matches; });
-        const content = textblock.closest("#doc-content");
-        if (content) {
-            trackContents(headings, content, details, wide);
-        }
-    }
-
     function isEditor(target) {
         return target instanceof Element && (target.isContentEditable ||
             target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], .CodeMirror, .monaco-editor"));
@@ -229,10 +78,6 @@
         if (main && !main.hasAttribute("aria-label") && !main.hasAttribute("aria-labelledby")) {
             main.setAttribute("aria-labelledby", title.id);
         }
-        if (content.querySelector(".docs-home")) {
-            return;
-        }
-
         const navigation = document.createElement("nav");
         navigation.className = "reading-breadcrumbs";
         navigation.setAttribute("aria-label", "Breadcrumb");
@@ -460,7 +305,6 @@
         skip.textContent = "Skip to content";
         skip.addEventListener("click", function () { content.focus({ preventScroll: true }); });
         document.body.insertBefore(skip, document.body.firstChild);
-        document.querySelectorAll(".contents > .textblock").forEach(addContents);
         document.addEventListener("keydown", function (event) {
             if (event.key !== "/" || event.defaultPrevented || event.ctrlKey || event.altKey ||
                 event.metaKey || event.isComposing || isEditor(event.target)) {

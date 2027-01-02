@@ -44,7 +44,6 @@ namespace studio {
 					return;
 				}
 				videos.Pass = VideoPass;
-				State->Videos.OpenNamed(store, {});
 				if (!held) {
 					videos.Stage.Advance(
 						store,

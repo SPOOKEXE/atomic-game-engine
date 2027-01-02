@@ -18,6 +18,17 @@ in each. `just heap-soak` is the client's, and cannot see a leak in a session or
 - Add an axis in `AllArrangements`, `Arrangement::Name` and the table it parses from, and nowhere else. The soak reads
   `--list-arrangements`, and `tests/Crossing.cpp` iterates the product.
 
+## The network lab
+
+- `netlab` runs whole games on simulated networks (`unified/NetworkLab.hpp`). `just network-lab` adds the parts that need
+  real servers. [The guide](../docs/engine/NETWORK_SIMULATION.md) says what each part proves.
+- A scenario asserts an outcome a player would notice. One that only reports numbers proves nothing.
+- Time is the scenario's own clock, and every scenario runs twice and must end with the same digest. Do not read a wall
+  clock in one, and do not walk an unordered container into the digest.
+- The profile goes on the client end only.
+- Its virtual clients are `loadtest`'s, so a crowd here and a crowd on a real server are the same code.
+- `tests/e2e/HostFailover.cpp` drives `mono.server` from outside. It asserts what came back and never when.
+
 ## Reports and contradictions
 
 - `unified/Reports.hpp` holds the types the modules define. Never copy fields into a local struct: a renamed field must

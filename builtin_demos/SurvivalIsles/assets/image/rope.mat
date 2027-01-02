@@ -1,0 +1,8 @@
+# Laid hemp.
+colour = rope.imagegraph#colour
+normal = rope.imagegraph#normal
+packed_pbr = rope.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

@@ -39,6 +39,11 @@ namespace engine::net::http {
 
 		// Poll-based timeout; zero disables it.
 		uint32_t IdlePolls = 0;
+
+		// Binds `127.0.0.1`, so only programs on this machine reach it.
+		//
+		// @since v0.28
+		bool LoopbackOnly = false;
 	};
 
 	// @since v0.9

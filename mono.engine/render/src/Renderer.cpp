@@ -1,25 +1,37 @@
 #include "DisplayColour.hpp"
+#include "RenderSettings.hpp"
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "groups/InstanceGroups.hpp"
+#include "impostor/PartImpostors.hpp"
+#include "interface/InterfaceKit.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "raytrace/RayScene.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "terrain/TerrainDevice.hpp"
+#include "upscale/Dlss.hpp"
+#include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/Config.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
@@ -62,6 +74,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -70,22 +83,20 @@
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <vulkan/vulkan.h>
 
 namespace engine::render {
 	namespace {
 		// @param sceneDepth The renderer's chosen depth format, which the graph's
 		// `D24S8` allocates in. See `DeviceFormat`.
-		DeviceCaps ProbeCapabilities(
-			SDL_GPUDevice *device,
-			const ShaderBinary &binary,
-			bool hasTimestamps,
-			SDL_GPUTextureFormat sceneDepth
-		) {
+		DeviceCaps
+		ProbeCapabilities(SDL_GPUDevice *device, bool hasTimestamps, SDL_GPUTextureFormat sceneDepth) {
 			DeviceCaps caps;
 			if (device == nullptr) {
 				return caps;
@@ -98,8 +109,6 @@ namespace engine::render {
 			caps.HasIndirectDraws = true;
 			caps.HasTimestamps = hasTimestamps;
 			caps.UnifiedQueue = true;
-			caps.PrefersMSL = binary.Form == resources::ShaderForm::Msl;
-			caps.MaxSamplersPerDraw = 10;
 			// SDL exposes no portable maximum-colour-target query. The renderer
 			// fills this only after its real eight-target G-buffer pipeline builds.
 			// A format query alone does not prove simultaneous attachment support.
@@ -141,6 +150,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::CollectTimings() {
+		bool closed = false, waiting = false;
 		for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; slot++) {
 			if (!Timestamps.Pending(slot)) {
 				continue;
@@ -148,8 +158,10 @@ namespace engine::render {
 			double times[VulkanTimestamps::MARKS]{};
 			uint32_t count = 0;
 			if (!Timestamps.Collect(slot, times, count)) {
+				waiting = true;
 				continue;
 			}
+			if (count > 1) Pace.Took(VulkanTimestamps::Between(times, 0, count - 1) / 1.0e6);
 
 			for (const PassMarks &marks : PendingMarks[slot]) {
 				if (marks.Opened >= count || marks.Closed >= count) {
@@ -174,7 +186,9 @@ namespace engine::render {
 				);
 			}
 			if (!PendingMarks[slot].empty()) {
+				CollectSubmissionRanges(Device);
 				core::GpuFrameGraph::EndDeviceFrame();
+				closed = true;
 			}
 			for (const CaptureTimingMarks &marks : PendingCaptureTimings[slot]) {
 				auto found = CaptureTimings.find(marks.Id);
@@ -201,6 +215,11 @@ namespace engine::render {
 			PendingMarks[slot].clear();
 			PendingCaptureTimings[slot].clear();
 		}
+		// What was submitted beside a frame waits for that frame, or the graph would drop it
+		// here. With no frame under way it would wait for nothing.
+		if (!closed && (GpuQueues.Active() || !waiting)) CollectSubmissionRanges(Device);
+		// This runs once a frame. Split queues close every frame they submit themselves.
+		if (!closed && !GpuQueues.Active()) core::GpuFrameGraph::SkipDeviceFrame();
 	}
 
 	void Renderer::Impl::CollectPreview() {
@@ -344,6 +363,10 @@ namespace engine::render {
 		Triangles += view.Triangles;
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
+		for (size_t depth = 0; depth < SurfacePassesByDepth.size(); ++depth) {
+			SurfacePassesByDepth[depth] += view.SurfacePassesByDepth[depth];
+			SurfacePixelsByDepth[depth] += view.SurfacePixelsByDepth[depth];
+		}
 		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;
@@ -439,20 +462,36 @@ namespace engine::render {
 		return State != nullptr ? gpu::MemoryByTag(State->Device) : std::vector<GpuMemoryTag>{};
 	}
 
+	GroundResidency Renderer::DrawnGround() const {
+		if (State == nullptr || State->Terrain == nullptr) return {};
+		const TerrainCounts &counts = State->Terrain->Counts();
+		return {counts.Chunks, counts.ChunksWaiting, counts.Bytes, counts.Settled, counts.FineWithin};
+	}
+
 	std::vector<AssetResidencyStatistics> Renderer::AssetResidencies() const {
-		std::unordered_map<uint32_t, AssetResidencyStatistics> merged;
+		std::unordered_map<uint64_t, AssetResidencyStatistics> merged;
 		if (State == nullptr) {
 			return {};
 		}
 
+		// One name may be a mesh and a texture, and several worlds may hold it.
+		const auto rowOf = [&](core::Name name, bool texture) -> AssetResidencyStatistics & {
+			AssetResidencyStatistics &found = merged[uint64_t(name.Id()) << 1 | uint64_t(texture)];
+			found.Name = name;
+			found.Texture = texture;
+			return found;
+		};
+		State->Meshes.EachResident([&](core::Name name, uint64_t bytes) {
+			rowOf(name, false).DeviceBytes += bytes;
+		});
+		State->Textures.EachResident([&](core::Name name, uint64_t bytes) {
+			rowOf(name, true).DeviceBytes += bytes;
+		});
 		for (const Impl::InstanceWorld &world : State->InstanceWorlds) {
 			for (const AssetInstanceRows &rows : world.Instances.AssetRows()) {
-				auto [found, inserted] = merged.try_emplace(rows.Mesh.Id());
-				if (inserted) {
-					found->second.Name = rows.Mesh;
-				}
-				found->second.ResidentInstances += rows.Resident;
-				found->second.StagedInstances += rows.Staged;
+				AssetResidencyStatistics &found = rowOf(rows.Mesh, false);
+				found.ResidentInstances += rows.Resident;
+				found.StagedInstances += rows.Staged;
 			}
 		}
 
@@ -467,7 +506,8 @@ namespace engine::render {
 			result.begin(),
 			result.end(),
 			[](const AssetResidencyStatistics &left, const AssetResidencyStatistics &right) {
-				return left.Name.Text() < right.Name.Text();
+				if (left.Name != right.Name) return left.Name.Text() < right.Name.Text();
+				return left.Texture < right.Texture;
 			}
 		);
 		return result;
@@ -553,6 +593,12 @@ namespace engine::render {
 		PumpCompute();
 		if (State->Device == nullptr) return false;
 		return State->BeginFrame();
+	}
+
+	void Renderer::EndTurn() {
+		RequireOwningThread("EndTurn");
+		if (State->FrameClaimed && State->Window != nullptr)
+			(void)SDL_WaitForGPUSwapchain(State->Device, State->Window);
 	}
 
 	bool Renderer::PollForFrame() {
@@ -652,10 +698,17 @@ namespace engine::render {
 			textureBudgetBytes == 0 ? TextureTable::MAXIMUM_BYTES : textureBudgetBytes;
 		State->StageProbe.Configure();
 
-		// One backend on every platform. Apple packages MoltenVK beside the
-		// executable, so it follows this same Vulkan and SPIR-V path.
+		// One backend on every platform. Apple packages MoltenVK with the program, so it
+		// follows this same Vulkan and SPIR-V path. A program that ships as one file has
+		// it among the files it unpacked.
 #if defined(__APPLE__)
-		SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, "@executable_path/libMoltenVK.dylib");
+		const std::filesystem::path moltenVk = core::Paths::Assets() / "libMoltenVK.dylib";
+		std::error_code absent;
+		SDL_SetHint(
+			SDL_HINT_VULKAN_LIBRARY,
+			std::filesystem::exists(moltenVk, absent) ? moltenVk.c_str()
+													  : "@executable_path/libMoltenVK.dylib"
+		);
 #endif
 		// **Retried, because creating a logical device can fail for a moment and
 		// then succeed.** Several processes opening Vulkan devices at once, as
@@ -663,25 +716,37 @@ namespace engine::render {
 		// logical device" from a driver that has the capacity a few
 		// milliseconds later. Four attempts over about a third of a second
 		// cost nothing when the first one works.
+		// A game brings its own shaders, and an index past a bound buffer reads
+		// other memory of this process unless the device checks it. Every Vulkan
+		// device has the feature. `vulkan_api_version` is SDL's own default.
+		VkPhysicalDeviceFeatures checkedAccess{};
+		checkedAccess.robustBufferAccess = VK_TRUE;
+		SDL_GPUVulkanOptions vulkanOptions{};
+		vulkanOptions.vulkan_api_version = VK_API_VERSION_1_0;
+		vulkanOptions.vulkan_10_physical_device_features = &checkedAccess;
 		const auto createDevice = [&] {
-			if (GpuQueueBatch::Requested()) {
-				const auto properties = SDL_CreateProperties();
-				SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
-				SDL_SetBooleanProperty(
-					properties,
-					SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
-					(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0
-				);
-				SDL_SetBooleanProperty(
-					properties,
-					SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
-					(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0
-				);
+			const auto properties = SDL_CreateProperties();
+			SDL_SetStringProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+			SDL_SetBooleanProperty(properties, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+			SDL_SetBooleanProperty(
+				properties,
+				SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
+				(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_SPIRV) != 0
+			);
+			SDL_SetBooleanProperty(
+				properties,
+				SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN,
+				(SUPPORTED_SHADER_FORMATS & SDL_GPU_SHADERFORMAT_MSL) != 0
+			);
+			SDL_SetPointerProperty(
+				properties, SDL_PROP_GPU_DEVICE_CREATE_VULKAN_OPTIONS_POINTER, &vulkanOptions
+			);
+			if (GpuQueueBatch::Requested())
 				SDL_SetBooleanProperty(properties, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, true);
-				State->Device = SDL_CreateGPUDeviceWithProperties(properties);
-				SDL_DestroyProperties(properties);
-			} else
-				State->Device = SDL_CreateGPUDevice(SUPPORTED_SHADER_FORMATS, false, "vulkan");
+			AdaptDevice(properties);
+			AskForDlss(properties);
+			State->Device = SDL_CreateGPUDeviceWithProperties(properties);
+			SDL_DestroyProperties(properties);
 		};
 		constexpr int DEVICE_ATTEMPTS = 4;
 		for (int attempt = 1; attempt <= DEVICE_ATTEMPTS; attempt++) {
@@ -704,6 +769,7 @@ namespace engine::render {
 		// shader is created. `docs/DEFERRED.md` D00001's guess at what would
 		// break first on a Mac was this line naming SPIR-V and nothing else.
 		State->Binary = ShaderBinaryFor(State->Device);
+		OpenDlss(State->Device);
 		State->Graphics.Open(State->Device);
 		State->MeshDeform = std::make_unique<MeshDeformStage>(State.get());
 
@@ -742,6 +808,7 @@ namespace engine::render {
 
 		const char *driver = SDL_GetGPUDeviceDriver(State->Device);
 		State->Backend = driver ? driver : "unknown";
+		if (State->Backend == "webgpu") State->TargetBlock = 1;
 		const bool hasTimestamps = State->Timestamps.Probe(State->Device);
 		if (hasTimestamps) {
 			(void)State->SurfaceVisibility.Probe(State->Timestamps);
@@ -756,7 +823,16 @@ namespace engine::render {
 		// texture.** The viewport's buffer is only ever a target, but the
 		// shadow map is sampled as well, and a second format for the shadow map
 		// would be a second thing that has to agree with the shadow pipeline.
+		//
+		// `render.depth-format` set to `D24` or `D16` plays a device that has nothing finer.
+		const std::string finest = core::Config::Read(settings::DEPTH_FORMAT).Text;
+		const bool coarse = finest == "D16";
+		const bool middling = finest == "D24";
+		if (!coarse && !middling && finest != settings::DEPTH_FORMAT.Default)
+			ENGINE_WARN("render.depth-format is '{}', which is not D32, D24 or D16", finest);
 		State->DepthFormat = ChooseDepthFormat([&](SDL_GPUTextureFormat format) {
+			if (format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT && (coarse || middling)) return false;
+			if (format == SDL_GPU_TEXTUREFORMAT_D24_UNORM && coarse) return false;
 			return SDL_GPUTextureSupportsFormat(
 				State->Device,
 				format,
@@ -764,12 +840,14 @@ namespace engine::render {
 				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
 			);
 		});
-		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps, State->DepthFormat);
+		// The pipelines of shadow maps are made before the first map is, for the format that
+		// `ReadImageFormats` starts from too.
+		State->ShadowFormat = State->DepthFormat;
+		State->Caps = ProbeCapabilities(State->Device, hasTimestamps, State->DepthFormat);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
-			const char *mode = std::getenv("MONO_GPU_QUEUES");
 			State->Caps.UnifiedQueue =
-				mode == nullptr || std::string_view(mode) != "parallel" ||
+				core::Config::Read(settings::GPU_QUEUES).Text != settings::QUEUES_PARALLEL ||
 				(queues->Queue[ATOMIC_GPU_QUEUE_COMPUTE] == queues->Queue[ATOMIC_GPU_QUEUE_GRAPHICS] &&
 				 queues->Queue[ATOMIC_GPU_QUEUE_TRANSFER] == queues->Queue[ATOMIC_GPU_QUEUE_GRAPHICS]);
 		}
@@ -950,6 +1028,7 @@ namespace engine::render {
 		State->ReportPortalImportUsage();
 		State->SurfaceVisibility.Shutdown();
 		State->Timestamps.Shutdown();
+		ReleaseSubmissionRanges(device);
 		if (State->Preview.Fence != nullptr) {
 			SDL_ReleaseGPUFence(device, State->Preview.Fence);
 			State->Preview.Fence = nullptr;
@@ -962,6 +1041,7 @@ namespace engine::render {
 		// **Before the pipelines they were derived from**, which costs nothing
 		// and reads in the order the objects were built. `SDL_WaitForGPUIdle`
 		// above is what makes releasing any of this safe.
+		State->EndAhead();
 		State->ReleaseShaderVariants();
 		State->ReleaseAllGraphState();
 		State->ReleaseLod();
@@ -989,8 +1069,16 @@ namespace engine::render {
 			SDL_ReleaseGPUComputePipeline(device, State->EnvironmentCloudCompute);
 			State->EnvironmentCloudCompute = nullptr;
 		}
+		if (State->PlanetEnvironmentCompute != nullptr) {
+			SDL_ReleaseGPUComputePipeline(device, State->PlanetEnvironmentCompute);
+			State->PlanetEnvironmentCompute = nullptr;
+		}
 		State->SunShadows.Release(device);
 		State->LocalShadowAtlases.Release(device);
+		// Lent to passes that may still be there, which find it without a device.
+		for (const Impl::LentInterface &lent : State->InterfaceKits)
+			lent.Kit->Close();
+		State->InterfaceKits.clear();
 		if (State->InterfaceImage.Texture) {
 			gpu::ReleaseTexture(device, State->InterfaceImage.Texture);
 			State->InterfaceImage = {};
@@ -1001,20 +1089,31 @@ namespace engine::render {
 		if (State->ShadowSampler) {
 			SDL_ReleaseGPUSampler(device, State->ShadowSampler);
 		}
-		for (Impl::SurfaceBank &bank : State->SurfaceBanks)
-			State->ReleaseSurfaces(bank);
+		for (const std::unique_ptr<Impl::SurfaceBank> &bank : State->SurfaceBanks)
+			if (bank != nullptr) State->ReleaseSurfaces(*bank);
 		State->SurfaceBanks.clear();
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, reflections, highlights and adornments, the
-		// same way and for the same reason.
+		// Rain maps, wetness states, water, reflections, bounced light, masks, highlights, decals and
+		// adornments, the same way and for the same reason.
 		State->Rain.reset();
+		State->Water.reset();
 		State->Reflections.reset();
+		State->Bounces.reset();
 		State->Highlights.reset();
+		State->Decals.reset();
+		State->RowMask.reset();
+		State->SunPicks.reset();
+		State->FineSunPicks.reset();
+		State->ClearCasters.reset();
+		State->ClearSeen.reset();
 		State->Adornments.reset();
-		State->HighlightMaskPipelines = {};
-		State->PackedHighlightMaskPipelines = {};
+		State->InstanceMaskPipelines = {};
+		State->PackedInstanceMaskPipelines = {};
+		State->Temporal.reset();
+		State->VelocityPipeline = {};
+		State->PackedVelocityPipeline = {};
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}
@@ -1099,17 +1198,31 @@ namespace engine::render {
 		if (State->FallbackTexture) {
 			gpu::ReleaseTexture(device, State->FallbackTexture);
 		}
+		if (State->NoCrowns) gpu::ReleaseBuffer(device, State->NoCrowns);
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
+		ReleaseGroups(*State);
+		ReleaseFoliage(*State);
+		ReleaseTerrain(*State);
+		ReleasePartImpostors(*State);
+		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
+		if (State->Pieces) State->Pieces->Release(device);
+		if (State->PieceShapes) State->PieceShapes->Release(device);
+		State->CoatRows.Release();
+		State->LodRows.Release();
+		State->CaptureRows.Release();
+		for (auto &[key, strand] : State->Strands)
+			if (strand.Texture != nullptr) gpu::ReleaseTexture(device, strand.Texture);
 		if (State->OverlayTexture) {
 			gpu::ReleaseTexture(device, State->OverlayTexture);
 		}
 		if (State->OverlayTransfer) {
 			gpu::ReleaseTransferBuffer(device, State->OverlayTransfer);
 		}
+		State->Glow.Release(device);
 		if (State->CloudDensityBuffer) {
 			gpu::ReleaseBuffer(device, State->CloudDensityBuffer);
 		}
@@ -1127,6 +1240,7 @@ namespace engine::render {
 			SDL_ReleaseWindowFromGPUDevice(device, State->Window);
 		}
 		State->ReleaseHeadlessFrames();
+		gpu::ReleaseParkedTargets(device);
 		State->GpuQueues.ReleaseForDeviceDestruction();
 		gpu::ForgetDevice(device);
 		for (auto *shader : State->PipelineShaders)
@@ -1198,8 +1312,14 @@ namespace engine::render {
 		const auto sameWorld = [world, name](const auto &resident) {
 			return resident.Id == world && resident.Name == name;
 		};
+		std::erase_if(State->EyeTracks, [&](const auto &track) {
+			return track.second.World == world && track.second.WorldName == name;
+		});
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
+		ForgetGroups(*State, world, name);
+		ForgetFoliage(*State, world, name);
+		ForgetTerrain(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;
@@ -1223,6 +1343,7 @@ namespace engine::render {
 				  &pool.States,
 				  &pool.Work,
 				  &pool.EmitWork,
+				  &pool.Births,
 				  &pool.Params,
 				  &pool.Curves,
 				  &pool.EmitterRuntime,
@@ -1238,6 +1359,7 @@ namespace engine::render {
 				 {&pool.StateStaging,
 				  &pool.WorkStaging,
 				  &pool.EmitWorkStaging,
+				  &pool.BirthStaging,
 				  &pool.ParamStaging,
 				  &pool.CurveStaging,
 				  &pool.EmitterRuntimeStaging}) {

@@ -10,6 +10,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/weather/Consumers.hpp>
 #include <engine/weather/Overhead.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <optional>
 #include <span>
@@ -39,6 +40,26 @@ namespace engine::render {
 		//@}
 	};
 
+	// What the clouds of a planet drop on one camera. It follows `scene::PlanetWeather` at the eye within
+	// a few seconds, so nothing begins or ends at once.
+	struct PlanetFall {
+		// Millimetres of water an hour.
+		float Rain = 0.0f, Snow = 0.0f;
+		// The way it falls, of length one.
+		core::Vector3 Along{0.0f, -1.0f, 0.0f};
+		// The eye of the last frame from the world's zero, and that world and its seconds.
+		//@{
+		world::WorldPoint Eye;
+		uint64_t World = 0;
+		double Seconds = 0.0;
+		//@}
+		// Whether `WeatherEffectsFrame::Precipitation` is what falls here, or nothing for want of open sky.
+		bool Collected = false;
+		bool Falls() const {
+			return Rain + Snow > 0.0f;
+		}
+	};
+
 	// One reusable camera packet. Cache keys describe derived presentation work.
 	struct WeatherEffectsFrame {
 		// Separate weather population preserves an authored generic particle field.
@@ -53,6 +74,7 @@ namespace engine::render {
 		std::optional<scene::VolumeState> Fog;
 		// Sky light lost to the cloud overhead, already applied to `Lighting`.
 		SkyShade Shade;
+		PlanetFall Fall;
 		// Last rebuilt semantic packet and camera/geometry cache keys.
 		//@{
 		uint64_t Signature = 0;
@@ -60,6 +82,9 @@ namespace engine::render {
 		uint64_t Tick = 0;
 		uint64_t Epoch = 0;
 		uint64_t Geometry = 0;
+		// The rows `Geometry` was read from, and their `View::InstanceRevision`.
+		std::span<const scene::DrawInstance> GeometryRows;
+		uint64_t GeometryRevision = 0;
 		uint32_t Definition = 0;
 		core::Vector3 CentreMetres;
 		//@}

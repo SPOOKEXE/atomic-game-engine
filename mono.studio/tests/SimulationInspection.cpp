@@ -108,6 +108,32 @@ TEST_CASE("simulation inspection reads characters, animators and joints", "[stud
 		CHECK(tracks[0].Clip == Name("Walk"));
 		CHECK(tracks[0].Row.Weight == 0.5f);
 		CHECK(DescribePriority(tracks[0].Row.Priority) == "Movement");
+
+		// What sits beside the tracks is read from anywhere in the character.
+		CHECK(InspectMotion(scene.World, humanoid).Empty());
+		const Entity matcher = scene.World.CreateInstance(Classes::Find(Name("MotionMatcher")), "Matcher");
+		REQUIRE(scene.World.SetParent(matcher, animator));
+		scene.World.Set(matcher, state);
+		engine::scene::MotionMatcherState searched;
+		searched.Searches = 3;
+		searched.Cost = 0.5f;
+		scene.World.Set(matcher, searched);
+		const Entity feet = scene.World.CreateInstance(Classes::Find(Name("FootLockController")), "Feet");
+		REQUIRE(scene.World.SetParent(feet, animator));
+		const Entity face = scene.World.CreateInstance(Classes::Find(Name("FaceController")), "Face");
+		REQUIRE(scene.World.SetParent(face, animator));
+		scene.World.GetMutable<engine::scene::FaceController>(face)->Expression = Name("Smile");
+		const MotionView motion = InspectMotion(scene.World, humanoid);
+		REQUIRE(motion.Matchers.size() == 1);
+		CHECK(motion.Matchers[0].Clip == Name("Walk"));
+		CHECK(motion.Matchers[0].State.Searches == 3);
+		REQUIRE(motion.Feet.size() == 1);
+		CHECK_FALSE(motion.Feet[0].Held[0]);
+		REQUIRE(motion.Faces.size() == 1);
+		CHECK(motion.Faces[0].Expression == Name("Smile"));
+		CHECK_FALSE(motion.Faces[0].Speech);
+		// A folder is not walked for the characters in it.
+		CHECK(InspectMotion(scene.World, WorkspaceOf(scene.World)).Empty());
 	}
 
 	SECTION("the joint count reads against the cap and marks the joints left out") {

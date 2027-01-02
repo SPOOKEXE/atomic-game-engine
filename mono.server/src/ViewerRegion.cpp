@@ -1,5 +1,6 @@
 #include "ViewerRegion.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -68,6 +69,7 @@ namespace server {
 		Mouths.clear();
 		for (const auto &route : routes)
 			Mouths.push_back(route.MouthFrame.Position);
+		if (!Mouths.empty()) ENGINE_DELTA("server.viewers.survey");
 		Found.clear();
 		const Entity workspace = engine::scene::WorkspaceOf(store);
 		if (!Mouths.empty() && workspace != engine::ecs::NULL_ENTITY)

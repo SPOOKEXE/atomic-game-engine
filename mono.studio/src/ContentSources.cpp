@@ -1,7 +1,9 @@
 #include <engine/assets/LocalStore.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Log.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -116,6 +118,7 @@ namespace studio {
 		if (const auto key = engine::assets::PublicKey::FromHex(publisher)) {
 			settings.Publisher = *key;
 		}
+		settings.Packaged = engine::assets::PackagedRoot();
 		// **`AllowedHosts` is deliberately left empty here.** That check exists
 		// for a source list a *server* sent, where fetching from a hostile host
 		// is a request-forgery primitive - and this list is one a person typed
@@ -169,6 +172,10 @@ namespace studio {
 		out << "cache = " << CachePath.generic_string() << "\n";
 		out << "publisher = " << PublisherKey << "\n";
 		out << "memory-only = " << (MemoryOnly ? "on" : "off") << "\n";
+		for (const engine::assets::DeliveryProfile profile : CookProfiles) {
+			out << "cook-profile = " << engine::assets::Describe(profile) << "\n";
+		}
+		out << "cook-mesh-lods = " << (CookMeshLods ? "on" : "off") << "\n";
 
 		for (const std::filesystem::path &folder : RawFolders) {
 			out << "raw = " << folder.generic_string() << "\n";
@@ -201,6 +208,8 @@ namespace studio {
 		// answer - a store that quietly started collecting baked copies of
 		// somebody's art folder would be the wrong way to be wrong.
 		MemoryOnly = true;
+		CookProfiles.clear();
+		CookMeshLods = false;
 
 		std::string line;
 		while (std::getline(in, line)) {
@@ -231,6 +240,18 @@ namespace studio {
 				// Anything unrecognised reads as on, which is the answer that
 				// writes nothing to somebody's disk.
 				MemoryOnly = value != "off";
+				continue;
+			}
+			if (key == "cook-profile") {
+				const auto profile = engine::assets::DeliveryProfileOf(value);
+				if (profile && *profile != engine::assets::DeliveryProfile::Base &&
+					std::find(CookProfiles.begin(), CookProfiles.end(), *profile) == CookProfiles.end()) {
+					CookProfiles.push_back(*profile);
+				}
+				continue;
+			}
+			if (key == "cook-mesh-lods") {
+				CookMeshLods = value == "on";
 				continue;
 			}
 			const bool escaped = key == "source-v2";

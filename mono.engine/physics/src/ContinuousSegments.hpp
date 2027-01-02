@@ -21,6 +21,7 @@
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -81,9 +82,16 @@ namespace engine::physics {
 		core::Vector3 GravityAhead;
 		core::Vector3 Gravity;
 
-		// The part of a body's gravity it has not fallen under yet.
-		core::Vector3 GravityLeft(float seconds) const {
-			return GravityAhead - Gravity * seconds;
+		// Where the pull depends on the place or on the body: what to ask, and for how
+		// many seconds the bodies carry it when the step begins. Null in a flat world,
+		// where the two above say it all.
+		const scene::WorldGravity *Pulls = nullptr;
+		float SecondsAhead = 0.0f;
+
+		// The part of its gravity that `body`, now at `place`, has not fallen under yet.
+		core::Vector3 GravityLeft(ecs::Entity body, const core::Vector3 &place, float seconds) const {
+			if (Pulls == nullptr) return GravityAhead - Gravity * seconds;
+			return scene::WeightOf(Store, *Pulls, body, place).Pull * (SecondsAhead - seconds);
 		}
 	};
 

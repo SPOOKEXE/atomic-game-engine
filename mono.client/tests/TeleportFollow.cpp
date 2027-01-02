@@ -31,6 +31,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("client.teleport-follow")
@@ -133,6 +134,12 @@ end)
 		 "--mcp-port",
 		 "-1"}
 	));
+	// The client below dials once. The server is up when it holds its port.
+	const auto listeningBy = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+	while (net::MakeUdpTransport(port) != nullptr && server.Poll().Alive() &&
+		   std::chrono::steady_clock::now() < listeningBy)
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	REQUIRE(server.Poll().Alive());
 
 	LogWatch watch;
 	client::Client player;

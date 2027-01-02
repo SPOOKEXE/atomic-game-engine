@@ -8,11 +8,13 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "portal/WormholeLens.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/render/Renderer.hpp>
 
 #include <SDL3/SDL_gpu.h>
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 #include <array>
@@ -20,8 +22,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <span>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::render {
 	struct RecordingState {
@@ -36,6 +41,8 @@ namespace engine::render {
 		PassActivity Activity;
 		// The sun in clip space, which the god-ray pass marches towards.
 		glm::vec4 GodRayClip{};
+		// How much of the shafts a sun outside the frame still throws: 1 inside it.
+		float GodRayShare = 0.0f;
 
 		// By resource, the image a node handed on instead of copying.
 		std::span<Impl::NamedTexture> ForwardedTextures;
@@ -58,6 +65,11 @@ namespace engine::render {
 		// These describe products recorded for this view, not canonical world state.
 		bool WeatherFallbackApplied = false;
 		bool WeatherIntegrationRecorded = false;
+		// Marches this view's weather again up to another depth image of the given size, into the
+		// two images after it. Returns the share of them it filled, or 0. Empty without weather.
+		std::function<
+			glm::vec2(SDL_GPUTexture *depth, glm::uvec2 size, SDL_GPUTexture *light, SDL_GPUTexture *depths)>
+			WeatherBefore;
 
 		// What the world, the window and the depth are drawn onto: the first pass
 		// to reach a target clears it and everything after loads.
@@ -101,8 +113,38 @@ namespace engine::render {
 		// Whether the frame's uploads, which run once from the first node that needs
 		// them, have recorded.
 		bool UploadsRecorded = false;
+		// Whether rays lit this view's picture, which leaves some noise in it.
+		bool LightTraced = false;
+		// Whether rays have found what is seen at this view's glass.
+		bool GlassTraced = false;
+		// For each part the `transparent` pass draws, the turn of the water that is drawn over it,
+		// see `InTurns`, or `NO_WATER`. Empty where water covers none. Those with a turn are in the
+		// picture that water is seen through, and the pass leaves them out.
+		//@{
+		static constexpr uint8_t NO_WATER = 0xFF;
+		std::vector<uint8_t> UnderWater;
+		//@}
+		// The signs of a view that shows mouths, see `ViewRecording::SignsBeforeMouths`.
+		struct MouthSigns {
+			// Those on screen, in the order they are drawn in.
+			std::vector<MouthInWay> Mouths;
+			// For each of them and once more, whether a sign waits to be drawn before it.
+			std::vector<uint8_t> Waiting;
+			// Where the parts of the bodies in a throat are.
+			std::vector<core::Vector3> Riders;
+		};
+		std::optional<MouthSigns> SignsAtMouths;
+		// Whether the mouths of this view are drawn, after which none of its signs waits for them.
+		bool MouthsDrawn = false;
 		// Whether an authored pass of this view has drawn, which empties the images
 		// the passes name before the first one does.
 		bool PassImagesCleared = false;
+		// An authored pass that is about to draw.
+		struct AuthoredPass {
+			const scene::ResolvedPass *Pass;
+			const Impl::PassVariant *Variant;
+		};
+		// Those that wait for the upscaler, in order; see `RenderPass::ScreenFixed`.
+		std::vector<AuthoredPass> LatePasses;
 	};
 }

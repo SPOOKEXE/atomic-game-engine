@@ -5,6 +5,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/ecs/Time.hpp>
@@ -99,6 +100,101 @@ namespace engine::ecs {
 				}
 			}
 			return true;
+		}
+
+		// Whether every walk of a restored tree ends.
+		//
+		// Parents and siblings are walked everywhere on the promise that this
+		// process linked them. Links out of a stream made no such promise: a
+		// parent that is its own ancestor, or a sibling list that rejoins itself,
+		// hangs the first system that walks it.
+		//
+		// A link to something that is not here is allowed, because a slice of a
+		// world and a world that destroyed a child both hold some, and every walk
+		// stops at one.
+		bool TreeIsSound(const StoreState &state) {
+			const ComponentId hierarchy = Components::Assigned<Hierarchy>();
+			if (!hierarchy.IsValid()) return true;
+
+			// One flat index per row that has a node, by its table's first.
+			std::vector<size_t> first(state.Tables.size(), 0);
+			std::vector<const Column *> columns(state.Tables.size(), nullptr);
+			size_t count = 0;
+			for (size_t table = 0; table < state.Tables.size(); table++) {
+				first[table] = count;
+				columns[table] = state.Tables[table].Find(hierarchy);
+				if (columns[table] != nullptr) count += state.Tables[table].Rows();
+			}
+			struct Place {
+				// Not a named constant of this function: MSVC refuses `{}` in the
+				// lambda below when a default names one.
+				size_t Flat = std::numeric_limits<size_t>::max();
+				const Hierarchy *Node = nullptr;
+			};
+			const auto find = [&](Entity entity) -> Place {
+				const EntityId key = EntityId::Of(entity);
+				const EntityLocation *at =
+					entity == NULL_ENTITY ? nullptr : state.Directory.Locate(key.Index, key.Generation);
+				if (at == nullptr || at->Archetype == EntityLocation::NO_ARCHETYPE ||
+					columns[at->Archetype] == nullptr)
+					return {};
+				return {
+					first[at->Archetype] + at->Row,
+					static_cast<const Hierarchy *>(columns[at->Archetype]->At(at->Row))
+				};
+			};
+
+			// 0 not seen, 1 on the walk being made, 2 known to reach a root.
+			std::vector<uint8_t> climbed(count, 0);
+			std::vector<bool> listed(count, false);
+			std::vector<size_t> walk;
+			for (size_t table = 0; table < state.Tables.size(); table++) {
+				if (columns[table] == nullptr) continue;
+				for (size_t row = 0; row < state.Tables[table].Rows(); row++) {
+					const Entity self = state.Tables[table].EntityAt(row);
+					const Place start = find(self);
+					const Hierarchy &node = *start.Node;
+
+					const Place next = find(node.NextSibling);
+					if (next.Node != nullptr &&
+						(next.Node->PreviousSibling != self || next.Node->Parent != node.Parent))
+						return false;
+					const Place head = find(node.FirstChild);
+					if (head.Node != nullptr &&
+						(head.Node->Parent != self || find(head.Node->PreviousSibling).Node != nullptr))
+						return false;
+					const Place tail = find(node.LastChild);
+					if (tail.Node != nullptr &&
+						(tail.Node->Parent != self || find(tail.Node->NextSibling).Node != nullptr))
+						return false;
+
+					walk.clear();
+					Place at = start;
+					while (at.Node != nullptr && climbed[at.Flat] == 0) {
+						climbed[at.Flat] = 1;
+						walk.push_back(at.Flat);
+						at = find(at.Node->Parent);
+					}
+					if (at.Node != nullptr && climbed[at.Flat] == 1) return false;
+					for (const size_t flat : walk)
+						climbed[flat] = 2;
+				}
+			}
+
+			// Each next names one previous, so a list can only fail to end by
+			// closing on itself, and a ring is the one shape with no first row.
+			for (size_t table = 0; table < state.Tables.size(); table++) {
+				if (columns[table] == nullptr) continue;
+				for (size_t row = 0; row < state.Tables[table].Rows(); row++) {
+					Place at = find(state.Tables[table].EntityAt(row));
+					if (find(at.Node->PreviousSibling).Node != nullptr) continue;
+					while (at.Node != nullptr) {
+						listed[at.Flat] = true;
+						at = find(at.Node->NextSibling);
+					}
+				}
+			}
+			return std::find(listed.begin(), listed.end(), false) == listed.end();
 		}
 
 		// Keep the receiver's local branches separate from the incoming sibling
@@ -382,6 +478,9 @@ namespace engine::ecs {
 		std::vector<uint32_t> resourceKeys;
 		resourceKeys.reserve(state.Resources.Size());
 		for (const auto &entry : state.Resources.Entries()) {
+			// Who reads the journal is not part of the world. A world a client
+			// watches saves the bytes of one that nobody does.
+			if (entry.Index == Components::Assigned<MembershipJournal>().Index) continue;
 			resourceKeys.push_back(entry.Index);
 		}
 		std::sort(resourceKeys.begin(), resourceKeys.end(), [](uint32_t left, uint32_t right) {
@@ -715,6 +814,7 @@ namespace engine::ecs {
 			const uint32_t tableCount = reader.ReadUInt32();
 			for (uint32_t index = 0; index < tableCount && !reader.Failed(); index++) {
 				const uint32_t members = reader.ReadUInt32();
+				if (members > reader.Remaining() / sizeof(uint32_t)) return refuse();
 				std::vector<ComponentId> ids;
 				ids.reserve(members);
 				for (uint32_t member = 0; member < members && !reader.Failed(); member++) {
@@ -745,8 +845,22 @@ namespace engine::ecs {
 				const Archetype &restored = state.Tables.back();
 				for (size_t row = 0; row < restored.Rows(); row++) {
 					const EntityId key = EntityId::Of(restored.EntityAt(row));
+					// A row for a handle the directory does not hold, or a second
+					// row for one it does, leaves a table and the directory
+					// disagreeing about an entity, and every reader of one trusts
+					// the other.
+					const EntityLocation *held = state.Directory.Locate(key.Index, key.Generation);
+					if (held == nullptr || held->Archetype != EntityLocation::NO_ARCHETYPE) {
+						ENGINE_ERROR("store '{}': snapshot has a row its directory does not.", name);
+						return refuse();
+					}
 					state.Directory.Relocate(key.Index, EntityLocation{table, static_cast<uint32_t>(row)});
 				}
+			}
+
+			if (!TreeIsSound(state)) {
+				ENGINE_ERROR("store '{}': snapshot has a tree that does not close.", name);
+				return refuse();
 			}
 
 			const uint32_t resourceCount = reader.ReadUInt32();
@@ -945,6 +1059,23 @@ namespace engine::ecs {
 		for (const LocalBranch branch : localBranches)
 			IsolateLocalBranch(state, branch, hierarchy);
 
+		// Whole rows are written below, links and all, so who watches the tree is told
+		// afterwards what has another parent than it had.
+		std::vector<std::pair<Entity, Entity>> parents;
+		if (mode == ApplyMode::Authoritative && state.WatchTree && hierarchy.IsValid()) {
+			parents.reserve(incoming.size());
+			for (const Entity entity : incoming) {
+				const EntityId key = EntityId::Of(entity);
+				const Hierarchy *node = state.Directory.Alive(key.Index, key.Generation)
+											? HierarchyOf(state, entity, hierarchy)
+											: nullptr;
+				parents.emplace_back(entity, node == nullptr ? NULL_ENTITY : node->Parent);
+			}
+			std::sort(parents.begin(), parents.end(), [](const auto &left, const auto &right) {
+				return left.first.Id < right.first.Id;
+			});
+		}
+
 		// --- entities here that the snapshot does not mention ---
 		if (mode == ApplyMode::Authoritative) {
 			std::vector<Entity> stale;
@@ -968,6 +1099,14 @@ namespace engine::ecs {
 					}
 				}
 			}
+			// An entity without a component is in no table. A replica has one when
+			// its creation arrived and none of its rows did.
+			EachLive(state.Directory, [&](Entity entity) {
+				const EntityId key = EntityId::Of(entity);
+				if (state.Directory.Locate(key.Index)->Archetype == EntityLocation::NO_ARCHETYPE &&
+					!SparseSet::IsPredicted(key.Index) && !scratch.Directory.Alive(key.Index, key.Generation))
+					stale.push_back(entity);
+			});
 			for (const Entity entity : stale) {
 				// Out of the tree before out of the directory, exactly as
 				// `Store::Destroy` does it. See `DetachFromTree`: freeing a row
@@ -1073,6 +1212,21 @@ namespace engine::ecs {
 					continue;
 				}
 				const Column *column = scratch.Tables[from.Archetype].Find(id);
+				if (id == hierarchy) {
+					// Only links the snapshot was checked with. One that names
+					// nothing there could name an instance of the receiver's own.
+					Hierarchy links = *static_cast<const Hierarchy *>(column->At(from.Row));
+					for (Entity *link :
+						 {&links.Parent,
+						  &links.FirstChild,
+						  &links.LastChild,
+						  &links.NextSibling,
+						  &links.PreviousSibling}) {
+						if (HierarchyOf(scratch, *link, hierarchy) == nullptr) *link = NULL_ENTITY;
+					}
+					SetComponent(state, entity, id, &links);
+					continue;
+				}
 				SetComponent(state, entity, id, column->At(from.Row));
 			}
 		}
@@ -1095,6 +1249,13 @@ namespace engine::ecs {
 
 		for (const LocalBranch branch : localBranches)
 			RestoreLocalBranch(state, branch, hierarchy);
+
+		for (const auto &[entity, was] : parents) {
+			const Hierarchy *node = HierarchyOf(state, entity, hierarchy);
+			const Entity now = node == nullptr ? NULL_ENTITY : node->Parent;
+			if (now == was) continue;
+			state.EachTreeList([&](std::vector<TreeChange> &list) { list.push_back({entity, was, now}); });
+		}
 
 		// --- resources and the clock ---
 		PreserveLocalAttributes(state, scratch);

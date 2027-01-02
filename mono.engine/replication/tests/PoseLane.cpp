@@ -6,6 +6,7 @@
 // world has gone still.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/HeapProfile.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -255,6 +256,45 @@ TEST_CASE("pose lane slots bind again when entities come and go", "[replication]
 		served.RequireParity(entities);
 	}
 	CHECK(served.Lane->Replica_.Stats().PoseMisses == 0);
+}
+
+// A shard mints from a block of its own, and a handle from another machine can be the last of one.
+TEST_CASE("a pose slot costs the same for any entity index", "[replication][pose-lane]") {
+	using engine::core::HeapProfile;
+	Served served;
+	REQUIRE(served.World.SplitHandles(1));
+	std::vector<Entity> entities;
+	for (const uint64_t index : {uint64_t{0x05FF'FFFF}, uint64_t{0x0700'0000}, uint64_t{0x7FFF'FFFF}}) {
+		const Entity entity{(uint64_t{1} << 32) | index};
+		REQUIRE(served.World.CreateAt(entity));
+		served.World.Set<Pose>(entity, Pose{4.0f, 1.0f, 0.0f, 7});
+		entities.push_back(entity);
+	}
+
+	served.Join();
+	// The stores of both ends have their records up to the last index by then.
+	for (int tick = 0; tick < 20; tick++)
+		served.Tick();
+	const int64_t before = HeapProfile::Totals().LiveBytes;
+	for (int tick = 0; tick < 20; tick++) {
+		Move(served, entities);
+		served.Tick();
+		served.RequireParity(entities);
+	}
+	CHECK(served.Lane->Replica_.Stats().Poses > 0);
+	// One list up to the index was 64 MB for each client.
+	if (HeapProfile::IsCompiledIn()) CHECK(HeapProfile::Totals().LiveBytes - before < 8 << 20);
+
+	served.World.Destroy(entities.back());
+	const Entity again{(uint64_t{2} << 32) | 0x7FFF'FFFF};
+	REQUIRE(served.World.CreateAt(again));
+	served.World.Set<Pose>(again, Pose{9.0f, 1.0f, 0.0f, 3});
+	entities.back() = again;
+	for (int tick = 0; tick < 20; tick++) {
+		Move(served, entities);
+		served.Tick();
+	}
+	served.RequireParity(entities);
 }
 
 TEST_CASE("pose lane converges to the generic path through loss and reordering", "[replication][pose-lane]") {

@@ -56,6 +56,10 @@ namespace engine::scene {
 		settings.LookaheadSeconds =
 			StreamingClamp(settings.LookaheadSeconds, 0.0f, 10.0f, defaults.LookaheadSeconds);
 		settings.GraceSeconds = StreamingClamp(settings.GraceSeconds, 0.0f, 600.0f, defaults.GraceSeconds);
+		settings.PlaceholderFade =
+			StreamingClamp(settings.PlaceholderFade, 0.0f, 10.0f, defaults.PlaceholderFade);
+		settings.FarPlaceholderRange =
+			StreamingClamp(settings.FarPlaceholderRange, 0.0f, RANGE, defaults.FarPlaceholderRange);
 		settings.MaximumActiveCells =
 			std::clamp(settings.MaximumActiveCells, 1, static_cast<int32_t>(CELLS_PER_WORLD));
 		settings.ActivationsPerTick = std::clamp(settings.ActivationsPerTick, 1, 1'024);

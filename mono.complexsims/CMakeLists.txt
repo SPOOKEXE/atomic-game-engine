@@ -100,7 +100,7 @@ if(NOT MSVC)
 	target_compile_options(complexsims_lab PRIVATE -Wall -Wextra)
 endif()
 
-# The Spring trampoline firing probe (cloth-remake.md S19).
+# The Spring trampoline firing probe.
 add_executable(complexsims_bricks lab/BricksMain.cpp)
 target_link_libraries(complexsims_bricks PRIVATE complexsims_sim)
 if(NOT MSVC)

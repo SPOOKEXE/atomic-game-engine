@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/Cull.hpp>
@@ -148,6 +149,7 @@ namespace engine::render {
 		std::string &error
 	) {
 		ENGINE_PROFILE_CAT("collect eye geometry", core::ProfileCategory::Portals);
+		ENGINE_DELTA("render.portals.eye.collect");
 		if (!destination.IsValid()) {
 			error = "invalid whole-eye geometry destination";
 			return false;

@@ -179,6 +179,39 @@ namespace server_replication_test {
 		bool AutomaticFreshAdmission = true;
 		bool FreshAdmissionSent = false;
 
+		// How long a link may take from the first attempt to the whole world, on a
+		// machine every core of which is busy. Below the child server's life.
+		static constexpr double JOIN_SECONDS = 24.0;
+
+		// How every link is opened, and what a case adds to each: both are set
+		// before `Start` or `Connect`, since a link may be opened more than once.
+		engine::replication::ConnectorSettings Connecting;
+		std::function<void(Connector &)> Prepare;
+
+		// How many links were opened, and when the first and the last were.
+		unsigned Opened = 0;
+		double FirstOpenedAt = 0.0;
+		double OpenedAt = 0.0;
+		// Whether the server ended this link's first attempt itself.
+		bool Answered = false;
+
+		// Waits until the child holds its port, so nothing dials a server that is
+		// still building its world. A connector gives QUIC three seconds and is
+		// then refused the datagram wire for good, so a dial sent early on a
+		// busy machine loses the join.
+		//
+		// @param port The port the child was told to listen on.
+		// @return False when the child exited or never listened.
+		bool WaitForListener(uint16_t port) {
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+			while (Child.Poll().Alive() && std::chrono::steady_clock::now() < deadline) {
+				// A port that can no longer be bound here is one the child has.
+				if (MakeUdpTransport(port) == nullptr) return Child.Poll().Alive();
+				std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			}
+			return false;
+		}
+
 		// @param entities How many Parts the default scene builds.
 		// @param game     A scene to host instead, or empty for the default Luau scene.
 		// @param extra    Further arguments for the child, for a case that is
@@ -205,7 +238,7 @@ namespace server_replication_test {
 					"--tick-rate",
 					"60",
 					"--seconds",
-					"30",
+					"60",
 				};
 				if (!game.empty()) {
 					arguments.emplace_back("--game");
@@ -218,28 +251,15 @@ namespace server_replication_test {
 					continue;
 				}
 
-				// The child may still exit immediately - the port went to
-				// somebody else between the probe and the bind - so give it a
-				// moment and check before committing to it.
-				std::this_thread::sleep_for(std::chrono::milliseconds(200));
-				if (!Child.Poll().Alive()) {
+				// The child may still exit - the port went to somebody else
+				// between the probe and the bind - so another port is tried.
+				if (!WaitForListener(port)) {
 					Child = Process{};
 					continue;
 				}
 
-				Socket = MakeUdpTransport(0);
-				if (Socket == nullptr) {
-					return false;
-				}
-
-				Port = port;
-				engine::replication::ConnectorSettings connecting;
-				connecting.ClientIdentity = identity;
-				Now = engine::core::Clock::Seconds();
-				Link = std::make_unique<Connector>(*Socket, Endpoint::LoopbackIPv4(port), Now, connecting);
-				Link->SetObservations(Name("replica"), Name("server"), {}, &Observations);
-				ListenForJoinNotice();
-				return true;
+				Connecting.ClientIdentity = identity;
+				return Connect(port);
 			}
 
 			return false;
@@ -249,16 +269,35 @@ namespace server_replication_test {
 		// is a socket and a connector, which is what a second player is.
 		bool Connect(uint16_t port) {
 			RegisterTypes();
+			Port = port;
+			return OpenLink();
+		}
+
+		// Opens a link to `Port` on a socket of its own, in place of any before it.
+		bool OpenLink() {
+			Link.reset();
 			Socket = MakeUdpTransport(0);
 			if (Socket == nullptr) {
 				return false;
 			}
-			Port = port;
-			Now = engine::core::Clock::Seconds();
-			Link = std::make_unique<Connector>(*Socket, Endpoint::LoopbackIPv4(port), Now);
+			Now = OpenedAt = engine::core::Clock::Seconds();
+			if (Opened++ == 0) FirstOpenedAt = Now;
+			Answered = false;
+			Link = std::make_unique<Connector>(*Socket, Endpoint::LoopbackIPv4(Port), Now, Connecting);
 			Link->SetObservations(Name("replica"), Name("server"), {}, &Observations);
 			ListenForJoinNotice();
+			if (Prepare) Prepare(*Link);
 			return true;
+		}
+
+		// Whether this link's first attempt just ended without an answer.
+		//
+		// **A busy machine's server listens a second or more after its process
+		// starts, and what was sent before that is lost.** Only silence lasts the
+		// whole attempt: a server that says no ends it early, and is not asked
+		// again. Neither is one that admitted this client.
+		bool FellSilent() const {
+			return Link->Attempts() > 1 && !Link->Admitted() && !Answered;
 		}
 
 		// What `client::Client` does with the same message, in three lines.
@@ -399,6 +438,11 @@ namespace server_replication_test {
 			// asks for a fresh player, as the real client does; a portal resume
 			// uses the same point without creating another character.
 			Link->Poll(World, Now);
+			Answered = Answered || (Link->Attempts() > 1 && Now - OpenedAt < Connecting.AttemptSeconds);
+			if (FellSilent() && Now - FirstOpenedAt < JOIN_SECONDS) {
+				REQUIRE(OpenLink());
+				return;
+			}
 			if (AutomaticFreshAdmission && !FreshAdmissionSent && Link->Admitted()) {
 				engine::game::PortalSessionMessage fresh{};
 				fresh.Kind = engine::game::PortalSessionKind::Fresh;
@@ -426,7 +470,7 @@ namespace server_replication_test {
 		// @param ready What is being waited for.
 		// @param ticks The wait's length in ticks, as an idle machine would run
 		//        them.
-		// @return Whatever `ready` says at the end.
+		// @return Whether `ready` came true in that time.
 		bool Wait(const std::function<bool()> &ready, int ticks) {
 			constexpr int STEP_MILLISECONDS = 1;
 			constexpr int SLACK = 4;
@@ -434,7 +478,11 @@ namespace server_replication_test {
 			const auto deadline = std::chrono::steady_clock::now() +
 								  std::chrono::milliseconds(ticks * STEP_MILLISECONDS * SLACK);
 
-			while (!ready() && std::chrono::steady_clock::now() < deadline) {
+			// Asked once a round and believed the first time it is true: a
+			// predicate may act on the world each time it is asked, and one that
+			// has come true may be false again a moment later.
+			while (!ready()) {
+				if (std::chrono::steady_clock::now() >= deadline) return false;
 				Tick();
 
 				// Real time, because the far side is a real process running at
@@ -442,11 +490,38 @@ namespace server_replication_test {
 				std::this_thread::sleep_for(std::chrono::milliseconds(STEP_MILLISECONDS));
 			}
 
+			return true;
+		}
+
+		// Ticks until `ready`, a refusal, the end of the server's process, or `seconds`.
+		bool Reach(const std::function<bool()> &ready, double seconds) {
+			const double deadline = engine::core::Clock::Seconds() + seconds;
+			while (!ready() && !Link->Rejected() && engine::core::Clock::Seconds() < deadline) {
+				if (Child.Started() && !Child.Poll().Alive()) {
+					UNSCOPED_INFO("the server's process ended");
+					break;
+				}
+				Tick();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			if (!ready()) {
+				UNSCOPED_INFO(
+					"port " << Port << (Link->Rejected() ? ": refused over " : ": no world yet over ")
+							<< engine::net::Describe(Link->Wire()) << ", link " << Opened << ", "
+							<< engine::core::Clock::Seconds() - FirstOpenedAt << " s after the first"
+				);
+			}
 			return ready();
 		}
 
-		bool Join(int ticks) {
-			return Wait([this] { return Link->Joined(); }, ticks);
+		// Ticks until the server let this client in, which is before any world.
+		bool Admit() {
+			return Reach([this] { return Link->Admitted(); }, JOIN_SECONDS);
+		}
+
+		// Ticks until the whole world is here. A refusal ends it at once.
+		bool Join(double seconds = JOIN_SECONDS) {
+			return Reach([this] { return Link->Joined(); }, seconds);
 		}
 
 		size_t Entities() {

@@ -1,4 +1,5 @@
 #include <engine/collision/CompoundHull.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -130,11 +131,18 @@ namespace engine::scene {
 
 		// In text order, which is the order the table is written in.
 		std::vector<core::Name> missing;
-		for (const core::Name geometry : ShapedCollidersOf(store).Compounds())
+		const ShapedColliders &lists = ShapedCollidersOf(store);
+		held = CollisionShapesOf(store);
+		if (lists.CompoundsMade(held->Edition())) return 0;
+		for (const core::Name geometry : lists.Compounds())
 			if (held->FindCompound(geometry) == nullptr) missing.push_back(geometry);
-		if (missing.empty()) return 0;
+		if (missing.empty()) {
+			store.ResourceMutable<ShapedColliders>()->NoteCompoundsMade(held->Edition());
+			return 0;
+		}
 
 		ENGINE_PROFILE_CAT("compound collision", core::ProfileCategory::Physics);
+		ENGINE_DELTA("scene.collision.compounds.make");
 
 		std::vector<CompoundBuild> builds;
 		for (const core::Name name : missing) {

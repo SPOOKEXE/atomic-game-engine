@@ -43,9 +43,9 @@ namespace engine::core::math::mesh {
 			std::memcpy(bytes.data() + at * 4, &value, 4);
 		}
 
-		size_t BandCount(uint32_t rings, uint32_t sides, bool closed) {
+		uint64_t BandCount(uint32_t rings, uint32_t sides, bool closed) {
 			const uint32_t spans = closed ? rings : (rings == 0 ? 0 : rings - 1);
-			return size_t(spans) * sides * 6;
+			return Product(Product(spans, sides), 6);
 		}
 
 		void Ring(
@@ -75,8 +75,7 @@ namespace engine::core::math::mesh {
 	}
 
 	bool BandsInto(Bytes indices, uint32_t rings, uint32_t sides, bool closed) {
-		const size_t need = BandCount(rings, sides, closed);
-		if (indices.size() < need * 4) return false;
+		if (!Fits(indices.size(), Words(BandCount(rings, sides, closed)))) return false;
 		size_t at = 0;
 		const uint32_t spans = closed ? rings : (rings == 0 ? 0 : rings - 1);
 		for (uint32_t r = 0; r < spans; ++r) {
@@ -101,7 +100,7 @@ namespace engine::core::math::mesh {
 		bool closed
 	) {
 		if (count < 2 || sides == 0 || !Fits(points.size(), size_t(count) * 24) ||
-			positions.size() < size_t(count) * sides * 24)
+			!Fits(positions.size(), Product(Product(count, sides), 24)))
 			return false;
 		const std::vector<P> pts = Points(points, count);
 		size_t at = 0;
@@ -130,7 +129,8 @@ namespace engine::core::math::mesh {
 	bool LatheInto(
 		Bytes positions, ConstBytes profile, uint32_t rows, uint32_t sides, double ox, double oy, double oz
 	) {
-		if (!Fits(profile.size(), size_t(rows) * 16) || positions.size() < size_t(rows) * sides * 24)
+		if (!Fits(profile.size(), size_t(rows) * 16) ||
+			!Fits(positions.size(), Product(Product(rows, sides), 24)))
 			return false;
 		size_t at = 0;
 		for (uint32_t r = 0; r < rows; ++r) {
@@ -155,8 +155,8 @@ namespace engine::core::math::mesh {
 		bool flip
 	) {
 		if (count < 3 || rings == 0 || !Fits(points.size(), size_t(count) * 24) ||
-			positions.size() < (size_t(rings) * count + 1) * 24 ||
-			indices.size() < (size_t(rings - 1) * count * 6 + size_t(count) * 3) * 4)
+			!Fits(positions.size(), Product(Product(rings, count) + 1, 24)) ||
+			!Fits(indices.size(), Words(Product(Product(rings - 1, count), 6) + uint64_t(count) * 3)))
 			return false;
 		const std::vector<P> pts = Points(points, count);
 		double cx = 0, cy = 0, cz = 0;
@@ -389,6 +389,8 @@ namespace engine::core::math::mesh {
 			!Fits(indices.size(), slots * 2) || !Fits(weights.size(), Words(slots))) {
 			return false;
 		}
+		std::vector<std::byte> boneCopy;
+		indices = Unshared(indices, out, boneCopy);
 		const uint64_t matrixCount = matrices.size() / 48;
 		std::vector<float> mScratch, wScratch, pScratch;
 		std::vector<uint16_t> iScratch;
@@ -444,8 +446,10 @@ namespace engine::core::math::mesh {
 			if (t[i] >= count) return false;
 		}
 		const uint32_t *canonical = nullptr;
+		std::vector<std::byte> weldCopy;
 		if (weld) {
 			if (!Fits(weld->size(), Words(count))) return false;
+			weld = Unshared(*weld, out, weldCopy);
 			canonical = View<uint32_t>(*weld, count, wScratch);
 			for (size_t v = 0; v < count; ++v) {
 				if (canonical[v] >= count) return false;
@@ -590,7 +594,7 @@ namespace engine::core::math::mesh {
 		double cell,
 		double inset
 	) {
-		if (!(cell > 0.0)) return false;
+		if (!(cell > 0.0) || !(limit / cell <= MAX_DEPTH_STEPS)) return false;
 		const uint64_t n = vertexCount;
 		if (!Fits(out.size(), n * 4) || !Fits(positions.size(), n * 12) || !Fits(normals.size(), n * 12) ||
 			!Fits(starts.size(), n * 4) || !Fits(triangles.size(), uint64_t(triangleCount) * 12))
@@ -603,11 +607,14 @@ namespace engine::core::math::mesh {
 		const uint32_t *tri = View<uint32_t>(triangles, uint64_t(triangleCount) * 3, tScratch);
 		for (uint64_t i = 0; i < uint64_t(triangleCount) * 3; ++i)
 			if (tri[i] >= n) return false;
+		for (uint64_t v = 0; v < n; ++v)
+			if ((limit - double(start[v])) / cell > MAX_DEPTH_STEPS) return false;
 
 		auto key = [](int64_t ix, int64_t iy, int64_t iz) {
 			return (ix + 512) + (iy + 512) * 1024 + (iz + 512) * 1048576;
 		};
 		std::unordered_map<int64_t, std::vector<uint32_t>> grid;
+		double entries = 0;
 		for (uint32_t t = 0; t < triangleCount; ++t) {
 			const uint32_t a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
 			double lo[3], hi[3];
@@ -616,6 +623,7 @@ namespace engine::core::math::mesh {
 				lo[k] = std::min({va, vb, vc});
 				hi[k] = std::max({va, vb, vc});
 			}
+			if ((entries += CubesTouched(lo, hi, cell)) > MAX_CUBE_ENTRIES) return false;
 			for (int64_t ix = int64_t(std::floor(lo[0] / cell)); ix <= int64_t(std::floor(hi[0] / cell));
 				 ++ix)
 				for (int64_t iy = int64_t(std::floor(lo[1] / cell)); iy <= int64_t(std::floor(hi[1] / cell));
@@ -733,7 +741,7 @@ namespace engine::core::math::triangles {
 	std::optional<std::array<double, 4>> NearestInRows(
 		ConstBytes triangles, uint32_t count, uint32_t stride, double x, double y, double z, double reach
 	) {
-		if (stride < 10 || uint64_t(triangles.size()) < uint64_t(count) * stride * 8) return std::nullopt;
+		if (stride < 10 || !Fits(triangles.size(), Product(Product(count, stride), 8))) return std::nullopt;
 		std::vector<double> scratch;
 		const double *list = nullptr;
 		if (reinterpret_cast<uintptr_t>(triangles.data()) % alignof(double) == 0) {

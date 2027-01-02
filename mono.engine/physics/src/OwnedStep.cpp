@@ -8,6 +8,9 @@
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -34,18 +37,27 @@ namespace engine::physics {
 
 		// The bodies `player` owns, whole assemblies in id order, at most
 		// `MAXIMUM_OWNED_BODIES`. Not one a platform standing character is part of,
-		// which the server moves and the character's prediction follows.
+		// which the server moves and the character's prediction follows, and not one near a planet
+		// whose map is not here yet: it follows the server until there is ground to step it on.
 		std::vector<Entity> OwnedBy(ecs::Store &store, Entity player, bool &full) {
 			std::vector<Entity> owned;
 			full = false;
 			if (player == ecs::NULL_ENTITY) return owned;
+			// Beside a player whose ground is still on its way there may be none, or another one.
+			const auto *const rig = store.Get<scene::Character>(scene::CharacterOf(store, player));
+			if (rig != nullptr && !scene::HasEditsAround(store, rig->Root)) return owned;
+			const scene::PlanetSet awaited = scene::LocalAwaitedPlanetsOf(store);
 			for (const scene::OwnedAssembly &assembly : scene::OwnedAssemblies(store)) {
 				if (assembly.Player != player) continue;
 				const bool whole =
 					std::all_of(assembly.Parts.begin(), assembly.Parts.end(), [&](Entity part) {
 						const auto *hold = store.Get<scene::CharacterHold>(part);
-						return store.Has<scene::Transform>(part) && !store.Has<scene::OutsideWorld>(part) &&
-							   (hold == nullptr || hold->Kind != scene::HoldKind::Platform);
+						const auto *placed = store.Get<scene::Transform>(part);
+						if (placed == nullptr) return false;
+						const core::Vector3 &at = placed->Frame.Position;
+						return !store.Has<scene::OutsideWorld>(part) &&
+							   (hold == nullptr || hold->Kind != scene::HoldKind::Platform) &&
+							   !scene::AwaitsGroundAt(awaited, {at.X, at.Y, at.Z});
 					});
 				if (!whole) continue;
 				if (owned.size() + assembly.Parts.size() > MAXIMUM_OWNED_BODIES) {
@@ -158,14 +170,17 @@ namespace engine::physics {
 		// Gives the dynamic bodies of `owned` one tick of the world's gravity, as
 		// `scene.gravity` does on the server.
 		void Fall(ecs::Store &store, const std::vector<Entity> &owned) {
-			const scene::Gravity *gravity = store.Resource<scene::Gravity>();
-			if (gravity == nullptr) return;
-			const core::Vector3 gained = gravity->Acceleration * store.Time().Delta;
+			scene::SyncGravityControllers(store);
+			const scene::WorldGravity world = scene::WorldGravityOf(store);
 			for (const Entity part : owned) {
 				const scene::RigidBody *body = store.Get<scene::RigidBody>(part);
+				const scene::Transform *placed = store.Get<scene::Transform>(part);
 				scene::Motion *motion = store.GetMutable<scene::Motion>(part);
-				if (body != nullptr && motion != nullptr && body->Kind == scene::BodyKind::Dynamic)
-					motion->Linear = motion->Linear + gained;
+				if (body != nullptr && placed != nullptr && motion != nullptr &&
+					body->Kind == scene::BodyKind::Dynamic)
+					motion->Linear =
+						motion->Linear +
+						scene::WeightOf(store, world, part, placed->Frame.Position).Pull * store.Time().Delta;
 			}
 		}
 

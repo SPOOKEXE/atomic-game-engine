@@ -1,11 +1,13 @@
 #include "EnvironmentModes.hpp"
 
+#include <engine/core/Clock.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/graph/Cull.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
@@ -165,11 +167,12 @@ namespace engine::render {
 		ShaderLibrary &library,
 		Renderer &renderer,
 		InterfacePass *interface,
-		bool postProcessing
+		bool postProcessing,
+		ShaderEdits edits
 	) {
 		ENGINE_PROFILE_CAT("world shaders prepare", core::ProfileCategory::Render);
-		library.Refresh(store, owner);
-		library.RefreshLenses(store, owner);
+		library.Refresh(store, owner, edits);
+		library.RefreshLenses(store, owner, edits);
 		for (const auto name : library.Changed()) {
 			const auto *module = library.Find(name, owner);
 			if (module != nullptr && !module->Error.empty())
@@ -185,7 +188,26 @@ namespace engine::render {
 		(void)scene::DemandedSurfaceShaders(store, materials);
 		scene::DemandedLensShaders(store, lenses);
 		const auto grade = postProcessing ? scene::PostProcessShaderOf(store) : core::Name{};
-		const bool deviceChanged = renderer.PrepareShaders(library, materials, lenses, grade, owner, passes);
+		// What something is drawn with is made first, as it has a stand-in until then. Asked
+		// only while the device lacks one, as it walks every surface.
+		const auto lacks = [&](bool (Renderer::*has)(const core::Name &, core::Name) const) {
+			return [&, has](const core::Name &name) {
+				const auto *module = library.Find(name, owner);
+				return module != nullptr && !module->CodeHash.IsZero() && !module->Content &&
+					   !(renderer.*has)(name, owner);
+			};
+		};
+		if (edits == ShaderEdits::Behind && (std::ranges::any_of(materials, lacks(&Renderer::HasShader)) ||
+											 std::ranges::any_of(passes, lacks(&Renderer::HasPassShader)))) {
+			std::vector<core::Name> idle;
+			(void)scene::IdleShaders(store, idle);
+			for (auto *names : {&materials, &passes})
+				std::ranges::stable_partition(*names, [&](const core::Name &name) {
+					return std::ranges::find(idle, name) == idle.end();
+				});
+		}
+		const bool deviceChanged =
+			renderer.PrepareShaders(library, materials, lenses, grade, owner, passes, edits);
 		if (interface == nullptr) return deviceChanged;
 		gui::DemandedShaders(store, pictures);
 		const bool ownerChanged = interface->SetContentOwner(owner);
@@ -268,6 +290,16 @@ namespace engine::render {
 		return Spatial && Spatial->AffectsScene();
 	}
 
+	std::optional<uint64_t> WorldViewInterface::WorldContent(const InterfaceSight *sight) {
+		if (typeid(*this) != typeid(WorldViewInterface)) return std::nullopt;
+		return SpatialReady ? Spatial->WorldContent(sight) : 0;
+	}
+
+	uint64_t WorldViewInterface::CameraPictures(const InterfaceSight *sight) {
+		if (typeid(*this) != typeid(WorldViewInterface)) return FrameOverlayHook::CameraPictures(sight);
+		return SpatialReady ? Spatial->CameraPictures(sight) : 0;
+	}
+
 	void WorldViewInterface::Record(void *commandBuffer, void *pass) {
 		if (ScreenReady) Screen->Record(commandBuffer, pass);
 	}
@@ -337,6 +369,7 @@ namespace engine::render {
 		view.Pipeline = binding.Pipeline;
 		view.Instances = frame.Rows.data() != nullptr ? frame.Rows : std::span(frame.Instances);
 		view.InstanceRevision = frame.InstanceRevision;
+		view.Written = &frame.Written;
 		view.ObjectLabels = frame.ObjectLabels;
 		view.SemanticLabels = frame.SemanticLabels;
 		view.PartLabels = frame.PartLabels;
@@ -362,7 +395,9 @@ namespace engine::render {
 		view.ParticlePool = frame.Particles.Pool;
 		view.ParticleDelta = frame.ParticleDelta;
 		view.ParticleOrigin = frame.Particles.Origin;
+		view.ParticleBirths = frame.Particles.Births;
 		view.ParticleBlocks = frame.Particles.BlockCount;
+		view.Decals = &frame.Decals;
 		view.GpuParticles = frame.GpuParticles;
 		if (view.GpuParticles)
 			core::Metrics::Count(
@@ -370,6 +405,11 @@ namespace engine::render {
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		view.Bodies = frame.Bodies;
+		view.Groups = frame.Groups;
+		view.Foliage = frame.Foliage;
+		view.FoliageBenders = frame.FoliageBenders;
+		view.Trampled = &frame.Trampled;
+		view.Terrain = frame.Terrain ? &*frame.Terrain : nullptr;
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
@@ -388,8 +428,11 @@ namespace engine::render {
 		return true;
 	}
 
+	// What `ApplyMeshDeformers` answers when nothing deforms.
+	static constexpr uint64_t UNDEFORMED = 1;
+
 	uint64_t ApplyMeshDeformers(std::span<scene::DrawInstance> instances, const scene::MeshDeformRows &rows) {
-		uint64_t revision = 1;
+		uint64_t revision = UNDEFORMED;
 		if (rows.Rows.empty()) return revision;
 		for (scene::DrawInstance &instance : instances) {
 			const auto row = std::lower_bound(
@@ -428,6 +471,7 @@ namespace engine::render {
 		// neither reallocates nor value-initialises rows about to be overwritten.
 		void
 		CopyDrawRows(std::span<const scene::DrawInstance> source, std::vector<scene::DrawInstance> &rows) {
+			ENGINE_DELTA("render.world.rows.copy");
 			rows.resize(source.size());
 			scene::DrawInstance *const out = rows.data();
 			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
@@ -439,15 +483,24 @@ namespace engine::render {
 		// that a batch is still in cache when it is stamped.
 		constexpr size_t STAMP_BATCH = 64;
 
-		// Copies a draw list into a sink's rows, stamping each as
-		// `client::Compositor::Publish` does: a row naming no world takes
-		// `world`, and a skin range past `joints` is dropped.
+		// Stamps a copied row as `client::Compositor::Publish` does: one that names no
+		// world takes `world`, and a skin range past `joints` is dropped.
+		void StampDrawRow(scene::DrawInstance &row, core::Name world, size_t joints) {
+			if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
+			if (row.SkinCount != 0 && static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints) {
+				row.SkinFirst = 0;
+				row.SkinCount = 0;
+			}
+		}
+
+		// Copies a draw list into a sink's rows and stamps each.
 		void StampDrawRows(
 			std::span<const scene::DrawInstance> source,
 			std::span<scene::DrawInstance> rows,
 			core::Name world,
 			size_t joints
 		) {
+			ENGINE_DELTA("render.world.rows.stamp");
 			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
 				for (size_t first = begin; first < end; first += STAMP_BATCH) {
 					const size_t count = std::min(STAMP_BATCH, end - first);
@@ -455,16 +508,36 @@ namespace engine::render {
 						rows.data() + first, source.data() + first, count * sizeof(scene::DrawInstance)
 					);
 					for (size_t at = first; at < first + count; at++) {
-						scene::DrawInstance &row = rows[at];
-						if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
-						if (row.SkinCount != 0 &&
-							static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints) {
-							row.SkinFirst = 0;
-							row.SkinCount = 0;
-						}
+						StampDrawRow(rows[at], world, joints);
 					}
 				}
 			});
+		}
+
+		// Makes `rows`, which hold an earlier state of `source`, what `StampDrawRows` would
+		// make them. `missed` and `written` tell what was written since, and what they do not
+		// list has another `Frame` at most.
+		void RenewDrawRows(
+			std::span<const scene::DrawInstance> source,
+			std::span<scene::DrawInstance> rows,
+			core::Name world,
+			size_t joints,
+			const WrittenRows &missed,
+			const WrittenRows &written
+		) {
+			if (missed.Moved || written.Moved) {
+				ENGINE_DELTA("render.world.rows.move");
+				parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++)
+						rows[at].Frame = source[at].Frame;
+				});
+			}
+			for (const WrittenRows *report : {&missed, &written})
+				for (const uint32_t row : report->Listed()) {
+					if (row >= rows.size()) continue;
+					std::memcpy(&rows[row], &source[row], sizeof(scene::DrawInstance));
+					StampDrawRow(rows[row], world, joints);
+				}
 		}
 	}
 
@@ -492,6 +565,7 @@ namespace engine::render {
 		frame.Tick = time.Tick;
 		frame.Seconds = time.Elapsed;
 		frame.ParticleDelta = advanced ? time.Delta : 0.0f;
+		effects::CollectDecals(store, frame.Decals);
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
 		store.Observe<scene::GpuParticleSource>();
@@ -548,6 +622,12 @@ namespace engine::render {
 		if (!fieldCollected) frame.GpuParticles.reset();
 		CollectGpuBodyFields(store, frame.Bodies);
 		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
+		CollectInstanceGroups(store, frame.Groups);
+		CollectFoliage(store, frame.Foliage);
+		frame.FoliageBenders.clear();
+		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);
+		CollectTrampleTrail(store, frame.Trampled);
+		CollectTerrain(store, frame.Terrain);
 
 		frame.Lighting = scene::LightingOf(store);
 		CollectWeatherSimulationLayer(store, frame, newWorld);
@@ -555,31 +635,79 @@ namespace engine::render {
 		if (newWorld) frame.CloudDensity.reset();
 
 		// An inactive cloud clock cannot change the captured pixels.
-		if (EnvironmentModesOf(frame.Lighting.EnvironmentState).Clouds == 0 ||
-			frame.Lighting.EnvironmentState.CloudLayer.WindSpeed <= 0)
+		// The weather of a planet goes on without wind.
+		const EnvironmentUniformModes modes = EnvironmentModesOf(frame.Lighting.EnvironmentState);
+		if (!modes.PlanetClouds &&
+			(modes.Clouds == 0 || frame.Lighting.EnvironmentState.CloudLayer.WindSpeed <= 0))
 			frame.Lighting.EnvironmentState.CloudTime = 0;
 		frame.Joints.clear();
-		frame.InstanceRevision = 0;
+		const uint64_t collected = std::exchange(frame.InstanceRevision, 0);
+		scene::GatherSurfaceSlots(store, frame.Slots);
+		scene::CollectMeshDeformers(store, frame.MeshDeformers);
+		// The copy's rows are the source rows plus the slots assigned to them and what deforms
+		// them, so all of that joins the revision.
+		const auto revisionOf = [&](uint64_t rows, uint64_t deformed) -> uint64_t {
+			if (rows == 0) return 0;
+			uint64_t revision = scene::MixSignature(rows, owner.Id());
+			for (const auto &slot : frame.Slots) {
+				revision = scene::MixSignature(revision, slot.Part.Id);
+				revision = scene::MixSignature(revision, slot.Camera.Id);
+				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
+			}
+			return scene::NonzeroSignature(scene::MixSignature(revision, deformed));
+		};
 		const auto *draw = store.Resource<DrawList>();
-		if (draw == nullptr) frame.Instances.clear();
-		frame.Rows = frame.Instances;
-		if (draw != nullptr) {
+		// Whether `Rows` are what this would copy and assign, from the collect before.
+		bool held = false;
+		// Whether every row has the surface slot assigned to it.
+		bool assigned = false;
+		if (draw == nullptr) {
+			frame.Instances.clear();
+			frame.Rows = frame.Instances;
+		} else {
+			const size_t count = draw->Instances.size(), joints = draw->JointFrames.size();
 			// A sink takes the rows in the one copy they need. The packet keeps
 			// its own copy only without one, or when the sink has no room.
-			const std::span<scene::DrawInstance> sunk =
-				sink != nullptr && sink->Open && sink->SourceWorld == owner
-					? sink->Open(draw->Instances.size(), draw->JointFrames.size())
-					: std::span<scene::DrawInstance>{};
-			if (!sunk.empty() && sunk.size() == draw->Instances.size()) {
-				StampDrawRows(draw->Instances, sunk, sink->SourceWorld, draw->JointFrames.size());
-				// Emptied but not freed: a later collect without room refills it.
-				frame.Instances.clear();
-				frame.Rows = sunk;
-			} else {
-				CopyDrawRows(draw->Instances, frame.Instances);
-				frame.Rows = frame.Instances;
+			const bool sinks = sink != nullptr && sink->Open && sink->SourceWorld == owner;
+			// What deforms rows is known once it has met them. Without such parts the
+			// revision is known before, and rows at rest are not copied again.
+			if (count != 0 && frame.MeshDeformers.Rows.empty())
+				frame.InstanceRevision = revisionOf(draw->RowsRevision, UNDEFORMED);
+			if (frame.InstanceRevision != 0 && sinks && sink->Held) {
+				const std::span<scene::DrawInstance> last = sink->Held(frame.InstanceRevision, count, joints);
+				held = last.size() == count;
+				if (held) frame.Rows = last;
+			} else if (frame.InstanceRevision != 0 && !sinks) {
+				held = frame.InstanceRevision == collected && frame.Instances.size() == count &&
+					   frame.Rows.data() == frame.Instances.data();
 			}
-			frame.InstanceRevision = draw->RowsRevision;
+			if (!held) {
+				const std::span<scene::DrawInstance> sunk =
+					sinks ? sink->Open(count, joints) : std::span<scene::DrawInstance>{};
+				if (!sunk.empty() && sunk.size() == count) {
+					// A frame's revision is known by now only without deformers, and those
+					// write to rows that nobody lists.
+					const WrittenRows *const missed =
+						frame.InstanceRevision != 0 && sink->Missed ? sink->Missed() : nullptr;
+					if (missed != nullptr && draw->Written.TellsPlaces(draw->RowsRevision) &&
+						missed->TellsPlaces(revisionOf(draw->Written.From, UNDEFORMED)) &&
+						(missed->Replaced || draw->Written.Replaced || missed->Had == count)) {
+						RenewDrawRows(
+							draw->Instances, sunk, sink->SourceWorld, joints, *missed, draw->Written
+						);
+						// The rows that stood have the slots of this revision already.
+						assigned = missed->Count == 0 && draw->Written.Count == 0;
+					} else {
+						StampDrawRows(draw->Instances, sunk, sink->SourceWorld, joints);
+					}
+					// Emptied but not freed: a later collect without room refills it.
+					frame.Instances.clear();
+					frame.Rows = sunk;
+				} else {
+					CopyDrawRows(draw->Instances, frame.Instances);
+					frame.Rows = frame.Instances;
+				}
+			}
 			frame.ObjectLabels = draw->ObjectLabels;
 			frame.SemanticLabels = draw->SemanticLabels;
 			frame.PartLabels = draw->PartLabels;
@@ -588,21 +716,19 @@ namespace engine::render {
 			frame.PartLabelsValid = draw->PartLabelsValid;
 			frame.Joints = draw->JointFrames;
 		}
-		scene::GatherSurfaceSlots(store, frame.Slots);
-		ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
-		scene::CollectMeshDeformers(store, frame.MeshDeformers);
-		const uint64_t deformRevision = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
-		// The copy's rows are the source rows plus this slot assignment, so the
-		// inputs it read join the revision.
-		if (frame.InstanceRevision != 0) {
-			uint64_t revision = scene::MixSignature(frame.InstanceRevision, owner.Id());
-			for (const auto &slot : frame.Slots) {
-				revision = scene::MixSignature(revision, slot.Part.Id);
-				revision = scene::MixSignature(revision, slot.Camera.Id);
-				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
+		core::Metrics::Count(
+			"render.world_view.rows_held", held ? static_cast<double>(frame.Rows.size()) : 0
+		);
+		if (!held) {
+			if (!assigned) ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
+			const uint64_t deformed = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
+			frame.InstanceRevision = draw != nullptr ? revisionOf(draw->RowsRevision, deformed) : 0;
+			frame.Written = {};
+			if (draw != nullptr && draw->Written.TellsPlaces(draw->RowsRevision)) {
+				frame.Written = draw->Written;
+				frame.Written.From = revisionOf(draw->Written.From, deformed);
+				frame.Written.To = frame.InstanceRevision;
 			}
-			revision = scene::MixSignature(revision, deformRevision);
-			frame.InstanceRevision = revision | 1;
 		}
 		{
 			std::vector<scene::WormholeRoute> routes;
@@ -626,32 +752,41 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("world camera scene", core::ProfileCategory::Render);
 		const core::CFrame &visibilityFrame = view.VisibilityCameraFrame();
-		static thread_local std::vector<uint32_t> visible;
-		static thread_local std::vector<core::AABB> receivers;
+		std::span<const core::AABB> receivers;
 		std::optional<graph::Frustum> frustum;
-		receivers.clear();
 		if (extent.X > 0.0f && extent.Y > 0.0f) {
 			const scene::CameraMatrices matrices =
 				view.Projection ? scene::ResolveSurfaceCamera(visibilityFrame, *view.Projection)
 								: scene::ResolveCamera(visibilityFrame, view.Camera, extent.X / extent.Y);
 			frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
-			graph::Cull(view.Instances, *frustum, visible);
-			receivers.reserve(visible.size());
-			for (const uint32_t index : visible) {
-				receivers.push_back(graph::BoundsOf(view.Instances[index]));
-			}
+			receivers = frame.Receivers.Collect(
+				store,
+				view.Instances,
+				*frustum,
+				view.InstanceRevision,
+				graph::SmallestSeen::Of(matrices.ViewProjection, extent.Y, graph::SMALLEST_PIXELS),
+				view.Written
+			);
 		}
-		CollectLights(store, visibilityFrame.Position, receivers, frame.Lights);
-		frame.VolumeCount = scene::ResolveVolumes(store, visibilityFrame.Position, receivers, frame.Volumes);
+		const core::Vector3 eye = view.SeenFrom().Position;
+		static thread_local std::vector<SceneLight> rest;
+		CollectLights(store, eye, receivers, frame.Lights, &rest, frustum ? &frame.Receivers : nullptr);
+		frame.VolumeCount = scene::ResolveVolumes(
+			store, frustum ? VolumeSightOf(eye, *frustum) : scene::VolumeSight{.Eye = eye}, frame.Volumes
+		);
 		View visibilityView = view;
 		visibilityView.CameraFrame = visibilityFrame;
 		visibilityView.VisibilityFrame.reset();
 		CollectSurfaceViews(store, frame.Surfaces, &visibilityView);
-		effects::BuildRibbons(store, visibilityFrame.Position, float(store.Time().Elapsed), frame.Ribbons);
+		effects::BuildRibbons(store, eye, float(store.Time().Elapsed), frame.Ribbons);
 		View weatherView = view;
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;
 		CollectWeatherEffects(store, weatherView, frame.WeatherEffects, frame.Ribbons, frame.Lights);
+		// The weather adds its own fog to the volumes.
+		const auto &drawn =
+			frame.WeatherEffects.HasLighting ? frame.WeatherEffects.Lighting : weatherView.Lighting;
+		frame.Glow = frame.GlowField.Update(rest, std::span(drawn.Volumes).first(drawn.VolumeCount), eye);
 	}
 
 	void BindWorldCameraScene(const WorldCameraFrame &frame, double seconds, View &view) {
@@ -664,20 +799,33 @@ namespace engine::render {
 				: std::span<const GpuParticleFieldView>{};
 		view.OverrideLighting = true;
 		view.Lights = frame.Lights;
+		view.Glow = frame.Glow;
 		view.Surfaces = frame.Surfaces;
 		view.RibbonVertices = frame.Ribbons.Vertices;
 		view.RibbonRuns = frame.Ribbons.Runs;
+		view.RibbonFaces = &frame.Ribbons.Faces;
 		view.RainMillimetresPerHour = 0.0f;
 		view.RainDirection = {0.0f, -1.0f, 0.0f};
+		view.Wind.reset();
 		if (const auto &sample = frame.WeatherEffects.Sample; sample && frame.WeatherEffects.HasLighting) {
 			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
 			view.RainDirection = weather::RainDirection(*sample);
+			view.Wind = sample->Air.WindMetresPerSecond;
+		}
+		if (const PlanetFall &fall = frame.WeatherEffects.Fall; fall.Falls()) {
+			view.RainMillimetresPerHour = fall.Rain;
+			view.RainDirection = fall.Along;
 		}
 		if (view.RainMillimetresPerHour > 0.0f) view.RainSeconds = seconds;
 	}
 
 	void CollectWorldCamera(
-		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame, bool frozen
+		ecs::Store &store,
+		const View &view,
+		const core::Vector2 &extent,
+		WorldCameraFrame &frame,
+		bool frozen,
+		const gui::FontPackage *fonts
 	) {
 		ENGINE_PROFILE_CAT("world camera collect", core::ProfileCategory::Render);
 		CollectWorldCameraScene(store, view, extent, frame);
@@ -691,6 +839,7 @@ namespace engine::render {
 			if (frame.Compiled.Rebuilds() != 0) frame.Compiled = {};
 			frame.SpatialCommands = {};
 			frame.SpatialCollectors.clear();
+			frame.InterfaceParticles = {};
 			return;
 		}
 		gui::Screen screen;
@@ -703,6 +852,7 @@ namespace engine::render {
 			if (!store.CloneTo(*frozenGui)) {
 				frame.SpatialCommands = {};
 				frame.SpatialCollectors.clear();
+				frame.InterfaceParticles = {};
 				return;
 			}
 			guiStore = &*frozenGui;
@@ -711,15 +861,25 @@ namespace engine::render {
 		gui::CompileRequest compile;
 		compile.Display = screen;
 		compile.Seconds = store.Time().Elapsed;
-		frame.Compiled.Rebuild(*guiStore, compile);
-		frame.SpatialCommands = frame.Compiled.Commands();
-		std::erase_if(frame.SpatialCommands.Commands, [&](const gui::DrawCommand &command) {
-			return guiStore->Get<gui::SpatialCanvas>(command.Collector) == nullptr;
-		});
+		compile.Fonts = fonts;
+		// The commands own their text and glyphs, so they are taken once for each list.
+		if (frame.Compiled.Rebuild(*guiStore, compile)) {
+			frame.SpatialCommands = frame.Compiled.Commands();
+			std::erase_if(frame.SpatialCommands.Commands, [&](const gui::DrawCommand &command) {
+				return guiStore->Get<gui::SpatialCanvas>(command.Collector) == nullptr;
+			});
+		}
 		frame.SpatialCollectors.clear();
 		guiStore->Each<const gui::SpatialCanvas>([&](ecs::Entity collector,
 													 const gui::SpatialCanvas &canvas) {
 			frame.SpatialCollectors.push_back({collector, canvas});
 		});
+		// Without the screens this is another list than the one it was compiled as, which
+		// the host may have compiled too.
+		const uint64_t signature = scene::MixSignature(frame.Compiled.Signature(), 1);
+		if (!frozen) {
+			effects::StepInterfaceParticles(store, frame.SpatialCommands, signature, core::Clock::Seconds());
+		}
+		effects::CollectInterfaceParticles(store, frame.SpatialCommands, signature, frame.InterfaceParticles);
 	}
 }

@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -128,7 +129,7 @@ namespace engine::world {
 		});
 		if (found != Channels.end())
 			return found->Collect == channel.Collect && found->Serve == channel.Serve &&
-				   found->Apply == channel.Apply;
+				   found->Apply == channel.Apply && found->Repeats == channel.Repeats;
 		Channels.push_back(channel);
 		return true;
 	}
@@ -154,6 +155,13 @@ namespace engine::world {
 		const auto *value = store.Resource<Endpoints>();
 		return value && !value->Open.empty();
 	}
+	bool NeedsTickExchangeAnswer(const ecs::Store &store) {
+		if (!HasTickExchanges(store)) return false;
+		const auto &open = store.Resource<Endpoints>()->Open;
+		return std::any_of(open.begin(), open.end(), [](const auto &value) {
+			return !Channel(value.Name).Repeats;
+		});
+	}
 	bool
 	CollectTickExchanges(ecs::Store &store, std::string_view world, std::vector<TickExchangeRequest> &out) {
 		ENGINE_PROFILE("collect tick exchanges");
@@ -168,6 +176,7 @@ namespace engine::world {
 			return true;
 		}
 		const auto open = endpoints->Open;
+		if (!open.empty()) ENGINE_DELTA("world.exchange.collect");
 		std::vector<TickExchangeRequest> requests;
 		size_t bytes = 0;
 		for (const auto &binding : open) {
@@ -205,6 +214,7 @@ namespace engine::world {
 		if (store.AdoptOnly() || !open || !channel.Serve || !Valid(request.Stamp) ||
 			request.Payload.size() > MAXIMUM_TICK_EXCHANGE_BYTES)
 			return reply;
+		ENGINE_DELTA("world.exchange.serve");
 		reply.DestinationIncarnation = open->Incarnation;
 		reply.DestinationTick = store.Time().Tick;
 		reply.Status = channel.Serve(store, request, reply.Payload);

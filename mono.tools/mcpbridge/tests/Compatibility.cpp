@@ -8,6 +8,7 @@
 #include "../../../mono.engine/control/tests/HookFixture.hpp"
 
 #include <engine/control/Surface.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -31,8 +32,8 @@ using nlohmann::json;
 namespace {
 
 	json Fixture() {
-		const std::filesystem::path path = std::filesystem::path(MONO_SOURCE_ROOT) /
-										   "mono.tools/mcpbridge/tests/fixtures/Compatibility.json";
+		const std::filesystem::path path =
+			engine::testing::SourceRoot() / "mono.tools/mcpbridge/tests/fixtures/Compatibility.json";
 		std::ifstream input(path);
 		REQUIRE(input.good());
 		return json::parse(input);

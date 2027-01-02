@@ -21,6 +21,11 @@ namespace server {
 		// offset and its own length prefix.
 		constexpr size_t USER_FRAMING_BYTES = 2 + 1 + 4;
 		constexpr size_t CHUNK_HEADER_BYTES = 1 + 8 + 4 + 4 + 4;
+		// How many refusals one client may have waiting to be sent to it. Past
+		// this a request is dropped without an answer, which is what a client
+		// that takes nothing off its link would see of one anyway.
+		constexpr size_t MAXIMUM_WAITING_REFUSALS = 16;
+
 		static_assert(
 			engine::game::MAXIMUM_CONTENT_CHUNK_BYTES + CHUNK_HEADER_BYTES + USER_FRAMING_BYTES <=
 				engine::net::Packet::MAXIMUM_MESSAGE_BYTES,
@@ -118,6 +123,13 @@ namespace server {
 
 		Job job;
 		job.Ticket = asked.Ticket;
+
+		if (session.Jobs.size() >= Limits.OutstandingPerClient + MAXIMUM_WAITING_REFUSALS) {
+			// A refusal waits for the link like anything else, so a client that
+			// stops acknowledging would grow this list for as long as it asks.
+			++Tally.Refused;
+			return true;
+		}
 
 		if (session.Jobs.size() >= Limits.OutstandingPerClient ||
 			!engine::delivery::RelayableRoute(asked.Route)) {

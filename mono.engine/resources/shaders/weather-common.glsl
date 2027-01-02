@@ -406,6 +406,12 @@ uint WeatherDensityCode(WeatherField field, ivec3 coordinate) {
 	return WeatherEvaluate(field, coordinate).x & 255u;
 }
 
+// The last place to sample a volume whose first `written` voxels are filled: the least
+// step a sampler tells apart short of the last voxel's middle. At the middle itself the
+// filter still takes the voxel beyond with a weight of zero, and zero times the NaN that
+// unwritten memory can hold is NaN.
+vec3 WeatherLastTexel(vec3 written) { return written - 0.5 - 1.0 / 256.0; }
+
 // Cubic B-spline reconstruction of a baked density volume at `coarse` (in
 // its voxels, centres at +0.5), from eight hardware-trilinear fetches. Trilinear
 // alone leaves the cells' grid in every cloud edge, which shows as blocks up
@@ -414,7 +420,7 @@ uint WeatherDensityCode(WeatherField field, ivec3 coordinate) {
 // rest holds whatever an earlier bake left.
 float WeatherSmoothDensity(sampler3D coarseDensity, vec3 coarse, vec3 written) {
 	vec3 size = vec3(textureSize(coarseDensity, 0));
-	vec3 last = written - 0.5;
+	vec3 last = WeatherLastTexel(written);
 	vec3 position = coarse - 0.5;
 	vec3 index = floor(position);
 	vec3 f = position - index;

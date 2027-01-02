@@ -1,10 +1,13 @@
 #include "EditorState.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
 
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 #include <engine/ui/Theme.hpp>
@@ -134,6 +137,10 @@ namespace studio {
 					DrawRenderPipelineInspector();
 					ImGui::EndTabItem();
 				}
+				if (ImGui::BeginTabItem("Layers")) {
+					DrawRenderPipelineLayers();
+					ImGui::EndTabItem();
+				}
 				if (ImGui::BeginTabItem("Schedule")) {
 					DrawRenderPipelineSchedule();
 					ImGui::EndTabItem();
@@ -171,6 +178,12 @@ namespace studio {
 		if (ImGui::BeginMenu("Profile")) {
 			for (const engine::core::Name name : engine::graph::FrameNames(RenderingProfiles)) {
 				if (ImGui::MenuItem(std::string(name.Text()).c_str(), nullptr, name == root)) {
+					LoadRenderPipeline(Active, name);
+				}
+			}
+			for (const engine::core::Name name : engine::graph::BuiltinFrames()) {
+				if (RenderingProfiles.Find(name) == nullptr &&
+					ImGui::MenuItem(std::string(name.Text()).c_str(), "built-in", name == root)) {
 					LoadRenderPipeline(Active, name);
 				}
 			}
@@ -299,7 +312,7 @@ namespace studio {
 		const engine::core::Name name =
 			empty ? engine::core::Name{} : engine::core::Name(RenderPipelineNewName);
 		const bool taken = !empty && (pipelines.Documents().Find(name) != nullptr ||
-									  engine::graph::BuiltinSubgraph(name) != nullptr);
+									  engine::graph::BuiltinDocument(name) != nullptr);
 		if (taken) ImGui::TextDisabled("There is already a pipeline with this name.");
 		ImGui::BeginDisabled(empty || taken);
 		if (ImGui::Button("Create") || (entered && !empty && !taken)) {
@@ -521,10 +534,12 @@ namespace studio {
 																  : "(renderer default)";
 		ImGui::SetNextItemWidth(-1.0f);
 		if (ImGui::BeginCombo("Rendering Profile", current)) {
-			for (const engine::core::Name name : engine::graph::FrameNames(RenderingProfiles)) {
-				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) {
-					selected = name;
-				}
+			for (const engine::core::Name name : render_pipeline::FrameChoices(RenderingProfiles)) {
+				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) selected = name;
+				// Selecting one of the engine's needs no copy of it in the project.
+				if (RenderingProfiles.Find(name) != nullptr) continue;
+				ImGui::SameLine();
+				ImGui::TextDisabled("built-in");
 			}
 			ImGui::EndCombo();
 		}
@@ -535,12 +550,26 @@ namespace studio {
 			MarkModified();
 		}
 
-		if (RenderingProfiles.Find(settings.RenderingProfile) == nullptr) {
+		if (engine::graph::FindFrame(RenderingProfiles, settings.RenderingProfile) == nullptr) {
 			ImGui::TextColored(
 				ImVec4{0.95f, 0.75f, 0.35f, 1.0f},
 				"The selected profile is missing. The renderer will use its fallback."
 			);
 		}
+
+		engine::core::Name authored;
+		bool traced = false;
+		Universe->Enter(Active, [&](engine::ecs::Store &store) {
+			authored = engine::scene::RenderingProfileOf(store);
+			traced = engine::scene::RaytraceOptionsOf(store).has_value();
+		});
+		if (traced)
+			ImGui::TextDisabled("The ray tracing settings of Lighting draw this world instead.");
+		else if (authored.IsValid())
+			ImGui::TextDisabled(
+				"Lighting.RenderingProfile draws this world with %s instead.",
+				std::string(authored.Text()).c_str()
+			);
 
 		if (ImGui::Button("Edit Rendering Profiles")) {
 			LoadRenderPipeline(Active, settings.RenderingProfile);

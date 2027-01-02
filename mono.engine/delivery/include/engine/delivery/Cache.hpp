@@ -41,11 +41,113 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace engine::delivery {
+
+	// The largest chunk read or written on its own. Four times what the chunker
+	// cuts, so only a manifest built to waste memory is past it.
+	//
+	// @since v0.28
+	inline constexpr uint32_t MAXIMUM_STREAMED_CHUNK_BYTES = 1024u * 1024u;
+
+	// One cached asset, read a range at a time.
+	//
+	// What a video is played from: a few chunks are in memory and the file stays
+	// on disk. Every chunk is checked against the manifest's hash when it is
+	// read, because the directory can be written by anything, and one that fails
+	// takes the entry with it so the next run fetches it again.
+	//
+	// @threadsafe
+	// @since v0.28
+	class CachedAsset {
+	  public:
+		// How many verified chunks are kept in memory for one asset.
+		static constexpr size_t HELD_CHUNKS = 4;
+
+		// The asset's length.
+		uint64_t Bytes() const {
+			return Described.TotalBytes;
+		}
+
+		// Copies `into.size()` bytes from `offset`.
+		//
+		// @return False when the range is past the end, the file is gone or a
+		//         chunk under the range does not verify. `into` is then
+		//         unspecified.
+		bool Read(uint64_t offset, std::span<std::byte> into);
+
+		// @private Opened by `ContentCache::OpenAsset`.
+		CachedAsset(std::filesystem::path path, const assets::AssetEntry &asset);
+
+		// @private Whether the file was there and had the asset's length.
+		bool IsOpen() const {
+			return Present;
+		}
+
+	  private:
+		struct HeldChunk {
+			size_t Index = 0;
+			uint64_t UsedAt = 0;
+			std::vector<std::byte> Bytes;
+		};
+
+		const HeldChunk *Load(size_t index);
+
+		std::mutex Gate;
+		std::filesystem::path Path;
+		assets::AssetEntry Described;
+		std::vector<uint64_t> Offsets;
+		bool Present = false;
+
+		// Opened by the first read, so an asset nobody plays holds no file handle.
+		std::ifstream File;
+		std::vector<HeldChunk> Held;
+		uint64_t Reads = 0;
+	};
+
+	// An asset arriving into the cache in order, without being held in memory.
+	//
+	// Nothing is visible under the asset's address until `Commit`, and each
+	// chunk is verified before it is written. Destroying an uncommitted one
+	// removes what it wrote.
+	//
+	// @since v0.28
+	class CacheWriter {
+	  public:
+		// @private Made by `ContentCache::Begin`.
+		CacheWriter(std::filesystem::path path, const assets::AssetEntry &asset);
+		~CacheWriter();
+		CacheWriter(const CacheWriter &) = delete;
+		CacheWriter &operator=(const CacheWriter &) = delete;
+
+		// Takes the next bytes of the asset, in pieces of any size.
+		//
+		// @return False once a chunk does not verify, more arrives than the
+		//         asset holds or the disk refuses. Stays false.
+		bool Append(std::span<const std::byte> bytes);
+
+		// Whether every chunk has arrived and verified.
+		bool Complete() const {
+			return !Failed && Next == Described.Chunks.size();
+		}
+
+	  private:
+		friend class ContentCache;
+
+		std::filesystem::path Path;
+		std::filesystem::path Staging;
+		assets::AssetEntry Described;
+		std::ofstream File;
+		std::vector<std::byte> Chunk;
+		size_t Next = 0;
+		bool Failed = false;
+	};
 
 	// A directory of verified content, addressed by asset root.
 	//
@@ -91,6 +193,26 @@ namespace engine::delivery {
 		//         everything reaching here should already have been verified
 		//         against the manifest.
 		bool Store(const assets::AssetEntry &asset, std::span<const std::byte> bytes);
+
+		// Opens a cached asset to be read in ranges.
+		//
+		// @return Nothing when it is not cached or is cut into chunks past
+		//         `MAXIMUM_STREAMED_CHUNK_BYTES`.
+		// @since v0.28
+		std::shared_ptr<CachedAsset> OpenAsset(const assets::AssetEntry &asset);
+
+		// Starts writing an asset that arrives in order, making room for it.
+		//
+		// @return Null for an asset larger than the cache, one `OpenAsset` would
+		//         refuse, or a disk that will not take it.
+		// @since v0.28
+		std::unique_ptr<CacheWriter> Begin(const assets::AssetEntry &asset);
+
+		// Puts a finished asset under its address.
+		//
+		// @return Whether the cache now holds it.
+		// @since v0.28
+		bool Commit(std::unique_ptr<CacheWriter> writer);
 
 		// Whether an asset is present, without reading or verifying it.
 		//

@@ -43,7 +43,7 @@ namespace engine::examples {
 	// the shape a shipped engine library has, and these are
 	// a demo's modules.
 	//
-	// So they are staged per scene under `assets/examples/scripts/Magic` and
+	// So they are staged per scene under `assets/examples/Magic/libraries` and
 	// mounted under the `Script` instance itself, which is Rojo's own
 	// arrangement and the one every `require(script.Parent.X)` inside the
 	// modules was written against. A world that never loads `Magic.luau` has no
@@ -63,6 +63,23 @@ namespace engine::examples {
 	// @return How many top-level modules were mounted.
 	// @since v0.17
 	size_t MountSceneLibraries(ecs::Store &store, ecs::Entity script, std::string_view scene);
+
+	// The setting `demo.attributes`: a run's own attributes for the script of the demo it
+	// starts, as `Scene=Courtyard,Panel=false`. A demo that can start in several ways reads
+	// them, so a benchmark or a picture needs nobody at the keyboard.
+	//
+	// @return `false` when it was declared before.
+	// @since v0.28
+	bool DeclareFlags();
+
+	// Puts the attributes of `demo.attributes` on a demo's script: `true` and `false` as
+	// booleans, numbers as numbers and the rest as text. Does nothing without the setting.
+	//
+	// @param store  The world the script is in.
+	// @param script The demo's own script, before it runs.
+	// @return How many attributes were set.
+	// @since v0.28
+	size_t SetDemoAttributes(ecs::Store &store, ecs::Entity script);
 
 	// Mounts a demo's matching client camera script under StarterPlayerScripts.
 	// The template stays inert until a player's local script copy runs. Its
@@ -136,21 +153,4 @@ namespace engine::examples {
 	// @param name The file name, such as "Rings.luau".
 	// @return The absolute path.
 	std::string ExamplePath(const std::string &name);
-
-	// Compatibility helper for the shipped Luau script demos.
-	// New menus should use `DemosLoader::List` so authored worlds are included.
-	//
-	// The loader walks the directory rather than keeping a second list of names.
-	//
-	// **Sorted, so the order is the same on every machine.** A directory walk is
-	// in whatever order the filesystem answers in, and a menu that reshuffles
-	// itself between runs is one nobody builds muscle memory for.
-	//
-	// Only shipped Luau builders are listed. `LoadScene` can still run a
-	// caller-supplied script in another supported language.
-	//
-	// @return The file names, such as "Rings.luau", sorted. Empty when nothing
-	//         was staged, which is a real situation rather than an error: a
-	//         program built without the example target still runs.
-	std::vector<std::string> ExampleScenes();
 }

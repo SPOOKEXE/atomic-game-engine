@@ -25,22 +25,37 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/ConvexHull.hpp>
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/types/Ray.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.collisioncontent");
@@ -398,6 +413,80 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 		CHECK(held->FindHull(Name("props/crate.amesh")) != nullptr);
 	}
 
+	// A world takes its meshes one at a time, as a client's content arrives, and keeps every one of them.
+	{
+		engine::scene::RegisterSceneComponents();
+		engine::ecs::Store store("collision.arrivals");
+		CHECK(CollisionShapesOf(store) == nullptr);
+
+		// A box as wide as its number, so each shape can be told from the others.
+		const auto box = [](size_t width) {
+			MeshData mesh = Box();
+			for (MeshVertex &vertex : mesh.Vertices)
+				vertex.Position[0] *= static_cast<float>(width);
+			mesh.ComputeBounds();
+			return mesh;
+		};
+		const auto arrive = [&](Name name, size_t width, bool split) {
+			CollisionShapes arrived;
+			AddCollisionShapes(arrived, name, box(width));
+			if (split) {
+				const auto *mesh = arrived.FindMesh(name);
+				REQUIRE(mesh != nullptr);
+				arrived.SetCompound(
+					name, engine::collision::BuildCompoundHull(mesh->Vertices, mesh->Indices)
+				);
+			}
+			MergeCollisionShapes(store, arrived);
+		};
+
+		constexpr size_t COUNT = 40;
+		std::vector<Name> names;
+		for (size_t index = 0; index < COUNT; ++index) {
+			names.emplace_back("arrivals/" + std::to_string(index) + ".amesh");
+			arrive(names.back(), index + 1, index % 2 == 0);
+		}
+
+		const CollisionShapes *held = CollisionShapesOf(store);
+		REQUIRE(held != nullptr);
+		CHECK(held->HullCount() == COUNT);
+		CHECK(held->MeshCount() == COUNT);
+		CHECK(held->CompoundCount() == COUNT / 2);
+		for (size_t index = 0; index < COUNT; ++index) {
+			CAPTURE(index);
+			const auto *hull = held->FindHull(names[index]);
+			const auto *mesh = held->FindMesh(names[index]);
+			REQUIRE(hull != nullptr);
+			REQUIRE(mesh != nullptr);
+			CHECK(hull->Bounds.Maximum.X == static_cast<float>(index + 1));
+			CHECK(mesh->Bounds.Maximum.X == static_cast<float>(index + 1));
+			CHECK(mesh->TriangleCount() == 12);
+			CHECK((held->FindCompound(names[index]) != nullptr) == (index % 2 == 0));
+		}
+
+		// The newer mesh of a name replaces the older, and one that comes without a compound drops the old
+		// one.
+		const uint64_t before = held->Edition();
+		arrive(names[4], 100, false);
+		held = CollisionShapesOf(store);
+		REQUIRE(held != nullptr);
+		CHECK(held->HullCount() == COUNT);
+		CHECK(held->MeshCount() == COUNT);
+		CHECK(held->CompoundCount() == COUNT / 2 - 1);
+		REQUIRE(held->FindHull(names[4]) != nullptr);
+		REQUIRE(held->FindMesh(names[4]) != nullptr);
+		CHECK(held->FindHull(names[4])->Bounds.Maximum.X == 100.0f);
+		CHECK(held->FindMesh(names[4])->Bounds.Maximum.X == 100.0f);
+		CHECK(held->FindCompound(names[4]) == nullptr);
+		CHECK(held->FindCompound(names[6]) != nullptr);
+
+		// Whoever read the table before that learns which name changed, and no other.
+		std::vector<Name> changed;
+		REQUIRE(held->ChangedSince(before, changed));
+		REQUIRE_FALSE(changed.empty());
+		CHECK(std::all_of(changed.begin(), changed.end(), [&](Name name) { return name == names[4]; }));
+	}
+
 	// Merging two tables keeps both, and the newer name wins.
 	{
 		CollisionShapes session;
@@ -436,6 +525,220 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 		MergeCollisionShapes(session, plain);
 		CHECK(session.FindCompound(crate) == nullptr);
 	}
+}
+
+TEST_CASE("nothing falls through a floor whose shape is still being baked", "[game][collision]") {
+	using namespace engine;
+	// A floor stretched from its mesh collides through a copy fitted to it, one at the
+	// mesh's own size through the row of the table.
+	const bool stretched = GENERATE(true, false);
+	INFO((stretched ? "stretched" : "at the mesh's own size"));
+	// Half the floor's height, and half the crate's size.
+	const float half = stretched ? 2.0f : 1.0f, small = stretched ? 0.5f : 0.25f;
+	scene::RegisterSceneClasses();
+	ecs::Store store("collision.arriving");
+	ecs::Scheduler systems;
+	const ecs::Entity workspace = scene::InstallServices(store);
+	physics::PreparePhysicsWorld(store, 4.0f);
+	physics::RegisterPhysicsSystems(systems);
+
+	// A square dish: its rim is one above its middle plane and its floor `depth` below.
+	const auto dish = [](float depth) {
+		MeshData mesh;
+		mesh.Vertices = {
+			At(-1.0f, 1.0f, -1.0f),
+			At(1.0f, 1.0f, -1.0f),
+			At(1.0f, 1.0f, 1.0f),
+			At(-1.0f, 1.0f, 1.0f),
+			At(-0.5f, -depth, -0.5f),
+			At(0.5f, -depth, -0.5f),
+			At(0.5f, -depth, 0.5f),
+			At(-0.5f, -depth, 0.5f),
+			// Keeps the box of every dish the same.
+			At(-1.0f, -1.0f, -1.0f),
+			At(-1.0f, -1.0f, 1.0f),
+		};
+		mesh.Indices = {4, 6, 5, 4, 7, 6, 0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6,
+						2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4, 0, 8, 9, 0, 9, 3};
+		mesh.ComputeBounds();
+		return mesh;
+	};
+	const Name name("rooms/dish.amesh");
+
+	const auto box = [&](const core::Vector3 &at, const core::Vector3 &extent) {
+		const ecs::Entity part = store.CreateInstance(scene::PartClass(), "Part");
+		store.SetParent(part, workspace);
+		store.Set(part, scene::Transform{core::CFrame(at)});
+		store.Set(part, scene::Bounds{extent});
+		scene::Collider collider = *store.Get<scene::Collider>(part);
+		collider.Extent = extent;
+		store.Set(part, collider);
+		return part;
+	};
+	// About the origin.
+	const float wide = stretched ? 20.0f : 1.0f;
+	const ecs::Entity floor = box({}, {wide, half, wide});
+	scene::Visual visual = *store.Get<scene::Visual>(floor);
+	visual.Mesh = name;
+	store.Set(floor, visual);
+	scene::Collider collider = *store.Get<scene::Collider>(floor);
+	collider.Shape = scene::ShapeKind::Mesh;
+	collider.Geometry = name;
+	store.Set(floor, collider);
+
+	const ecs::Entity crate = box({0.0f, 4.0f, 0.0f}, {small, small, small});
+	store.Set(crate, *store.Get<scene::RigidBody>(crate));
+	store.Set(crate, scene::Simulated{});
+	store.Set(crate, scene::Motion{});
+
+	// Where the crate's underside ends up, and the lowest it was.
+	const auto settle = [&](float &lowest) {
+		float under = 0.0f;
+		lowest = 100.0f;
+		for (int tick = 0; tick < 240; ++tick) {
+			// None while it sleeps.
+			if (auto *motion = store.GetMutable<scene::Motion>(crate)) motion->Linear.Y -= 9.81f / 60.0f;
+			systems.Tick(store, 1.0f / 60.0f);
+			under = store.Get<scene::Transform>(crate)->Frame.Position.Y - small;
+			lowest = std::min(lowest, under);
+		}
+		return under;
+	};
+	const auto deliver = [&](game::ArrivingCollision &arriving) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		size_t given = 0;
+		while (arriving.Waiting() != 0 && std::chrono::steady_clock::now() < until) {
+			given +=
+				arriving.Collect([&](const CollisionShapes &baked) { MergeCollisionShapes(store, baked); });
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return given;
+	};
+
+	// The crate lands on the part's box while nothing is known of the mesh.
+	game::ArrivingCollision arriving;
+	arriving.Bake(name, std::make_shared<const MeshData>(dish(1.0f)));
+	CHECK(arriving.Waiting() == 1);
+	float lowest = 0.0f;
+	CHECK(settle(lowest) == Catch::Approx(half).margin(0.05));
+	CHECK(lowest > half - 0.1f);
+
+	// Then on the floor of the dish.
+	CHECK(deliver(arriving) == 1);
+	CHECK(settle(lowest) == Catch::Approx(-half).margin(0.05));
+	CHECK(lowest > -half - 0.1f);
+
+	// Other meshes arrive, and a ray before the next step still reads the dish's own row.
+	const collision::TriangleMesh *const row = CollisionShapesOf(store)->FindMesh(name);
+	for (int other = 0; other < 40; ++other)
+		arriving.Bake(
+			Name("rooms/other." + std::to_string(other)), std::make_shared<const MeshData>(dish(0.5f))
+		);
+	CHECK(deliver(arriving) == 40);
+	CHECK(CollisionShapesOf(store)->FindMesh(name) == row);
+	// Beside the crate.
+	const auto hit =
+		physics::Raycast(store, core::Ray{{1.5f * small, 5.0f, 0.0f}, {0.0f, -1.0f, 0.0f}}, 20.0f);
+	REQUIRE(hit.has_value());
+	CHECK(hit->Owner == floor);
+	CHECK(hit->Position.Y == Catch::Approx(-half).margin(0.05));
+
+	// A mesh sent again: the old floor holds until the last of them is ready.
+	arriving.Bake(name, std::make_shared<const MeshData>(dish(0.75f)));
+	arriving.Bake(name, std::make_shared<const MeshData>(dish(0.5f)));
+	arriving.Bake(Name(), std::make_shared<const MeshData>(dish(0.5f)));
+	arriving.Bake(Name("rooms/nothing.amesh"), std::make_shared<const MeshData>());
+	CHECK(arriving.Waiting() == 2);
+	CHECK(settle(lowest) == Catch::Approx(-half).margin(0.05));
+	REQUIRE(physics::Teleport(store, crate, core::CFrame({0.0f, 1.5f * half, 0.0f})));
+	CHECK(deliver(arriving) == 2);
+	CHECK(settle(lowest) == Catch::Approx(-0.5f * half).margin(0.05));
+	CHECK(lowest > -0.5f * half - 0.1f);
+
+	// The same bake as the one made at once.
+	CollisionShapes atOnce;
+	AddCollisionShapes(atOnce, name, dish(0.5f));
+	const CollisionShapes *held = CollisionShapesOf(store);
+	REQUIRE(held->FindHull(name) != nullptr);
+	CHECK(std::ranges::equal(held->FindHull(name)->Points, atOnce.FindHull(name)->Points));
+	CHECK(std::ranges::equal(held->FindMesh(name)->Vertices, atOnce.FindMesh(name)->Vertices));
+	CHECK(std::ranges::equal(held->FindMesh(name)->Indices, atOnce.FindMesh(name)->Indices));
+}
+
+TEST_CASE("the worlds of a process share the shapes of one mesh", "[game][collision]") {
+	engine::scene::RegisterSceneClasses();
+	const Name name("rooms/box.amesh"), again("rooms/same-box.amesh");
+	MeshData taller = Box();
+	for (MeshVertex &vertex : taller.Vertices)
+		vertex.Position[1] *= 2.0f;
+	taller.ComputeBounds();
+
+	CollisionShapes first;
+	AddCollisionShapes(first, name, Box());
+	AddCollisionShapes(first, again, Box());
+	CollisionShapes other;
+	AddCollisionShapes(other, name, taller);
+	// One bake for one content, whatever it is called and whichever table asks.
+	CHECK(first.FindHull(name) == first.FindHull(again));
+	CHECK(first.FindMesh(name) == first.FindMesh(again));
+	CHECK(other.FindHull(name) != first.FindHull(name));
+
+	engine::ecs::Store server("collision.shared.server"), client("collision.shared.client");
+	engine::scene::InstallServices(client);
+	engine::physics::PreparePhysicsWorld(client, 4.0f);
+	engine::ecs::Scheduler systems;
+	engine::physics::RegisterPhysicsSystems(systems);
+	MergeCollisionShapes(server, first);
+	MergeCollisionShapes(client, first);
+	CHECK(CollisionShapesOf(server)->FindMesh(name) == first.FindMesh(name));
+	CHECK(CollisionShapesOf(client)->FindMesh(name) == first.FindMesh(name));
+
+	// A world that has them already is left alone.
+	const uint64_t edition = CollisionShapesOf(client)->Edition();
+	MergeCollisionShapes(client, first);
+	CHECK(CollisionShapesOf(client)->Edition() == edition);
+
+	// A replaced shape lives until physics has built its index without it, because a
+	// ray asked before that reads the old one.
+	systems.Tick(client, 1.0f / 60.0f);
+	const std::weak_ptr<const engine::collision::TriangleMesh> old =
+		CollisionShapesOf(client)->MeshRowOf(name)->Shape;
+	first = {};
+	MergeCollisionShapes(server, other);
+	MergeCollisionShapes(client, other);
+	CHECK(CollisionShapesOf(client)->FindMesh(name) == other.FindMesh(name));
+	CHECK(CollisionShapesOf(client)->HoldsReplaced());
+	CHECK_FALSE(CollisionShapesOf(server)->HoldsReplaced());
+	for (int tick = 0; tick < 3; tick++)
+		systems.Tick(client, 1.0f / 60.0f);
+	CHECK_FALSE(CollisionShapesOf(client)->HoldsReplaced());
+
+	// The other name still has it, and the last one to let go frees it.
+	CHECK_FALSE(old.expired());
+	server.ResourceMutable<CollisionShapes>()->Forget(again);
+	client.ResourceMutable<CollisionShapes>()->Forget(again);
+	// A forgotten shape is kept for the index as a replaced one is.
+	CHECK_FALSE(old.expired());
+	server.ResourceMutable<CollisionShapes>()->ReleaseReplaced();
+	for (int tick = 0; tick < 3; tick++)
+		systems.Tick(client, 1.0f / 60.0f);
+	CHECK(old.expired());
+
+	// A bake that somebody has overtaken is never handed over.
+	engine::game::ArrivingCollision arriving;
+	arriving.Bake(name, std::make_shared<const MeshData>(Box()));
+	arriving.Bake(again, std::make_shared<const MeshData>(Box()));
+	arriving.Forget(name);
+	std::vector<Name> given;
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (arriving.Waiting() != 0 && std::chrono::steady_clock::now() < until) {
+		arriving.Collect([&](const CollisionShapes &baked) {
+			for (const auto &row : baked.Hulls)
+				given.push_back(row.Name);
+		});
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(given == std::vector<Name>{again});
 }
 
 TEST_CASE("a world gets the built-ins before any content and can still be snapshotted", "[game][collision]") {

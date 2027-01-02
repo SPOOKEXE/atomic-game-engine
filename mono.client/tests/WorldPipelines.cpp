@@ -3,18 +3,23 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/Recursion.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/Scene.hpp>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -64,8 +69,8 @@ namespace {
 }
 
 TEST_CASE("a command-line pipeline selects a parsed demo profile", "[client][pipeline]") {
-	const std::filesystem::path path =
-		engine::core::Paths::Base().parent_path() / "assets/examples/pipelines/RenderFeatures.pipeline";
+	const std::filesystem::path path = engine::core::Paths::Base().parent_path() /
+									   "assets/examples/RenderFeaturesDemo/RenderFeatures.pipeline";
 	PipelineSet profiles;
 	Name selected;
 	std::string error;
@@ -79,6 +84,89 @@ TEST_CASE("a command-line pipeline selects a parsed demo profile", "[client][pip
 	CHECK(
 		client::InstallRenderingProfiles(profiles, renderer, 2, selected) ==
 		Name("Command Line Render Pipeline#2")
+	);
+}
+
+TEST_CASE(
+	"a command-line set brings a frame and the subgraph two of its effects share", "[client][pipeline]"
+) {
+	const std::filesystem::path path = engine::core::Paths::Base().parent_path() /
+									   "assets/examples/RenderGraphStation/RenderGraphStation.pipeline";
+	const Name frame(client::COMMAND_LINE_RENDER_PIPELINE);
+	const Name halo("station.halo");
+	PipelineSet profiles;
+	REQUIRE(profiles.Set(Name("before"), engine::graph::DefaultPbrDocument()));
+	Name selected;
+	std::string error;
+
+	REQUIRE(client::LoadRenderPipelineFile(path, profiles, selected, error));
+	CHECK(selected == frame);
+	CHECK(profiles.Count() == 3);
+	CHECK(profiles.Find(Name("before")) != nullptr);
+	CHECK(profiles.Find(Name("main")) == nullptr);
+	REQUIRE(profiles.Find(frame) != nullptr);
+	REQUIRE(profiles.Find(halo) != nullptr);
+
+	std::vector<Name> halos;
+	for (const engine::graph::SubgraphInstance &instance :
+		 engine::graph::InstancesIn(profiles, frame, *profiles.Find(frame)))
+		if (instance.Graph == halo) halos.push_back(instance.Path);
+	CHECK(halos == std::vector<Name>{Name("near-halo"), Name("far-halo")});
+	// Neither names a picture: their place in a layer wires them, one after the other.
+	engine::graph::RenderGraph station;
+	engine::graph::PipelineDocumentError fault;
+	REQUIRE(
+		engine::graph::Build(*profiles.Find(frame), &profiles, station, fault) ==
+		engine::graph::PipelineDocumentStatus::Ok
+	);
+	const auto first = [&](const char *node, bool written) {
+		for (uint32_t index = 1; index <= station.Count(); ++index)
+			if (const engine::graph::Node &held = *station.Find({index}); held.Name == Name(node))
+				return station.FindResourceDesc((written ? held.Writes : held.Reads).front())->Name;
+		return Name();
+	};
+	CHECK(first("pick", false) == Name("wormholed"));
+	CHECK(first("add-back", true).IsValid());
+	CHECK(first("far-halo/pick", false) == first("add-back", true));
+	Renderer renderer;
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 2, selected).IsValid());
+
+	// A frame beside the one named main is there for its inner views.
+	PipelineSet hall;
+	REQUIRE(
+		client::LoadRenderPipelineFile(
+			path.parent_path().parent_path() / "RecursionHall/RecursionHall.pipeline", hall, selected, error
+		)
+	);
+	CHECK(selected == frame);
+	CHECK(hall.Find(Name("feed")) != nullptr);
+	engine::graph::RenderGraph drawn;
+	REQUIRE(
+		engine::graph::Build(*hall.Find(frame), &hall, drawn, fault) ==
+		engine::graph::PipelineDocumentStatus::Ok
+	);
+	const engine::graph::FrameRecursion recursion = engine::graph::RecursionOf(drawn);
+	const auto of = [&](engine::graph::RecursionSource source) { return recursion[size_t(source)]; };
+	CHECK(of(engine::graph::RecursionSource::Mirror).Depth == 3);
+	CHECK(of(engine::graph::RecursionSource::Mirror).Pixels == 1'500'000);
+	CHECK(of(engine::graph::RecursionSource::Camera).Graph == Name("feed"));
+	selected = frame;
+
+	// A refused set leaves what the caller had.
+	const auto refuses = [&](std::string_view text, std::string_view reason) {
+		const TemporaryPipelineFile file(text);
+		selected = Name("previous");
+		CHECK_FALSE(client::LoadRenderPipelineFile(file.Path, profiles, selected, error));
+		INFO(error);
+		CHECK(error.find(reason) != std::string::npos);
+		CHECK(selected == Name("previous"));
+		CHECK(profiles.Count() == 3);
+	};
+	refuses("renderpipelines 4\n", "no frame");
+	refuses("renderpipelines 4\npipeline \"a\"\npipeline \"b\"\n", "several frames");
+	refuses(
+		"renderpipelines 4\npipeline \"main\"\nnode \"x\" \"composite\" view\nset \"graph\" \"gone\"\n",
+		"gone"
 	);
 }
 
@@ -162,9 +250,81 @@ TEST_CASE("an empty profile library installs the engine default graph", "[client
 	Renderer renderer;
 
 	CHECK(
-		client::InstallRenderingProfiles(profiles, renderer, 3, Name("Default PBR")) == Name("Default PBR#3")
+		client::InstallRenderingProfiles(profiles, renderer, 3, Name("DefaultPBR")) == Name("DefaultPBR#3")
 	);
-	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default PBR#3")});
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("DefaultPBR#3")});
+}
+
+TEST_CASE("a built-in frame is picked by name unless the game has its own", "[client][pipeline]") {
+	for (const Name name : engine::graph::BuiltinFrames()) {
+		INFO(name.Text());
+		Renderer renderer;
+		const Name key = engine::render::WorldPipelineKey(name, 5);
+		CHECK(client::InstallRenderingProfiles({}, renderer, 5, name) == key);
+		// The two heaviest bring the frame their render cameras draw with.
+		std::set<Name> expected{key};
+		if (name == Name("PathTraced") || name == Name("RayTracedQuality"))
+			expected.insert(
+				engine::render::InnerPipelineKey(
+					key, engine::graph::RecursionSource::Camera, Name("RayTracedPerformance")
+				)
+			);
+		const std::vector<Name> installed = renderer.Pipelines();
+		CHECK(std::set<Name>(installed.begin(), installed.end()) == expected);
+	}
+
+	const Name preset("RayTracedQuality");
+	PipelineSet own;
+	REQUIRE(own.Set(preset, engine::graph::DefaultPbrDocument()));
+	Renderer renderer;
+	const Name key = client::InstallRenderingProfiles(own, renderer, 5, preset);
+	const auto drawn = renderer.DescribePipeline(key, 640, 360);
+	REQUIRE(drawn);
+	CHECK(std::ranges::none_of(drawn->Compiled.PerView, [&](const engine::graph::NodeId id) {
+		return drawn->Graph.Find(id)->Kind == Name("upscale");
+	}));
+
+	client::Options options;
+	options.RenderingProfile = Name("NoSuchFrame");
+	client::Client client;
+	CHECK_FALSE(client.Initialise(options));
+}
+
+TEST_CASE(
+	"a command line names a frame by its enum member, or as it was once spelled", "[client][pipeline]"
+) {
+	using engine::world::FrameNameInFile;
+	const Name preset = engine::world::FrameName(engine::world::RenderingProfile::RayTracedQuality);
+	for (const char *written : {"RayTracedQuality", "Ray Traced Quality"}) {
+		INFO(written);
+		CHECK(FrameNameInFile(written) == preset);
+		PipelineSet profiles;
+		Name selected;
+		std::string error;
+		REQUIRE(client::LoadRenderPipelineFile(written, profiles, selected, error));
+		CHECK(selected == Name(client::COMMAND_LINE_RENDER_PIPELINE));
+		CHECK(profiles.Find(selected) != nullptr);
+	}
+
+	// A name nobody has is refused with all there are, and so is the member for no choice.
+	for (const char *written : {"RayTracedQualty", "WorldSetting", ""}) {
+		INFO(written);
+		PipelineSet profiles;
+		Name selected;
+		std::string error;
+		CHECK_FALSE(client::LoadRenderPipelineFile(written, profiles, selected, error));
+		CHECK(error.find(client::FrameChoices()) != std::string::npos);
+		CHECK(profiles.Count() == 0);
+		CHECK_FALSE(selected.IsValid());
+	}
+	for (const Name frame : engine::graph::BuiltinFrames())
+		CHECK(client::FrameChoices().find(frame.Text()) != std::string::npos);
+
+	// A game's own frame is a choice too, and one that replaces the engine's is listed once.
+	PipelineSet own;
+	REQUIRE(own.Set(Name("MyFrame"), engine::graph::DefaultPbrDocument()));
+	REQUIRE(own.Set(preset, engine::graph::DefaultPbrDocument()));
+	CHECK(client::FrameChoices(own) == client::FrameChoices() + ", MyFrame");
 }
 
 TEST_CASE("capability tiers fall through with reasons and runnable documents", "[client][pipeline]") {
@@ -205,15 +365,32 @@ TEST_CASE("capability tiers fall through with reasons and runnable documents", "
 	}
 }
 
-TEST_CASE("a missing selection falls back to Default PBR", "[client][pipeline]") {
+TEST_CASE("a missing selection falls back to DefaultPBR", "[client][pipeline]") {
 	PipelineSet profiles;
 	REQUIRE(profiles.Set(Name("Cinematic"), engine::graph::DefaultPbrDocument()));
-	REQUIRE(profiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument()));
+	REQUIRE(profiles.Set(Name("DefaultPBR"), engine::graph::DefaultPbrDocument()));
 	Renderer renderer;
 
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 12, Name("Missing")) == Name("DefaultPBR#12"));
+	// The engine's own frames need no place in the set, and a set may replace one.
 	CHECK(
-		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Missing")) == Name("Default PBR#12")
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default2D")) == Name("Default2D#12")
 	);
+	REQUIRE(profiles.Set(Name("Default2D"), engine::graph::DefaultForwardTierCDocument()));
+	CHECK(
+		client::InstallRenderingProfiles(profiles, renderer, 12, Name("Default2D")) == Name("Default2D#12")
+	);
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default2D#12")});
+	const auto described = renderer.DescribePipeline(Name("Default2D#12"), 64, 64);
+	REQUIRE(described);
+	bool forward = false;
+	for (uint32_t value = 1; value <= described->Graph.Count(); ++value)
+		forward = forward || described->Graph.Find({value})->Kind == Name("forward");
+	CHECK(forward);
+	// A set without the usual name draws its own frame before the engine's.
+	PipelineSet own;
+	REQUIRE(own.Set(Name("Cinematic"), engine::graph::DefaultPbrDocument()));
+	CHECK(client::InstallRenderingProfiles(own, renderer, 13, Name("DefaultPBR")) == Name("Cinematic#13"));
 }
 
 TEST_CASE("a subgraph in the set is a part of its frames and never one itself", "[client][pipeline]") {
@@ -230,11 +407,11 @@ TEST_CASE("a subgraph in the set is a part of its frames and never one itself", 
 			error
 		) == engine::graph::PipelineDocumentStatus::Ok
 	);
-	REQUIRE(profiles.Set(Name("engine.post"), post));
+	REQUIRE(profiles.Set(Name("engine.image"), post));
 	REQUIRE(profiles.Set(Name("main"), engine::graph::DefaultPbrDocument()));
 
 	Renderer renderer;
-	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.post")) == Name("main#5"));
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 5, Name("engine.image")) == Name("main#5"));
 	const auto installed = renderer.DescribePipeline(Name("main#5"), 640, 480);
 	REQUIRE(installed.has_value());
 	for (uint32_t value = 1; value <= installed->Graph.Count(); ++value)
@@ -318,7 +495,7 @@ TEST_CASE("a raytrace node installs through the screen-space compute backend", "
 	// A selected saved profile keeps its authored screen-space tracing pass.
 	PipelineSet profiles;
 	REQUIRE(profiles.Set(Name("Raytraced"), document));
-	REQUIRE(profiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument()));
+	REQUIRE(profiles.Set(Name("DefaultPBR"), engine::graph::DefaultPbrDocument()));
 
 	CHECK(client::InstallRenderingProfiles(profiles, renderer, 7, Name("Raytraced")) == Name("Raytraced#7"));
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Raytraced#7"), Name("raytraced")});

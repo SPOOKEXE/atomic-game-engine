@@ -100,7 +100,10 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	CHECK(sizeof(BodyIdentity) == 3 * sizeof(uint64_t));
 	CHECK(sizeof(BodyIdentityAuthority) == 2 * sizeof(uint64_t));
 	CHECK(sizeof(Surface) == sizeof(Name));
-	CHECK(sizeof(Camera) == 7 * sizeof(float) + sizeof(RenderFeaturePolicy) + 4);
+	CHECK(
+		sizeof(Camera) == 7 * sizeof(float) + sizeof(RenderFeaturePolicy) + 4 +
+							  2 * sizeof(engine::scene::TagBits) + 4 * sizeof(float) + 8
+	);
 	// **`ImageTransparency` widened this one and the two bytes it needed came
 	// out of the named padding**, which is the same trade `Visual` records
 	// above: a float needs four-byte alignment, so it could not sit in the three

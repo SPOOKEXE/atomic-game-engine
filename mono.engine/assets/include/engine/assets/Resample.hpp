@@ -69,4 +69,28 @@ namespace engine::assets {
 	// @return `false` for an image that is not one.
 	// @since v0.15
 	bool BuildMipChain(TextureData &image);
+
+	// Whether both sides of an image are within `core::MAXIMUM_GAME_IMAGE_SIDE`.
+	bool FitsGameImage(const TextureData &image);
+
+	// Drops the mips of a baked texture that are larger than a game image may be.
+	//
+	// The cheap half of `FitGameImage`, for content that arrives already baked: a
+	// container that is too large and carries no level that fits is refused rather
+	// than filtered on the frame it arrived.
+	//
+	// @param[in,out] image The texture. Unchanged when it already fits or is refused.
+	// @return Whether the image now fits.
+	bool DropOversizedMips(TextureData &image);
+
+	// Copies an image at a size a game may hold, keeping its aspect.
+	//
+	// Uses the first mip that fits, and otherwise a box filter. A flipbook sheet
+	// shrinks by whole cells so no frame bleeds into its neighbour.
+	//
+	// @param source The image, of any size `Texture` accepts.
+	// @param out    Filled on success. May not alias `source`.
+	// @return `false` for an invalid image, or one past
+	//         `core::MAXIMUM_DECODED_IMAGE_PIXELS` with no mip that fits.
+	bool FitGameImage(const TextureData &source, TextureData &out);
 }

@@ -35,10 +35,9 @@ namespace engine::scene {
 	// `KeyCode` states about keys: every member here is one the mixer can
 	// actually honour, and a name that mapped to nothing would offer an author
 	// completion for a setting that does nothing. `ListenerType.CFrame` and
-	// `ListenerType.ObjectCFrame` place the ear *and turn it*, and
-	// `client::SoundStage` posts a position with no facing - `audio::ListenerPose`
-	// has a forward and a right vector, and nothing sets either - so a listener
-	// with a rotation would be a rotation the panning ignores.
+	// `ListenerType.ObjectCFrame` place the ear *and turn it*, and here the ear
+	// always faces as the camera does, so a listener with a rotation of its own
+	// would be a rotation the panning ignores.
 	//
 	// The ordinals are this file's own and are free to move; nothing serialises
 	// one. `scene/Part.cpp` registers the member names in this order.

@@ -1,3 +1,4 @@
+#include <engine/net/Cookie.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/quic/Connection.hpp>
@@ -5,9 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -312,6 +315,27 @@ TEST_CASE("an unreliable message arrives as a datagram frame", "[net][quic][conn
 	CHECK(fixture.Client->Stats().Datagrams == 1);
 }
 
+TEST_CASE("what a later flush of one tick has to send goes out in that tick", "[net][quic][connection]") {
+	Fixture fixture;
+	REQUIRE(fixture.Settle());
+	fixture.Step(10);
+	fixture.Server->ClearInbound();
+
+	// An acknowledgement when the host polls, then what the tick made.
+	fixture.Now += Fixture::TICK;
+	REQUIRE(fixture.Client->SendUnreliable(8, Text("poll"), fixture.Now));
+	fixture.Client->Flush(fixture.Now);
+	REQUIRE(fixture.Client->Send(2, Text("input"), fixture.Now));
+	REQUIRE(fixture.Client->SendUnreliable(9, Text("again"), fixture.Now));
+	fixture.Client->Flush(fixture.Now);
+	CHECK(fixture.Client->DroppedAtFlush() == 0);
+	fixture.PumpServer();
+
+	CHECK(Messages(*fixture.Server, 8) == std::vector<std::string>{"poll"});
+	CHECK(Messages(*fixture.Server, 2) == std::vector<std::string>{"input"});
+	CHECK(Messages(*fixture.Server, 9) == std::vector<std::string>{"again"});
+}
+
 TEST_CASE("an unreliable message reports whether it arrived", "[net][quic][connection]") {
 	// **The one thing the hand-rolled stack structurally cannot do.** RFC 9221
 	// datagrams are never retransmitted and their containing packet is still
@@ -356,7 +380,7 @@ TEST_CASE("a handshake completes across a lossy link", "[net][quic][connection]"
 	// `LossyTransport` is how the hand-rolled stack was proved and is how this
 	// one is. The seed makes the failure reproducible from the file alone.
 	LossSettings loss;
-	loss.LossChance = 0.2f;
+	loss.Inbound.LossChance = 0.2f;
 	loss.Seed = 7;
 
 	Fixture fixture(loss, loss);
@@ -588,4 +612,275 @@ TEST_CASE("a bulk channel takes turns with unreliable messages", "[net][quic][co
 
 	// A large reliable message on a bulk channel cannot hold the unreliable queue still.
 	CHECK(fixture.Server->Stats().Datagrams > 0);
+}
+
+// --- what one flush costs ---------------------------------------------------
+
+namespace {
+	// The link underneath, with a count of what was asked of it and a limit on
+	// what it takes.
+	class Gate final : public Transport {
+	  public:
+		explicit Gate(Transport &beneath) : Inner(beneath) {}
+
+		size_t Batches = 0;
+		size_t Taken = 0;
+		size_t Room = SIZE_MAX;
+		std::vector<size_t> Sizes;
+
+		TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) override {
+			if (Room == 0) return TransportStatus::Full;
+			Room--;
+			Taken++;
+			Sizes.push_back(datagram.size());
+			return Inner.Send(to, datagram);
+		}
+		Handed SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) override {
+			Batches++;
+			return Transport::SendAll(to, datagrams);
+		}
+		Inbound Receive(std::vector<std::byte> &datagram) override {
+			return Inner.Receive(datagram);
+		}
+		Endpoint Local() const override {
+			return Inner.Local();
+		}
+		bool Open() const override {
+			return Inner.Open();
+		}
+		void Close() override {
+			Inner.Close();
+		}
+
+	  private:
+		Transport &Inner;
+	};
+
+	// A settled pair whose client sends through a `Gate`.
+	struct Gated : Fixture {
+		Gate Out{*ClientWire};
+
+		Gated() {
+			ConnectionSettings settings;
+			settings.Tls.PinIdentity = true;
+			settings.Tls.Expected = engine::net::quic::IdentityFor(Seed());
+			settings.BulkChannels = 1u << 0;
+			Client = Connection::Connect(Out, ServerWire->Local(), Now, settings);
+			REQUIRE(Settle());
+			Step(20);
+			Server->ClearInbound();
+			Out.Batches = 0;
+			Out.Taken = 0;
+			Out.Sizes.clear();
+		}
+	};
+}
+
+TEST_CASE("small messages of every kind share packets", "[net][quic][connection][scheduling]") {
+	Gated fixture;
+	// Two frames' worth of each: more small messages than one frame names.
+	std::vector<std::string> control;
+	std::vector<std::string> unreliable;
+	for (int index = 0; index < 40; index++) {
+		control.push_back("control " + std::to_string(index));
+		REQUIRE(fixture.Client->Send(4, Text(control.back()), fixture.Now));
+		REQUIRE(fixture.Client->Send(2, Text("input " + std::to_string(index)), fixture.Now));
+		unreliable.push_back("delta " + std::to_string(index));
+		REQUIRE(fixture.Client->SendUnreliable(9, Text(unreliable.back()), fixture.Now));
+	}
+	REQUIRE(fixture.Client->Send(0, std::vector<std::byte>(3000, std::byte{5}), fixture.Now));
+	fixture.Now += Fixture::TICK;
+	fixture.Client->Flush(fixture.Now);
+	CHECK(fixture.Client->DroppedAtFlush() == 0);
+
+	// 121 messages and some five thousand bytes. A packet to each message would
+	// be over a hundred.
+	CHECK(fixture.Out.Taken <= 8);
+	CHECK(fixture.Out.Batches == 1);
+	for (size_t index = 0; index + 1 < fixture.Out.Sizes.size(); index++)
+		CHECK(fixture.Out.Sizes[index] > Transport::MAXIMUM_DATAGRAM_BYTES / 2);
+
+	fixture.PumpServer();
+	CHECK(Messages(*fixture.Server, 4) == control);
+	CHECK(Messages(*fixture.Server, 9) == unreliable);
+	REQUIRE(Messages(*fixture.Server, 0).size() == 1);
+	CHECK(Messages(*fixture.Server, 0)[0].size() == 3000);
+}
+
+TEST_CASE(
+	"a bulk message goes on beside unreliable ones that nearly fill a packet", "[net][quic][connection]"
+) {
+	// The room behind such a message is too small for a piece of the bulk one,
+	// which then has the next turn and not the one after.
+	Gated fixture;
+	REQUIRE(fixture.Client->Send(0, std::vector<std::byte>(4000, std::byte{5}), fixture.Now));
+	for (int tick = 0; tick < 8; tick++) {
+		for (int index = 0; index < 4; index++)
+			REQUIRE(
+				fixture.Client->SendUnreliable(9, std::vector<std::byte>(1100, std::byte{7}), fixture.Now)
+			);
+		fixture.Step();
+	}
+	CHECK(Messages(*fixture.Server, 0).size() == 1);
+	CHECK(Messages(*fixture.Server, 9).size() > 8);
+}
+
+TEST_CASE("a flush with nothing to say says nothing", "[net][quic][connection]") {
+	Gated fixture;
+	// The second flush of a tick, and it must not delay what comes after it.
+	for (int tick = 0; tick < 5; tick++) {
+		fixture.Now += Fixture::TICK;
+		REQUIRE(fixture.Client->Send(4, Text("said"), fixture.Now));
+		CHECK(fixture.Client->Flush(fixture.Now) > 0);
+		CHECK(fixture.Client->Flush(fixture.Now) == 0);
+		fixture.PumpServer();
+		fixture.Server->Flush(fixture.Now);
+		fixture.PumpClient();
+	}
+	CHECK(Messages(*fixture.Server, 4).size() == 5);
+
+	// Silence still ends the connection when the timers say so.
+	for (int tick = 0; tick < 60 * 30 && fixture.Client->State() != ConnectionState::Closed; tick++) {
+		fixture.Now += Fixture::TICK;
+		fixture.Client->Flush(fixture.Now);
+	}
+	CHECK(fixture.Client->State() == ConnectionState::Closed);
+}
+
+TEST_CASE("packets a full wire refused go first when it has room", "[net][quic][connection]") {
+	Gated fixture;
+	const std::vector<std::byte> message(6000, std::byte{9});
+	REQUIRE(fixture.Client->Send(1, message, fixture.Now));
+	fixture.Out.Room = 2;
+	fixture.Now += Fixture::TICK;
+	// Sealed here and sent there, which is what a host with many clients does.
+	fixture.Client->Write(fixture.Now);
+	CHECK(fixture.Out.Taken == 0);
+	CHECK(fixture.Client->SendWritten() == 2);
+	// Nothing new goes past what waits.
+	REQUIRE(fixture.Client->Send(2, Text("later"), fixture.Now));
+	CHECK(fixture.Client->Flush(fixture.Now) == 0);
+	CHECK(fixture.Client->Stats().Undeliverable == 0);
+
+	fixture.Out.Room = SIZE_MAX;
+	fixture.Client->Flush(fixture.Now);
+	fixture.Client->Flush(fixture.Now);
+	fixture.PumpServer();
+	const std::vector<std::string> found = Messages(*fixture.Server, 1);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].size() == message.size());
+	CHECK(Messages(*fixture.Server, 2) == std::vector<std::string>{"later"});
+	// Kept and sent, so no loss had to be found and repaired.
+	CHECK(fixture.Client->Stats().PacketsLost == 0);
+}
+
+// --- a peer that proves nothing, or takes nothing ---------------------------
+
+TEST_CASE("a client that answers a Retry is let in, and only that client", "[net][quic][connection][retry]") {
+	using engine::net::Cookie;
+	using engine::net::quic::AnswersRetry;
+	using engine::net::quic::RetryAnswer;
+	using engine::net::quic::WriteRetry;
+
+	Fixture fixture;
+	std::optional<Cookie> made = Cookie::Begin();
+	REQUIRE(made.has_value());
+	Cookie &cookie = *made;
+	std::vector<std::byte> initial;
+	fixture.Client->Flush(fixture.Now);
+	const Transport::Inbound first = fixture.ServerWire->Receive(initial);
+	REQUIRE(first.Status == TransportStatus::Ok);
+	REQUIRE(Accepts(initial));
+
+	// Nothing proved yet, so there is no answer in it to accept.
+	CHECK_FALSE(AnswersRetry(initial, first.From, fixture.Now, cookie).has_value());
+
+	std::array<std::byte, engine::net::quic::RETRY_BYTES> packet{};
+	const size_t written = WriteRetry(initial, first.From, fixture.Now, cookie, packet);
+	REQUIRE(written > 0);
+	// What it sends an address that never asked is far under what it was sent.
+	CHECK(written * 8 < initial.size());
+
+	// One bit of the tag, and the client ignores the packet. An on-path writer
+	// cannot forge it, though an on-path reader can.
+	std::array<std::byte, engine::net::quic::RETRY_BYTES> damaged = packet;
+	damaged[written - 1] ^= std::byte{1};
+	fixture.Client->Receive(std::span<const std::byte>(damaged).first(written), fixture.Now);
+	CHECK(fixture.Client->State() == ConnectionState::Handshaking);
+
+	fixture.ServerWire->Send(first.From, std::span<const std::byte>(packet).first(written));
+	fixture.PumpClient();
+	fixture.Now += Fixture::TICK;
+	fixture.Client->Flush(fixture.Now);
+
+	std::vector<std::byte> second;
+	const Transport::Inbound again = fixture.ServerWire->Receive(second);
+	REQUIRE(again.Status == TransportStatus::Ok);
+
+	// The token is for this address, from this listener, for a short while.
+	const std::optional<Endpoint> elsewhere = Endpoint::Parse("203.0.113.9:4433");
+	REQUIRE(elsewhere.has_value());
+	std::optional<Cookie> other = Cookie::Begin();
+	REQUIRE(other.has_value());
+	Cookie &stranger = *other;
+	CHECK_FALSE(AnswersRetry(second, *elsewhere, fixture.Now, cookie).has_value());
+	CHECK_FALSE(AnswersRetry(second, again.From, fixture.Now, stranger).has_value());
+	// Asked again with a token in hand, a listener stays quiet.
+	CHECK(WriteRetry(second, again.From, fixture.Now, cookie, packet) == 0);
+
+	const std::optional<RetryAnswer> answer = AnswersRetry(second, again.From, fixture.Now, cookie);
+	REQUIRE(answer.has_value());
+	fixture.Server =
+		Connection::Accept(*fixture.ServerWire, again.From, second, fixture.Now, fixture.ServerSide, answer);
+	REQUIRE(fixture.Server != nullptr);
+	CHECK(fixture.Settle());
+
+	// Last, because a secret only rotates forwards.
+	CHECK_FALSE(AnswersRetry(second, again.From, fixture.Now + 3600.0, cookie).has_value());
+}
+
+TEST_CASE("a repeated Initial names the connection it already opened", "[net][quic][connection][retry]") {
+	// The client repeats its Initial until the server's id reaches it. A
+	// listener that could not route the repeat would open a second connection.
+	Fixture fixture;
+	std::vector<std::byte> initial;
+	fixture.Client->Flush(fixture.Now);
+	const Transport::Inbound first = fixture.ServerWire->Receive(initial);
+	REQUIRE(first.Status == TransportStatus::Ok);
+	fixture.Server =
+		Connection::Accept(*fixture.ServerWire, first.From, initial, fixture.Now, fixture.ServerSide);
+	REQUIRE(fixture.Server != nullptr);
+
+	std::array<std::byte, engine::net::quic::CONNECTION_ID_BYTES> named{};
+	REQUIRE(engine::net::quic::RouteOf(initial, named));
+	bool routed = false;
+	for (const auto &id : fixture.Server->LocalIds()) {
+		routed = routed || std::ranges::equal(id, named);
+	}
+	CHECK(routed);
+}
+
+TEST_CASE("a peer that takes nothing cannot grow the queue for it", "[net][quic][connection]") {
+	Fixture fixture;
+	REQUIRE(fixture.Settle());
+
+	// The client goes silent. Everything sent to it from here waits.
+	const std::vector<std::byte> message(256 * 1024, std::byte{3});
+	uint64_t held = 0;
+	while (held <= 2 * engine::net::quic::MAXIMUM_BACKLOG_BYTES &&
+		   fixture.Server->Send(1, message, fixture.Now)) {
+		held += message.size();
+	}
+	CHECK(held > engine::net::quic::MAXIMUM_BACKLOG_BYTES / 2);
+	CHECK(held <= engine::net::quic::MAXIMUM_BACKLOG_BYTES);
+	CHECK(fixture.Server->State() == ConnectionState::Established);
+
+	// And the room comes back with the acknowledgements.
+	bool taken = false;
+	for (int tick = 0; tick < 600 && !taken; tick++) {
+		fixture.Step();
+		fixture.Client->ClearInbound();
+		taken = fixture.Server->Send(1, message, fixture.Now);
+	}
+	CHECK(taken);
 }

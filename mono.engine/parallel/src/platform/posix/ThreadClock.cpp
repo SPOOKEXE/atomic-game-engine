@@ -1,8 +1,8 @@
-#include "../../ThreadClock.hpp"
+#include <engine/parallel/ThreadClock.hpp>
 
 #include <ctime>
 
-namespace engine::parallel::platform {
+namespace engine::parallel {
 	uint64_t ThreadCpuNanoseconds() {
 		timespec time{};
 		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) != 0) return 0;

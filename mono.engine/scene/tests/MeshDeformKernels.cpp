@@ -13,8 +13,11 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.meshdeformkernels")
 
@@ -109,6 +112,96 @@ namespace {
 		contactor.Shape = ContactorShape::Sphere;
 		contactor.Radius = radius;
 		return contactor;
+	}
+}
+
+// Everything about one vertex found by looking at every triangle and every vertex.
+// Slow, and plainly what `Topology` promises.
+TEST_CASE("The connectivity is what looking at every triangle finds", "[meshdeform][topology]") {
+	Mesh mesh = Sphere(1.0f, 9, 14);
+	// A flap on an edge that already has two triangles, a triangle folded onto one
+	// edge, one with a corner that is not there, and a vertex nothing uses.
+	const auto count = uint32_t(mesh.Positions.size());
+	mesh.Positions.push_back({0.0f, 3.0f, 0.0f});
+	mesh.Positions.push_back(mesh.Positions[40]);
+	mesh.Positions.push_back({9.0f, 9.0f, 9.0f});
+	mesh.Triangles.insert(
+		mesh.Triangles.end(),
+		{40, 41, count, 40, count + 1, 41, 3, 4, count + 50, count, count + 1, 40, 41, 40, count}
+	);
+	std::vector<glm::vec3> normals;
+	for (const glm::vec3 &p : mesh.Positions)
+		normals.push_back(p);
+	const Topology topology = BuildTopology(mesh.Positions, normals, mesh.Triangles);
+	const auto vertices = uint32_t(mesh.Positions.size());
+	REQUIRE(topology.Triangles.size() == mesh.Triangles.size() - 3);
+	REQUIRE(topology.TriangleStart.size() == vertices + 1);
+	const auto triangles = uint32_t(topology.Triangles.size() / 3);
+	const auto groupOf = [&](uint32_t triangle, int corner) {
+		return topology.Group[topology.Triangles[size_t(triangle) * 3 + size_t(corner)]];
+	};
+	for (uint32_t vertex = 0; vertex < vertices; ++vertex) {
+		CAPTURE(vertex);
+		uint32_t lowest = 0;
+		while (glm::length(mesh.Positions[lowest] - mesh.Positions[vertex]) > 1e-5f)
+			++lowest;
+		REQUIRE(topology.Group[vertex] == lowest);
+
+		std::vector<uint32_t> ring;
+		std::vector<std::pair<uint32_t, float>> neighbours;
+		std::vector<uint32_t> shared;
+		float area = 0.0f;
+		for (uint32_t triangle = 0; triangle < triangles; ++triangle) {
+			glm::vec3 p[3];
+			bool touches = false;
+			for (int k = 0; k < 3; ++k) {
+				p[k] = mesh.Positions[topology.Triangles[size_t(triangle) * 3 + size_t(k)]];
+				touches = touches || groupOf(triangle, k) == lowest;
+			}
+			if (!touches) continue;
+			ring.push_back(triangle);
+			area += 0.5f * glm::length(glm::cross(p[1] - p[0], p[2] - p[0])) / 3.0f;
+			for (int k = 0; k < 3; ++k) {
+				// The edge across from corner `k`.
+				const uint32_t a = groupOf(triangle, (k + 1) % 3), b = groupOf(triangle, (k + 2) % 3);
+				if (a == b || (a != lowest && b != lowest)) continue;
+				const glm::vec3 u = p[(k + 1) % 3] - p[k], v = p[(k + 2) % 3] - p[k];
+				const float across = glm::length(glm::cross(u, v));
+				const float weight = across > 1e-12f ? 0.5f * glm::dot(u, v) / across : 0.0f;
+				const uint32_t other = a == lowest ? b : a;
+				size_t at = 0;
+				while (at < neighbours.size() && neighbours[at].first < other)
+					++at;
+				if (at == neighbours.size() || neighbours[at].first != other) {
+					neighbours.insert(neighbours.begin() + ptrdiff_t(at), {other, 0.0f});
+					shared.insert(shared.begin() + ptrdiff_t(at), 0u);
+				}
+				neighbours[at].second += weight;
+				shared[at]++;
+			}
+		}
+		const auto from = topology.TriangleStart[vertex], to = topology.TriangleStart[vertex + 1];
+		CHECK(
+			std::vector<uint32_t>(topology.TriangleRing.begin() + from, topology.TriangleRing.begin() + to) ==
+			ring
+		);
+		CHECK(topology.VertexArea[vertex] == Approx(area).margin(1e-6));
+		CHECK(
+			(topology.Boundary[vertex] != 0) ==
+			std::any_of(shared.begin(), shared.end(), [](uint32_t times) { return times == 1; })
+		);
+		float total = 0.0f;
+		for (auto &[other, weight] : neighbours)
+			total += weight = std::max(weight, 0.0f);
+		const auto first = topology.NeighbourStart[vertex];
+		REQUIRE(topology.NeighbourStart[vertex + 1] - first == neighbours.size());
+		for (size_t at = 0; at < neighbours.size(); ++at) {
+			CHECK(topology.NeighbourRing[first + at] == neighbours[at].first);
+			CHECK(
+				topology.NeighbourWeight[first + at] ==
+				Approx(total > 0.0f ? neighbours[at].second : 1.0f).margin(1e-4)
+			);
+		}
 	}
 }
 

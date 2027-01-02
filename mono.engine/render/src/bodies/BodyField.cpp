@@ -1,9 +1,11 @@
 #include "BodyField.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -144,6 +146,7 @@ namespace engine::render {
 		case ImpulsesOther:
 			return MostContacts * BODY_IMPULSE_BYTES;
 		case InstanceRows:
+		case InstanceRowsBefore:
 			return Capacity * uint32_t(sizeof(GpuInstance));
 		case DrawSlots:
 			return Capacity * BODY_DRAW_SETS * 4;
@@ -197,7 +200,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 			if (slot != Shapes) info.usage |= SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 			if (slot == Arguments || slot == DrawCommands) info.usage |= SDL_GPU_BUFFERUSAGE_INDIRECT;
-			if (slot == InstanceRows || slot == DrawSlots || slot == Wakes)
+			if (slot == InstanceRows || slot == InstanceRowsBefore || slot == DrawSlots || slot == Wakes)
 				info.usage |= SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 			Buffers[slot] = gpu::CreateBuffer(state.Device, &info);
 			Last.DeviceBytes += info.size;
@@ -231,6 +234,8 @@ namespace engine::render {
 		if (!CreateBuffers(state, 0, SIMULATION_BUFFERS)) return false;
 		Bounds = {};
 		PosedSteps = 0;
+		PosedAt = PosedBefore = 0;
+		Arrivals.clear();
 		Fresh = true;
 		ShapesDirty = true;
 		Steps = 1;
@@ -499,6 +504,10 @@ namespace engine::render {
 				NextBody += next.Command.Count;
 			}
 			Spawn(recording, next);
+			if (Arrivals.size() < BODY_ARRIVAL_RANGES)
+				Arrivals.emplace_back(next.First % Capacity, next.Command.Count);
+			else
+				Arrivals.assign(1, {0, Capacity});
 			made += next.Command.Count;
 			Bursts.pop_front();
 		}
@@ -803,6 +812,8 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("device bodies", core::ProfileCategory::Render);
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu device bodies");
+		ENGINE_DELTA("render.bodies.fields.step");
 		if (ShapesDirty) UploadShapes(state, command);
 		if (!Waking.empty()) UploadWakes(state, command);
 		Recording recording{command, kernels, {}};
@@ -820,7 +831,10 @@ namespace engine::render {
 			report.Frame = Frame;
 			report.Sources = Sources;
 		}
-		if (report.Readback == nullptr) return SDL_SubmitGPUCommandBuffer(command);
+		if (report.Readback == nullptr) {
+			timing.End();
+			return SDL_SubmitGPUCommandBuffer(command);
+		}
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		const SDL_GPUBufferRegion from{Buffers[Counters], 0, BODY_COUNTERS * 4};
 		const SDL_GPUTransferBufferLocation into{report.Readback, 0};
@@ -831,6 +845,7 @@ namespace engine::render {
 			gpu::DownloadBuffer(copy, &list, &after, "device bodies");
 		}
 		SDL_EndGPUCopyPass(copy);
+		timing.End();
 		report.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (report.Fence == nullptr) {
 			gpu::ReleaseTransferBuffer(state.Device, report.Readback);
@@ -950,11 +965,13 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command =
 			readback != nullptr ? SDL_AcquireGPUCommandBuffer(device) : nullptr;
 		if (command != nullptr) {
+			SubmissionRange timing(device, command, "gpu body readback");
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUBufferRegion from{Buffers[States], 0, bytes};
 			const SDL_GPUTransferBufferLocation into{readback, 0};
 			gpu::DownloadBuffer(copy, &from, &into, "device bodies");
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 			const bool waited = fence != nullptr && SDL_WaitForGPUFences(device, true, &fence, 1);
 			const auto *words =

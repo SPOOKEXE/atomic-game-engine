@@ -76,11 +76,6 @@ namespace engine::ecs {
 		// @return The interned empty set.
 		static const ComponentSet &Empty();
 
-		// The number of distinct sets interned so far.
-		//
-		// @return The current set count, including the empty set.
-		static size_t Count();
-
 		// This set's dense id.
 		//
 		// Comparing two of these is how archetype identity is decided, and

@@ -25,6 +25,11 @@
 // @since v0.15
 
 #include <server/Server.hpp>
+#include <string>
+
+namespace engine::core {
+	class Arguments;
+}
 
 namespace server {
 
@@ -40,4 +45,19 @@ namespace server {
 	//
 	// @return The options the settings describe.
 	Options OptionsFromFlags();
+
+	// The command line options that ask the clients to upscale: `--upscaler`, `--render-scale`,
+	// `--upscale-target` and `--upscale-sharpness`.
+	//@{
+	void DeclareUpscaleOptions(engine::core::Arguments &arguments);
+
+	// @param error Filled with the words there are when one that was given is not among them.
+	// @return `false` then.
+	bool ReadUpscaleOptions(
+		const engine::core::Arguments &arguments, engine::scene::UpscaleWords &words, std::string &error
+	);
+
+	// The words of `ReadUpscaleOptions` as a child host is given them.
+	std::vector<std::string> UpscaleArguments(const engine::scene::UpscaleWords &words);
+	//@}
 }

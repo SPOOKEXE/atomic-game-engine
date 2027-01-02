@@ -1,0 +1,203 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Carries what the waves of a shore leave behind on by one frame: foam that thins out as
+// it drifts, water that runs off the rocks and the sand, and ground that dries.
+//
+// It is a picture and nothing else. No body floats by it and no other machine has the same.
+
+#include "half-round.glsl"
+#include "water-common.glsl"
+#include "water-lace.glsl"
+#include "water-shore-memory.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D before;
+layout(set = 0, binding = 1) uniform sampler2D driftBefore;
+layout(set = 0, binding = 2) uniform sampler2DArray shoreNow;
+layout(set = 0, binding = 3) uniform sampler2DArray shoreLast;
+// Pieces of the image, 8 by 8 texels: X in the low half, Y in the high. Those that waves
+// reach come first.
+layout(std430, set = 0, binding = 4) readonly buffer Pieces {
+	uint At[];
+} pieces;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D after;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D driftAfter;
+
+layout(set = 2, binding = 0) uniform Body {
+	WaterBodyRow Row;
+} body;
+layout(set = 2, binding = 1) uniform Waves {
+	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
+} waves;
+layout(set = 2, binding = 2) uniform Step {
+	// xy texels, z seconds since the last frame, w 1 to forget what was there and 2 to only
+	// move it.
+	vec4 Row;
+	// x the first piece to do, y the frame, for the rounding.
+	uvec4 First;
+	// x how many seconds from now to look at the waves, below zero for those that were. yz the
+	// metres the box has moved.
+	vec4 Later;
+} step_;
+
+#include "water-waves.glsl"
+
+// Seconds until foam is down to a third: over deep water, and in the wash on the shore.
+const float FOAM_LASTS = 1.7, WASH_LASTS = 1.5;
+// The same for what a wall threw back, which is still there as the next wave comes in.
+const float BEATEN_LASTS = 3.2;
+// The share of that time it stays on top of a rock, where it slides off on all sides.
+const float CREST_LASTS = 0.25;
+// Seconds until the pattern of the foam is back where the water rests, so that it is never
+// drawn out too far.
+const float DRIFT_LASTS = 9.0;
+// Metres to the neighbours the pattern is held together with, how far it may be drawn out
+// for each metre before it starts to slip and until it slips freely, and how often a second.
+const float HOLDS = 0.75, SLIPS_FROM = 0.05, SLIPS_FULLY = 0.25, SLIPS = 20.0;
+// The most water a wave leaves on the ground, in metres.
+const float LEFT = 0.05;
+// Seconds until level ground, and a steep rock, have let two thirds of it go.
+const float LEVEL_DRAINS = 5.0, STEEP_DRAINS = 1.6;
+// Metres of water a second that soak into the ground or are lost in its hollows.
+const float SOAKS = 0.0006;
+// Metres that the upper edge of wet ground sinks in the time it takes to dry.
+const float DRIES_DOWN = 0.825;
+
+// Metres a second at which water that climbs a wall starts to turn white, and is all white.
+const float BEATS_FROM = 0.12, BEATS_FULLY = 0.55;
+// Metres from a wall a strike whitens the water at the most, and metres a second at which
+// foam runs off the wall while the water there falls, and up to it while it rises.
+const float BEATS_FAR = 6.0, THROWN_BACK = 3.4, DRAWN_IN = 0.8;
+
+// White water at the foot of a cliff and round a rock: there the water has nowhere to go
+// but up, foams as fast as it rises, and is thrown back. No wave strikes a wall evenly, so
+// the white goes far out in one place and hardly at all in the next.
+//
+// @param over The waves there.
+// @param place Metres from the corner of the box.
+// @return How foam runs there in xy, in metres a second, in z how much of the water is white,
+// 0 to 1, and in w how near the wall is, 0 to 1.
+vec4 Beaten(WaterShoreSurface over, vec2 place) {
+	ivec2 cells = ivec2(body.Row.Shore.Maps.xy), at = ivec2(place / body.Row.Shore.Box.z);
+	vec2 away = vec2(0.0);
+	float near = 0.0;
+	for (int ring = 0; ring < 3; ring++) {
+		float metres = BEATS_FAR * (ring == 0 ? 0.2 : ring == 1 ? 0.52 : 0.9);
+		float weight = 1.0 - metres / BEATS_FAR;
+		for (int side = 0; side < 8; side++) {
+			float turn = (float(side) + 0.5 * float(ring)) * 0.7853982;
+			vec2 way = vec2(cos(turn), sin(turn));
+			ivec2 cell = ivec2(round(way * metres / body.Row.Shore.Box.z));
+			float ground = texelFetch(shoreNow, ivec3(clamp(at + cell, ivec2(0), cells - 1), 0), 0).r;
+			// Further off only what stands higher is a wall, or a steep beach would be one.
+			float rises = ground - over.Wave.Offset.y - 0.35 * max(metres - 1.0, 0.0);
+			float stands = smoothstep(0.3, 1.1, rises) * weight;
+			away -= way * stands;
+			near = max(near, stands);
+		}
+	}
+	if (near <= 0.0) return vec4(0.0);
+	float strikes = smoothstep(BEATS_FROM, BEATS_FULLY, over.Wave.Velocity.y);
+	// Moved with the water, so the next strike is another one.
+	vec4 uneven = RippleNoise(place * 0.4 + over.Wave.Offset.xz * 1.5, 0x42454154u);
+	float torn = RippleNoise(place * 1.3 + uneven.zw, 0x544F524Eu).x;
+	float reaches = strikes * (0.3 + 1.1 * uneven.x + 0.5 * torn);
+	float rises = over.Wave.Velocity.y;
+	float runs = THROWN_BACK * smoothstep(0.05, 0.45, -rises) - DRAWN_IN * smoothstep(0.05, 0.45, rises);
+	return vec4(away / max(length(away), 1e-3) * smoothstep(0.0, 0.3, near) * runs * (0.5 + uneven.y),
+		smoothstep(0.0, 0.7, near - 1.0 + reaches), smoothstep(0.0, 0.3, near));
+}
+
+// How far the ground at `place` stands out of the ground a metre round it, 0 for a beach
+// and 1 for the top of a rock.
+float StandsOut(vec2 place, float ground) {
+	ivec2 cells = ivec2(body.Row.Shore.Maps.xy), at = ivec2(place / body.Row.Shore.Box.z);
+	int away = max(int(round(1.2 / body.Row.Shore.Box.z)), 1);
+	float round_ = 0.0;
+	for (int side = 0; side < 4; side++) {
+		ivec2 way = (side < 2 ? ivec2(away, 0) : ivec2(0, away)) * (side % 2 == 0 ? 1 : -1);
+		round_ += 0.25 * texelFetch(shoreNow, ivec3(clamp(at + way, ivec2(0), cells - 1), 0), 0).r;
+	}
+	return smoothstep(0.08, 0.35, ground - round_);
+}
+
+// What the pattern of the foam has drifted at `from`, and round it. Water that runs apart
+// between two rocks would draw the net out into hair, and water that meets would crush it.
+// Real bubbles part and close up anew, so where it is strained the net slips. Clear water has no
+// pattern to keep: it takes on that of the foam beside it, or the two would be drawn out into a comb
+// across the one texel between them.
+//
+// @param foam How much of it is there, 0 to 1.
+vec2 DriftAt(vec2 from, vec2 size, float seconds, float foam) {
+	vec2 along = HOLDS / size;
+	vec2 here = textureLod(driftBefore, from, 0.0).rg, even = vec2(0.0);
+	float strain = 0.0, white = 0.0;
+	for (int side = 0; side < 4; side++) {
+		vec2 at = from + (side < 2 ? vec2(along.x, 0.0) : vec2(0.0, along.y)) * (side % 2 == 0 ? 1.0 : -1.0);
+		vec2 beside = textureLod(driftBefore, at, 0.0).rg;
+		float share = 0.02 + textureLod(before, at, 0.0).r;
+		even += beside * share;
+		white += share;
+		strain = max(strain, length(beside - here));
+	}
+	float slips = smoothstep(SLIPS_FROM, SLIPS_FULLY, strain / HOLDS) * min(SLIPS * seconds, 0.8);
+	return mix(here, even / white, max(slips, 1.0 - smoothstep(0.02, 0.2, foam)));
+}
+
+void main() {
+	uint piece = pieces.At[step_.First.x + gl_WorkGroupID.x];
+	ivec2 at = ivec2(piece & 0xffffu, piece >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
+	vec2 size = body.Row.Shore.Maps.xy * body.Row.Shore.Box.z;
+	vec2 place = (vec2(at) + 0.5) / step_.Row.xy * size, texel = size / step_.Row.xy;
+	vec2 came = (place + step_.Later.yz) / size;
+	bool isNew = any(lessThan(came, vec2(0.0))) || any(greaterThan(came, vec2(1.0)));
+	if (step_.Row.w > 1.5 && !isNew) {
+		imageStore(after, at, textureLod(before, came, 0.0));
+		imageStore(driftAfter, at, textureLod(driftBefore, came, 0.0));
+		return;
+	}
+	if (step_.Row.w > 0.5) {
+		imageStore(after, at, vec4(0.0, 0.0, 0.0, NEVER_WET));
+		imageStore(driftAfter, at, vec4(0.0));
+		return;
+	}
+
+	float seconds = step_.Row.z;
+	WaterShoreSurface over =
+		WaterWavesOver(body.Row.Shore.Box.xy + place, 1.0, vec4(1.0, 0.0, texel), step_.Later.x);
+	vec4 kept = texelFetch(before, at, 0);
+	float onLand = smoothstep(-0.6, 0.1, over.Ground);
+	bool isWet = over.Film > 0.0;
+
+	// Out in the water most of its speed is the circle a wave moves it in, and only the
+	// broken crest carries it along.
+	vec4 beaten = isWet ? Beaten(over, place) : vec4(0.0);
+	vec2 drift = isWet ? over.Wave.Velocity.xz * mix(0.6 * over.Broken, 1.0, onLand) + beaten.xy : vec2(0.0);
+	vec2 from = (place - drift * seconds) / size;
+	float foam = textureLod(before, from, 0.0).r;
+	float crest = onLand > 0.0 ? StandsOut(place, over.Ground) * onLand : 0.0;
+	foam *= exp(-seconds / (mix(mix(FOAM_LASTS, BEATEN_LASTS, beaten.w), WASH_LASTS, isWet ? onLand : 1.0) * mix(1.0, CREST_LASTS, crest)));
+	float spills = WaterBreakerFoam(over) * WaterSpillShare(body.Row.Shore.Box.xy + place, over.Ground);
+	float fresh = isWet ? max(spills, beaten.z) * (1.0 - 0.7 * crest) : 0.0;
+	vec2 drifted = (DriftAt(from, size, seconds, foam) + drift * seconds) * exp(-seconds / DRIFT_LASTS);
+	foam = max(foam, fresh);
+
+	// Down the steepest way, faster on a steeper one.
+	float slope = length(over.Slope);
+	vec2 downhill = -over.Slope / max(slope, 1e-4);
+	float runs = 2.2 * sqrt(min(slope, 1.0));
+	float left = textureLod(before, (place - downhill * runs * seconds) / size, 0.0).g;
+	left *= exp(-seconds / mix(LEVEL_DRAINS, STEEP_DRAINS, smoothstep(0.05, 0.7, slope)));
+	left = max(left - SOAKS * seconds, 0.0);
+	if (isWet) left = max(min(over.Film, LEFT), left);
+
+	// Dry after `ShoreDryTime`. A fast machine takes steps too small for the image.
+	float dried = seconds / body.Row.Drying.x;
+	uint seed = uint(at.x) * 1973u + uint(at.y) * 9277u + step_.First.y * 26699u | 1u;
+	float wet = isWet || left > 0.0008 ? 1.0 : RoundHalf(max(kept.b - dried, 0.0), seed);
+	float reached = max(isWet ? over.Wave.Offset.y : NEVER_WET, RoundHalf(kept.a - DRIES_DOWN * dried, seed ^ 0x68e31da4u));
+	imageStore(driftAfter, at, vec4(drifted, 0.0, 0.0));
+	imageStore(after, at, vec4(foam, left, wet, reached));
+}

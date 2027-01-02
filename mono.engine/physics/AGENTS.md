@@ -33,6 +33,9 @@ Same binary, same platform, same result. Nothing more is promised.
   contacts and reports nothing.
 - Indexes are built from `Collider`, not `Bounds`: one is what it collides as,
   the other what it is drawn at, and nothing keeps them equal.
+- Ask `scene::ColliderShapes` for a collider's baked shape, with the part it is
+  on. `CollisionShapes` by name is the shape as authored, which lies beside the
+  drawn mesh.
 
 ## The two sets
 
@@ -41,6 +44,8 @@ Same binary, same platform, same result. Nothing more is promised.
   bulk, a `spatial::ProxyTree` for what moved since. A static query asks both.
 - Edits come from `ecs::TakeMembership` and from changed `Transform` and
   `Collider` rows, walked only when `Store::ChangeVersion()` moved. Keep both.
+  A written `PhysicsProperties` or `Surface` edits nothing and wakes the sleepers
+  that rest on it (`ListRegripped`).
 - **Never stamp a `Transform` every tick where a body may be still.** Integrate,
   the sweep and `Publish` write through the reference a query gives.
   `Store::Set` is for a real jump (a seat, a wormhole, a teleport).
@@ -107,7 +112,8 @@ knows that:
 - `ClosestPoints` with `beyond` may return a lower bound. Pass it only when you
   throw such a pair away.
 - Charge a pair for the hulls that can meet, not for all of them.
-- A compound's mass is off its frame. Pass the shape table to `scene::MassOf`.
+- A compound's mass is off its frame. Pass the shapes and the part to
+  `scene::MassOf`.
 
 ## The solver
 
@@ -130,7 +136,7 @@ knows that:
   joint's angular row acts along `TwistDirection`, not the frame's axis. Either
   mistake adds energy and throws the chain.
 - The wake test reads the speed left after cached impulses, not raw gravity.
-  `just physics-rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` guard settled
+  `just bench suite.engine.physics.bench.rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` guard settled
   stacks.
 
 ## Sleep
@@ -138,12 +144,12 @@ knows that:
 - A sleeping body loses its `scene::Motion`, so it leaves every dynamic query.
   Refuse a sleeping flag or tag: a flag must be visited to be read.
 - No step walks the sleepers or their contacts. Keep what a stage needs of the
-  still world in a list fed by `ecs::TakeMembership`. `just million-parts-bench`
+  still world in a list fed by `ecs::TakeMembership`. `just bench suite.engine.physics.bench.million-parts`
   shows a stage that breaks this.
 - Wake only through `SleepGroups::Disturb`. Bodies that slept together wake
   together, or half a set rests on bodies the solver cannot move.
 - An island sleeps whole. Letting a still part of a moving island sleep was
-  built and measured slower on Cube (`docs/system-plans/physics-performance.md`).
+  built and measured slower on Cube (`docs/engine/PHYSICS.md`).
   Any later attempt must wake such a part through a watch of its own, not a
   manifold: the broad phase pairs a moving body with a still one only when
   their boxes overlap.
@@ -211,6 +217,13 @@ indexes, solver state, budget and joint anchors (`src/RootScope.hpp`).
 - `wormhole.camera.owner` gives a following camera its own pose back before the camera scripts run, and
   `wormhole.camera` folds the new one through the mouth after them. Whatever writes a camera goes between the two.
 
+## Out of work
+
+Any stage of a scheduled step may throw `PhysicsWorkExhausted`, and `UndoStep`
+then puts `Transform` and `Motion` back. So a stage charges for its work before it
+writes any other component, and a new array a step fills for the next one is
+cleared in `UndoStep`.
+
 ## Parked bodies
 
 A region over its quota moves some of its bodies and parks the rest for the tick
@@ -223,5 +236,7 @@ second.
 
 ## Not here
 
-Gravity is `scene::RegisterGravitySystem`, which a host registers. No query runs
+Gravity is `scene::RegisterGravitySystem`, which a host registers. What is here
+only wakes a sleeper whose pull turned (`WakeTurnedGravity`), and
+`MoveCharacter` takes the character's own up in `Up`. No query runs
 against a past tick; `replication::Rewind` holds positions only.

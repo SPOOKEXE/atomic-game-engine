@@ -682,6 +682,22 @@ TEST_CASE(
 		CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == 0);
 	}
 	{
+		// Panes are not looked through while no `Visual` is written, and one that comes
+		// with a slot nobody handed out, as a pasted copy does, is found all the same.
+		Mirror mirror;
+		mirror.World.DestroyInstance(mirror.Reflection);
+		for (int round = 0; round < 3; round++) {
+			CHECK(AimSurfaceCameras(mirror.World) == 0);
+			CHECK(AimSurfaceCameras(mirror.World) == 0);
+			Visual pasted = *mirror.World.Get<Visual>(mirror.Pane);
+			CHECK(pasted.Surface == -1);
+			pasted.Surface = 1;
+			mirror.World.Set(mirror.Pane, pasted);
+			CHECK(AimSurfaceCameras(mirror.World) == 0);
+			CHECK(mirror.World.Get<Visual>(mirror.Pane)->Surface == -1);
+		}
+	}
+	{
 		// With no active camera at all there is nothing to reflect, rather than
 		// a reflection aimed somewhere arbitrary.
 		Mirror mirror;
@@ -1051,4 +1067,18 @@ TEST_CASE("a surface camera in storage takes no slot and no pane", "[scene][surf
 	REQUIRE(mirror.World.SetParent(stored, workspace));
 	engine::scene::SyncWorldMembership(mirror.World);
 	CHECK(engine::scene::GatherSurfaceSlots(mirror.World, slots) == 2);
+
+	// The panes, a request and the simulation number the cameras alike.
+	std::vector<engine::scene::SurfaceSlot> ofPanes;
+	CHECK(engine::scene::GatherSurfacePanes(mirror.World, panes) == 2);
+	REQUIRE(engine::scene::GatherSurfaceSlots(panes, ofPanes) == 2);
+	(void)AimSurfaceCameras(mirror.World);
+	for (size_t index = 0; index < slots.size(); ++index) {
+		CHECK(ofPanes[index].Camera == slots[index].Camera);
+		CHECK(ofPanes[index].Part == slots[index].Part);
+		CHECK(ofPanes[index].Index == int16_t(index));
+		const int16_t aimed = mirror.World.Get<SurfaceCamera>(slots[index].Camera)->Surface;
+		CHECK((aimed == int16_t(index) || aimed == -1));
+	}
+	CHECK(mirror.World.Get<SurfaceCamera>(mirror.Reflection)->Surface >= 0);
 }

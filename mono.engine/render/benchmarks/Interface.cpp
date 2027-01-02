@@ -430,3 +430,25 @@ BENCH("GlyphAtlas::Build · 32 px", 1) {
 	Consume(atlas.Build(32.0f));
 	Consume(atlas.Coverage().size());
 }
+
+// The quads of a full pool of interface particles, made every frame they are drawn.
+BENCH("AppendParticleQuads · 32,768 particles", 10) {
+	static const std::vector<engine::effects::InterfaceParticle> particles = [] {
+		std::vector<engine::effects::InterfaceParticle> made(32'768);
+		for (size_t index = 0; index < made.size(); index++) {
+			made[index].Position = {float(index % 1900), float(index / 1900) * 50.0f};
+			made[index].Size = {12.0f, 12.0f};
+			made[index].Turn = float(index) * 0.01f;
+			made[index].Cell = uint32_t(index % 16);
+		}
+		return made;
+	}();
+	static std::vector<engine::render::InterfaceVertex> vertices;
+	engine::render::InterfaceBatch batch;
+	batch.Clip = {{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+	for (int pass = 0; pass < 10; pass++) {
+		vertices.clear();
+		engine::render::AppendParticleQuads(particles, 4, {}, {1.0f, 1.0f}, false, batch, vertices);
+	}
+	engine::testing::Consume(vertices.size());
+}

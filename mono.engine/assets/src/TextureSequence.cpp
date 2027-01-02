@@ -1,6 +1,9 @@
+#include <engine/assets/Resample.hpp>
 #include <engine/assets/TextureSequence.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/ImageLimits.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -82,6 +85,49 @@ namespace engine::assets {
 		decoded.Pixels.assign(pixels.begin(), pixels.end());
 		if (!decoded.IsValid()) return false;
 		out = std::move(decoded);
+		return true;
+	}
+
+	bool PackTextureSequence(const TextureSequenceData &sequence, TextureData &out) {
+		if (!sequence.IsValid()) return false;
+		const size_t frames = sequence.FrameDurations.size();
+		const uint32_t side = frames <= 256 ? 16 : frames <= 1024 ? 32 : 64;
+		const uint32_t limit = core::MAXIMUM_GAME_IMAGE_SIDE / side;
+		const uint32_t longest = std::max(sequence.Width, sequence.Height);
+		uint32_t cellWidth = sequence.Width, cellHeight = sequence.Height;
+		if (longest > limit) {
+			cellWidth = std::max(1u, static_cast<uint32_t>(uint64_t(cellWidth) * limit / longest));
+			cellHeight = std::max(1u, static_cast<uint32_t>(uint64_t(cellHeight) * limit / longest));
+		}
+
+		TextureData sheet;
+		sheet.Width = cellWidth * side;
+		sheet.Height = cellHeight * side;
+		sheet.Format = sequence.Format;
+		sheet.FlipbookSide = static_cast<uint8_t>(side);
+		sheet.FlipbookFrames = static_cast<uint16_t>(frames);
+		sheet.FlipbookFrameDurations = sequence.FrameDurations;
+		sheet.Pixels.resize(size_t(sheet.Width) * sheet.Height * 4);
+
+		const size_t rowBytes = size_t(cellWidth) * 4;
+		TextureData source, cell;
+		source.Width = sequence.Width;
+		source.Height = sequence.Height;
+		source.Format = sequence.Format;
+		for (size_t frame = 0; frame < frames; ++frame) {
+			std::span<const std::byte> pixels = sequence.FramePixels(frame);
+			if (longest > limit) {
+				source.Pixels.assign(pixels.begin(), pixels.end());
+				if (!ResizeImage(source, cellWidth, cellHeight, cell)) return false;
+				pixels = cell.Pixels;
+			}
+			for (size_t row = 0; row < cellHeight; ++row) {
+				const size_t at =
+					((frame / side * cellHeight + row) * sheet.Width + frame % side * cellWidth) * 4;
+				std::copy_n(pixels.begin() + row * rowBytes, rowBytes, sheet.Pixels.begin() + at);
+			}
+		}
+		out = std::move(sheet);
 		return true;
 	}
 }

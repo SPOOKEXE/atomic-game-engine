@@ -143,14 +143,6 @@ namespace engine::control {
 		return state != nullptr && state->Owner != nullptr && Find(*state, Id_, Generation_) != nullptr;
 	}
 
-	std::string_view HookLease::Id() const {
-		return Id_;
-	}
-
-	uint64_t HookLease::Generation() const {
-		return Generation_;
-	}
-
 	HookRegistration::HookRegistration() : State(std::make_unique<Impl>()) {}
 
 	HookRegistration::HookRegistration(HookRegistration &&) noexcept = default;

@@ -1,3 +1,5 @@
+#include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 
 #include <algorithm>
@@ -290,10 +292,6 @@ namespace engine::render {
 		return turn;
 	}
 
-	Vector2 InterfaceMesh::WhiteUV(const GlyphAtlas &atlas) {
-		return atlas.WhiteTexel();
-	}
-
 	uint32_t InterfaceMesh::Shade(uint32_t colour, const Vector2 &point) const {
 		if (Ramp == nullptr) {
 			return colour;
@@ -436,9 +434,45 @@ namespace engine::render {
 		vertex(bounds.Max.X, bounds.Max.Y, uv.Max.X, uv.Max.Y);
 		vertex(bounds.Min.X, bounds.Max.Y, uv.Min.X, uv.Max.Y);
 
-		constexpr uint32_t order[6] = {0, 1, 2, 0, 2, 3};
-		for (const uint32_t offset : order) {
-			IndexData.push_back(static_cast<uint32_t>(base + offset));
+		IndexData.insert(IndexData.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+	}
+
+	void InterfaceMesh::PushMarks(const gui::DrawCommand &command, const Vector2 &white, uint32_t colour) {
+		const gui::MarkCount count = gui::MarksOf(command);
+		const size_t marks = size_t{count.Columns} * count.Rows;
+		const size_t firstVertex = VertexData.size();
+		const size_t firstIndex = IndexData.size();
+		if (marks == 0 || firstVertex + marks * 4 > MAXIMUM_INTERFACE_VERTICES) return;
+
+		// Sized once and written in place: there are thousands, made again on each rebuild.
+		InterfaceVertex corner;
+		corner.U = white.X;
+		corner.V = white.Y;
+		corner.R = static_cast<uint8_t>(colour & 0xFFu);
+		corner.G = static_cast<uint8_t>((colour >> 8) & 0xFFu);
+		corner.B = static_cast<uint8_t>((colour >> 16) & 0xFFu);
+		corner.A = static_cast<uint8_t>((colour >> 24) & 0xFFu);
+		SetClip(corner, VertexClip);
+		VertexData.resize(firstVertex + marks * 4, corner);
+		IndexData.resize(firstIndex + marks * 6);
+		InterfaceVertex *vertex = VertexData.data() + firstVertex;
+		uint32_t *index = IndexData.data() + firstIndex;
+		auto base = static_cast<uint32_t>(firstVertex);
+		for (uint32_t column = 0; column < count.Columns; ++column) {
+			const float left = command.Bounds.Min.X + static_cast<float>(column) * command.Tile.X;
+			const float right = left + command.Thickness;
+			for (uint32_t row = 0; row < count.Rows; ++row, vertex += 4, index += 6, base += 4) {
+				const float top = command.Bounds.Min.Y + static_cast<float>(row) * command.Tile.Y;
+				const float bottom = top + command.Thickness;
+				vertex[0].X = vertex[3].X = left;
+				vertex[1].X = vertex[2].X = right;
+				vertex[0].Y = vertex[1].Y = top;
+				vertex[2].Y = vertex[3].Y = bottom;
+				index[0] = index[3] = base;
+				index[1] = base + 1;
+				index[2] = index[4] = base + 2;
+				index[5] = base + 3;
+			}
 		}
 	}
 
@@ -489,8 +523,197 @@ namespace engine::render {
 		for (const gui::ShapeVertex &vertex : Shape.Vertices) {
 			PushVertex(vertex, bounds, uv, colour, turn);
 		}
-		for (const uint32_t index : Shape.Indices) {
-			IndexData.push_back(base + index);
+		// In place, as a rounded shape has some hundred of these.
+		const size_t firstIndex = IndexData.size();
+		IndexData.resize(firstIndex + Shape.Indices.size());
+		uint32_t *index = IndexData.data() + firstIndex;
+		for (const uint32_t corner : Shape.Indices) {
+			*index++ = base + corner;
+		}
+	}
+
+	namespace {
+		// How far an edge that is not on whole pixels may fade, in target pixels.
+		constexpr float FADE = 1.0f;
+		// The covers looked at for one command, and the least pixels along a side of one.
+		constexpr size_t MOST_COVERS = 8;
+		constexpr float LEAST_COVER = 48.0f;
+
+		Rect Common(const Rect &one, const Rect &other) {
+			return {
+				{std::max(one.Min.X, other.Min.X), std::max(one.Min.Y, other.Min.Y)},
+				{std::min(one.Max.X, other.Max.X), std::min(one.Max.Y, other.Max.Y)},
+			};
+		}
+		bool Empty(const Rect &area) {
+			return !(area.Width() > 0.0f && area.Height() > 0.0f);
+		}
+		Rect Grown(const Rect &area, float by) {
+			return {{area.Min.X - by, area.Min.Y - by}, {area.Max.X + by, area.Max.Y + by}};
+		}
+		bool Holds(const Rect &outer, const Rect &inner) {
+			return outer.Min.X <= inner.Min.X && outer.Min.Y <= inner.Min.Y && outer.Max.X >= inner.Max.X &&
+				   outer.Max.Y >= inner.Max.Y;
+		}
+
+		// Where a command may colour anything, or an empty rectangle.
+		Rect Coloured(const gui::DrawCommand &command, float fade) {
+			// Text that does not fit runs on past its bounds, and particles fly where they like.
+			if (command.Kind == gui::DrawKind::Text || command.Kind == gui::DrawKind::Particles)
+				return command.Clip;
+			if (command.CornerRadius > 0.0f) fade += command.Underlap;
+			Rect area = command.Bounds;
+			if (command.Rotation != 0.0f) {
+				const Vector2 middle{(area.Min.X + area.Max.X) * 0.5f, (area.Min.Y + area.Max.Y) * 0.5f};
+				const float reach = 0.5f * std::hypot(area.Width(), area.Height()) + fade;
+				area = {{middle.X - reach, middle.Y - reach}, {middle.X + reach, middle.Y + reach}};
+			}
+			return Common(Grown(area, fade), command.Clip);
+		}
+
+		// Whether a command adds nothing whatever is behind it. Text may have spans of its own.
+		bool SeeThrough(const gui::DrawCommand &command) {
+			switch (command.Kind) {
+			case gui::DrawKind::Rectangle:
+			case gui::DrawKind::Outline:
+			case gui::DrawKind::Marks:
+			case gui::DrawKind::Image:
+			case gui::DrawKind::Viewport:
+				return command.Transparency >= 1.0f && !command.Shader.IsValid();
+			case gui::DrawKind::Text:
+			case gui::DrawKind::Particles:
+				return false;
+			}
+			return false;
+		}
+
+		// Finds entries of a list whose askers mostly want the last one again or one next to it, as
+		// commands, their ranges and their transforms all stand in paint order. A town has thousands
+		// of signs, and a look from the front for each command took the square of that.
+		template <typename Entry> class Nearby {
+		  public:
+			explicit Nearby(const std::vector<Entry> &list) : List(list) {}
+
+			// The entry `matches` holds for, or null.
+			template <typename Matches> const Entry *Find(const Matches &matches) {
+				for (const size_t at : {Last, Last + 1, Last - 1}) {
+					if (at >= List.size() || !matches(List[at])) continue;
+					Last = at;
+					return &List[at];
+				}
+				const auto found = std::ranges::find_if(List, matches);
+				if (found == List.end()) return nullptr;
+				Last = static_cast<size_t>(found - List.begin());
+				return &*found;
+			}
+
+		  private:
+			const std::vector<Entry> &List;
+			size_t Last = 0;
+		};
+
+		// The range a command is in, or null.
+		const gui::CollectorRange *RangeOf(Nearby<gui::CollectorRange> &ranges, size_t command) {
+			return ranges.Find([&](const gui::CollectorRange &range) {
+				return command >= range.First && command < range.First + range.Count;
+			});
+		}
+
+		// How far a collector's own canvas is stretched into the presentation one.
+		Vector2 ScaleOf(Nearby<gui::CollectorTransform> &transforms, ecs::Entity collector) {
+			const gui::CollectorTransform *const found =
+				transforms.Find([&](const gui::CollectorTransform &transform) {
+					return transform.Collector == collector;
+				});
+			return found != nullptr ? found->Scale : Vector2{1.0f, 1.0f};
+		}
+	}
+
+	void FindUnseenCommands(const gui::DrawList &list, float density, std::vector<uint8_t> &unseen) {
+		ENGINE_PROFILE_CAT("interface unseen", core::ProfileCategory::Interface);
+		ENGINE_DELTA("render.interface.unseen.find");
+		const size_t count = list.Commands.size();
+		unseen.assign(count, 0);
+		// The target pixels to a canvas unit where a command lies. Those next to it mostly lie there too.
+		Nearby transforms(list.Transforms);
+		ecs::Entity scaled = ecs::NULL_ENTITY;
+		float pixels = density;
+		bool snapped = density == 1.0f;
+		const auto measure = [&](ecs::Entity collector) {
+			if (collector == scaled) return;
+			scaled = collector;
+			const Vector2 scale = ScaleOf(transforms, collector);
+			pixels = density * std::min(scale.X, scale.Y);
+			snapped = density == 1.0f && scale == Vector2{1.0f, 1.0f};
+		};
+		// A group that is wholly see-through takes all in it along.
+		size_t operation = 0, hidden = 0;
+		for (size_t index = 0; index < count; ++index) {
+			for (; operation < list.Operations.size() && list.Operations[operation].Command <= index;
+				 ++operation) {
+				const gui::DrawOperation &entry = list.Operations[operation];
+				if (entry.Kind == gui::DrawOperationKind::BeginGroup &&
+					(hidden > 0 || entry.Transparency >= 1.0f))
+					++hidden;
+				else if (entry.Kind == gui::DrawOperationKind::EndGroup && hidden > 0)
+					--hidden;
+			}
+			const gui::DrawCommand &command = list.Commands[index];
+			bool nothing = hidden > 0 || SeeThrough(command) || Empty(command.Clip);
+			if (!nothing && !command.Spatial) {
+				measure(command.Collector);
+				nothing = pixels > 0.0f && Empty(Coloured(command, FADE / pixels));
+			}
+			unseen[index] = nothing;
+		}
+
+		// From the front to the back, what lies wholly behind one plain rectangle. A mask fades its
+		// edge and a group what is in it, so a cover hides nothing past where one opens or closes.
+		// Nor past the range of a collector, which keeps its picture while others change.
+		std::array<Rect, MOST_COVERS> covers;
+		size_t covering = 0, masks = 0;
+		operation = list.Operations.size();
+		const gui::CollectorRange *range = nullptr;
+		Nearby ranges(list.CollectorRanges);
+		for (size_t index = count; index-- > 0;) {
+			for (; operation > 0 && list.Operations[operation - 1].Command > index; --operation) {
+				const gui::DrawOperationKind kind = list.Operations[operation - 1].Kind;
+				if (kind == gui::DrawOperationKind::EndMask) ++masks;
+				if (kind == gui::DrawOperationKind::BeginMask && masks > 0) --masks;
+				covering = 0;
+			}
+			if (range == nullptr || index < range->First || index >= range->First + range->Count) {
+				covering = 0;
+				range = RangeOf(ranges, index);
+			}
+			if (unseen[index] != 0) continue;
+			const gui::DrawCommand &command = list.Commands[index];
+			if (command.Spatial) continue;
+			measure(command.Collector);
+			if (!(pixels > 0.0f)) continue;
+			// Of two plain rectangles on whole pixels, the same edge falls on the same pixel.
+			const bool plain = command.Kind == gui::DrawKind::Rectangle && command.Rotation == 0.0f &&
+							   command.CornerRadius <= 0.0f;
+			const float fade = snapped && plain ? 0.0f : FADE / pixels;
+			const Rect area = Coloured(command, fade);
+			if (std::any_of(covers.begin(), covers.begin() + covering, [&](const Rect &cover) {
+					return Holds(cover, area);
+				})) {
+				unseen[index] = 1;
+				continue;
+			}
+			if (!plain || command.Transparency > 0.0f || command.Gradient >= 0 || command.Shader.IsValid() ||
+				masks > 0)
+				continue;
+			const Rect cover = Common(Grown(command.Bounds, -fade), command.Clip);
+			if (cover.Width() * pixels < LEAST_COVER || cover.Height() * pixels < LEAST_COVER) continue;
+			if (covering < MOST_COVERS) {
+				covers[covering++] = cover;
+				continue;
+			}
+			const auto size = [](const Rect &one) { return one.Width() * one.Height(); };
+			Rect &least = *std::ranges::min_element(covers, {}, size);
+			if (size(least) < size(cover)) least = cover;
 		}
 	}
 
@@ -507,6 +730,7 @@ namespace engine::render {
 		VertexData.clear();
 		IndexData.clear();
 		BatchData.clear();
+		FindUnseenCommands(list, density, Unseen);
 
 		const Vector2 white = atlas.Ready() ? atlas.WhiteTexel() : Vector2{0.0f, 0.0f};
 		const Rect solid{white, white};
@@ -514,19 +738,8 @@ namespace engine::render {
 		// The collector range the last batch belongs to. A retained range draws
 		// the batches that start inside it, so no batch may cross its edge.
 		size_t batchRange = noRange;
-		const auto rangeFirstFor = [&](size_t command) {
-			for (const gui::CollectorRange &range : list.CollectorRanges) {
-				if (command >= range.First && command < range.First + range.Count) return range.First;
-			}
-			return noRange;
-		};
-		// How far a collector's own canvas is stretched into the presentation one.
-		const auto scaleOf = [&](ecs::Entity collector) {
-			for (const gui::CollectorTransform &transform : list.Transforms) {
-				if (transform.Collector == collector) return transform.Scale;
-			}
-			return Vector2{1.0f, 1.0f};
-		};
+		Nearby ranges(list.CollectorRanges);
+		Nearby transforms(list.Transforms);
 		struct ActiveMask {
 			ecs::Entity Source;
 			ecs::Entity Collector;
@@ -539,7 +752,8 @@ namespace engine::render {
 		// drawn as its own range, so no batch may run across its edge.
 		bool groupEdge = false;
 		const auto applyOperations = [&](size_t command) {
-			groupEdge = false;
+			// Of a command that was left out, the next one drawn has it.
+			if (command == 0 || Unseen[command - 1] == 0) groupEdge = false;
 			while (operation < list.Operations.size() && list.Operations[operation].Command == command) {
 				const gui::DrawOperation &entry = list.Operations[operation++];
 				if (entry.Kind == gui::DrawOperationKind::BeginGroup ||
@@ -566,11 +780,14 @@ namespace engine::render {
 
 		for (size_t commandIndex = 0; commandIndex < list.Commands.size(); commandIndex++) {
 			applyOperations(commandIndex);
+			if (Unseen[commandIndex] != 0) continue;
 			const gui::DrawCommand &command = list.Commands[commandIndex];
 			const bool textured = command.Kind == gui::DrawKind::Image;
 			const bool viewport = command.Kind == gui::DrawKind::Viewport;
+			const bool particles = command.Kind == gui::DrawKind::Particles;
 			const core::Name image = textured ? command.Image : core::Name{};
-			const size_t rangeFirst = rangeFirstFor(commandIndex);
+			const gui::CollectorRange *const range = RangeOf(ranges, commandIndex);
+			const size_t rangeFirst = range != nullptr ? range->First : noRange;
 			InterfaceBatch maskState;
 			for (size_t index = 0; index < activeMaskCount; index++) {
 				const ActiveMask &mask = activeMasks[index];
@@ -592,6 +809,7 @@ namespace engine::render {
 					batchRange != rangeFirst || BatchData.back().Image != image ||
 					BatchData.back().Collector != command.Collector ||
 					BatchData.back().Viewport != (viewport ? command.Source : ecs::NULL_ENTITY) ||
+					BatchData.back().Particles != (particles ? command.Source : ecs::NULL_ENTITY) ||
 					BatchData.back().Shader != command.Shader ||
 					BatchData.back().Resample != command.Resample ||
 					BatchData.back().ShapedPage != shapedPage || !SameMasks(BatchData.back(), maskState);
@@ -618,6 +836,11 @@ namespace engine::render {
 				batch.Image = image;
 				batch.Collector = command.Collector;
 				batch.Viewport = viewport ? command.Source : ecs::NULL_ENTITY;
+				if (particles) {
+					batch.Particles = command.Source;
+					batch.Tint = command.Tint;
+					batch.Opacity = 1.0f - std::clamp(command.Transparency, 0.0f, 1.0f);
+				}
 				batch.Shader = command.Shader;
 				batch.Resample = command.Resample;
 				batch.ShapedPage = shapedPage;
@@ -646,13 +869,17 @@ namespace engine::render {
 				.Radius = command.CornerRadius,
 				.Underlap = command.Underlap,
 				.Turned = command.Rotation != 0.0f,
-				.Snap =
-					density == 1.0f && !command.Spatial && scaleOf(command.Collector) == Vector2{1.0f, 1.0f},
+				.Snap = density == 1.0f && !command.Spatial &&
+						ScaleOf(transforms, command.Collector) == Vector2{1.0f, 1.0f},
 			};
 
 			switch (command.Kind) {
 			case gui::DrawKind::Rectangle:
 				PushShape(shape, command.Bounds, solid, colour, turn, true);
+				break;
+
+			case gui::DrawKind::Marks:
+				PushMarks(command, white, colour);
 				break;
 
 			case gui::DrawKind::Outline: {
@@ -799,13 +1026,18 @@ namespace engine::render {
 				break;
 			}
 
+			case gui::DrawKind::Particles:
+				break;
+
 			case gui::DrawKind::Text: {
 				// The compiler has already chosen every glyph position. Rendering this
 				// path therefore only resolves coverage and emits quads. It never asks
-				// a renderer font atlas to measure or break text a second time.
-				if (shapedAtlas != nullptr && fonts != nullptr &&
+				// a renderer font atlas to measure or break text a second time. A list
+				// compiled without fonts has no positions and takes the path below.
+				const bool shapedText = !command.Shaping.Glyphs.empty() || !command.Shaping.Lines.empty();
+				if (shapedAtlas != nullptr && fonts != nullptr && shapedText &&
 					command.Shaping.Status == gui::TextShapeStatus::Ok && command.TextSize > 0) {
-					const Vector2 stretch = scaleOf(command.Collector);
+					const Vector2 stretch = ScaleOf(transforms, command.Collector);
 					const std::vector<ShapedAtlasGlyph> glyphs = shapedAtlas->Resolve(
 						*fonts,
 						command.Shaping.Glyphs,
@@ -859,13 +1091,16 @@ namespace engine::render {
 							// Coverage was rasterised on whole pixels. A quad between two
 							// of them blurs and loses its last row and column.
 							const float fine = glyph.Density;
-							const float left =
+							const float glyphLeft =
 								std::round((originX + placed.X) * fine + glyph.OffsetX) / fine + offsetX;
-							const float top =
+							const float glyphTop =
 								std::round((baseline + placed.Y) * fine + glyph.OffsetY) / fine + offsetY;
 							const float extent = static_cast<float>(ShapedGlyphAtlas::PAGE_EXTENT);
 							Push(
-								Rect{{left, top}, {left + glyph.Width / fine, top + glyph.Height / fine}},
+								Rect{
+									{glyphLeft, glyphTop},
+									{glyphLeft + glyph.Width / fine, glyphTop + glyph.Height / fine}
+								},
 								Rect{
 									{glyph.X / extent, glyph.Y / extent},
 									{static_cast<float>(glyph.X + glyph.Width) / extent,
@@ -918,7 +1153,6 @@ namespace engine::render {
 					top = command.Bounds.Max.Y - blockHeight;
 				}
 
-				const Vector2 white = atlas.WhiteTexel();
 				constexpr std::string_view dots = "...";
 
 				// **`colouring` is false on the eight stroke passes.** They draw
@@ -1075,9 +1309,76 @@ namespace engine::render {
 			std::remove_if(
 				BatchData.begin(),
 				BatchData.end(),
-				[](const InterfaceBatch &batch) { return batch.IndexCount == 0; }
+				[](const InterfaceBatch &batch) {
+					return batch.IndexCount == 0 && batch.Particles == ecs::NULL_ENTITY;
+				}
 			),
 			BatchData.end()
 		);
+	}
+
+	void AppendParticleQuads(
+		std::span<const effects::InterfaceParticle> particles,
+		uint32_t side,
+		const FlipbookCell &cell,
+		const core::Vector2 &uvMax,
+		bool square,
+		const InterfaceBatch &batch,
+		std::vector<InterfaceVertex> &out
+	) {
+		const auto channel = [](uint32_t colour, uint32_t shift, float by) {
+			const float value = static_cast<float>((colour >> shift) & 0xFFu) * std::clamp(by, 0.0f, 1.0f);
+			return static_cast<uint8_t>(value + 0.5f);
+		};
+		out.reserve(out.size() + particles.size() * 4);
+		for (const effects::InterfaceParticle &particle : particles) {
+			InterfaceVertex corner;
+			corner.R = channel(particle.Colour, 0, batch.Tint.R);
+			corner.G = channel(particle.Colour, 8, batch.Tint.G);
+			corner.B = channel(particle.Colour, 16, batch.Tint.B);
+			corner.A = channel(particle.Colour, 24, batch.Opacity);
+			if (particle.Size.X <= 0.0f || particle.Size.Y <= 0.0f) continue;
+			const float grown = square ? 1.0f : 0.0f;
+			const Vector2 half = particle.Size * 0.5f + Vector2{grown, grown};
+			const Vector2 past{grown / particle.Size.X, grown / particle.Size.Y};
+			const float reach = half.Magnitude();
+			const bool outside = particle.Position.X + reach < batch.Clip.Min.X ||
+								 particle.Position.Y + reach < batch.Clip.Min.Y ||
+								 particle.Position.X - reach > batch.Clip.Max.X ||
+								 particle.Position.Y - reach > batch.Clip.Max.Y;
+			if (corner.A == 0 || outside) continue;
+			corner.ClipMinX = batch.Clip.Min.X;
+			corner.ClipMinY = batch.Clip.Min.Y;
+			corner.ClipMaxX = batch.Clip.Max.X;
+			corner.ClipMaxY = batch.Clip.Max.Y;
+
+			FlipbookCell shown = cell;
+			if (side > 1) {
+				shown.Scale = 1.0f / static_cast<float>(side);
+				shown.OffsetU = static_cast<float>(particle.Cell % side) * shown.Scale;
+				shown.OffsetV = static_cast<float>(particle.Cell / side) * shown.Scale;
+			}
+			const float left = square ? -past.X : shown.OffsetU * uvMax.X;
+			const float top = square ? -past.Y : shown.OffsetV * uvMax.Y;
+			const float right = square ? 1.0f + past.X : (shown.OffsetU + shown.Scale) * uvMax.X;
+			const float bottom = square ? 1.0f + past.Y : (shown.OffsetV + shown.Scale) * uvMax.Y;
+
+			// Half the quad along its own two axes, turned once for all four corners.
+			const float cosine = std::cos(particle.Turn);
+			const float sine = std::sin(particle.Turn);
+			const Vector2 across{cosine * half.X, sine * half.X};
+			const Vector2 down{-sine * half.Y, cosine * half.Y};
+			const auto put = [&](float x, float y, float u, float v) {
+				corner.X = particle.Position.X + across.X * x + down.X * y;
+				corner.Y = particle.Position.Y + across.Y * x + down.Y * y;
+				corner.U = u;
+				corner.V = v;
+				out.push_back(corner);
+			};
+			put(-1.0f, -1.0f, left, top);
+			put(1.0f, -1.0f, right, top);
+			put(1.0f, 1.0f, right, bottom);
+			put(-1.0f, 1.0f, left, bottom);
+		}
 	}
 }

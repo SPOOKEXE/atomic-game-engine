@@ -11,4 +11,10 @@ namespace engine::scene {
 		frame = view != nullptr && view->Camera == camera ? view->Frame : transform->Frame;
 		return true;
 	}
+
+	const Camera *ResolveViewLens(const ecs::Store &store, ecs::Entity camera) {
+		const auto *view = store.Resource<ViewEye>();
+		if (view != nullptr && view->Camera == camera && view->Lens) return &*view->Lens;
+		return store.Get<Camera>(camera);
+	}
 }

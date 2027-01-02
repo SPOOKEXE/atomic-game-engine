@@ -1,3 +1,5 @@
+#include "resources/ShaderAdmission.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 
@@ -39,6 +41,26 @@ namespace engine::render {
 				at += length;
 			}
 			return count;
+		}
+
+		// Whether a module turns numbers into pointers. A game writes shaders, and
+		// one that dereferences an address of its choosing reads and writes the GPU
+		// memory of everything else this process draws.
+		bool UsesRawAddresses(std::span<const uint32_t> words) {
+			for (size_t at = SPIRV_HEADER_WORDS; at < words.size();) {
+				const uint32_t length = words[at] >> 16;
+				if (length == 0 || static_cast<spv::Op>(words[at] & 0xFFFFu) != spv::OpCapability) {
+					// Capabilities come before everything else in a module.
+					return false;
+				}
+				const uint32_t capability = at + 1 < words.size() ? words[at + 1] : 0;
+				if (capability == spv::CapabilityAddresses ||
+					capability == spv::CapabilityPhysicalStorageBufferAddresses) {
+					return true;
+				}
+				at += length;
+			}
+			return false;
 		}
 
 		bool Arithmetic(spv::Op opcode) {
@@ -198,6 +220,7 @@ namespace engine::render {
 			return result;
 		}
 
+		// Runs one stage over words that `AdmitShaderModule` accepted, or that such a stage left.
 		template <typename Register>
 		bool Optimize(
 			std::vector<uint32_t> &words,
@@ -220,7 +243,10 @@ namespace engine::render {
 			);
 			registerPasses(optimizer);
 			std::vector<uint32_t> optimized;
-			if (!optimizer.Run(words.data(), words.size(), &optimized)) {
+			// Left alone it validates what it is given before each stage, which was just done.
+			spvtools::OptimizerOptions options;
+			options.set_run_validator(false);
+			if (!optimizer.Run(words.data(), words.size(), &optimized, options)) {
 				error = diagnostic.empty() ? "SPIR-V optimization failed with no diagnostic" : diagnostic;
 				return false;
 			}
@@ -234,6 +260,8 @@ namespace engine::render {
 	struct ShaderCompiler::Impl {
 		shaderc::Compiler Compiler;
 		shaderc::CompileOptions Options;
+		// For `ShaderEffort::Full`. Of its own, as several threads read one while they compile.
+		shaderc::CompileOptions Full;
 		bool Optimise = false;
 	};
 
@@ -284,6 +312,7 @@ namespace engine::render {
 	}
 
 	ShaderCapabilities InspectShaderCapabilities(std::span<const uint32_t> spirv) {
+		ENGINE_PROFILE_CAT("shader reflect", core::ProfileCategory::Render);
 		return Inspect(spirv);
 	}
 
@@ -292,8 +321,11 @@ namespace engine::render {
 		// targets can accept. Raising it would compile shaders some drivers
 		// then refuse, which surfaces as a pipeline that will not create
 		// rather than as a compile error.
-		State->Options.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_0);
-		State->Options.SetSourceLanguage(shaderc_source_language_glsl);
+		for (shaderc::CompileOptions *options : {&State->Options, &State->Full}) {
+			options->SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_0);
+			options->SetSourceLanguage(shaderc_source_language_glsl);
+		}
+		State->Full.SetOptimizationLevel(shaderc_optimization_level_performance);
 	}
 
 	// Out of line, and that is what makes the `unique_ptr` in the header legal:
@@ -303,11 +335,16 @@ namespace engine::render {
 
 	void ShaderCompiler::SetOptimise(bool optimise) {
 		State->Optimise = optimise;
-		State->Options.SetOptimizationLevel(shaderc_optimization_level_zero);
 	}
 
 	ShaderCompilation
 	ShaderCompiler::Compile(std::string_view source, ShaderStage stage, std::string_view name) {
+		return Compile(source, stage, name, State->Optimise ? ShaderEffort::Folded : ShaderEffort::None);
+	}
+
+	ShaderCompilation ShaderCompiler::Compile(
+		std::string_view source, ShaderStage stage, std::string_view name, ShaderEffort effort
+	) {
 		ENGINE_PROFILE_CAT("ShaderCompiler::Compile", core::ProfileCategory::Render);
 
 		ShaderCompilation result;
@@ -315,11 +352,18 @@ namespace engine::render {
 		// Both take a length, so neither needs a null-terminated copy of what
 		// may be a view into a larger buffer.
 		const std::string label(name);
-		const auto compiled = State->Compiler.CompileGlslToSpv(
-			source.data(), source.size(), ToKind(stage), label.c_str(), "main", State->Options
-		);
-
-		result.Warnings = static_cast<uint32_t>(compiled.GetNumWarnings());
+		const auto compiled = [&] {
+			// Preprocessing, parsing and the words, which shaderc does in one call.
+			ENGINE_PROFILE_CAT("shader parse", core::ProfileCategory::Render);
+			return State->Compiler.CompileGlslToSpv(
+				source.data(),
+				source.size(),
+				ToKind(stage),
+				label.c_str(),
+				"main",
+				effort == ShaderEffort::Full ? State->Full : State->Options
+			);
+		}();
 
 		if (compiled.GetCompilationStatus() != shaderc_compilation_status_success) {
 			result.Failed = true;
@@ -335,7 +379,22 @@ namespace engine::render {
 		}
 
 		result.SpirV.assign(compiled.cbegin(), compiled.cend());
-		if (State->Optimise) {
+		if (UsesRawAddresses(result.SpirV)) {
+			result.Failed = true;
+			result.SpirV.clear();
+			result.Error = label + ": error: shaders reach memory through bindings, not buffer references";
+			return result;
+		}
+		// The optimiser and the driver both take the words on trust, and a source
+		// can turn on extensions whose words neither should see.
+		if (const auto refused = AdmitShaderModule(result.SpirV, stage)) {
+			result.Failed = true;
+			result.SpirV.clear();
+			result.Error = label + ": error: the compiled module " + *refused;
+			return result;
+		}
+		if (effort == ShaderEffort::Folded) {
+			ENGINE_PROFILE_CAT("shader optimise", core::ProfileCategory::Render);
 			ShaderOptimizationStep folding;
 			if (!Optimize(
 					result.SpirV,

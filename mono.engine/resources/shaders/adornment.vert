@@ -30,6 +30,9 @@ layout(set = 1, binding = 0) uniform Frame {
 	mat4 ViewProjection;
 	// xyz: the eye. w: the studs one pixel covers at a depth of one.
 	vec4 Eye;
+	// x: what a share of the distance to the eye is worth: less where the eye of a
+	// picture with parallel rays stands far behind it.
+	vec4 Pull;
 } frame;
 
 layout(location = 0) out vec4 outColour;
@@ -61,5 +64,5 @@ void main() {
 
 	outColour = unpackUnorm4x8(record.Colour);
 	outAlwaysOnTop = record.AlwaysOnTop;
-	gl_Position = frame.ViewProjection * vec4(mix(world, frame.Eye.xyz, ADORNMENT_DEPTH_PULL), 1.0);
+	gl_Position = frame.ViewProjection * vec4(mix(world, frame.Eye.xyz, ADORNMENT_DEPTH_PULL * frame.Pull.x), 1.0);
 }

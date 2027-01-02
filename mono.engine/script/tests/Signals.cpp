@@ -166,9 +166,7 @@ TEST_CASE("a connection handle is never reused and reports whether it is connect
 	}
 }
 
-TEST_CASE(
-	"signals are per subject, walked in first-connection order, and dropped or cleared whole", "[signals]"
-) {
+TEST_CASE("signals are per subject, and dropped or cleared whole", "[signals]") {
 	// Signals are per subject.
 	{
 		SignalTable table;
@@ -185,37 +183,7 @@ TEST_CASE(
 		CHECK(FiredOn(table, SignalKind::PropertyChanged, first).empty());
 	}
 
-	// Subjects are visited in first-connection order.
-	{
-		// Not hash order. `.Changed` fires per instance, so this is the order a
-		// script sees its world change in - and a hash walk would make that depend
-		// on pointer values.
-		SignalTable table;
-		for (uint64_t id = 5; id > 0; id--) {
-			table.Connect(SignalKind::Changed, Entity{id}, static_cast<CallbackRef>(id));
-		}
-
-		std::vector<uint64_t> visited;
-		table.EachSubject(SignalKind::Changed, [&](Entity subject) { visited.push_back(subject.Id); });
-
-		CHECK(visited == std::vector<uint64_t>{5, 4, 3, 2, 1});
-	}
-
-	// A subject with no live connections is not visited.
-	{
-		SignalTable table;
-		const Entity subject{1};
-		const ConnectionId id = table.Connect(SignalKind::Changed, subject, 1);
-
-		CallbackRef released = 0;
-		table.Disconnect(id, released);
-
-		size_t visits = 0;
-		table.EachSubject(SignalKind::Changed, [&](Entity) { visits++; });
-		CHECK(visits == 0);
-	}
-
-	// Dropping a subject releases everything and forgets the walk order.
+	// Dropping a subject releases everything and forgets the subject.
 	{
 		// What a `:Destroy` does. A `.Changed` connection on a destroyed row would
 		// otherwise fire against a dead handle every tick for the rest of the
@@ -233,9 +201,9 @@ TEST_CASE(
 		CHECK(table.Count(SignalKind::Changed, subject) == 0);
 		CHECK(table.Count(SignalKind::Changed, Entity{2}) == 1);
 
-		std::vector<uint64_t> visited;
-		table.EachSubject(SignalKind::Changed, [&](Entity entity) { visited.push_back(entity.Id); });
-		CHECK(visited == std::vector<uint64_t>{2});
+		CHECK(table.Any(SignalKind::Changed));
+		table.DropSubject(Entity{2}, released);
+		CHECK_FALSE(table.Any(SignalKind::Changed));
 	}
 
 	// Clear hands back everything so a VM can release it.
@@ -330,7 +298,7 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("deferred work drains once, and cancel and clear reach both queues", "[signals][task]") {
+TEST_CASE("deferred work drains once, and cancel reaches both queues", "[signals][task]") {
 	// Deferred work drains in order and only once.
 	{
 		TaskQueue queue;
@@ -360,20 +328,6 @@ TEST_CASE("deferred work drains once, and cancel and clear reach both queues", "
 		CHECK(queue.Cancel(1));
 		CHECK(queue.Cancel(2));
 		CHECK_FALSE(queue.Cancel(3));
-		CHECK(queue.Pending() == 0);
-	}
-
-	// Clearing hands back every scheduled thread.
-	{
-		TaskQueue queue;
-		queue.Delay(1, 5);
-		queue.Delay(2, 6);
-		queue.Defer(3);
-
-		std::vector<CallbackRef> released;
-		queue.Clear(released);
-
-		CHECK(released.size() == 3);
 		CHECK(queue.Pending() == 0);
 	}
 }

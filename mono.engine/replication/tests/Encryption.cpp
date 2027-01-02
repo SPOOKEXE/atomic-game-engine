@@ -337,10 +337,9 @@ TEST_CASE("a resend is sealed again rather than replayed", "[replication][encryp
 TEST_CASE("the stream converges under loss, duplication and reordering", "[replication][encryption]") {
 	// **The combination that breaks encryption.** A dropped packet leaves a gap
 	// in the counter, a duplicate presents the same counter twice and a reorder
-	// presents a lower one after a higher one. An opener that kept any state
-	// about the counter - a window, a last-seen, a replay set - would refuse
-	// genuine traffic on all three, and the symptom would be a stream that
-	// converges everywhere except on a bad network.
+	// presents a lower one after a higher one. An opener may refuse the second
+	// copy of a packet and nothing else: refusing a gap or a late arrival would
+	// be a stream that converges everywhere except on a bad network.
 	LossSettings toClient;
 	toClient.Drop = {7, 19, 31, 43};
 	toClient.Duplicate = {3, 4, 5, 11, 12};
@@ -380,11 +379,11 @@ TEST_CASE("the stream converges under loss, duplication and reordering", "[repli
 	CHECK(wire.ClientEnd->Stats().Duplicated > 0);
 	CHECK(wire.ClientEnd->Stats().Reordered > 0);
 
-	// **And not one genuine packet failed to open.** This is the assertion that
-	// says the opener holds no counter state: a duplicate and a reorder are
-	// nonces out of order, and out of order is not the same as repeated.
-	CHECK(wire.ClientSide->Stats().Unopened == 0);
-	CHECK(wire.ServerSide->Stats().Unopened == 0);
+	// **And only a second copy failed to open.** A reorder is a nonce out of
+	// order, and out of order is not the same as repeated.
+	CHECK(wire.ClientSide->Stats().Unopened > 0);
+	CHECK(wire.ClientSide->Stats().Unopened <= wire.ClientEnd->Stats().Duplicated);
+	CHECK(wire.ServerSide->Stats().Unopened <= wire.ServerEnd->Stats().Duplicated);
 	CHECK(wire.Replica_.Stats().Malformed == 0);
 
 	// A duplicate was not applied twice: the world holds twenty entities and no

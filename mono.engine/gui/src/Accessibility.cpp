@@ -64,7 +64,12 @@ namespace engine::gui {
 		return audit;
 	}
 
-	SemanticSnapshot CompileSemantics(const Store &store, const DrawList &list, std::string_view language) {
+	SemanticSnapshot CompileSemantics(
+		const Store &store, const DrawList &list, std::string_view language, SemanticCanvases canvases
+	) {
+		const auto left = [canvases](const DrawCommand &command) {
+			return command.Spatial && canvases == SemanticCanvases::Screen;
+		};
 		RegisterGuiClasses();
 		const ecs::ClassId button = GuiClass("GuiButton");
 		const ecs::ClassId image = GuiClass("ImageLabel");
@@ -81,7 +86,7 @@ namespace engine::gui {
 		std::unordered_map<uint64_t, const DrawCommand *> shapedText;
 		for (const DrawCommand &command : list.Commands) {
 			core::Rect bounds;
-			if (command.Kind == DrawKind::Text && VisibleBounds(command, bounds) &&
+			if (!left(command) && command.Kind == DrawKind::Text && VisibleBounds(command, bounds) &&
 				(paintedText.size() < MAXIMUM_SEMANTIC_SOURCES || paintedText.contains(command.Source.Id))) {
 				paintedText.try_emplace(command.Source.Id, command.Text);
 				shapedText.try_emplace(command.Source.Id, &command);
@@ -90,7 +95,7 @@ namespace engine::gui {
 		std::unordered_set<uint64_t> seen;
 		for (const DrawCommand &command : list.Commands) {
 			core::Rect bounds;
-			if (!VisibleBounds(command, bounds)) {
+			if (left(command) || !VisibleBounds(command, bounds)) {
 				continue;
 			}
 			if (!seen.contains(command.Source.Id) && seen.size() == MAXIMUM_SEMANTIC_SOURCES) {

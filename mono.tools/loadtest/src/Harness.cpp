@@ -1,6 +1,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/Random.hpp>
 
 #include <chrono>
 #include <loadtest/Harness.hpp>
@@ -71,6 +72,9 @@ namespace loadtest {
 					session.RandomHeadingSeed = Settings.RandomHeadingSeed;
 					session.RandomHeadingEveryTicks = Settings.RandomHeadingEveryTicks;
 					session.SessionOrdinal = opened;
+					if (!Settings.Networks.empty())
+						session.Network = Settings.Networks[opened % Settings.Networks.size()];
+					session.NetworkSeed = engine::core::Random::Bits(opened, Settings.NetworkSeed);
 
 					auto opening = std::make_unique<Session>(session, nowSeconds);
 					if (!opening->Open()) {

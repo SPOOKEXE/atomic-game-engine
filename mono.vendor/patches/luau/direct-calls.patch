@@ -1,0 +1,213 @@
+Call the engine's C++ functions without a call frame.
+
+`a:Dot(b)`, `a.Unit`, `p + q` and `CFrame.new(x, y, z)` each set up a frame, a
+stack and an argument list to run a few instructions of C++, and that cost most of
+their time. The VM's own `vector.dot` has no frame, so scripts used it in place of
+the method.
+
+A C closure may now carry a direct form of its function, which works on the
+caller's stack slots, as the VM's builtins do. A type's `__namecall` and `__index`
+carry the forms of all their members, by the atom of the name. The VM tries a form
+for a call (`LOP_CALL`), a method (`LOP_NAMECALL`, which then takes the CALL behind
+it too, and `LOP_NAMECALLUDATA`), a field read (`LOP_GETTABLEKS`) and every other C
+metamethod (`luaV_callTM`, and `callTMres` for native code). When it declines, the
+closure is called as before.
+Like a builtin, a direct call does not reach the interrupt handler: loops still
+do. `scriptluau/src/LuauDirect.cpp` holds the direct forms.
+
+mono.build/PreparePatchedSources.cmake applies it to the pinned files. When
+upstream moves, look for a new opcode that calls a C function, and check that
+`Closure::preload` is still unused for C closures.
+
+--- a/VM/src/lbuiltins.h
++++ b/VM/src/lbuiltins.h
+@@ -3,11 +3,40 @@
+ #pragma once
+ 
+ #include "lobject.h"
++#include "lstate.h"
+ 
+ typedef int (*luau_FastFunction)(lua_State* L, StkId res, TValue* arg0, int nresults, StkId args, int nparams);
+ 
+ extern const luau_FastFunction luauF_table[256];
+ 
++// A C closure may carry a direct form: the same function as a luau_FastFunction, which reads its arguments from the stack slots of the caller
++// and writes its result there, with no call frame of its own. It answers -1 to have the closure called as usual, and has done nothing then.
++// `preload`, which otherwise only Lua closures use, says that there is one, and the last upvalue holds it as a light userdata.
++#define luau_hasdirectform(cl) ((cl)->isC && (cl)->preload == 1)
++#define luau_setdirectform(cl) ((cl)->preload = 1)
++#define luau_directform(cl) reinterpret_cast<luau_FastFunction>(pvalue(&(cl)->c.upvals[(cl)->nupvalues - 1]))
++
++// A `__namecall` or `__index` closure carries the forms of all members of its type instead, by the atom of the name. A form takes the object as its
++// first argument and never sees the name.
++struct luau_DirectMembers
++{
++    const luau_FastFunction* forms;
++    int count;
++};
++
++#define luau_setdirectmembers(cl) ((cl)->preload = 2)
++
++// The form of the member `name` by the metamethod `fn`, or null. A string has no atom until something asks for it, which the closure does.
++inline luau_FastFunction luau_directmember(const TValue* fn, const TString* name)
++{
++    if (!ttisfunction(fn) || !clvalue(fn)->isC || clvalue(fn)->preload != 2)
++        return nullptr;
++
++    const Closure* cl = clvalue(fn);
++    const luau_DirectMembers* members = static_cast<const luau_DirectMembers*>(pvalue(&cl->c.upvals[cl->nupvalues - 1]));
++    return unsigned(int(name->atom)) < unsigned(members->count) ? members->forms[name->atom] : nullptr;
++}
++
+ typedef int (*luau_ProtectedFastFunction)(lua_State* L, StkId ra, int nparams);
+ 
+ extern const luau_ProtectedFastFunction luauPF_table[2];
+--- a/VM/src/lvmexecute.cpp
++++ b/VM/src/lvmexecute.cpp
+@@ -599,6 +599,14 @@
+                     const TValue* fn = 0;
+                     if (ttisuserdata(rb) && (fn = fasttm(L, uvalue(rb)->metatable, TM_INDEX)) && ttisfunction(fn) && clvalue(fn)->isC)
+                     {
++                        // fast-path: the direct form of the field needs no frame
++                        if (luau_FastFunction form = luau_directmember(fn, tsvalue(kv)))
++                        {
++                            VM_PROTECT_PC();
++                            if (form(L, ra, rb, 1, kv, 1) >= 0)
++                                VM_NEXT();
++                        }
++
+                         // note: it's safe to push arguments past top for complicated reasons (see top of the file)
+                         LUAU_ASSERT(L->top + 3 < L->stack + L->stacksize);
+                         StkId top = L->top;
+@@ -636,6 +644,14 @@
+ 
+                         if (fn && ttisfunction(fn) && clvalue(fn)->isC)
+                         {
++                            // fast-path: the direct form of the field needs no frame
++                            if (luau_FastFunction form = luau_directmember(fn, tsvalue(kv)))
++                            {
++                                VM_PROTECT_PC();
++                                if (form(L, ra, rb, 1, kv, 1) >= 0)
++                                    VM_NEXT();
++                            }
++
+                             // note: it's safe to push arguments past top for complicated reasons (see top of the file)
+                             LUAU_ASSERT(L->top + 3 < L->stack + L->stacksize);
+                             StkId top = L->top;
+@@ -979,6 +995,24 @@
+                     // fast-path: metatable with __namecall
+                     if (const TValue* fn = fasttm(L, mt, TM_NAMECALL))
+                     {
++                        // fast-path: the direct form of the method needs no frame. The arguments are in place already, so it takes the CALL as well
++                        if (luau_FastFunction form = luau_directmember(fn, tsvalue(kv)); form && LUAU_INSN_OP(*pc) == LOP_CALL)
++                        {
++                            int nparams = LUAU_INSN_B(*pc) - 1;
++                            int nresults = LUAU_INSN_C(*pc) - 1;
++                            nparams = (nparams == LUA_MULTRET) ? int(L->top - ra - 1) : nparams;
++
++                            L->ci->savedpc = pc + 1;
++                            int n = form(L, ra, rb, nresults, ra + 2, nparams);
++
++                            if (n >= 0)
++                            {
++                                L->top = (nresults == LUA_MULTRET) ? ra + n : L->ci->top;
++                                pc++;
++                                VM_NEXT();
++                            }
++                        }
++
+                         // note: order of copies allows rb to alias ra+1 or ra
+                         setobj2s(L, ra + 1, rb);
+                         setobj2s(L, ra, fn);
+@@ -1059,6 +1093,29 @@
+ 
+             VM_CASE(LOP_CALL)
+             {
++                // fast-path: the direct form of a C function needs no frame, and like a builtin it does not count as a call
++                {
++                    VM_CASE_INSTRUCTION insn = *pc;
++                    VM_CASE_STKID ra = VM_REG(LUAU_INSN_A(insn));
++
++                    if (ttisfunction(ra) && luau_hasdirectform(clvalue(ra)))
++                    {
++                        int nparams = LUAU_INSN_B(insn) - 1;
++                        int nresults = LUAU_INSN_C(insn) - 1;
++                        nparams = (nparams == LUA_MULTRET) ? int(L->top - ra - 1) : nparams;
++
++                        L->ci->savedpc = pc + 1;
++                        int n = luau_directform(clvalue(ra))(L, ra, ra + 1, nresults, ra + 2, nparams);
++
++                        if (n >= 0)
++                        {
++                            L->top = (nresults == LUA_MULTRET) ? ra + n : L->ci->top;
++                            pc++;
++                            VM_NEXT();
++                        }
++                    }
++                }
++
+                 VM_INTERRUPT();
+                 VM_CASE_INSTRUCTION insn = *pc++;
+                 VM_CASE_STKID ra = VM_REG(LUAU_INSN_A(insn));
+@@ -3608,6 +3665,18 @@
+                         L->namecall = tsvalue(kv);
+                         L->top = (nparams == LUA_MULTRET) ? L->top : ra + 1 + nparams;
+ 
++                        // fast-path: the direct form of the method needs no frame
++                        if (luau_FastFunction form = luau_directmember(ra, tsvalue(kv)))
++                        {
++                            int n = form(L, ra, ra + 1, nresults, ra + 2, int(L->top - ra - 1));
++
++                            if (n >= 0)
++                            {
++                                L->top = (nresults == LUA_MULTRET) ? ra + n : L->ci->top;
++                                VM_NEXT();
++                            }
++                        }
++
+                         // note: namecalls do not increase C call number and allow yielding
+ 
+                         luau_setupcci(L, nresults, ra);
+--- a/VM/src/lvmutils.cpp
++++ b/VM/src/lvmutils.cpp
+@@ -10,6 +10,7 @@
+ #include "lvector.h"
+ #include "lgc.h"
+ #include "ldo.h"
++#include "lbuiltins.h"
+ #include "lnumutils.h"
+ 
+ #include <string.h>
+@@ -100,6 +101,13 @@
+ 
+ static StkId callTMres(lua_State* L, StkId res, const TValue* f, const TValue* p1, const TValue* p2)
+ {
++    // fast-path: the direct form of the metamethod needs no frame, and it reads both values before it writes the result
++    if (ttisfunction(f) && luau_hasdirectform(clvalue(f)))
++    {
++        if (luau_directform(clvalue(f))(L, res, const_cast<TValue*>(p1), 1, const_cast<TValue*>(p2), 2) >= 0)
++            return res;
++    }
++
+     ptrdiff_t result = savestack(L, res);
+     // using stack room beyond top is technically safe here, but for very complicated reasons:
+     // * The stack guarantees EXTRA_STACK room beyond stack_last (see luaD_reallocstack) will be allocated
+@@ -771,6 +779,18 @@
+ // the function and arguments have to already be pushed to L->top
+ LUAU_NOINLINE void luaV_callTM(lua_State* L, int nparams, int res)
+ {
++    // fast-path: the direct form of the metamethod needs no frame
++    StkId direct = L->top - nparams - 1;
++
++    if (res >= 0 && luau_hasdirectform(clvalue(direct)))
++    {
++        if (luau_directform(clvalue(direct))(L, &L->base[res], direct + 1, 1, direct + 2, nparams) >= 0)
++        {
++            L->top = L->ci->top;
++            return;
++        }
++    }
++
+     ++L->nCcalls;
+ 
+     if (L->nCcalls >= LUAI_MAXCCALLS)

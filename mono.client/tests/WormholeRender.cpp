@@ -320,8 +320,8 @@ TEST_CASE(
 ) {
 	const auto root = core::Paths::Base() / "wormhole-render";
 	std::filesystem::remove_all(root);
-	std::filesystem::create_directories(root / "client/DemoCameras");
-	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/scripts";
+	std::filesystem::create_directories(root);
+	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/WormholeLab";
 	const auto scene = root / "WormholeShots.luau";
 	{
 		std::ofstream output(scene);
@@ -330,7 +330,7 @@ TEST_CASE(
 	}
 	const std::vector<Shot> shots = Shots();
 	{
-		std::ofstream output(root / "client/DemoCameras/WormholeShots.client.luau");
+		std::ofstream output(root / "WormholeShots.client.luau");
 		output << CameraDriver(shots);
 		REQUIRE(output);
 	}

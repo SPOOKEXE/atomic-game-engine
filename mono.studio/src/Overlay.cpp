@@ -8,6 +8,7 @@
 // `studio/Projection.hpp` for the arithmetic and the two traps it exists to
 // avoid.
 
+#include "EditorState.hpp"
 #include "GuiInputText.hpp"
 #include "LodPreview.hpp"
 #include "PlayedInput.hpp"
@@ -36,6 +37,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
@@ -209,11 +211,7 @@ namespace studio {
 			if (!diagnostics.FrustumLocked || !panel.IsValid()) {
 				return panel;
 			}
-			engine::scene::Camera lens;
-			lens.FieldOfViewRadians = diagnostics.FrozenFieldOfView > 0.0f ? diagnostics.FrozenFieldOfView
-																		   : panel.FieldOfViewRadians;
-			lens.NearPlane = panel.Near;
-			lens.FarPlane = panel.Far;
+			const engine::scene::Camera lens = diagnostics.FrozenLens.value_or(panel.Lens);
 			const glm::vec2 size =
 				panel.RenderSize.x > 0.0f && panel.RenderSize.y > 0.0f ? panel.RenderSize : panel.ImageSize;
 			const float aspect =
@@ -224,7 +222,7 @@ namespace studio {
 				engine::scene::ResolveCamera(diagnostics.FrozenFrustum, lens, aspect).ViewProjection;
 			behaviour.Eye = diagnostics.FrozenFrustum.Position;
 			behaviour.CameraFrame = diagnostics.FrozenFrustum;
-			behaviour.FieldOfViewRadians = lens.FieldOfViewRadians;
+			behaviour.Lens = lens;
 			return behaviour;
 		}
 
@@ -384,14 +382,12 @@ namespace studio {
 		// The x and y projection depends on the field of view and frame, while
 		// spatial picking also needs the clip planes of the displayed image.
 		engine::scene::Camera lens;
-		if (usePresentedCamera && slot.PresentedFieldOfView > 0.0f) {
+		if (usePresentedCamera) {
 			// The lens the picture was taken with, for the same reason as the
-			// frame above: a followed camera's field of view is its own, and
-			// reading this frame's while the texture holds last frame's is the
-			// same mismatch one dimension along.
-			lens.FieldOfViewRadians = slot.PresentedFieldOfView;
-			if (slot.PresentedNearPlane > 0.0f) lens.NearPlane = slot.PresentedNearPlane;
-			if (slot.PresentedFarPlane > lens.NearPlane) lens.FarPlane = slot.PresentedFarPlane;
+			// frame above: a followed camera's lens is its own, and reading this
+			// frame's while the texture holds last frame's is the same mismatch
+			// one dimension along.
+			lens = slot.PresentedLens;
 		}
 
 		const Entity follow = extra != nullptr ? extra->Follow : FollowCamera;
@@ -414,15 +410,8 @@ namespace studio {
 		}
 		if (!usePresentedCamera && shown.IsValid() && Universe != nullptr && !IsReplicaWorld(shown) &&
 			(IsRunning(shown) || follow == NULL_ENTITY)) {
-			Universe->Enter(shown, [&](Store &store) {
-				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				const Entity camera =
-					active != nullptr && store.Alive(active->Entity) &&
-							store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
-						? active->Entity
-						: engine::scene::WorldCameraOf(store);
-				if (const auto *component = store.Get<engine::scene::Camera>(camera)) lens = *component;
-			});
+			lens.FarPlane = Prefs.ViewDistance;
+			Universe->Enter(shown, [&](Store &store) { TakeWorldLens(store, lens); });
 		}
 
 		// **A client view is drawn from the client's own camera, so the overlay
@@ -454,6 +443,9 @@ namespace studio {
 			});
 		}
 
+		// The panel's flat view, laid over that camera as `PresentWorld` does.
+		if (!usePresentedCamera) FlattenView(viewport, frame, lens);
+
 		const float renderWidth = slot.RenderWidth > 0 ? static_cast<float>(slot.RenderWidth) : slot.Width;
 		const float renderHeight =
 			slot.RenderHeight > 0 ? static_cast<float>(slot.RenderHeight) : slot.Height;
@@ -463,12 +455,10 @@ namespace studio {
 		projection.Matrix = matrices.ViewProjection;
 		projection.Eye = frame.Position;
 		projection.CameraFrame = frame;
-		projection.FieldOfViewRadians = lens.FieldOfViewRadians;
-		projection.Far = lens.FarPlane;
+		projection.Lens = lens;
 		projection.ImageMin = glm::vec2(slot.X, slot.Y);
 		projection.ImageSize = glm::vec2(slot.Width, slot.Height);
 		projection.RenderSize = glm::vec2(renderWidth, renderHeight);
-		projection.Near = lens.NearPlane;
 		return projection;
 	}
 
@@ -801,6 +791,11 @@ namespace studio {
 				 !SurfaceDragStoreMatches())) {
 				CancelSurfaceDrag();
 			}
+			if (const MaskStroke &stroke = State->SurfaceMasks.Stroke;
+				stroke.Active && (stroke.Viewport >= Overlays.size() || !Overlays[stroke.Viewport].Drawn ||
+								  !projections[stroke.Viewport].IsValid()))
+				EndMaskStroke(true);
+			State->SurfaceMasks.Pointed.reset();
 			if (SurfaceGesture.Active) {
 				const size_t viewport = SurfaceGesture.Viewport;
 				if (viewport >= Overlays.size() || !Overlays[viewport].Drawn ||
@@ -890,6 +885,9 @@ namespace studio {
 				if (!movingSelection) {
 					DragSelectionBox(index, projections[index]);
 				}
+				PaintFoliage(index, projections[index]);
+				SculptTerrain(index, projections[index]);
+				BrushViewport(index, projections[index]);
 				slot.List->PopClipRect();
 			}
 		}
@@ -1046,7 +1044,8 @@ namespace studio {
 					// readable while orbiting instead of becoming world geometry.
 					// Under the locked virtual camera when one is held, since
 					// that is where the renderer measures distance from.
-					const Vector3 centre{behaviour.Eye.X, 0.0f, behaviour.Eye.Z};
+					const Vector3 beneath = behaviour.Around();
+					const Vector3 centre{beneath.X, 0.0f, beneath.Z};
 					const std::array<float, 3> distances = LodMinimumDistances(Prefs);
 					for (size_t level = 0; level < 3; level++) {
 						const float radius = distances[level];
@@ -1107,7 +1106,7 @@ namespace studio {
 				const bool dragged = Dragging.Axis >= 0 || SurfaceDragging.Active;
 
 				if (ShowGrid && authoring && dragged) {
-					const Vector3 eye = panel.Eye;
+					const Vector3 eye = panel.Around();
 					const float gridStep = GridSettings.Step;
 					const int gridMajor = static_cast<int>(GridSettings.Major);
 					const int gridRadius = static_cast<int>(std::ceil(GridSettings.Reach / gridStep));
@@ -1491,7 +1490,6 @@ namespace studio {
 	}
 
 	void Editor::DrawDirectionGizmo(size_t viewport, const PanelProjection &panel) {
-		(void)panel;
 		if (!ShowDirectionGizmo) {
 			return;
 		}
@@ -1505,26 +1503,21 @@ namespace studio {
 			ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, Settings.Scale);
 		const float radius = controls.Radius;
 		const ImVec2 centre(controls.CentreX, controls.CentreY);
-		const ImVec2 min(
-			centre.x - radius - controls.GimbalPadding, centre.y - radius - controls.GimbalPadding
-		);
-		const ImVec2 max(
-			centre.x + radius + controls.GimbalPadding, centre.y + radius + controls.GimbalPadding
-		);
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
-		const bool hovered = mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y;
-		const bool wireframeHovered = controls.WireframeContains(mouse.x, mouse.y);
+		// A menu or a floating panel in front of the picture takes the pointer.
+		const bool pointed = PanelHovered(viewport);
+		const bool hovered = pointed && controls.GimbalContains(mouse.x, mouse.y);
+		const char *refusal = TurnRefusal(viewport);
 
-		ViewportState *view = ExtraAt(viewport);
-		const CFrame &frame = view != nullptr ? view->Frame : CameraFrame;
-		const CFrame rotation = CFrame::Angles(
-			view != nullptr ? view->Pitch : CameraPitch, view != nullptr ? view->Yaw : CameraYaw, 0.0f
-		);
+		// The axes of the camera the picture was made with, which may be a client's.
+		const CFrame &rotation = panel.CameraFrame;
 		const Vector3 axes[3] = {
 			Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 1.0f, 0.0f}, Vector3{0.0f, 0.0f, 1.0f}
 		};
+		// Dim where a click turns nothing.
+		const int alpha = refusal == nullptr ? 255 : 130;
 		const ImU32 colours[3] = {
-			IM_COL32(220, 80, 85, 255), IM_COL32(115, 215, 105, 255), IM_COL32(85, 130, 235, 255)
+			IM_COL32(220, 80, 85, alpha), IM_COL32(115, 215, 105, alpha), IM_COL32(85, 130, 235, alpha)
 		};
 		const char labels[3] = {'X', 'Y', 'Z'};
 		int nearestAxis = -1;
@@ -1565,30 +1558,58 @@ namespace studio {
 
 		list->AddCircle(centre, radius, IM_COL32(180, 180, 180, 180), 24, 1.0f * Settings.Scale);
 
-		const ImVec2 buttonMinimum(controls.WireframeLeft, controls.WireframeTop);
-		const ImVec2 buttonMaximum(controls.WireframeRight, controls.WireframeBottom);
-		const bool wireframe = Renderer.Wireframe();
-		const ImU32 buttonFill = wireframe ? engine::ui::AccentColour() : IM_COL32(0, 0, 0, 220);
-		const ImU32 buttonBorder =
-			wireframeHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 155, 155, 220);
-		list->AddRectFilled(buttonMinimum, buttonMaximum, buttonFill, 3.0f * Settings.Scale);
-		list->AddRect(buttonMinimum, buttonMaximum, buttonBorder, 3.0f * Settings.Scale);
-		constexpr const char *WIREFRAME_LABEL = "Wireframe";
-		const ImVec2 labelSize = ImGui::CalcTextSize(WIREFRAME_LABEL);
-		list->AddText(
-			ImVec2(
-				(controls.WireframeLeft + controls.WireframeRight - labelSize.x) * 0.5f,
-				(controls.WireframeTop + controls.WireframeBottom - labelSize.y) * 0.5f
-			),
-			IM_COL32(255, 255, 255, 255),
-			WIREFRAME_LABEL
-		);
-		if (wireframeHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-			// This overlay owns the click, so the viewport must not also select what
-			// happens to sit under the button.
+		// One button of the column, lit while on. True on the frame it is pressed: this overlay
+		// owns the click, so the viewport must not also select what is under the button.
+		const auto button = [&](const char *label, float top, bool on, const char *hint) {
+			const float bottom = top + controls.WireframeBottom - controls.WireframeTop;
+			const bool over = pointed && mouse.x >= controls.WireframeLeft &&
+							  mouse.x <= controls.WireframeRight && mouse.y >= top && mouse.y <= bottom;
+			const ImVec2 minimum(controls.WireframeLeft, top);
+			const ImVec2 maximum(controls.WireframeRight, bottom);
+			list->AddRectFilled(
+				minimum,
+				maximum,
+				on ? engine::ui::AccentColour() : IM_COL32(0, 0, 0, 220),
+				3.0f * Settings.Scale
+			);
+			list->AddRect(
+				minimum,
+				maximum,
+				over ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 155, 155, 220),
+				3.0f * Settings.Scale
+			);
+			const ImVec2 size = ImGui::CalcTextSize(label);
+			list->AddText(
+				ImVec2((minimum.x + maximum.x - size.x) * 0.5f, (minimum.y + maximum.y - size.y) * 0.5f),
+				IM_COL32(255, 255, 255, 255),
+				label
+			);
+			if (!over) return false;
+			ImGui::SetTooltip("%s", hint);
+			if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
 			PendingPick.Wanted = false;
 			SurfaceGesture = ViewportGesture{};
+			return true;
+		};
+		const bool wireframe = Renderer.Wireframe();
+		if (button("Wireframe", controls.WireframeTop, wireframe, "Draw every viewport as triangle edges.")) {
 			Renderer.SetWireframe(!wireframe);
+			return;
+		}
+		const ViewportFlatness &flatness = FlatnessOf(viewport);
+		if (button(
+				"Orthographic",
+				controls.FlatTop,
+				flatness.Flat,
+				flatness.Flat && flatness.SizedByPlayer
+					? "Draw without perspective. The game's own zoom sets the size."
+					: "Draw without perspective. The wheel zooms."
+			)) {
+			SetViewportFlat(viewport, !flatness.Flat);
+			return;
+		}
+		if (hovered && refusal != nullptr) {
+			ImGui::SetTooltip("%s", refusal);
 			return;
 		}
 		if (nearestAxis < 0 || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -1599,6 +1620,13 @@ namespace studio {
 		// world pick when the overlay pass drains the pending surface action.
 		PendingPick.Wanted = false;
 		SurfaceGesture = ViewportGesture{};
+		ViewportState *view = ExtraAt(viewport);
+		const CFrame &frame = view != nullptr ? view->Frame : CameraFrame;
+		// Turning goes back to the panel's own camera, as flying does.
+		if (Entity &follow = view != nullptr ? view->Follow : FollowCamera; follow != NULL_ENTITY) {
+			follow = NULL_ENTITY;
+			Say("back to the editor camera");
+		}
 		const Vector3 direction = axes[nearestAxis] * static_cast<float>(nearestSign);
 		const CFrame snapped = SnapViewportCameraDirection(frame, direction);
 		const Vector3 angles = snapped.ToAngles();
@@ -1639,7 +1667,7 @@ namespace studio {
 		// is a gizmo that fills the screen up close and vanishes at distance,
 		// which is the one thing a manipulator must not do. Scaling by the
 		// distance to the eye keeps it the same size on screen.
-		const float distance = (centre - panel.Eye).Magnitude();
+		const float distance = panel.DistanceTo(centre);
 		const float length = std::max(distance * 0.12f, 0.001f);
 
 		static constexpr Vector3 AXES[3] = {
@@ -1666,7 +1694,8 @@ namespace studio {
 		// other operation.
 		const ToolMode mode = Dragging.Axis >= 0 ? Dragging.Mode : CurrentTool;
 
-		if (mode == ToolMode::None || mode == ToolMode::Select) {
+		if (mode == ToolMode::None || mode == ToolMode::Select || mode == ToolMode::Brush ||
+			mode == ToolMode::Sculpt || mode == ToolMode::PaintMask) {
 			return false;
 		}
 
@@ -1850,7 +1879,8 @@ namespace studio {
 			ray = panel.PanelToRay(cursor);
 		}
 
-		if (Dragging.Axis < 0 && hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+		if (Dragging.Axis < 0 && hovered >= 0 && !ViewControlHeld &&
+			ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 			// Along the ray to the turning plane, or along the axis to the handle.
 			const std::optional<float> reached = mode == ToolMode::Rotate
 													 ? AimAtPlane(ray, centre, AXES[hovered])
@@ -2177,7 +2207,10 @@ namespace studio {
 							}
 
 							case ToolMode::Select:
+							case ToolMode::PaintMask:
 							case ToolMode::None:
+							case ToolMode::Brush:
+							case ToolMode::Sculpt:
 								break;
 							}
 
@@ -2319,6 +2352,49 @@ namespace studio {
 		return hovered >= 0 || Dragging.Axis >= 0;
 	}
 
+	namespace {
+		// Where a ray that enters a part's box at `boxed` meets the part as it is
+		// drawn, or nothing where it only crosses the empty space of the box.
+		//
+		// The box alone is not enough: that of a hilly ground holds the air over its
+		// hollows, and with the eye in there every click would pick the ground, the
+		// ones at the sky and at the trees included.
+		std::optional<engine::core::math::raycast::Hit> MeetDrawn(
+			const Store &store,
+			Entity part,
+			const Ray &ray,
+			float reach,
+			const engine::core::math::OrientedBox &box,
+			const engine::core::math::raycast::Hit &boxed
+		) {
+			const bool inside = boxed.Distance <= 0.0f;
+			const auto *visual = store.Get<engine::scene::Visual>(part);
+			// A plain box is its own drawing, and a posed skin is not where its mesh is.
+			if (!inside &&
+				(visual == nullptr || !visual->Mesh.IsValid() || store.Has<engine::scene::Skeleton>(part)))
+				return boxed;
+			if (const auto front = engine::scene::RaycastSurface(store, ray, reach, part))
+				return engine::core::math::raycast::Hit{true, front->Distance, front->Normal};
+			// Drawn faces look outward, so an eye inside a closed room sees through it.
+			if (inside) return std::nullopt;
+			// From outside a sheet may show its back, which the ray meets the other way.
+			const Ray local{
+				box.Frame.PointToObjectSpace(ray.Origin), box.Frame.VectorToObjectSpace(ray.Direction)
+			};
+			const auto within = engine::core::math::raycast::BoxWindow(
+				local, engine::core::AABB{-box.HalfExtent, box.HalfExtent}, reach
+			);
+			const Ray back{ray.PointAt(within.Exit), -ray.Direction};
+			// A little more, because a flat sheet lies exactly where the ray enters.
+			const float depth = (within.Exit - within.Entry) * 1.001f + 1e-3f;
+			if (const auto behind = engine::scene::RaycastSurface(store, back, depth, part))
+				return engine::core::math::raycast::Hit{
+					true, within.Exit - behind->Distance, -behind->Normal
+				};
+			return std::nullopt;
+		}
+	}
+
 	std::optional<engine::core::RayHit>
 	Editor::RaycastWorld(WorldId world, const Ray &ray, std::span<const Entity> ignore) {
 		if (!world.IsValid() || Universe == nullptr) {
@@ -2330,6 +2406,7 @@ namespace studio {
 		// part's own frame and size sit beside it for the exact test.
 		std::vector<engine::spatial::Proxy> proxies;
 		std::vector<std::pair<engine::core::CFrame, engine::core::Vector3>> parts;
+		std::optional<engine::core::RayHit> nearest;
 
 		Universe->Enter(world, [&](Store &store) {
 			store.Each<engine::scene::Transform, engine::scene::Bounds>(
@@ -2375,36 +2452,40 @@ namespace studio {
 					parts.emplace_back(transform.Frame, bounds.HalfExtent);
 				}
 			);
-		});
 
-		// One ray over boxes gathered for it: a straight pass. Building a grid
-		// here spent over five million cell entries on a large imported map,
-		// every time the cursor moved.
-		//
-		// **The part, not its bounding box.** The box of a rotated part reaches
-		// past its corners, so a click in the empty space beside a diagonal
-		// beam used to select the beam. A box the ray enters is tested again
-		// in the part's own frame, where it is axis-aligned; the rotation keeps
-		// the direction unit, so the distance needs no rescaling.
-		std::optional<engine::core::RayHit> nearest;
-		const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
-			const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
-			const auto hit = engine::core::math::raycast::Box(ray, {frame, half}, reach);
-			if (!hit.Touched ||
-				(nearest && (hit.Distance > nearest->Distance ||
-							 (hit.Distance == nearest->Distance && proxy.Id >= nearest->Id)))) {
-				return reach;
-			}
-			nearest = engine::core::RayHit{proxy.Id, hit.Distance, ray.PointAt(hit.Distance), hit.Normal};
-			return hit.Distance;
-		};
-		engine::spatial::CastRay(
-			std::span<const engine::spatial::Proxy>{proxies},
-			ray,
-			PICK_REACH,
-			engine::spatial::LayerMask::All(),
-			exact
-		);
+			// One ray over boxes gathered for it: a straight pass. Building a grid
+			// here spent over five million cell entries on a large imported map,
+			// every time the cursor moved.
+			//
+			// **The part, not its bounding box.** The box of a rotated part reaches
+			// past its corners, so a click in the empty space beside a diagonal
+			// beam used to select the beam. A box the ray enters is tested again
+			// in the part's own frame, where it is axis-aligned; the rotation keeps
+			// the direction unit, so the distance needs no rescaling. What stands in
+			// the box is met last, see `MeetDrawn`.
+			const auto exact = [&](const engine::spatial::Proxy &proxy, float, float reach) {
+				const auto &[frame, half] = parts[static_cast<size_t>(&proxy - proxies.data())];
+				const engine::core::math::OrientedBox box{frame, half};
+				const auto behind = [&](float distance) {
+					return nearest && (distance > nearest->Distance ||
+									   (distance == nearest->Distance && proxy.Id >= nearest->Id));
+				};
+				const auto boxed = engine::core::math::raycast::Box(ray, box, reach);
+				if (!boxed.Touched || behind(boxed.Distance)) return reach;
+				const auto hit = MeetDrawn(store, Entity(proxy.Id), ray, PICK_REACH, box, boxed);
+				if (!hit || behind(hit->Distance)) return reach;
+				nearest =
+					engine::core::RayHit{proxy.Id, hit->Distance, ray.PointAt(hit->Distance), hit->Normal};
+				return hit->Distance;
+			};
+			engine::spatial::CastRay(
+				std::span<const engine::spatial::Proxy>{proxies},
+				ray,
+				PICK_REACH,
+				engine::spatial::LayerMask::All(),
+				exact
+			);
+		});
 		return nearest;
 	}
 
@@ -2454,8 +2535,7 @@ namespace studio {
 				return false;
 			}
 			SurfaceGesture.Dragging = true;
-			if (!(viewport == 0 ? ViewportHovered
-								: (ExtraAt(viewport) != nullptr && ExtraAt(viewport)->Hovered))) {
+			if (!PanelHovered(viewport)) {
 				return false;
 			}
 
@@ -2797,7 +2877,7 @@ namespace studio {
 			engine::core::Vector2 motion,
 			engine::core::Vector2 canvas,
 			const engine::core::CFrame &eye,
-			float fieldOfViewRadians
+			const engine::scene::Camera &lens
 		) {
 			if (!store.HasResource<engine::scene::InputState>())
 				store.SetResource(engine::scene::InputState{});
@@ -2811,8 +2891,8 @@ namespace studio {
 					input->PointerElsewhere = false;
 				}
 				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				if (active == nullptr || fieldOfViewRadians <= 0.0f) return;
-				const engine::scene::PresentedView view{active->Entity, eye, fieldOfViewRadians, canvas};
+				if (active == nullptr) return;
+				const engine::scene::PresentedView view{active->Entity, eye, lens, canvas};
 				const auto *existing = store.Resource<engine::scene::PresentedView>();
 				const auto same = [](const engine::core::CFrame &a, const engine::core::CFrame &b) {
 					return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
@@ -2821,7 +2901,7 @@ namespace studio {
 				};
 				if (existing == nullptr || existing->Camera != view.Camera ||
 					!same(existing->Frame, view.Frame) ||
-					existing->FieldOfViewRadians != view.FieldOfViewRadians || existing->Size != view.Size)
+					!engine::scene::SameLens(existing->Lens, view.Lens) || existing->Size != view.Size)
 					store.SetResource(view);
 				return;
 			}
@@ -2837,7 +2917,8 @@ namespace studio {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
 		// running game's interface.
-		if (CurrentTool == ToolMode::None) {
+		if (CurrentTool == ToolMode::None || CurrentTool == ToolMode::Brush ||
+			CurrentTool == ToolMode::Sculpt || CurrentTool == ToolMode::PaintMask) {
 			return;
 		}
 
@@ -3026,7 +3107,7 @@ namespace studio {
 		// Hover follows the mouse into any viewport; a press needs the viewport
 		// selected, which the same click does before this runs.
 		const bool selected = FocusedIsViewport && FocusedViewport == index;
-		pointer.Down = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		pointer.Down = selected && !ViewControlHeld && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 		pointer.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
 		pointer.Shift = ImGui::GetIO().KeyShift;
 		pointer.Control = ImGui::GetIO().KeyCtrl;
@@ -3056,7 +3137,25 @@ namespace studio {
 		slot.CanvasWidth = request.Display.Width;
 		slot.CanvasHeight = request.Display.Height;
 		slot.PointerEye = panel.CameraFrame;
-		slot.PointerFieldOfView = panel.FieldOfViewRadians;
+		slot.PointerLens = panel.Lens;
+
+		// A script that plays this panel has the pointer until the person moves
+		// theirs. What follows reads the one of the two that counts.
+		ImVec2 panelPointer = mouse;
+		bool pointerMoved = ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f;
+		if (ScriptOwnsPointer(index)) {
+			const engine::scene::InputState &scripted = PlayedInput->Scripted.State();
+			pointer.Position = scripted.MousePosition;
+			pointer.Down = scripted.IsButtonDown(engine::scene::MouseButton::Left);
+			pointer.SecondaryDown = scripted.IsButtonDown(engine::scene::MouseButton::Right);
+			pointer.Wheel = scripted.WheelDelta;
+			pointer.Inside = true;
+			panelPointer = ImVec2(
+				slot.X + pointer.Position.X * slot.Width / request.Display.Width,
+				slot.Y + pointer.Position.Y * slot.Height / request.Display.Height
+			);
+			pointerMoved = scripted.MouseDelta != engine::core::Vector2{};
+		}
 
 		// A held GUI drag takes this frame's pointer motion before the layout
 		// below runs, so the list rendered this frame and the outline drawn over
@@ -3128,14 +3227,10 @@ namespace studio {
 			const ViewportState *diagnosticViewport = ExtraAt(index);
 			const ViewportDiagnostics &diagnostics =
 				diagnosticViewport != nullptr ? diagnosticViewport->Diagnostics : MainViewportDiagnostics;
-			engine::scene::Camera viewportCamera;
-			if (panel.FieldOfViewRadians > 0.0f) viewportCamera.FieldOfViewRadians = panel.FieldOfViewRadians;
-			viewportCamera.NearPlane = panel.Near;
-			viewportCamera.FarPlane = panel.Far;
 			// Frozen visibility keeps its position but follows the inspection
 			// orientation.
 			const engine::core::CFrame &behaviourEye = diagnostics.EffectiveFrustum(panel.CameraFrame);
-			engine::render::ResolveSpatialCanvases(store, request.Display, &viewportCamera, &behaviourEye);
+			engine::render::ResolveSpatialCanvases(store, request.Display, &panel.Lens, &behaviourEye);
 			RefreshGameImages(shown, store);
 			const uint64_t previousSignature = GuiLists[index].Signature();
 			GuiLists[index].Rebuild(store, request);
@@ -3149,13 +3244,20 @@ namespace studio {
 					(SDL_GetWindowFlags(Window) & SDL_WINDOW_INPUT_FOCUS) != 0
 				);
 				const uint64_t accessibilityEpoch = (store.Identity() << 16U) ^ static_cast<uint64_t>(index);
-				NativeAccessibility->Update(
-					client::ProjectAccessibilitySnapshot(
-						engine::gui::CompileSemantics(store, GuiLists[index].Commands()),
-						GuiLists[index].Commands()
-					),
-					accessibilityEpoch
-				);
+				const uint64_t listSignature = GuiLists[index].Signature();
+				if (State->AccessibilitySignature != listSignature ||
+					!NativeAccessibility->HasLegacyTree(accessibilityEpoch)) {
+					NativeAccessibility->Update(
+						client::ProjectAccessibilitySnapshot(
+							engine::gui::CompileSemantics(
+								store, GuiLists[index].Commands(), {}, engine::gui::SemanticCanvases::Screen
+							),
+							GuiLists[index].Commands()
+						),
+						accessibilityEpoch
+					);
+					State->AccessibilitySignature = listSignature;
+				}
 				for (const client::AccessibilityAction &action : NativeAccessibility->Drain()) {
 					if (!client::IsCurrentAccessibilityAction(
 							action, accessibilityEpoch, GuiLists[index].Commands()
@@ -3192,7 +3294,7 @@ namespace studio {
 				GuiRouters[index],
 				frameInput,
 				routed,
-				&viewportCamera,
+				&panel.Lens,
 				&panel.CameraFrame,
 				aspect,
 				&behaviourEye
@@ -3206,21 +3308,18 @@ namespace studio {
 				std::all_of(events.begin(), events.end(), [](const engine::gui::GuiEvent &event) {
 					return event.Passive;
 				});
-			if ((untaken || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-							 !ImGui::IsMouseDown(ImGuiMouseButton_Right))) &&
-				selected && !fingersOnly) {
+			if ((untaken || (!pointer.Down && !pointer.SecondaryDown)) && selected && !fingersOnly) {
 				if (panel.IsValid()) {
 					engine::render::AdornmentPointer adornment;
-					adornment.Ray = panel.PanelToRay(glm::vec2(mouse.x, mouse.y));
+					adornment.Ray = panel.PanelToRay(glm::vec2(panelPointer.x, panelPointer.y));
 					adornment.Position = pointer.Position;
-					adornment.PrimaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-					adornment.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
-					adornment.Moved =
-						ImGui::GetIO().MouseDelta.x != 0.0f || ImGui::GetIO().MouseDelta.y != 0.0f;
-					adornment.Inside = panel.ContainsPanel(glm::vec2(mouse.x, mouse.y));
-					const std::span<const engine::gui::GuiEvent> routed =
+					adornment.PrimaryDown = pointer.Down;
+					adornment.SecondaryDown = pointer.SecondaryDown;
+					adornment.Moved = pointerMoved;
+					adornment.Inside = panel.ContainsPanel(glm::vec2(panelPointer.x, panelPointer.y));
+					const std::span<const engine::gui::GuiEvent> captured =
 						AdornmentRouters[index].Update(store, adornment, 0.1f);
-					events.insert(events.end(), routed.begin(), routed.end());
+					events.insert(events.end(), captured.begin(), captured.end());
 				}
 			}
 		});
@@ -3348,6 +3447,7 @@ namespace studio {
 		// hover and press shades behave while authoring, and there is no VM to
 		// tell. That is the same split `RunMode` already draws everywhere else.
 		DeliverViewportGuiEvents(shown, events);
+		DrawScriptInputNotice(index);
 	}
 
 	size_t Editor::PluginOverlayViewport(WorldId world) {
@@ -3407,7 +3507,7 @@ namespace studio {
 					engine::core::Vector2{motion.x, motion.y},
 					engine::core::Vector2{slot.CanvasWidth, slot.CanvasHeight},
 					slot.PointerEye,
-					slot.PointerFieldOfView
+					slot.PointerLens
 				);
 			});
 		}
@@ -3456,6 +3556,13 @@ namespace studio {
 		engine::scene::ControllerState pad;
 		for (const auto &[from, to] : NAVIGATION_PAD)
 			if (pressed(from)) pad.Slots[0].Buttons |= 1u << static_cast<uint8_t>(to);
+		// A script's keys and text reach the interface as the person's do.
+		const engine::input::PresentationInput *scripted =
+			shown == PlayedInput->AutomatedWorld ? &PlayedInput->Scripted.PendingPresentation() : nullptr;
+		if (scripted != nullptr) {
+			keys.insert(keys.end(), scripted->KeyPresses.begin(), scripted->KeyPresses.end());
+			pad.Slots[0].Buttons |= scripted->PressedControllerButtons[0];
+		}
 
 		std::vector<engine::gui::GuiEvent> events;
 		Universe->Enter(shown, [&](Store &store) {
@@ -3483,6 +3590,8 @@ namespace studio {
 					edit(engine::input::PresentationEditKind::CaretLeft);
 				else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true))
 					edit(engine::input::PresentationEditKind::CaretRight);
+				if (scripted != nullptr)
+					edits.insert(edits.end(), scripted->Edits.begin(), scripted->Edits.end());
 			}
 
 			// Cancel belongs to a box this viewport shows. A box focused through

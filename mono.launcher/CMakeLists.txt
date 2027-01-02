@@ -22,6 +22,9 @@ mono_add_library(launcher
 		Engine::core
 		Engine::control
 
+		# L8, `shared`. `OpenBundle`, for a launcher that ships as one file.
+		Engine::assets
+
 		# L2, `shared`. `parallel::Process` supervises the child and
 		# `parallel::Capture` is what asks each program `--describe`. Both are
 		# the whole of this program's relationship with the four it starts.
@@ -38,6 +41,12 @@ mono_add_library(launcher
 		# `ui::FilePrompt`.
 		Engine::ui
 
+		# L2, `shared`. `network::Presence` in discover-only mode, so the Join
+		# screen can list servers announcing on the local subnet. The launcher
+		# still starts the client as a separate process; this only listens.
+		Mono::network
+		Engine::net
+
 	# The window and the event pump. Same forward-declared use the renderer
 	# makes: `SDL_Window` is a forward declaration in `Launcher.hpp` and no SDL
 	# type reaches any other public header here.
@@ -51,6 +60,7 @@ mono_add_library(launcher
 )
 
 mono_add_program(launcher
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	DEPS

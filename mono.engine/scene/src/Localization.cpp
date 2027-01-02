@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Locale.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
@@ -172,6 +173,8 @@ namespace engine::scene {
 		source.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 			std::string canonical = core::NormalizeLocale(*static_cast<const std::string *>(value));
 			if (canonical.empty()) return false;
+			if (store.Has<LocalizationSource>(instance))
+				return ecs::WriteField<&LocalizationSource::LocaleId>(store, instance, canonical);
 			store.Set(instance, LocalizationSource{std::move(canonical)});
 			return true;
 		};

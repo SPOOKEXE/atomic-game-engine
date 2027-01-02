@@ -40,15 +40,17 @@
 // exposes a raw keystream and nothing else should; it is here because the
 // protocol is defined in terms of one.
 //
-// Every function is a pure function of its arguments. Nothing here holds state,
-// reads a clock, or allocates on behalf of a caller: outputs are written into
-// spans the caller sized.
+// Every function is a pure function of its arguments, and nothing here reads a
+// clock. `PacketCipher` and `HeaderMasker` hold a key's schedule and nothing
+// else: no nonce, no packet number, no memory of what they sealed. Outputs are
+// written into spans the caller sized.
 //
 // @tier L11 · shared
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 
@@ -133,20 +135,6 @@ namespace engine::net::quic {
 	// @return The key length in bytes.
 	// @since v0.19
 	size_t KeyBytes(HeaderCipher cipher);
-
-	// Returns a stable, human-readable name for an AEAD.
-	//
-	// @param aead The suite.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(Aead aead);
-
-	// Returns a stable, human-readable name for a header cipher.
-	//
-	// @param cipher The cipher.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(HeaderCipher cipher);
 
 	// HKDF-Extract with SHA-256, RFC 5869 §2.2.
 	//
@@ -396,19 +384,89 @@ namespace engine::net::quic {
 		std::span<std::byte> out
 	);
 
-	// The integrity tag on a Retry packet, RFC 9001 §5.8.
+	// One AEAD key, scheduled once and used for every packet under it.
 	//
-	// A fixed key and a fixed nonce, published in the RFC, over a pseudo-packet
-	// that begins with the original Destination Connection ID. It authenticates
-	// nothing secret and is not meant to: what it proves is that the Retry came
-	// from something on the path that saw the client's first packet, which is
-	// the whole of what an off-path attacker must not be able to forge.
+	// `Seal` and `Open` schedule the key on every call, which for a connection
+	// is the same work again for each packet of a key phase. This answers the
+	// same bytes and refuses the same lengths.
 	//
-	// @param original The client's original Destination Connection ID.
-	// @param retry    The Retry packet without its trailing tag.
-	// @param out      Where the tag goes. Must be `TAG_BYTES` long.
-	// @return `false` when `out` is the wrong length.
+	// **It holds no nonce**, so the rule at the top of this header stands: the
+	// caller names one for each packet and only a transport may.
+	//
+	// Not thread-safe. The key is wiped when this goes.
+	//
+	// @since v0.28
+	class PacketCipher {
+	  public:
+		// Holds no key and refuses everything.
+		PacketCipher();
+
+		// @param aead The suite.
+		// @param key  The AEAD key. One of the wrong length leaves this without
+		//        a key.
+		PacketCipher(Aead aead, std::span<const std::byte> key);
+
+		~PacketCipher();
+		PacketCipher(PacketCipher &&) noexcept;
+		PacketCipher &operator=(PacketCipher &&) noexcept;
+		PacketCipher(const PacketCipher &) = delete;
+		PacketCipher &operator=(const PacketCipher &) = delete;
+
+		// `quic::Seal` under this key.
+		bool Seal(
+			std::span<const std::byte> nonce,
+			std::span<const std::byte> associatedData,
+			std::span<const std::byte> plaintext,
+			std::span<std::byte> out
+		);
+
+		// `quic::Open` under this key. A refusal leaves the key usable, because
+		// the packet behind a forged one is as likely to be real.
+		bool Open(
+			std::span<const std::byte> nonce,
+			std::span<const std::byte> associatedData,
+			std::span<const std::byte> ciphertext,
+			std::span<std::byte> out
+		);
+
+	  private:
+		struct Schedule;
+		std::unique_ptr<Schedule> Held;
+	};
+
+	// One header-protection key, scheduled once. `PacketCipher`'s other half.
+	//
+	// @since v0.28
+	class HeaderMasker {
+	  public:
+		// Holds no key and refuses everything.
+		HeaderMasker();
+
+		// @param cipher The cipher.
+		// @param key    The header-protection key. One of the wrong length
+		//        leaves this without a key.
+		HeaderMasker(HeaderCipher cipher, std::span<const std::byte> key);
+
+		~HeaderMasker();
+		HeaderMasker(HeaderMasker &&) noexcept;
+		HeaderMasker &operator=(HeaderMasker &&) noexcept;
+		HeaderMasker(const HeaderMasker &) = delete;
+		HeaderMasker &operator=(const HeaderMasker &) = delete;
+
+		// `quic::Mask` under this key.
+		bool Mask(std::span<const std::byte> sample, std::span<std::byte> out);
+
+	  private:
+		struct Schedule;
+		std::unique_ptr<Schedule> Held;
+	};
+
+	// The key every Retry integrity tag is computed under. RFC 9001 §5.8, version
+	// 1. Fixed and public: what the tag proves is that the sender saw the
+	// client's first packet, not that it holds a secret.
+	//
 	// @since v0.19
-	bool
-	RetryTag(std::span<const std::byte> original, std::span<const std::byte> retry, std::span<std::byte> out);
+	inline constexpr std::array<uint8_t, 16> RETRY_KEY{
+		0xbe, 0x0c, 0x69, 0x0b, 0x9f, 0x66, 0x57, 0x5a, 0x1d, 0x76, 0x6b, 0x54, 0xe3, 0x68, 0xc8, 0x4e
+	};
 }

@@ -2,7 +2,7 @@
 # generated MSL file through Apple's Metal compiler, and the GPU weather cases
 # on the runner's Metal device through MoltenVK.
 #
-# The checks are scripts/weather-metal-test.sh, which `just weather-metal` runs
+# The checks are scripts/checks/weather-metal-test.sh, which `just weather-metal` runs
 # on any Mac. This file only prepares the runner. The script fails when the
 # runner offers no Metal device rather than passing with nothing run.
 #
@@ -18,8 +18,8 @@ on:
     branches: ['**']
     paths: &weather
       - '.github/workflows/weather-metal.yml'
-      - 'scripts/weather-metal-test.sh'
-      - 'scripts/fetch-moltenvk.sh'
+      - 'scripts/checks/weather-metal-test.sh'
+      - 'scripts/toolchain/fetch-moltenvk.sh'
       - 'mono.engine/weather/**'
       - 'mono.engine/msl/**'
       - 'mono.engine/render/src/weather/**'
@@ -40,6 +40,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Deletes this workflow's own older caches.
+  actions: write
 
 jobs:
   metal:
@@ -91,7 +93,7 @@ jobs:
           ccache --zero-stats
 
       - name: Run weather on Metal
-        run: scripts/weather-metal-test.sh
+        run: scripts/checks/weather-metal-test.sh
 
       - name: Save the compiler cache
         if: always()
@@ -100,6 +102,19 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ccache-weather-metal-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Each run saves a whole cache, and the repository's limit is shared: a dozen
+      # of these push out the caches that a release restores.
+      - name: Drop the older compiler caches
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" \
+            --key ccache-weather-metal- --sort created_at --order desc --limit 100 \
+            --json id --jq '.[1:][].id' |
+            while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
 
       - name: Upload logs and captures
         if: always()

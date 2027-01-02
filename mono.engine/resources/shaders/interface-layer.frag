@@ -19,11 +19,11 @@ void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	vec4 colour = texelFetch(batchColour, pixel, 0);
 	float raw = texelFetch(batchZ, pixel, 0).r;
-	if (colour.a <= 0.0 || raw >= 1.0 || raw > texelFetch(opaqueZ, pixel, 0).r) discard;
+	if (colour.a <= 0.0 || NothingDrawn(raw) || Nearer(texelFetch(opaqueZ, pixel, 0).r, raw)) discard;
 	float previous = texelFetch(previousZ, pixel, 0).r;
 	if (capture.Flags.y != 0.0) {
-		if (previous >= 1.0 || raw != previous) discard;
-	} else if (capture.Flags.x != 0.0 && (previous >= 1.0 || raw <= previous))
+		if (NothingDrawn(previous) || raw != previous) discard;
+	} else if (capture.Flags.x != 0.0 && (NothingDrawn(previous) || !Nearer(previous, raw)))
 		discard;
 	vec3 world = WorldAtHardwareDepth(capture.InverseViewProjection, inUv, raw);
 	float distance = dot(capture.CameraDepth, vec4(world, 1.0));

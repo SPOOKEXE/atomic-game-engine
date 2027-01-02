@@ -497,7 +497,7 @@ TEST_CASE("a quiet link still acknowledges, so its window never stalls", "[repli
 	// Well past the default keep-alive, and past the resend limit that would
 	// have been reached if nothing acknowledged.
 	for (int round = 0; round < 12; ++round) {
-		INFO("round " << round << " state " << engine::net::Describe(pair.Client->Link()->State()));
+		INFO("round " << round << " state " << static_cast<int>(pair.Client->Link()->State()));
 		REQUIRE(pair.Client->SendUser(Bytes("edit " + std::to_string(round)), pair.Now));
 		quiet(90);
 	}

@@ -46,8 +46,15 @@ float RainFlood() {
 }
 
 // The four ripple layers at a world position on a level surface, as a world
-// normal about `up`.
+// normal about the way up there.
 vec3 RainRippleNormal(vec3 worldPosition, float time) {
-	vec3 ripple = RainRipples(worldPosition.xz, RainRate(), time);
-	return normalize(vec3(ripple.x, ripple.z, ripple.y));
+	vec2 level = worldPosition.xz;
+	vec3 up = PlaceUp(worldPosition);
+	if (PlaceIsRound())
+		level = vec2(
+			dot(worldPosition, FromLevel(vec3(1.0, 0.0, 0.0), up)), dot(worldPosition, FromLevel(vec3(0.0, 0.0, 1.0), up))
+		);
+	vec3 ripple = RainRipples(level, RainRate(), time);
+	vec3 normal = normalize(vec3(ripple.x, ripple.z, ripple.y));
+	return PlaceIsRound() ? FromLevel(normal, up) : normal;
 }

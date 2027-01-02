@@ -2,9 +2,12 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/WorkBudget.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/deform/FootLock.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <algorithm>
 
@@ -96,6 +99,53 @@ namespace studio {
 			tracks.push_back(entry);
 		});
 		return tracks;
+	}
+
+	MotionView InspectMotion(const Store &store, Entity instance) {
+		MotionView view;
+		if (!store.Alive(instance)) return view;
+		Entity root = instance;
+		for (Entity walk = instance; walk != NULL_ENTITY; walk = store.ParentOf(walk))
+			if (store.Has<engine::scene::Character>(walk)) {
+				root = walk;
+				break;
+			}
+		const auto read = [&](Entity entity) {
+			if (store.Has<engine::scene::MotionMatcher>(entity)) {
+				MatcherEntry entry;
+				entry.Matcher = entity;
+				if (const auto *track = store.Get<engine::scene::AnimationTrack>(entity)) {
+					if (store.Alive(track->Clip)) entry.Clip = store.InstanceNameOf(track->Clip);
+					entry.Time = track->TimePosition;
+				}
+				if (const auto *state = store.Get<engine::scene::MotionMatcherState>(entity))
+					entry.State = *state;
+				view.Matchers.push_back(entry);
+			}
+			if (store.Has<engine::scene::FootLockController>(entity)) {
+				FeetEntry entry;
+				entry.Controller = entity;
+				if (const auto *state = engine::scene::FootLockStateOf(store, entity)) {
+					entry.Held[0] = state->Feet[0].Held;
+					entry.Held[1] = state->Feet[1].Held;
+					entry.Stride = state->Stride;
+				}
+				view.Feet.push_back(entry);
+			}
+			if (const auto *face = store.Get<engine::scene::FaceController>(entity))
+				view.Faces.push_back({entity, face->Expression, engine::scene::SpeechTimeOf(store, entity)});
+		};
+		read(root);
+		// A folder or the workspace is not walked: this runs every frame.
+		if (root != instance || store.Has<engine::scene::Character>(root) ||
+			store.Has<engine::scene::Visual>(root) || store.Has<engine::scene::Animator>(root))
+			store.EachDescendant(root, read);
+		const auto shown = engine::scene::ShownMorphWeights(store, instance);
+		for (const engine::scene::MorphShape &shape : engine::scene::MorphShapesOf(store, instance)) {
+			const auto found = std::ranges::find(shown, shape.Name, &engine::scene::MorphWeight::Target);
+			view.Morphs.push_back({shape.Name, found != shown.end() ? found->Weight : shape.DefaultWeight});
+		}
+		return view;
 	}
 
 	std::string_view DescribePriority(engine::scene::AnimationPriority priority) {

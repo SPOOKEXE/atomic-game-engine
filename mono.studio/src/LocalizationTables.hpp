@@ -50,7 +50,8 @@ namespace studio {
 
 	// Adds a row for every message the world's labels show and the table lacks:
 	// the label's `LocalizationKey` when it has one, and its text otherwise. The
-	// row's context is where the label is.
+	// row's context is where the label is. So are the display names and categories of the
+	// actions in the project's input action maps.
 	//
 	// Left out are labels that do not localize and texts with no letter in them.
 	//

@@ -16,6 +16,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
@@ -27,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 
 namespace engine::scene {
@@ -152,6 +154,9 @@ namespace engine::scene {
 			std::vector<ecs::Entity> Bones;
 			float PoseScale = 1.0f;
 			mutable std::vector<std::optional<CFrame>> Palette;
+			// What the shown morph weights move each vertex and its normal by,
+			// or nothing when every target sits at its default.
+			std::vector<std::pair<Vector3, Vector3>> Morphed;
 
 			// The palette entry the renderer would use for `joint`.
 			const std::optional<CFrame> &PaletteAt(const ecs::Store &store, uint16_t joint) const {
@@ -167,6 +172,23 @@ namespace engine::scene {
 				return Palette[joint];
 			}
 		};
+
+		void AddMorphs(const ecs::Store &store, ecs::Entity part, Resolved &out) {
+			const std::span<const MorphWeight> weights = ShownMorphWeights(store, part);
+			if (weights.empty()) return;
+			for (const MorphShape &shape : MorphShapesOf(store, part)) {
+				const auto shown = std::ranges::find(weights, shape.Name, &MorphWeight::Target);
+				const float weight = shown == weights.end() ? 0.0f : shown->Weight - shape.DefaultWeight;
+				if (weight == 0.0f) continue;
+				out.Morphed.resize(out.Mesh.Vertices());
+				for (const MorphVertex &vertex : shape.Vertices)
+					if (vertex.Vertex < out.Morphed.size()) {
+						auto &[position, normal] = out.Morphed[vertex.Vertex];
+						position = position + vertex.Position * weight;
+						normal = normal + vertex.Normal * weight;
+					}
+			}
+		}
 
 		std::optional<Resolved> Resolve(const ecs::Store &store, ecs::Entity mesh) {
 			if (!store.Alive(mesh)) return std::nullopt;
@@ -226,6 +248,7 @@ namespace engine::scene {
 					}
 				});
 			}
+			AddMorphs(store, mesh, out);
 			return out;
 		}
 
@@ -240,6 +263,10 @@ namespace engine::scene {
 		) {
 			Vector3 local = r.Mesh.Position(v);
 			Vector3 localNormal = normals ? r.Mesh.Normal(v) : Vector3(0, 1, 0);
+			if (!r.Morphed.empty()) {
+				local = local + r.Morphed[v].first;
+				localNormal = localNormal + r.Morphed[v].second;
+			}
 			std::array<uint16_t, 4> joints{};
 			std::array<float, 4> weights{};
 			if (!r.Bones.empty() && r.Mesh.Skin(v, joints, weights)) {
@@ -531,32 +558,6 @@ namespace engine::scene {
 			if (at) best->Point = *at;
 		}
 		return best;
-	}
-
-	std::vector<std::optional<SurfaceContact>> ClosestOnMeshMany(
-		const ecs::Store &store, ecs::Entity mesh, std::span<const Vector3> points, float limit
-	) {
-		const auto r = Resolve(store, mesh);
-		if (!r) return {};
-		const std::vector<Vector3> posed = Posed(store, *r);
-		const std::vector<std::byte> tree = TreeOf(store, mesh, *r, posed);
-		std::vector<std::optional<SurfaceContact>> out(points.size());
-		if (tree.empty()) return out;
-		for (size_t i = 0; i < points.size(); ++i) {
-			const auto hit = core::math::tree::Closest(tree, points[i], limit);
-			if (!hit) continue;
-			const size_t t = size_t(hit->Triangle) * 3;
-			const uint32_t a = r->Mesh.Index(t), b = r->Mesh.Index(t + 1), c = r->Mesh.Index(t + 2);
-			if (a >= posed.size() || b >= posed.size() || c >= posed.size()) continue;
-			// The face normal, turned to agree with the mesh's own normal at a
-			// corner, so it points out whichever way the triangle is wound.
-			Vector3 normal = core::math::triangles::Normal({posed[a], posed[b], posed[c]});
-			Vector3 corner, cornerNormal;
-			Place(store, *r, a, true, corner, cornerNormal);
-			if (normal.Dot(cornerNormal) < 0.0f) normal = normal * -1.0f;
-			out[i] = SurfaceContact{hit->Position, normal};
-		}
-		return out;
 	}
 
 	bool TopologyOf(const ecs::Store &store, ecs::Entity mesh, MeshTopology &out) {

@@ -101,7 +101,7 @@ if [ "$cpp_or_cmake" -eq 1 ] && [ "${#modules[@]}" -gt 0 ]; then
 fi
 
 # --- hook registry --------------------------------------------------------------
-if ! python3 scripts/hooks-doc.py --check --staged "${staged[@]}"; then
+if ! python3 scripts/checks/hooks-doc.py --check --staged "${staged[@]}"; then
     echo "pre-commit: fix docs/hooks.toml or the registration, then run \`just hooks\` and stage docs/engine/HOOKS.md" >&2
     failed=1
 fi

@@ -5,7 +5,7 @@
 // Rows cover the frames a person spends most time in: a canvas sitting still
 // (the signature hit, measured as two calls), a pan with every node on screen
 // and with most of them culled, the pointer moving over it, a press, a node
-// drag step and a wire pull step. Run with `just node-canvas-bench`.
+// drag step and a wire pull step. Run with `just bench suite.engine.gui.bench.nodecanvas`.
 //
 // Bench preset, 2026-12-03, about 10k gui elements in all:
 //   unchanged frame, two calls     1.3 ms

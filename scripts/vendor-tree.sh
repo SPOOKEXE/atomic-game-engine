@@ -124,12 +124,12 @@ fi
 echo "$name: extracting $(git -C "$src" rev-parse --short HEAD) into $dest" >&2
 rm -rf "$dest"
 mkdir -p "$dest"
-git -C "$src" archive HEAD | tar -x -C "$dest"
+git -c core.autocrlf=false -C "$src" archive HEAD | tar -x -C "$dest"
 
 while read -r _ subpath _; do
     [ -n "$subpath" ] || continue
     mkdir -p "$dest/$subpath"
-    git -C "$src/$subpath" archive HEAD | tar -x -C "$dest/$subpath"
+    git -c core.autocrlf=false -C "$src/$subpath" archive HEAD | tar -x -C "$dest/$subpath"
     echo "$name: extracting $subpath" >&2
 done < <(git -C "$src" submodule status --recursive)
 
@@ -141,7 +141,7 @@ done < <(git -C "$src" submodule status --recursive)
 # working directory git is reasoning about, so a hunk that no longer fits is an
 # error rather than a language server built without its patch.
 for patch in "${patches[@]}"; do
-    if ! git apply --directory="$dest" "$patch"; then
+    if ! git -c core.autocrlf=false apply --directory="$dest" "$patch"; then
         echo "" >&2
         echo "$patch does not apply to $src at $(git -C "$src" rev-parse --short HEAD)." >&2
         echo "" >&2

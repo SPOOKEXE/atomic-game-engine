@@ -19,8 +19,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -44,7 +46,10 @@ namespace scene_wire_test {
 
 		ByteWriter writer;
 		wire.Write(writer, &transform, 1);
-		REQUIRE(writer.Size() == engine::scene::WIRE_TRANSFORM_BYTES);
+		REQUIRE(
+			(writer.Size() == engine::scene::WIRE_TRANSFORM_BYTES ||
+			 writer.Size() == engine::scene::WIRE_TRANSFORM_WIDE_BYTES)
+		);
 
 		ByteReader reader(writer.Bytes());
 		Transform decoded;
@@ -127,6 +132,28 @@ TEST_CASE("a transform crosses in ten bytes and a motion in twelve", "[scene][wi
 
 // --- position --------------------------------------------------------------
 
+TEST_CASE("an attachment crosses as what was authored, and a read keeps the rest", "[scene][wire]") {
+	using engine::scene::Attachment;
+	const engine::ecs::WireFormat wire = engine::scene::AttachmentWire();
+	const std::array sent{
+		Attachment{CFrame(Vector3(0.1f, -2.7f, 9000.3f)), CFrame(Vector3(1.0f, 1.0f, 1.0f))},
+		Attachment{CFrame::Angles(0.3f, 1.1f, -2.0f), CFrame(Vector3(2.0f, 2.0f, 2.0f))},
+	};
+	ByteWriter writer;
+	wire.Write(writer, sent.data(), sent.size());
+	CHECK(writer.Size() == sent.size() * engine::scene::WIRE_ATTACHMENT_BYTES);
+
+	const CFrame own(Vector3(7.0f, 8.0f, 9.0f));
+	std::array<Attachment, 2> held{Attachment{{}, own}, Attachment{{}, own}};
+	ByteReader reader(writer.Bytes());
+	wire.Read(reader, held.data(), held.size());
+	REQUIRE_FALSE(reader.Failed());
+	for (size_t index = 0; index < sent.size(); index++) {
+		CHECK(std::memcmp(&held[index].Frame, &sent[index].Frame, sizeof(CFrame)) == 0);
+		CHECK(std::memcmp(&held[index].WorldFrame, &own, sizeof(CFrame)) == 0);
+	}
+}
+
 TEST_CASE("a position anywhere in the world decodes inside the stated bound", "[scene][wire]") {
 	// Swept across the whole extent rather than sampled near the origin, which
 	// is the case a fixed-point grid is always right about.
@@ -199,7 +226,7 @@ TEST_CASE("a position outside the grid arrives exactly, between ones on it", "[s
 	for (const size_t far : {size_t{1}, size_t{2}, size_t{4}})
 		CHECK(decoded[far].Frame.Position == rows[far].Frame.Position);
 	CHECK(decoded[3].Frame.Position == rows[3].Frame.Position);
-	CHECK(std::abs(decoded[0].Frame.Position.X - 1.0f) <= engine::scene::WIRE_POSITION_ERROR_METRES);
+	CHECK(decoded[0].Frame.Position == rows[0].Frame.Position);
 	CHECK(decoded[5].Frame.Position == Vector3{limit, -limit, 0.0f});
 	for (const Transform &row : decoded)
 		CHECK(AngleBetween(row.Frame, rows[0].Frame) <= engine::scene::WIRE_ROTATION_ERROR_RADIANS);
@@ -223,6 +250,109 @@ TEST_CASE("a position outside the grid arrives exactly, between ones on it", "[s
 	ByteReader cut(hostile.Bytes().first(engine::scene::WIRE_TRANSFORM_BYTES));
 	wire.Read(cut, &claimed, 1);
 	CHECK(cut.Failed());
+}
+
+// A floor and the wall on it meet on a client as they do on the server, and only what was
+// built between the steps of the grid pays for it.
+TEST_CASE("what somebody placed arrives where it was placed", "[scene][wire]") {
+	const engine::ecs::WireFormat wire = engine::scene::TransformWire();
+	const auto sized = [&](const Transform &transform) {
+		ByteWriter writer;
+		wire.Write(writer, &transform, 1);
+		return writer.Size();
+	};
+	const auto at = [](float x, float y, float z, const CFrame &turn = {}) {
+		return Transform{CFrame(Vector3{x, y, z}, turn.Rotation())};
+	};
+	// On the grid, whole and in fractions, out to its edge: the short form, whatever the turn.
+	for (const Transform &placed :
+		 {at(1.0f, -0.5f, 64.0f),
+		  at(0.0625f, 7.1875f, -2047.9375f),
+		  at(-1023.25f, 12.0f, 3.5f, CFrame::Angles(0.3f, 0.2f, 0.1f))}) {
+		CHECK(RoundTrip(placed).Frame.Position == placed.Frame.Position);
+		CHECK(sized(placed) == engine::scene::WIRE_TRANSFORM_BYTES);
+	}
+	// Between its steps: typed in thousandths, or laid out in 512ths, and square to the world.
+	const float quarter = 1.57079632679f;
+	for (const Transform &placed :
+		 {at(1.03f, -0.1f, 640.375f),
+		  at(1999.999f, 0.001f, -0.2f),
+		  at(32.0f, 17.501953125f, -96.0f),
+		  at(0.7f, 1.0f, 2.0f, CFrame::Angles(0.0f, quarter, 0.0f)),
+		  at(0.7f, 1.0f, 2.0f, CFrame::Angles(0.0f, 2.0f * quarter, 0.0f))}) {
+		const Transform decoded = RoundTrip(placed);
+		CHECK(decoded.Frame.Position == placed.Frame.Position);
+		CHECK(AngleBetween(decoded.Frame, placed.Frame) <= 1e-3f);
+		CHECK(sized(placed) == engine::scene::WIRE_TRANSFORM_WIDE_BYTES);
+	}
+	// A coin that turns where somebody put it, and a body on its way.
+	size_t longer = 0;
+	Transform body = at(3.1f, 20.0f, -7.3f);
+	Vector3 speed{2.7f, 0.0f, -1.3f};
+	for (int tick = 0; tick < 2000; ++tick) {
+		const float angle = static_cast<float>(tick) * 0.031f + 0.01f;
+		longer += sized(at(1.03f, 2.2f, 5.7f, CFrame::Angles(0.0f, angle, 0.0f))) >
+				  engine::scene::WIRE_TRANSFORM_BYTES;
+		speed.Y -= 9.81f / 60.0f;
+		body.Frame.Position = body.Frame.Position + speed * (1.0f / 60.0f);
+		if (body.Frame.Position.Y < 0.5f) speed.Y = 9.0f;
+		longer += sized(body) > engine::scene::WIRE_TRANSFORM_BYTES;
+	}
+	CHECK(longer < 10);
+}
+
+// What stands still crosses with every bit it has, in as few bytes as hold it.
+TEST_CASE("a transform written exact comes back the same", "[scene][wire]") {
+	const engine::ecs::WireFormat wire = engine::scene::TransformWire();
+	const auto crossed = [&](const Transform &transform, size_t bytes) {
+		ByteWriter writer;
+		wire.WriteExact(writer, &transform, 1);
+		CHECK(writer.Size() == bytes);
+		ByteReader reader(writer.Bytes());
+		Transform decoded;
+		wire.Read(reader, &decoded, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(reader.AtEnd());
+		return decoded.Frame;
+	};
+	const auto same = [](const CFrame &left, const CFrame &right) {
+		return left.Position == right.Position && left.QuaternionX == right.QuaternionX &&
+			   left.QuaternionY == right.QuaternionY && left.QuaternionZ == right.QuaternionZ &&
+			   left.QuaternionW == right.QuaternionW;
+	};
+	const CFrame square(Vector3{3.0f, 0.0625f, -7.5f});
+	CHECK(same(crossed({square}, engine::scene::WIRE_TRANSFORM_BYTES), square));
+	const CFrame between(Vector3{1.0f / 3.0f, 0.0f, -7.5f});
+	CHECK(same(crossed({between}, engine::scene::WIRE_TRANSFORM_WIDE_BYTES), between));
+	for (uint32_t index = 0; index < 20000; index++) {
+		const auto spin = [index](uint32_t salt) {
+			return engine::core::Random::Float(index, salt) * 6.0f - 3.0f;
+		};
+		CFrame turned = CFrame::Angles(spin(1), spin(2), spin(3));
+		turned.Position = Vector3{spin(4) * 100.0f, spin(5), spin(6) * 9000.0f};
+		REQUIRE(same(crossed({turned}, engine::scene::WIRE_TRANSFORM_EXACT_BYTES), turned));
+	}
+
+	// A peer's four floats are a rotation or none.
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	for (const float bad : {nan, std::numeric_limits<float>::infinity(), 0.0f, 3.0f}) {
+		ByteWriter writer;
+		writer.WriteInt16(INT16_MIN);
+		for (int axis = 0; axis < 3; axis++)
+			writer.WriteFloat(1.0f);
+		writer.WriteUInt32(UINT32_MAX);
+		for (int axis = 0; axis < 4; axis++)
+			writer.WriteFloat(bad);
+		ByteReader reader(writer.Bytes());
+		Transform decoded;
+		wire.Read(reader, &decoded, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(same(decoded.Frame, CFrame(Vector3{1.0f, 1.0f, 1.0f})));
+	}
+	// Nothing that is not a rotation is sent as one.
+	CFrame broken(Vector3{1.0f, 2.0f, 3.0f});
+	broken.QuaternionW = nan;
+	CHECK(std::isfinite(crossed({broken}, engine::scene::WIRE_TRANSFORM_BYTES).QuaternionW));
 }
 
 TEST_CASE("a decode is monotone, so an entity never overtakes itself", "[scene][wire]") {

@@ -1,4 +1,4 @@
-#include "../../ThreadClock.hpp"
+#include <engine/parallel/ThreadClock.hpp>
 
 // Windows.h defines min and max as macros without this.
 #ifndef NOMINMAX
@@ -9,7 +9,7 @@
 #endif
 #include <windows.h>
 
-namespace engine::parallel::platform {
+namespace engine::parallel {
 	// Counted in scheduler ticks here, so a short range reads zero or a whole one.
 	uint64_t ThreadCpuNanoseconds() {
 		FILETIME created{}, exited{}, kernel{}, user{};

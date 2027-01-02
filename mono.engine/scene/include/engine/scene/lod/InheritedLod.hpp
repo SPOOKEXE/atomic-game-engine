@@ -2,7 +2,7 @@
 
 // Which LOD policy reaches a drawable: its own row or its nearest ancestor's.
 //
-// `LODAuto`, `LODSettings` and `LODHider` may sit on any instance. A row on a
+// `LODAuto`, `LODSettings`, `LODHider` and `LODImpostor` may sit on any instance. A row on a
 // `Model`, `Folder` or part applies to every drawable under it until a nearer
 // instance carries its own row of the same type. Each type resolves on its own,
 // so a part can take a model's ratios and keep its own distance floors.
@@ -16,8 +16,10 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
+#include <array>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -38,10 +40,12 @@ namespace engine::scene {
 		const LODSettings *Settings = nullptr;
 		// The nearest hider thresholds, or null.
 		const LODHider *Hider = nullptr;
+		// The nearest impostor distance, or null.
+		const LODImpostor *Impostor = nullptr;
 	};
 
-	// Whether the world holds any `LODAuto`, `LODSettings` or `LODHider` row,
-	// which is when the instance tree becomes an input to drawn rows.
+	// Whether the world holds any row of the four inheritable types, which is when the instance tree becomes
+	// an input to drawn rows.
 	bool AnyInheritedLod(ecs::Store &store);
 
 	// Finds the nearest self-or-ancestor row of each inheritable LOD type.
@@ -50,6 +54,43 @@ namespace engine::scene {
 	// @param entity The instance to resolve for.
 	// @return The rows that apply. Pointers stay valid until the store changes.
 	InheritedLod ResolveInheritedLod(const ecs::Store &store, ecs::Entity entity);
+
+	// `ResolveInheritedLod` for many instances of a store that nothing writes in between.
+	//
+	// Asks only for the row types the world has, and what a parent hands down is found once
+	// for all the children that come after each other. For whoever resolves every drawable.
+	//
+	// @since v0.28
+	class InheritedLodWalk {
+	  public:
+		explicit InheritedLodWalk(ecs::Store &store);
+
+		// What `ResolveInheritedLod` gives for `entity`.
+		InheritedLod Resolve(ecs::Entity entity);
+
+	  private:
+		// The nearest row of each type on an instance and above it.
+		struct Nearest {
+			const LODAuto *Automatic = nullptr;
+			const LODSettings *Settings = nullptr;
+			const LODHider *Hider = nullptr;
+			const LODImpostor *Impostor = nullptr;
+		};
+		struct Known {
+			ecs::Entity Instance = ecs::NULL_ENTITY;
+			Nearest Found;
+		};
+
+		// The rows of `instance` itself, and those of `above` where it has none.
+		Nearest Over(ecs::Entity instance, const Nearest &above) const;
+		const Nearest &FromAbove(ecs::Entity parent);
+
+		const ecs::Store *From;
+		bool Automatics, Floors, Hiders, Impostors;
+		// By the instance's id. Two that share a place are found again in turn.
+		std::array<Known, 64> Parents;
+		std::vector<ecs::Entity> Path;
+	};
 
 	// The part of an automatic policy a descendant inherits.
 	//

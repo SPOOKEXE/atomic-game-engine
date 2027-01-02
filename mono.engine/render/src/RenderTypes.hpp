@@ -12,6 +12,8 @@
 // still obey: the device layout is private and stays private, so nothing here
 // reaches a public header.
 
+#include "SceneDepth.hpp"
+#include "foliage/CrownFrame.hpp"
 #include "pipeline/RenderNodeExecutor.hpp"
 #include "presentation/InstancePacking.hpp"
 
@@ -29,6 +31,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -39,13 +42,36 @@
 namespace engine::render {
 
 	struct FrameUniforms {
-		glm::mat4 ViewProjection;
+		PassClip ViewProjection;
 
 		// Matches the matrix used by the shadow pass.
 		glm::mat4 LightViewProjection;
 
 		// Surface-camera projection, or identity for ordinary geometry.
 		glm::mat4 SurfaceViewProjection;
+
+		// Of `ViewProjection`. Last, so a vertex program compiled before there was one reads
+		// the rest where it was.
+		PassAnchor Anchor;
+
+		// For a pass that draws into the depth of a scene.
+		static FrameUniforms OfScene(
+			const glm::mat4 &viewProjection,
+			const glm::mat4 &light = glm::mat4{1.0f},
+			const glm::mat4 &surface = glm::mat4{1.0f}
+		) {
+			return {PassClip::OfScene(viewProjection), light, surface, PassAnchor::OfScene(viewProjection)};
+		}
+
+		// For a pass with a depth image of its own.
+		static FrameUniforms OfOwnDepth(const glm::mat4 &viewProjection) {
+			return {
+				PassClip::OfOwnDepth(viewProjection),
+				glm::mat4{1.0f},
+				glm::mat4{1.0f},
+				PassAnchor::OfMatrix(viewProjection)
+			};
+		}
 	};
 
 	// The local light set, pushed once per pass rather than per draw.
@@ -59,7 +85,8 @@ namespace engine::render {
 		// xyz: position. w: range.
 		glm::vec4 Position[MAX_SCENE_LIGHTS]{};
 
-		// rgb: colour times brightness.
+		// rgb: colour times brightness. w: the lamp's radius in metres, below zero when
+		// its highlight is left to the pass that draws its shadow.
 		glm::vec4 Colour[MAX_SCENE_LIGHTS]{};
 
 		// xyz: spot direction. w: cone cosine, or -1 for a point light.
@@ -71,10 +98,21 @@ namespace engine::render {
 
 	// The vertex block every caster depth pass pushes; see `shadow-caster.glsl`.
 	struct ShadowCasterUniforms {
-		glm::mat4 ViewProjection{1.0f};
+		PassClip ViewProjection;
 		// The centre of a lamp's own part, left out of the map, and how near an
 		// instance's centre must be to it. Zero reach leaves nothing out.
 		glm::vec4 Housing{};
+		PassAnchor Anchor;
+
+		// For a shadow map.
+		static ShadowCasterUniforms OfMap(const glm::mat4 &light, const glm::vec4 &housing = {}) {
+			return {PassClip::OfOwnDepth(light), housing, PassAnchor::AtOrigin(light)};
+		}
+
+		// For a mask that is compared with the depth of a scene.
+		static ShadowCasterUniforms OfScene(const glm::mat4 &viewProjection) {
+			return {PassClip::OfScene(viewProjection), {}, PassAnchor::OfScene(viewProjection)};
+		}
 	};
 
 	// The local shadow atlas: one 256-texel tile per cube face (columns)
@@ -100,7 +138,7 @@ namespace engine::render {
 			const SceneLight &light = lights[index];
 			out.Position[index] =
 				glm::vec4{light.Position.X, light.Position.Y, light.Position.Z, light.Range};
-			out.Colour[index] = glm::vec4{light.Colour.R, light.Colour.G, light.Colour.B, 0.0f};
+			out.Colour[index] = glm::vec4{light.Colour.R, light.Colour.G, light.Colour.B, light.Radius};
 			out.Direction[index] =
 				glm::vec4{light.Direction.X, light.Direction.Y, light.Direction.Z, light.ConeCosine};
 		}
@@ -187,7 +225,9 @@ namespace engine::render {
 		// its layout. Channel selectors are roughness, occlusion, height,
 		// metalness, with R=0 through A=3.
 		glm::vec4 PackedPbrChannels{0.0f, 0.0f, 0.0f, 0.0f};
-		// x: dielectric IOR, y: surface thickness in metres.
+		// x: dielectric IOR, y: surface thickness in metres. z: what the guard image holds.
+		// w: 1 without an image to bend. With one, what colours it: -1 what clear things take, 0 the
+		// surface alone, and 0.25 that without the sheet a part without a picture wears.
 		glm::vec4 Transmission{1.5f, 0.0f, 0.0f, 0.0f};
 		// Appended after the established material prefix for native forward sunlight.
 		WeatherShadowLightingUniforms CloudShadow;
@@ -207,14 +247,52 @@ namespace engine::render {
 		// state of its own, z one map texel (0 without a map), w map depth
 		// units per metre.
 		glm::vec4 RainState{0.0f};
-		// The draw's `SurfaceWetness`: porosity, bead, whether its state image
-		// is bound, UDIM tiles.
+		// The draw's `SurfaceWetness`: porosity, bead, 0 without a state image and
+		// else 1 more than its `AgeTime`, UDIM tiles.
 		glm::vec4 Wetness{-1.0f, 0.5f, 0.0f, 1.0f};
 		// Where a mirror's picture sits in the texture bound as its surface
 		// map, in UV: x, y the top-left corner, z, w the size. The whole
 		// texture unless the picture is a cell of a capture atlas page.
 		glm::vec4 SurfaceRect{0.0f, 0.0f, 1.0f, 1.0f};
+		// x: how far light bleeds. y: how much the grains flash. z: grains across one
+		// copy of the maps. w: whether a scatter map is bound at 11. See `light-scatter.glsl`.
+		glm::vec4 Scatter{0.0f, 0.0f, 512.0f, 0.0f};
+		// The fluid of its `SurfaceWetness`, fresh and aged: rgb what shows through it, a
+		// how smooth it is.
+		//@{
+		glm::vec4 FreshFluid{1.0f};
+		glm::vec4 AgedFluid{1.0f};
+		//@}
 	};
+	static_assert(offsetof(LightingUniforms, Scatter) == 592, "the offset `gbuffer.frag` states");
+
+	// What a surface's own `Vertex` reads, as `engine-vertex.glsl` declares it: its
+	// material's values, the clock and the wind.
+	struct VertexValues {
+		glm::vec4 Parameters[4]{};
+		// x: which of the values were set.
+		glm::vec4 ParameterState{0.0f};
+		// x: seconds. y, z: the wind along x and z, in metres a second. w: the layer of a
+		// shelled surface, or what `RaiseFin` in fin-corner.glsl reads of its fins.
+		glm::vec4 View{0.0f};
+		bool operator==(const VertexValues &) const = default;
+	};
+	static_assert(sizeof(VertexValues) == 96, "twenty-four words in motion-rows.glsl");
+
+	// The same for the stages of fins, which draw the pieces of a scattered surface too.
+	struct PieceValues {
+		VertexValues Values;
+		// x: the first point of the kind drawn. y: how many there are. z: how many quads the draw has
+		// for each, `ScatterShapes::SLICES` slices in one, or 0 for a coat without pieces. w: how far round
+		// from the silhouette the quads that stand up reach, 0 to 1.
+		glm::vec4 Pieces{0.0f};
+		// x: slices of a piece as tall as the coat, a metre away. y: the most such a piece gets. z: how
+		// far off a piece is told apart, metres. w: the power that spaces the slices.
+		glm::vec4 Sight{0.0f};
+		// x: how tall the coat is, metres. yzw: `ScatterStack::Surface` of the kind drawn.
+		glm::vec4 Coat{0.0f};
+	};
+	static_assert(sizeof(PieceValues) == 144, "the block of a fin in engine-vertex.glsl");
 
 	struct ShadowUniforms {
 		glm::vec4 Material{1.0f, 0.0f, 0.0f, 0.0f};
@@ -231,8 +309,8 @@ namespace engine::render {
 	// against - widening that to carry a grid colour would put a studio
 	// preference in a file a game ships.
 	struct GridUniforms {
-		glm::mat4 ViewProjection{1.0f};
-		glm::mat4 InverseViewProjection{1.0f};
+		PassClip ViewProjection;
+		PassUnclip InverseViewProjection;
 		glm::vec4 Eye{};
 
 		// x: studs between thin lines. y: cells to a heavy one. z: the
@@ -245,24 +323,43 @@ namespace engine::render {
 		glm::vec4 AxisZ{};
 	};
 
+	// The bodies of water that grains lie quiet in, `ScatterAt` in deferred-lighting.glsl: those that
+	// look largest from the eye. A row without depth ends them.
+	struct QuietWater {
+		static constexpr size_t MOST = 8;
+		struct Body {
+			// The middle of the surface at rest, and metres to the bed.
+			glm::vec4 Place{0.0f};
+			// Its X axis over X and Z and then its Z axis, each over half the size that way. A
+			// round body has a negative depth.
+			glm::vec4 Axes{0.0f};
+		};
+		Body Bodies[MOST]{};
+	};
+
 	struct PbrUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		PassUnclip InverseViewProjection;
 		glm::mat4 LightViewProjection{1.0f};
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
 		glm::vec4 Direction{};
+		// w: `Lighting.MicroShadows`.
 		glm::vec4 Ambient{};
+		// w: `SeaHeight`.
 		glm::vec4 OutdoorAmbient{};
+		// w: `Lighting.ContactShadowLength`.
 		glm::vec4 Direct{};
 		glm::vec4 Eye{};
 		// Dot with a homogeneous world point gives its axial camera depth.
 		glm::vec4 CameraDepth{};
 		glm::vec4 FogColour{};
+		// xy: where the fog starts and ends. zw: `LensMiddle`.
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
+		CrownFrame Crowns;
 
 		// The local participating media selected from the scene. Each entry is
-		// seven vec4 values so the CPU and GLSL layouts remain explicit and the
+		// eight vec4 values so the CPU and GLSL layouts remain explicit and the
 		// volume node can sample an oriented box without reading scene state.
 		struct VolumeUniform {
 			glm::vec4 Origin{};
@@ -272,24 +369,53 @@ namespace engine::render {
 			glm::vec4 ColourDensity{};
 			glm::vec4 ExtinctionNoise{};
 			glm::vec4 Steps{};
+			// x: how far light spreads, 0 to 1.
+			glm::vec4 Scatter{};
 		};
 		VolumeUniform Volumes[scene::MAX_SCENE_VOLUMES]{};
 		glm::vec4 VolumeCount{};
 		glm::vec4 CloudMinimumNodeCount{};
 		glm::vec4 CloudSizeDepth{};
 		glm::vec4 CloudCentreEnabled{};
+		// `LampGlow`: the corner of its first cell and how wide a cell is, zero without one, and
+		// then the cells along each axis.
+		//@{
+		glm::vec4 GlowMinimum{};
+		glm::vec4 GlowCells{};
+		//@}
+		QuietWater Quiet{};
+	};
+	static_assert(sizeof(PbrUniforms) <= 4096);
+	// `Unused` in deferred-lighting.glsl.
+	static_assert(offsetof(PbrUniforms, Quiet) - offsetof(PbrUniforms, Volumes) == 134 * sizeof(glm::vec4));
+
+	// `LensMiddle` of `projection.glsl`: where in clip coordinates straight ahead is seen. The
+	// matrix holds it exactly, while the inverse loses it beside the eye's place.
+	glm::vec2 LensMiddle(const glm::mat4 &viewProjection);
+
+	// Where the pixels of a picture look, for a pass that a script wrote. The ray of a pixel starts
+	// at `Start` and runs along `Direction`, each of them [0] + u * [1] + v * [2] for a UV from the
+	// top left. A lens has one start for all pixels, and parallel rays have one direction.
+	struct PassRays {
+		glm::vec4 Start[3]{};
+		glm::vec4 Direction[3]{};
+		// The camera's own place, also where parallel rays do not start.
+		glm::vec4 Eye{};
 	};
 
-	// Clip space to world space measured from `eye`. Sky and cloud rays use it:
-	// a world point minus the eye loses a ray's direction to rounding, more so
-	// the farther the eye is from the origin, and the sky shakes as it moves.
-	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye);
+	// The rays of a camera's matrix. `eye` is the camera's place, which the matrix alone tells too
+	// coarsely far from the origin.
+	PassRays PassRaysOf(const glm::mat4 &viewProjection, const glm::vec3 &eye);
 
-	// The sky and weather fallback pass block: `ClipToEye`, the PbrUniforms
-	// members after its inverse through Shadow, then the resolved StarsEffect.
+	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
+	// PbrUniforms members from Planes through Crowns, then the resolved StarsEffect
+	// and AuroraEffect.
+	//
+	// The two matrices differ only for a view with parallel rays. Its scene has no
+	// vanishing point, and its sky is seen through the camera's field of view.
 	struct SkyUniforms {
-		glm::mat4 ClipToEye{1.0f};
-		glm::mat4 LightViewProjection{1.0f};
+		PassUnclip ClipToEye;
+		PassUnclip ClipToScene;
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
 		glm::vec4 Direction{};
@@ -301,6 +427,7 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Shadow{};
+		CrownFrame Crowns;
 
 		// x: density, y: radius in screen pixels, z: brightness, w: seed bits.
 		glm::vec4 StarShape{};
@@ -308,15 +435,25 @@ namespace engine::render {
 		glm::vec4 StarColour{};
 		// x: twinkle, y: horizon fade (sine of elevation), z: seconds, w: enabled.
 		glm::vec4 StarMotion{};
+		// rgb: light of the aurora's lower edge, w: brightness, zero for none.
+		glm::vec4 AuroraFoot{};
+		// rgb: light of its top, w: how much of the sky it covers.
+		glm::vec4 AuroraCrown{};
+		// x: seconds at the aurora's own speed, y: where its layout starts.
+		glm::vec4 AuroraMotion{};
 	};
 	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
-	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
+	static_assert(offsetof(SkyUniforms, Crowns) == offsetof(PbrUniforms, Crowns));
 
 	// The sky pass uniforms for one view: `pass` supplies the shared members and
-	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and
-	// the shader then skips the star loop entirely.
+	// `lighting` the stars and the aurora. One that is off leaves its switch at zero,
+	// and the shader then skips its loop entirely.
 	SkyUniforms SkyUniformsOf(
-		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+		const PbrUniforms &pass,
+		const PassUnclip &clipToEye,
+		const scene::StarsEffect &stars,
+		const scene::AuroraEffect &aurora,
+		double seconds
 	);
 
 	// The built-in bloom and tone-map passes share these controls. This stays
@@ -344,7 +481,7 @@ namespace engine::render {
 	// Object transforms are deliberately absent: this pass reports camera motion
 	// over the current visible opaque or masked depth only.
 	struct CameraMotionUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		PassUnclip InverseViewProjection;
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Target{};
 	};
@@ -353,8 +490,8 @@ namespace engine::render {
 	// Scene colour and linear depth are always the first two sampler slots; a
 	// lens program gets no route to any other resource or render target.
 	struct LensPassUniforms {
-		glm::mat4 ViewProjection{1.0f};
-		glm::mat4 InverseViewProjection{1.0f};
+		PassClip ViewProjection;
+		PassUnclip InverseViewProjection;
 		glm::vec4 Target{};
 		glm::vec4 Eye{};
 		// x: seconds, y: lens count.
@@ -405,17 +542,75 @@ namespace engine::render {
 		glm::vec4 Parameters[3]{};
 	};
 
-	// The authored `Beams` block's array length. The arrays are unused and stay zero.
+	// The authored `Beams` block's array length.
 	constexpr uint32_t MAX_PORTAL_BEAMS = 6;
 
-	// The far sun cascade atlas, bound at the authored `beamMap` slot: a square
-	// of `SUN_CASCADE_TILES` tiles of `SUN_CASCADE_RESOLUTION` texels a side.
+	// The sun's wide maps, side by side in one atlas bound at the authored `beamMap`
+	// slot. Each is a square of `SUN_CASCADE_TILES` tiles of `SUN_CASCADE_RESOLUTION`
+	// texels a side.
 	constexpr uint32_t SUN_CASCADE_TILES = 2;
 	constexpr uint32_t SUN_CASCADE_RESOLUTION = 1024;
 
+	// How far around the eye the middle map of the sun reaches, in metres. A texel of it
+	// is then about one, so a tree or a house still has a shape. A world that is not
+	// wider than twice this has texels as fine in its far map, and no middle one.
+	constexpr float SUN_MIDDLE_REACH = 1000.0f;
+	// Woods that cast further than that have a map of their own, the outer one, where the
+	// texels of the far map are this many times as wide as its own would be.
+	constexpr float SUN_OUTER_GAIN = 1.5f;
+	// The steps in which what those maps show follows the eye, in metres, so that they can
+	// be kept while it walks about. Far less than the band in which the middle map gives
+	// way to the far one.
+	constexpr float SUN_WIDE_STEP = 8.0f;
+	inline core::Vector3 SunWideStand(const core::Vector3 &eye) {
+		const auto step = [](float metres) { return std::round(metres / SUN_WIDE_STEP) * SUN_WIDE_STEP; };
+		return {step(eye.X), step(eye.Y), step(eye.Z)};
+	}
+	// The steps in which a map of plants that cast as far as `distance` follows the eye. The more
+	// there is to draw into it, the longer it is kept.
+	inline float SunPlantStep(float distance) {
+		return SUN_WIDE_STEP * std::max(std::floor(distance / 512.0f), 1.0f);
+	}
+	// Where such a map stands. Longer steps are taken elsewhere than those of `SunWideStand`, so
+	// that somebody who walks seldom has two maps drawn in one frame.
+	inline core::Vector3 SunPlantStand(const core::Vector3 &eye, float distance) {
+		const float length = SunPlantStep(distance);
+		const float aside = length > SUN_WIDE_STEP ? 0.25f * SUN_WIDE_STEP : 0.0f;
+		const auto step = [&](float metres) {
+			return std::round((metres - aside) / length) * length + aside;
+		};
+		return {step(eye.X), step(eye.Y), step(eye.Z)};
+	}
+
+	// The side of a texel of one of the sun's maps, in metres.
+	inline float SunTexel(const glm::mat4 &light, uint32_t texels) {
+		return 2.0f / (glm::length(glm::vec3(light[0][0], light[1][0], light[2][0])) * float(texels));
+	}
+
+	// What the sun's maps of a view are fitted around.
+	struct SunPlace {
+		// `PreparedView::Focus`, the eye that measures detail, and the camera.
+		core::Vector3 Focus, Eye, Camera;
+
+		// Whether a wide map around the one is another than around the other.
+		bool StepsFrom(const SunPlace &other) const {
+			return SunWideStand(Focus) != SunWideStand(other.Focus) ||
+				   SunWideStand(Eye) != SunWideStand(other.Eye);
+		}
+		// Whether the two are no more than one step apart on every axis.
+		bool IsBeside(const SunPlace &other) const {
+			const auto beside = [](const core::Vector3 &a, const core::Vector3 &b) {
+				const core::Vector3 apart = SunWideStand(a) - SunWideStand(b);
+				return std::max({std::abs(apart.X), std::abs(apart.Y), std::abs(apart.Z)}) <= SUN_WIDE_STEP;
+			};
+			return beside(Focus, other.Focus) && beside(Eye, other.Eye) && beside(Camera, other.Camera);
+		}
+	};
+
 	// The shadow atlas block every lit pass binds. Authored shaders declare this
-	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`
-	// and `Count` are unused and always zero. Only the far sun cascade is live.
+	// layout, so the portal fields remain: `Light`, `Back`, `Plane` and `Region` hold the
+	// rows of `engine-place.glsl` and `engine-air.glsl`, see `PutPlace`, and `Count` is
+	// always zero.
 	struct BeamUniforms {
 		glm::mat4 Light[MAX_PORTAL_BEAMS];
 		glm::mat4 Back[MAX_PORTAL_BEAMS];
@@ -430,17 +625,32 @@ namespace engine::render {
 		glm::vec4 SunFarRegion{0.0f, 0.0f, 0.0f, 0.0f};
 
 		// x: 1 while the main map is the near cascade and `SunFar` covers the
-		// rest of the world. y: one far-map texel in its own 0..1 coordinates.
+		// rest of the world. y: one texel of a wide map in its own 0..1 coordinates.
+		// z: 1 while `SunMiddle` is live.
 		glm::vec4 SunCascade{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The middle map, between the near one and the far one, and where it sits.
+		glm::mat4 SunMiddle{1.0f};
+		glm::vec4 SunMiddleRegion{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The map of far woods, between that and the far one, and where it sits: a scale of
+		// zero while there is none.
+		glm::mat4 SunOuter{1.0f};
+		glm::vec4 SunOuterRegion{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The map with small texels close round the eye, which is read before all others, and
+		// where it sits: a scale of zero while there is none.
+		glm::mat4 SunFine{1.0f};
+		glm::vec4 SunFineRegion{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty
-	// material range, or one for the whole mesh. `DrawSlots`' emit skips an
+	// material range, or one for a mesh drawn whole. `DrawSlots`' emit skips an
 	// empty range without advancing its argument index, so anything walking
 	// the arguments has to count the same way or drift one entry per empty
 	// range and draw with a neighbour's geometry.
 	inline uint32_t DrawArgumentCount(const MeshEntry &mesh) {
-		if (mesh.Runs.empty()) {
+		if (mesh.DrawnWhole()) {
 			return mesh.Whole.IndexCount > 0 ? 1u : 0u;
 		}
 		uint32_t entries = 0;
@@ -517,25 +727,13 @@ namespace engine::render {
 	constexpr uint32_t SCENE_TARGET_SETTLE_FRAMES = 30;
 
 	// Rounds up to the next whole block, saturating rather than wrapping.
-	inline uint32_t BlockUp(uint32_t value) {
-		if (value > UINT32_MAX - (SCENE_TARGET_BLOCK - 1)) {
+	//
+	// @param block `Impl::TargetBlock`.
+	inline uint32_t BlockUp(uint32_t value, uint32_t block) {
+		if (value > UINT32_MAX - (block - 1)) {
 			return value;
 		}
-		return ((value + SCENE_TARGET_BLOCK - 1) / SCENE_TARGET_BLOCK) * SCENE_TARGET_BLOCK;
-	}
-
-	inline std::vector<uint8_t> ReadFile(const std::filesystem::path &path) {
-		size_t size = 0;
-		void *data = SDL_LoadFile(path.string().c_str(), &size);
-		if (!data) {
-			return {};
-		}
-
-		std::vector<uint8_t> bytes(
-			static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + size
-		);
-		SDL_free(data);
-		return bytes;
+		return ((value + block - 1) / block) * block;
 	}
 
 	// The one depth format every depth texture and every pipeline depth target

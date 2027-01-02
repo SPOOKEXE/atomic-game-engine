@@ -64,13 +64,14 @@ namespace engine::script {
 			lua_setfield(state, table, field);
 		}
 
-		// Writes the fields a `ctx:Move` changes.
+		// Writes the fields a `ctx:Move` changes. Everything `ctx` says is told with +Y up
+		// (`CharacterStepFrame::Told`), and `Upright` turns it into the world.
 		void FillMotion(lua_State *state, int table, const CharacterStepFrame &frame) {
-			*PushCFrame(state) = frame.Frame;
+			*PushCFrame(state) = frame.ToldFrame();
 			lua_setfield(state, table, "CFrame");
-			SetVector(state, table, "Velocity", frame.Velocity);
+			SetVector(state, table, "Velocity", frame.Told(frame.Velocity));
 			SetBoolean(state, table, "Grounded", frame.Grounded);
-			SetVector(state, table, "GroundNormal", frame.GroundNormal);
+			SetVector(state, table, "GroundNormal", frame.Told(frame.GroundNormal));
 		}
 
 		// Refills the reused `ctx` and its tables from `frame`, leaving them
@@ -80,7 +81,7 @@ namespace engine::script {
 			const int ctx = lua_gettop(state);
 			lua_setreadonly(state, ctx, false);
 			FillMotion(state, ctx, frame);
-			SetVector(state, ctx, "ExternalVelocity", frame.ExternalVelocity);
+			SetVector(state, ctx, "ExternalVelocity", frame.Told(frame.ExternalVelocity));
 			PushName(state, frame.State.Name);
 			lua_setfield(state, ctx, "State");
 			PushName(state, frame.State.Previous);
@@ -90,15 +91,17 @@ namespace engine::script {
 			SetBoolean(state, ctx, "Predicting", frame.Predicting);
 			PushTier(state, frame.Tier);
 			lua_setfield(state, ctx, "Tier");
-			SetVector(state, ctx, "Gravity", frame.Gravity);
-			SetVector(state, ctx, "RootMotion", frame.RootMotion);
+			SetVector(state, ctx, "Gravity", frame.Told(frame.Gravity));
+			*PushCFrame(state) = frame.Upright;
+			lua_setfield(state, ctx, "Upright");
+			SetVector(state, ctx, "RootMotion", frame.Told(frame.RootMotion));
 			SetNumber(state, ctx, "RootMotionYaw", frame.RootMotionYaw);
 
 			lua_getref(state, binding.Intent);
 			const int intent = lua_gettop(state);
 			lua_setreadonly(state, intent, false);
-			SetVector(state, intent, "MoveDirection", frame.Intent.Move);
-			SetVector(state, intent, "FacingDirection", frame.Intent.Facing);
+			SetVector(state, intent, "MoveDirection", frame.Told(frame.Intent.Move));
+			SetVector(state, intent, "FacingDirection", frame.Told(frame.Intent.Facing));
 			SetBoolean(state, intent, "Jump", frame.Intent.Jump);
 			lua_setreadonly(state, intent, true);
 			lua_setfield(state, ctx, "Intent");
@@ -108,6 +111,7 @@ namespace engine::script {
 			const int humanoid = lua_gettop(state);
 			lua_setreadonly(state, humanoid, false);
 			SetNumber(state, humanoid, "WalkSpeed", tuning.WalkSpeed);
+			SetNumber(state, humanoid, "SwimSpeed", scene::SwimSpeedOf(tuning));
 			SetNumber(state, humanoid, "JumpPower", tuning.JumpSpeed);
 			const float gravity = std::max(frame.Gravity.Magnitude(), 1e-3f);
 			SetNumber(state, humanoid, "JumpHeight", tuning.JumpSpeed * tuning.JumpSpeed / (2.0f * gravity));
@@ -121,6 +125,23 @@ namespace engine::script {
 			SetNumber(state, humanoid, "MaxHealth", tuning.MaxHealth);
 			lua_setreadonly(state, humanoid, true);
 			lua_setfield(state, ctx, "Humanoid");
+
+			if (frame.Water) {
+				const CharacterWater &around = *frame.Water;
+				lua_getref(state, binding.Water);
+				const int water = lua_gettop(state);
+				lua_setreadonly(state, water, false);
+				SetNumber(state, water, "Height", around.Height);
+				SetNumber(state, water, "Depth", around.Depth);
+				SetVector(state, water, "Velocity", frame.Told(around.Velocity));
+				SetVector(state, water, "Normal", frame.Told(around.Normal));
+				SetNumber(state, water, "HalfHeight", frame.HalfHeight());
+				SetNumber(state, water, "Radius", frame.Radius());
+				lua_setreadonly(state, water, true);
+			} else {
+				lua_pushnil(state);
+			}
+			lua_setfield(state, ctx, "Water");
 
 			lua_getref(state, binding.Requests);
 			const int requests = lua_gettop(state);
@@ -155,7 +176,7 @@ namespace engine::script {
 			const core::Vector3 velocity = CheckVector3(state, 2);
 			if (!std::isfinite(velocity.X) || !std::isfinite(velocity.Y) || !std::isfinite(velocity.Z))
 				luaL_errorL(state, "ctx:Move needs a finite velocity");
-			const physics::CharacterMoveResult &moved = frame.Move(velocity);
+			const physics::CharacterMoveResult &moved = frame.Move(frame.Meant(velocity));
 
 			luaL_checktype(state, 1, LUA_TTABLE);
 			lua_setreadonly(state, 1, false);
@@ -168,7 +189,7 @@ namespace engine::script {
 				lua_createtable(state, 0, 3);
 				PushInstanceValue(state, hit.Entity);
 				lua_setfield(state, -2, "Instance");
-				PushVector3(state, hit.Normal);
+				PushVector3(state, frame.Told(hit.Normal));
 				lua_setfield(state, -2, "Normal");
 				lua_pushboolean(state, hit.Climbable);
 				lua_setfield(state, -2, "Climbable");
@@ -205,6 +226,8 @@ namespace engine::script {
 			binding.Intent = NewTable(state);
 			lua_pop(state, 1);
 			binding.Tuning = NewTable(state);
+			lua_pop(state, 1);
+			binding.Water = NewTable(state);
 			lua_pop(state, 1);
 			binding.Requests = NewTable(state);
 			lua_pop(state, 1);
@@ -374,6 +397,7 @@ namespace engine::script {
 			lua_setfield(State, ctx, "CFrame");
 		}
 		SetVector(State, ctx, "Velocity", frame.Velocity);
+		if (frame.MoveDirection) SetVector(State, ctx, "MoveDirection", *frame.MoveDirection);
 		SetBoolean(State, ctx, "Grounded", frame.Grounded);
 		SetBoolean(State, ctx, "Predicting", frame.Predicting);
 		SetNumber(State, ctx, "DeltaTime", frame.DeltaTime);

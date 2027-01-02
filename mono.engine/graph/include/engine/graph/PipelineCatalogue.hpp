@@ -71,12 +71,6 @@ namespace engine::graph {
 		Output,
 	};
 
-	// A stable, human-readable name for a direction.
-	//
-	// @param direction The direction to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(PortDirection direction);
-
 	// One named, typed slot on a node kind.
 	//
 	// @since v0.11
@@ -233,9 +227,6 @@ namespace engine::graph {
 
 		// Colour formats that must be creatable.
 		std::vector<ResourceFormat> Formats;
-
-		// A kind that may replace this one on a less capable device.
-		core::Name FallbackKind;
 	};
 
 	// One sort of node, with its slots.

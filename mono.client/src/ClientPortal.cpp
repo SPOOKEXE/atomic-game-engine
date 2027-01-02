@@ -2,9 +2,11 @@
 #include "PortalReadiness.hpp"
 #include "RouteEndpoint.hpp"
 
+#include <engine/assets/Packaged.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/game/ViewerLocale.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -82,6 +84,9 @@ namespace client {
 		observation.Content = std::move(ContentState);
 		ContentState = std::make_unique<ContentSession>();
 		observation.Connection->SetForeign({});
+		// The scripts that would hear them stop with this world.
+		if (const size_t held = observation.Connection->TakeHeld().size(); held > 0)
+			ENGINE_INFO("portal observation left {} messages with the world they were for", held);
 		observation.Connection->OnUserMessage([this,
 											   observed = &observation](std::span<const std::byte> bytes) {
 			game::ContentDirectory directory;
@@ -119,9 +124,7 @@ namespace client {
 	bool Client::CollectPortalWorld(PortalWorldView &packet, engine::world::WorldId world) {
 		using namespace engine;
 		if (!packet.InterfaceReady) {
-			const auto backend = Renderer.Backend();
-			if (!backend.Device) return false;
-			packet.InterfaceReady = packet.Interface.Initialise(backend.Device, backend.ColourFormat);
+			packet.InterfaceReady = Renderer.OpenInterface(packet.Interface);
 			if (!packet.InterfaceReady) return false;
 			packet.Interface.SetImageSource([this, captured = &packet, world](const core::Name &name) {
 				const auto owner = Universe_->NameOf(world);
@@ -135,6 +138,7 @@ namespace client {
 		}
 		bool editableImagesChanged = false;
 		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
+			LoadInterfaceFontsFor(store);
 			const auto owner = Universe_->NameOf(world);
 			const auto images =
 				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
@@ -143,11 +147,18 @@ namespace client {
 									? EditableMeshes.Refresh(store, Renderer, owner)
 									: EditableMeshes.RefreshLods(store, Renderer, owner);
 			const bool shaders = render::PrepareWorldShaders(
-				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
+				store,
+				owner,
+				Shaders,
+				Renderer,
+				&packet.Interface,
+				Settings.EnablePostProcessing,
+				ShaderEditsOf(*this, Settings)
 			);
 			const bool videos = UploadVideos(world, owner);
 			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || videos || VisualResourcesChanged;
 			render::SyncSurfaceWetness(Renderer, store, owner);
+			render::SyncWater(Renderer, store, owner);
 			render::CollectWorldView(store, owner, packet.Frame);
 		});
 		if (entered != world::WorldStatus::Ok) return false;
@@ -207,7 +218,9 @@ namespace client {
 			nativeEye.EyePlayer = view.EyePlayer;
 			render::ResolveEyeBody(store, nativeEye);
 			nativeEyeRig = nativeEye.EyeRig;
-			render::CollectWorldCamera(store, view, extent, packet.Camera);
+			render::CollectWorldCamera(
+				store, view, extent, packet.Camera, false, packet.Interface.FontPackageForCompile()
+			);
 			render::CollectSurfaceViews(store, packet.Surfaces, &view, packet.Frame.Slots);
 			packet.SurfaceBounces = Settings.SurfaceBounces > 0
 										? Settings.SurfaceBounces
@@ -319,7 +332,6 @@ namespace client {
 					PortalPrevious->View, PortalPrevious->World, observedView, width, height
 				)) {
 				view = std::move(observedView);
-				PortalPrevious->DrawnAsEye = false;
 				// Input ownership changes between frames. Keep the already drawn source
 				// route for this one display draw, then resolve the adopted eye normally.
 				PortalPrevious->HoldDisplayEye = false;
@@ -888,6 +900,10 @@ namespace client {
 		if (PortalPrevious && PortalPrevious->Connection) PortalPrevious->Connection->Disconnect(now);
 		DropPortalObservation();
 
+		ShardsBeside.clear();
+		Shards.Arrived();
+		ShardLanding = false;
+
 		DoorwayImages.Clear(Renderer);
 		// The content session before the connection its relay sends through.
 		ContentState = std::make_unique<ContentSession>();
@@ -922,7 +938,7 @@ namespace client {
 		FreshAdmissionSent = false;
 		AdmissionRefused = false;
 		InitialPortalViewsReady = false;
-		NetworkSampled = false;
+		LinkRecord.Clear();
 		CapturedReadyDestinations.clear();
 		for (auto &destination : PortalEyeDestinations)
 			destination = {};
@@ -992,13 +1008,7 @@ namespace client {
 		std::erase_if(Runtimes, [world](const auto &runtime) { return runtime.first == world; });
 		ForgetWorldPipeline(world);
 		// Camera histories are keyed by world name, and each hop names a new world.
-		const std::string prefix = "native/" + std::string(Universe_->NameOf(world).Text()) + "/";
-		std::erase_if(CameraTemporalSamples, [&](const auto &entry) {
-			return entry.first.starts_with(prefix);
-		});
-		std::erase_if(CameraTemporalSources, [&](const auto &entry) {
-			return entry.second.starts_with(prefix);
-		});
+		CameraSamples.Forget("native/" + std::string(Universe_->NameOf(world).Text()) + "/");
 		(void)Universe_->Destroy(world);
 	}
 
@@ -1290,15 +1300,23 @@ namespace client {
 		if (next.Content) {
 			// Content delivery retains deferred work, so a clear pair of queues is
 			// the only point this replica may promote its already scanned far region.
-			evidence.AssetsResident =
-				next.Content->Requested && next.Content->Pending.empty() && next.Content->Issued.empty();
+			// A mesh whose shape is still baked would stand as a box around the traveller.
+			evidence.AssetsResident = next.Content->Requested && next.Content->Pending.empty() &&
+									  next.Content->Issued.empty() && next.Content->Decoding.Waiting() == 0 &&
+									  next.Content->Collision.Waiting() == 0;
 			const auto scanned = next.Content->ScannedAtRevision.find(next.World.Index);
 			if (scanned != next.Content->ScannedAtRevision.end()) {
 				evidence.RequiredAssetRevision = scanned->second;
 				evidence.ResidentAssetRevision = evidence.AssetsResident ? scanned->second : 0;
 			}
-			const bool nothingPublished = next.Content->Client && next.Content->Client->Exhausted();
-			if (!next.Content->Client || nothingPublished) {
+			const bool sourced = next.Content->Client && !next.Content->PackagedOnly;
+			const bool nothingPublished = sourced && next.Content->Client->Exhausted();
+			if (!sourced || nothingPublished) {
+				// Packaged files need no source, so the world waits until they are read. A
+				// session without a client has not looked at the world yet.
+				const bool reading = !next.Content->Client || !next.Content->Pending.empty() ||
+									 !next.Content->Issued.empty() || next.Content->Decoding.Waiting() != 0 ||
+									 next.Content->Collision.Waiting() != 0;
 				// Embedded images must reach owner-scoped residency before adoption;
 				// no external origin is needed to upload their replicated pixels.
 				Universe_->Enter(next.World, [&](ecs::Store &store) {
@@ -1314,6 +1332,7 @@ namespace client {
 						CollectWantedContent(store, wanted);
 						next.UndeliverableAssetNames = static_cast<size_t>(
 							std::count_if(wanted.begin(), wanted.end(), [&](core::Name name) {
+								if (assets::IsPackagedName(name.Text())) return false;
 								// Like a name the catalogue lacks, one that no source can
 								// answer is drawn as missing and holds nobody back.
 								if (nothingPublished &&
@@ -1325,7 +1344,8 @@ namespace client {
 						next.EmptyContentDemandRevision = revision;
 						next.EmptyContentResourceRevision = resourceRevision;
 					}
-					(void)ApplyAssetlessReadiness(evidence, revision, next.UndeliverableAssetNames);
+					if (!reading)
+						(void)ApplyAssetlessReadiness(evidence, revision, next.UndeliverableAssetNames);
 				});
 			}
 		}
@@ -1544,7 +1564,7 @@ namespace client {
 		FreshAdmissionSent = true;
 		InputLocalEpoch = localInputEpoch;
 		InputSequenceEpoch = *inputEpoch;
-		NetworkSampled = false;
+		LinkRecord.Clear();
 		Views.Track(Replicated, Universe_->NameOf(Replicated), entities * 2);
 		ContentState = std::move(next.Content);
 		ENGINE_INFO("portal session adopted {} as player {}", next.Offer.Claim.Destination, next.Player.Id);

@@ -1,3 +1,4 @@
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -10,24 +11,8 @@ namespace cdn {
 
 	namespace {
 		using engine::assets::ContentHash;
-	}
-
-	const char *Describe(RequestState state) {
-		switch (state) {
-		case RequestState::Unknown:
-			return "unknown";
-		case RequestState::Pending:
-			return "pending";
-		case RequestState::Ready:
-			return "ready";
-		case RequestState::Cancelled:
-			return "cancelled";
-		case RequestState::Refused:
-			return "refused";
-		}
-		// No default label, so adding a state is a compiler warning here rather
-		// than a log line reading "?" that nobody traces back.
-		return "?";
+		using engine::assets::WorkScope;
+		using engine::assets::WorkStage;
 	}
 
 	bool CDNSettings::IsValid() const {
@@ -52,6 +37,15 @@ namespace cdn {
 		if (Codebook) {
 			CodebookHash = Codebook->Hash();
 		}
+	}
+
+	std::string Publication::NameOf(const ContentHash &bundle) const {
+		const engine::assets::BundleEntry *group = Described.FindBundle(bundle);
+		if (group == nullptr || group->Assets.empty()) return bundle.ToHex();
+		const engine::assets::AssetEntry *first = Described.FindByRoot(group->Assets.front());
+		std::string name = first != nullptr ? first->Name : bundle.ToHex();
+		if (group->Assets.size() > 1) name += " +" + std::to_string(group->Assets.size() - 1);
+		return name;
 	}
 
 	Origin::Origin(engine::assets::GrantKey key, const CDNSettings &settings)
@@ -231,6 +225,10 @@ namespace cdn {
 		return true;
 	}
 
+	void Origin::Forget(RequestId id) {
+		std::erase_if(Requests, [id](const auto &entry) { return entry.first == id.Value; });
+	}
+
 	size_t Origin::Pump(const PayloadSource &source, const UpstreamFetch &upstream) {
 		ENGINE_PROFILE_CAT("Origin::Pump", engine::core::ProfileCategory::Assets);
 
@@ -289,10 +287,14 @@ namespace cdn {
 		// own, and only the compression that follows is fanned out.
 		std::vector<std::optional<std::vector<std::byte>>> payloads(toCompress.size());
 		std::vector<bool> forwarded(toCompress.size(), false);
+		std::vector<std::string> names(toCompress.size());
 		for (size_t slot = 0; slot < toCompress.size(); ++slot) {
 			const Pending &pending = Requests[toCompress[slot]].second;
 			bool fromUpstream = false;
+			names[slot] = pending.Against->NameOf(pending.Bundle);
+			WorkScope loading(names[slot], WorkStage::Load);
 			payloads[slot] = Resolve(pending.Bundle, *pending.Against, source, upstream, &fromUpstream);
+			if (payloads[slot]) loading.In(payloads[slot]->size());
 			forwarded[slot] = fromUpstream;
 		}
 
@@ -315,6 +317,8 @@ namespace cdn {
 						continue;
 					}
 
+					// On the worker that does it, so its own time is counted.
+					const WorkScope compressing(names[slot], WorkStage::Compress);
 					frames[slot] = dictionary != nullptr
 									   ? engine::delivery::GroupCodec::Compress(
 											 *payloads[slot], *dictionary, Configured.CompressionLevel

@@ -1,6 +1,7 @@
 #include "Schema.hpp"
 
 #include <engine/graphcore/Compile.hpp>
+#include <engine/imagegraph/AngGraph.hpp>
 #include <engine/imagegraph/Document.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -15,7 +16,7 @@ namespace {
 		return {
 			.MaximumNodes = 16,
 			.MaximumConnections = 16,
-			.MaximumSchemas = 32,
+			.MaximumSchemas = 64,
 			.MaximumPorts = 128,
 			.MaximumIdentityBytes = 4096
 		};
@@ -23,15 +24,17 @@ namespace {
 }
 
 TEST_CASE("image declarations resolve operation kinds and typed directional pins", "[imagegraph][schema]") {
-	const std::array<imagegraph::Operation, 22> operations{
-		imagegraph::Source{},	   imagegraph::Solid{},			imagegraph::Resize{},
-		imagegraph::Crop{},		   imagegraph::Transform{},		imagegraph::Flip{},
-		imagegraph::Blend{},	   imagegraph::Noise{},			imagegraph::Voronoi{},
-		imagegraph::Gradient{},	   imagegraph::Wave{},			imagegraph::Ramp{},
-		imagegraph::Levels{},	   imagegraph::Math{},			imagegraph::Channels{},
-		imagegraph::Invert{},	   imagegraph::Blur{},			imagegraph::NormalMap{},
-		imagegraph::Warp{},		   imagegraph::MeshAttribute{}, imagegraph::Lookup{},
-		imagegraph::MeshCapsules{}
+	const std::array<imagegraph::Operation, 30> operations{
+		imagegraph::Source{},		imagegraph::Solid{},		 imagegraph::Resize{},
+		imagegraph::Crop{},			imagegraph::Transform{},	 imagegraph::Flip{},
+		imagegraph::Blend{},		imagegraph::Noise{},		 imagegraph::Voronoi{},
+		imagegraph::Gradient{},		imagegraph::Wave{},			 imagegraph::Ramp{},
+		imagegraph::Levels{},		imagegraph::Math{},			 imagegraph::Channels{},
+		imagegraph::Invert{},		imagegraph::Blur{},			 imagegraph::NormalMap{},
+		imagegraph::Warp{},			imagegraph::MeshAttribute{}, imagegraph::Lookup{},
+		imagegraph::MeshCapsules{}, imagegraph::MeshMap{},		 imagegraph::Project{},
+		imagegraph::Curves{},		imagegraph::NormalBlend{},	 imagegraph::Reduce{},
+		imagegraph::Scatter{},		imagegraph::Phasor{},		 imagegraph::Polar{}
 	};
 	const auto schemas = imagegraph::NodeSchemas();
 	graphcore::Diagnostic diagnostic;
@@ -41,7 +44,10 @@ TEST_CASE("image declarations resolve operation kinds and typed directional pins
 		const auto *schema = imagegraph::FindNodeSchema(imagegraph::Kind(operations[index]));
 		REQUIRE(schema != nullptr);
 		CHECK(schema == &schemas[index]);
+		CHECK_FALSE(imagegraph::KindSummary(schema->Id).empty());
 	}
+	CHECK(imagegraph::KindSummary("image.phasor").starts_with("Ridges"));
+	CHECK(imagegraph::KindSummary("image.unknown").empty());
 	CHECK(imagegraph::FindNodeSchema("image.unknown") == nullptr);
 	const std::array nodes{graphcore::Node{"source", "image.solid"}, graphcore::Node{"flip", "image.flip"}};
 	const std::array links{graphcore::Connection{"source", "Image", "flip", "Image"}};

@@ -9,6 +9,7 @@
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/net/ConditionOptions.hpp>
 
 #include <charconv>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <loadtest/Options.hpp>
 #include <loadtest/Travel.hpp>
 #include <optional>
+#include <string>
 
 int main(int argc, char **argv) {
 	engine::core::Log::Initialise("loadtest");
@@ -42,6 +44,7 @@ int main(int argc, char **argv) {
 	arguments.Value("random-heading-seed", "N", "Seed repeatable random headings (default 0, disabled)");
 	arguments.Value("random-heading-every-ticks", "N", "Submitted inputs per random heading (default 30)");
 	arguments.Value("stall-seconds", "N", "How long a session may make no progress (default 20)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("profile-out", "PATH", "Fold this run's frame graph into a .folded flamegraph capture");
 	arguments.Value(
 		"travel", "N", "Walk each client through N cross-world doorways and check every handover"
@@ -155,11 +158,18 @@ int main(int argc, char **argv) {
 		options.ProfilePath = std::filesystem::path(*profile);
 	}
 
+	if (std::string error; !loadtest::ReadNetworks(arguments, options, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
+
 	if (arguments.Has("travel")) {
 		loadtest::TravelOptions travel;
 		travel.Clients = options.Clients;
 		travel.Address = options.Address;
 		travel.TickRate = options.TickRate;
+		travel.Networks = options.Networks;
+		travel.NetworkSeed = options.NetworkSeed;
 		const int64_t crossings = arguments.GetInteger("travel", 0);
 		std::string_view list = arguments.Get("ports").value_or("");
 		while (!list.empty()) {

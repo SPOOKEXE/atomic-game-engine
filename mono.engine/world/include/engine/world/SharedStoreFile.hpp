@@ -33,10 +33,6 @@ namespace engine::world {
 	// Parses a mock or live environment name.
 	std::optional<SharedStoreEnvironment> SharedStoreEnvironmentOf(std::string_view text);
 
-	// Resolves `<root>/mock|live/datastore.bin` or `memorystore.bin`.
-	std::filesystem::path
-	SharedStorePath(const std::filesystem::path &root, SharedStoreEnvironment environment, BusKind store);
-
 	// The result of reading or writing one shared-store image.
 	enum class SharedStoreFileStatus {
 		Ok,
@@ -45,9 +41,6 @@ namespace engine::world {
 		Malformed,
 		WrongStore,
 	};
-
-	// Returns a diagnostic spelling for a file operation result.
-	const char *Describe(SharedStoreFileStatus status);
 
 	// Encodes one complete shared-store image without performing I/O.
 	SharedStoreFileStatus EncodeSharedStoreImage(

@@ -1,5 +1,6 @@
 #include "StableFilter.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -13,13 +14,56 @@
 namespace engine::graph {
 
 	core::AABB BoundsOf(const scene::DrawInstance &instance) {
-		return core::OrientedBoxBounds(instance.Frame, instance.HalfExtent);
+		// A mesh is mirrored by an extent below zero, and takes as much room as it did before.
+		const core::Vector3 &half = instance.HalfExtent;
+		return core::OrientedBoxBounds(
+			instance.Frame, {std::abs(half.X), std::abs(half.Y), std::abs(half.Z)}
+		);
+	}
+
+	bool MaySee(const Frustum &frustum, const scene::DrawInstance &instance, const core::AABB &box) {
+		return frustum.Intersects(box) ||
+			   (instance.SkinCount != 0 &&
+				frustum.Intersects(instance.Frame.Position, 2.0f * instance.HalfExtent.Magnitude()));
+	}
+
+	SmallestSeen SmallestSeen::Of(const glm::mat4 &viewProjection, float height, float pixels) {
+		SmallestSeen smallest;
+		// How much of the picture's half height a unit fills at a depth of one.
+		const float focal =
+			glm::length(glm::vec3(viewProjection[0][1], viewProjection[1][1], viewProjection[2][1]));
+		const float unit = focal * height * 0.5f;
+		if (!(pixels > 0.0f) || !(unit > 0.0f) || !std::isfinite(unit)) return smallest;
+		smallest.Depth = {
+			viewProjection[0][3], viewProjection[1][3], viewProjection[2][3], viewProjection[3][3]
+		};
+		smallest.Width = pixels / unit;
+		return smallest;
+	}
+
+	bool SmallestSeen::LeavesOutAll(const core::AABB &bounds, float widest) const {
+		// The least deep corner. The middle of no box inside lies nearer.
+		const auto nearest = [](float axis, float low, float high) {
+			return axis * (axis > 0.0f ? low : high);
+		};
+		const float depth = nearest(Depth.x, bounds.Minimum.X, bounds.Maximum.X) +
+							nearest(Depth.y, bounds.Minimum.Y, bounds.Maximum.Y) +
+							nearest(Depth.z, bounds.Minimum.Z, bounds.Maximum.Z) + Depth.w;
+		// A hair of room, as the sums here and in `LeavesOut` round apart.
+		return Width * depth * 0.999f > widest;
+	}
+
+	bool ShowsWhenSmall(const scene::DrawInstance &instance) {
+		return instance.SkinCount != 0 || instance.EmissiveStrength > 0.0f || instance.Effects.Count != 0 ||
+			   instance.Effect != scene::SurfaceEffect::None || instance.Shader.IsValid() ||
+			   instance.Surface >= 0 || instance.LodBillboard.IsValid();
 	}
 
 	size_t Cull(
 		std::span<const scene::DrawInstance> instances, const Frustum &frustum, std::vector<uint32_t> &visible
 	) {
 		ENGINE_PROFILE_CAT("graph.cull", core::ProfileCategory::Render);
+		ENGINE_DELTA("graph.cull");
 
 		// Sized to the worst case once rather than grown as it fills. The worst
 		// case is "everything is visible", which is also the common case for a
@@ -28,7 +72,7 @@ namespace engine::graph {
 		detail::StableFilter(
 			instances.size(),
 			[](size_t index) { return static_cast<uint32_t>(index); },
-			[&](uint32_t index) { return frustum.Intersects(BoundsOf(instances[index])); },
+			[&](uint32_t index) { return MaySee(frustum, instances[index], BoundsOf(instances[index])); },
 			visible
 		);
 

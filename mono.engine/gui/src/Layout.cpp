@@ -4,6 +4,7 @@
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
@@ -280,7 +281,6 @@ namespace engine::gui {
 			// size for the line's spare room.
 			const FlexItem *Flex = nullptr;
 			const VirtualCollection *Collection = nullptr;
-			ecs::Entity CollectionOn;
 			ecs::Entity CollectionTemplate;
 		};
 
@@ -507,7 +507,6 @@ namespace engine::gui {
 					if (scan.Mods.Collection == nullptr) {
 						scan.Mods.Collection = childStore.Get<VirtualCollection>(child);
 						if (scan.Mods.Collection != nullptr) {
-							scan.Mods.CollectionOn = child;
 							childStore.EachChild(child, [&](Entity candidate) {
 								if (scan.Mods.CollectionTemplate == ecs::NULL_ENTITY &&
 									childStore.Get<Element>(candidate) != nullptr) {
@@ -599,13 +598,15 @@ namespace engine::gui {
 		// the scroll's share of the travel**, which is the only pair of rules
 		// under which a thumb at the bottom of its track means the canvas is at
 		// the end of its range. Floored at the bar's own thickness so a very long
-		// canvas still leaves something grabbable.
+		// canvas still leaves something grabbable, or at the whole track where the
+		// frame is smaller than that.
 		//
 		// @return The offset along the track and the thumb's length.
 		std::pair<float, float>
 		ThumbAlong(float track, float window, float canvas, float scrolled, float thickness) {
-			const float length =
-				canvas > 0.0f ? std::clamp(track * window / canvas, thickness, track) : track;
+			const float length = canvas > 0.0f
+									 ? std::clamp(track * window / canvas, std::min(thickness, track), track)
+									 : track;
 			const float travel = std::max(track - length, 0.0f);
 			const float range = std::max(canvas - window, 0.0f);
 			const float offset = range > 0.0f ? travel * std::clamp(scrolled / range, 0.0f, 1.0f) : 0.0f;
@@ -3115,6 +3116,7 @@ namespace engine::gui {
 			const std::span<const Entity> *changed
 		) {
 			ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::Interface);
+			ENGINE_DELTA("gui.layout.place");
 
 			// Forces the class table up before the first `IsA` below, which is
 			// what makes a store that has never seen this module still lay out.
@@ -3287,6 +3289,7 @@ namespace engine::gui {
 			return 0;
 		}
 
+		ENGINE_DELTA("gui.collectors.place");
 		detail::ArrangeNodeCanvases(store);
 		ReconcileVirtualCollectionAnchors(store, collector);
 		AdvancePages(store, seconds, collector);

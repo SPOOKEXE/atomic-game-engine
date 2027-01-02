@@ -2,9 +2,14 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
+#include <engine/graph/RowBounds.hpp>
 #include <engine/graph/Shadow.hpp>
+#include <engine/scene/RowFacts.hpp>
+#include <engine/scene/RowRanks.hpp>
+#include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
 
@@ -17,6 +22,7 @@ namespace engine::graph {
 		for (EntityList &list : Lists) {
 			list.Indices.clear();
 			list.WholeDrawList = false;
+			list.WholeCount = 0;
 		}
 		Live = 0;
 	}
@@ -31,6 +37,7 @@ namespace engine::graph {
 			if (Lists[index].Name == name) {
 				Lists[index].Indices.clear();
 				Lists[index].WholeDrawList = wholeDrawList;
+				Lists[index].WholeCount = 0;
 				return Lists[index].Indices;
 			}
 		}
@@ -41,6 +48,7 @@ namespace engine::graph {
 			list.Name = name;
 			list.Indices.clear();
 			list.WholeDrawList = wholeDrawList;
+			list.WholeCount = 0;
 			return list.Indices;
 		}
 
@@ -49,9 +57,18 @@ namespace engine::graph {
 		return Lists.back().Indices;
 	}
 
+	void EntityFlow::OpenWhole(core::Name name, size_t count) {
+		(void)Open(name, true);
+		for (size_t index = 0; index < Live; index++)
+			if (Lists[index].Name == name) Lists[index].WholeCount = count;
+		if (Rows.size() < count) AllEntities(count, Rows);
+	}
+
 	std::span<const uint32_t> EntityFlow::Get(core::Name name) const {
 		for (size_t index = 0; index < Live; index++) {
 			if (Lists[index].Name == name) {
+				if (Lists[index].WholeCount > 0)
+					return std::span<const uint32_t>(Rows).first(Lists[index].WholeCount);
 				return Lists[index].Indices;
 			}
 		}
@@ -129,6 +146,15 @@ namespace engine::graph {
 		return scene::ResolveCamera(viewpoint.Frame, viewpoint.Lens, aspect).ViewProjection;
 	}
 
+	namespace {
+		// Where a viewpoint's distances are measured from.
+		scene::Viewer ViewerAt(const Viewpoint &viewpoint) {
+			return viewpoint.Fitted
+					   ? scene::ViewerOf(viewpoint.Frame, viewpoint.Projection * viewpoint.Frame.ToMatrix())
+					   : scene::ViewerOf(viewpoint.Frame, viewpoint.Lens);
+		}
+	}
+
 	void AllEntities(size_t count, std::vector<uint32_t> &into) {
 		into.resize(count);
 		for (size_t index = 0; index < count; index++) {
@@ -146,7 +172,8 @@ namespace engine::graph {
 			from.size(),
 			[&](size_t at) { return from[at]; },
 			[&](uint32_t index) {
-				return index < instances.size() && frustum.Intersects(BoundsOf(instances[index]));
+				return index < instances.size() &&
+					   MaySee(frustum, instances[index], BoundsOf(instances[index]));
 			},
 			into
 		);
@@ -229,7 +256,12 @@ namespace engine::graph {
 		const Viewpoint &fallback,
 		float aspect,
 		EntityFlow &entities,
-		Viewpoints &viewpoints
+		Viewpoints &viewpoints,
+		RowBounds *kept,
+		uint64_t revision,
+		const scene::RowFacts *facts,
+		const RowsWritten *written,
+		const scene::RowRanks *ranks
 	) {
 		const auto firstResource = [&](std::span<const ResourceId> ids, ResourceKind kind) {
 			for (const ResourceId id : ids) {
@@ -291,32 +323,62 @@ namespace engine::graph {
 		result.Output = output;
 		bool wholeOutput = false;
 		if (kind == "entities") {
-			AllEntities(instances.size(), into);
+			entities.OpenWhole(output, instances.size());
 			wholeOutput = true;
 		} else if (kind == "cull-frustum") {
 			const std::string *mode = node.Parameter(core::Name("culling"));
+			const Viewpoint viewpoint = viewpointFor(node.Reads);
+			const auto smallestFor = [&node](const Viewpoint &from, const glm::mat4 &sees) {
+				return SmallestSeen::Of(
+					sees, from.Height, node.Number(core::Name("smallest"), SMALLEST_PIXELS)
+				);
+			};
+			const auto leaveOut = [&](const SmallestSeen &smallest) {
+				if (smallest.Width <= 0.0f) return;
+				std::erase_if(into, [&](uint32_t index) {
+					return !ShowsWhenSmall(instances[index]) &&
+						   smallest.LeavesOut(BoundsOf(instances[index]));
+				});
+			};
 			if (mode != nullptr && *mode == "none") {
 				into.assign(source.begin(), source.end());
 				wholeOutput = wholeSource;
 			} else if (wholeSource) {
 				result.BoundedAll = true;
-				CullAndBound(
-					instances,
-					Frustum::FromViewProjection(ViewProjectionOf(viewpointFor(node.Reads), aspect)),
-					into,
-					result.Bounds
-				);
+				const glm::mat4 sees = ViewProjectionOf(viewpoint, aspect);
+				const Frustum frustum = Frustum::FromViewProjection(sees);
+				const SmallestSeen smallest = smallestFor(viewpoint, sees);
+				if (kept != nullptr) {
+					kept->CullAndBound(
+						instances,
+						frustum,
+						into,
+						result.Bounds,
+						revision,
+						smallest,
+						written != nullptr ? *written : RowsWritten{}
+					);
+				} else {
+					CullAndBound(instances, frustum, into, result.Bounds);
+					leaveOut(smallest);
+				}
 			} else {
-				FilterByFrustum(
-					instances,
-					source,
-					Frustum::FromViewProjection(ViewProjectionOf(viewpointFor(node.Reads), aspect)),
-					into
-				);
+				const glm::mat4 sees = ViewProjectionOf(viewpoint, aspect);
+				FilterByFrustum(instances, source, Frustum::FromViewProjection(sees), into);
+				leaveOut(smallestFor(viewpoint, sees));
+			}
+			// Before the bounds are used, and after they are taken: what the camera
+			// leaves out is still part of the world its shadows are fitted to.
+			if ((viewpoint.Lens.ShowTags | viewpoint.Lens.HideTags) != 0) {
+				std::erase_if(into, [&](uint32_t index) {
+					return !scene::CameraDraws(viewpoint.Lens, instances[index].TagMask);
+				});
+				wholeOutput = false;
 			}
 		} else if (kind == "cull-distance") {
 			const float radius = node.Number(core::Name("radius"), 0.0f);
-			FilterByDistance(instances, source, viewpointFor(node.Reads).Frame.Position, radius, into);
+			const scene::Viewer viewer = ViewerAt(viewpointFor(node.Reads)).Afar();
+			FilterByDistance(instances, source, viewer.Position, radius / viewer.DistanceScale(), into);
 			wholeOutput = wholeSource && radius <= 0.0f;
 		} else if (kind == "filter-tag") {
 			const uint32_t mask = node.Integer(core::Name("mask"), 0);
@@ -324,17 +386,36 @@ namespace engine::graph {
 			wholeOutput = wholeSource && mask == 0;
 		} else {
 			result.Ordered = true;
-			result.Opaque = OrderEntities(instances, source, viewpointFor(node.Reads).Frame.Position, into);
+			const Viewpoint viewpoint = viewpointFor(node.Reads);
+			const scene::Viewer viewer = ViewerAt(viewpoint);
+			const std::string *sort = node.Parameter(core::Name("sort"));
+			static thread_local std::vector<uint32_t> ranked;
+			std::span<const uint32_t> from = source;
+			if (ranks != nullptr && ranks->Count() == instances.size()) {
+				ENGINE_PROFILE_CAT("draw order.ranks", core::ProfileCategory::Render);
+				ranked.assign(source.begin(), source.end());
+				ranks->Sort(ranked);
+				from = ranked;
+			}
+			if (sort != nullptr && *sort == "y") {
+				result.Opaque = scene::OrderAlong(instances, from, viewpoint.Frame.UpVector(), into, facts);
+			} else if (viewer.Back > 0.0f) {
+				result.Opaque = scene::OrderAlong(instances, from, viewpoint.Frame.LookVector(), into, facts);
+			} else {
+				result.Opaque = scene::OrderSubset(instances, from, viewer.Position, into, facts);
+			}
 		}
 		entities.MarkWholeDrawList(output, wholeOutput);
 
-		result.Count = into.size();
+		result.Count = entities.Get(output).size();
 
 		// **Entities in against entities out, per pass.** "Why did half the
 		// world stop drawing" is answered by which pass dropped them, and the
 		// two counts are already here.
-		core::Metrics::Count("graph.entities.out", static_cast<double>(into.size()));
-		ENGINE_TRACE("'{}' ({}): {} entities in, {} out", node.Name.Text(), kind, source.size(), into.size());
+		core::Metrics::Count("graph.entities.out", static_cast<double>(result.Count));
+		ENGINE_TRACE(
+			"'{}' ({}): {} entities in, {} out", node.Name.Text(), kind, source.size(), result.Count
+		);
 		return result;
 	}
 }

@@ -4,20 +4,32 @@
 
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/assets/LocalStore.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/CoreWait.hpp>
+#include <engine/core/DriverShaders.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Locale.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/OpenFiles.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/net/ConditionOptions.hpp>
+#include <engine/net/Settings.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
+#include <engine/render/Settings.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/script/ComputeJobs.hpp>
+#include <engine/world/PortalTrace.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <cctype>
 #include <client/Client.hpp>
@@ -59,12 +71,23 @@ int main(int argc, char **argv) {
 	}
 	engine::script::ConfigureComputeWorkerProgram(argv[0]);
 	engine::core::Log::Initialise("client");
+	// Before SDL, the driver or the audio server open anything.
+	if (const uint64_t files = engine::core::RaiseOpenFileLimit(); files != 0)
+		ENGINE_INFO("up to {} files may be open", files);
+	if (const auto folder = engine::core::KeepDriverShaders(); !folder.empty())
+		ENGINE_INFO("the driver keeps its shaders in {}", folder.string());
+	if (const auto folder = engine::render::KeepShaderPrograms(); !folder.empty())
+		ENGINE_INFO("compiled shaders are kept in {}", folder.string());
 
 	// **Declared before anything is parsed or read**, because a config key that
 	// names a flag no registrar declared is an error and a program that
 	// declared its tables late would refuse its own settings.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::examples::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
+	engine::net::DeclareFlags();
+	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);
 	client::DeclareFlags();
 
@@ -94,6 +117,11 @@ int main(int argc, char **argv) {
 		"N",
 		"GPU bytes in MiB for streamed texture mips. Default 384; 0 keeps every texture fully resident"
 	);
+	arguments.Value(
+		"texture-anisotropy",
+		"N",
+		"Texture reads along a surface seen at a low angle, 1 to 16. Default 4; 1 is plain filtering"
+	);
 	arguments.Flag("headless", "Run with no window (needs --frames except for --data-factory)");
 	arguments.Flag(
 		"data-factory",
@@ -119,6 +147,17 @@ int main(int argc, char **argv) {
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_CLIENT_PORT) + ")"
 	);
+	engine::dashboard::AddFlags(arguments, engine::dashboard::DEFAULT_CLIENT_PORT);
+	arguments.Value(
+		"device-bridge",
+		"PORT",
+		"Let programs on this machine feed virtual devices through 127.0.0.1:PORT (conventionally " +
+			std::to_string(engine::control::DEFAULT_DEVICE_BRIDGE_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge-token", "FILE", "Where the device bridge's token is (default: a private one)"
+	);
+	arguments.Flag("no-script-input", "Refuse input made by AutomationService scripts until F11 allows it");
 	arguments.Flag(
 		"force-serial-compute",
 		"Run every parallel dispatch on one thread, so the frame graph keeps every span"
@@ -132,6 +171,7 @@ int main(int argc, char **argv) {
 	arguments.Flag("disable-editable-images", "Do not upload live EditableImage changes");
 	arguments.Flag("disable-particles", "Do not draw particles");
 	arguments.Flag("disable-post-processing", "Do not run world post-processing shaders");
+	client::DeclareUpscaleOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value(
 		"surface-bounces",
@@ -146,26 +186,54 @@ int main(int argc, char **argv) {
 	arguments.Flag("landscape", "Hold --device sideways");
 	arguments.Value("interface-scale", "FACTOR", "Screen interface scale (default 1.0)");
 	arguments.Value("text-scale", "FACTOR", "Screen text accessibility scale (default 1.0)");
+	arguments.Value(
+		"input-profiles",
+		"DIR",
+		"Folder of this person's own controls, or none (default: input beside the content store, and none "
+		"with --headless, --frames or --profile-seconds)"
+	);
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
 
 	arguments.Value("script", "PATH", "Luau script to run at startup (v0.6)");
 	arguments.Value("game", "PATH", "Game or world file to play single-player (.agame or .aworld)");
 	arguments.Value(
-		"render-pipeline", "FILE", "Pipeline document for every demo world; incompatible with --game"
+		"render-pipeline",
+		"FILE",
+		"Pipeline document, or a built-in frame as in --rendering-profile, for every demo world; "
+		"incompatible with --game"
+	);
+	arguments.Value(
+		"rendering-profile",
+		"NAME",
+		"Draw every world with this member of Enum.RenderingProfile: a frame of the game's own, or one of " +
+			client::FrameChoices()
 	);
 	arguments.Value("enable-profiler", "SECONDS", "Wait for a Tracy profiler before starting");
 	arguments.Value("profile-seconds", "SECONDS", "Run for this long, then exit");
 	arguments.Value(
-		"benchmark-report",
-		"PATH",
-		"Write complete-run benchmark JSON; requires profile-seconds and heap hooks"
+		"benchmark-report", "PATH", "Write what profile-seconds of running did as JSON; requires heap hooks"
 	);
-	arguments.Flag("benchmark-wait-for-join", "Start benchmark measurement after the connected world joins");
+	arguments.Value(
+		"benchmark-warmup", "SECONDS", "Run this long before benchmark measurement starts (default 10)"
+	);
+	arguments.Flag("benchmark-wait-for-join", "Start the benchmark warm-up after the connected world joins");
 	arguments.Value("profile-snapshot", "PATH", "Write a frame-graph snapshot when the run ends");
 	arguments.Value(
 		"profile-snapshot-interval",
 		"SECONDS",
 		"Also write a numbered frame-graph snapshot every SECONDS, each covering only its interval"
+	);
+	arguments.Value("profile-folded", "PATH", "Write folded frame-graph stacks when the run ends");
+	arguments.Value("profile-folded-from", "FRAME", "Leave the frames before this one out of profile-folded");
+	arguments.Value(
+		"updates-report",
+		"PATH",
+		"Write what each frame updated, and what of it for nothing, when the run ends; JSON for .json"
+	);
+	arguments.Value(
+		"updates-after",
+		"SECONDS",
+		"Leave this much of the start out of it, and count profile-seconds from there (default 5)"
 	);
 	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
@@ -209,6 +277,7 @@ int main(int argc, char **argv) {
 		"HOST",
 		"Permit a server-named content origin on this host. Repeatable; empty allows any"
 	);
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("content-cache", "DIR", "Keep verified content here between runs");
 	arguments.Value("publisher-key", "HEX", "64 hex characters - the key whose manifests this client trusts");
 	arguments.Value("sound", "PATH", "Play this .wav or .mp3 on a loop - proves audio runs in-game");
@@ -240,8 +309,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"frame-timings",
 		"PATH",
-		"Write one CSV row per drawn frame: interval, CPU step and resolved GPU ms; PATH.passes.csv gets GPU "
-		"ms per pass"
+		"Write one CSV row per drawn frame: interval, CPU step, resolved GPU ms and ms without a core; "
+		"PATH.passes.csv gets GPU ms per pass"
 	);
 
 	const auto parsed = arguments.Parse(argc, argv);
@@ -299,6 +368,10 @@ int main(int argc, char **argv) {
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
 	if (auto device = arguments.Get("device")) options.Device = *device;
 	options.DeviceLandscape = arguments.Has("landscape");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.InterfaceScale =
 		static_cast<float>(arguments.GetNumber("interface-scale", options.InterfaceScale));
 	options.TextScale = static_cast<float>(arguments.GetNumber("text-scale", options.TextScale));
@@ -310,8 +383,13 @@ int main(int argc, char **argv) {
 	options.EnableEditableImages = options.EnableEditableImages && !arguments.Has("disable-editable-images");
 	options.EnableParticles = options.EnableParticles && !arguments.Has("disable-particles");
 	options.EnablePostProcessing = options.EnablePostProcessing && !arguments.Has("disable-post-processing");
+	if (std::string error; !client::ReadUpscaleOptions(arguments, options.Upscale, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	options.DataFactory = arguments.Has("data-factory");
+	options.AllowScriptInput = !arguments.Has("no-script-input");
 	if (auto locale = arguments.Get("locale")) {
 		options.Locale = engine::core::NormalizeLocale(*locale);
 		if (options.Locale.empty()) {
@@ -319,6 +397,17 @@ int main(int argc, char **argv) {
 			return 2;
 		}
 	}
+	// A run without a window, or of a set length, has nobody to change a control and
+	// must play the same on every machine. It is nobody a server should know again either.
+	const bool somebodyPlays = !arguments.Has("headless") && !arguments.Has("data-factory") &&
+							   !arguments.Has("frames") && !arguments.Has("profile-seconds");
+	const std::filesystem::path ownFolder = engine::assets::DefaultLocalPaths().Root.parent_path();
+	if (auto profiles = arguments.Get("input-profiles")) {
+		if (*profiles != "none") options.InputProfiles = *profiles;
+	} else if (somebodyPlays) {
+		options.InputProfiles = ownFolder / "input";
+	}
+	if (somebodyPlays) options.PlayKeyFolder = ownFolder / "identity";
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;
 	if (arguments.Has("presentation-session")) {
 		const auto session = arguments.GetInteger("presentation-session", 0);
@@ -332,6 +421,20 @@ int main(int argc, char **argv) {
 		options.ControlPort =
 			static_cast<int>(arguments.GetInteger("mcp-port", engine::control::DEFAULT_CLIENT_PORT));
 	}
+	if (!engine::dashboard::ReadFlags(
+			arguments, engine::dashboard::DEFAULT_CLIENT_PORT, options.DashboardPort
+		)) {
+		std::fprintf(stderr, "--dashboard-port must be a port from 0 to 65535.\n");
+		return 2;
+	}
+	if (arguments.Has("device-bridge")) {
+		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));
+		if (options.DeviceBridgePort < 0 || options.DeviceBridgePort > 65535) {
+			std::fprintf(stderr, "--device-bridge must be a port from 0 to 65535.\n");
+			return 2;
+		}
+	}
+	if (auto token = arguments.Get("device-bridge-token")) options.DeviceBridgeToken = *token;
 	options.SurfaceBounces =
 		static_cast<int>(arguments.GetInteger("surface-bounces", options.SurfaceBounces));
 
@@ -366,6 +469,14 @@ int main(int argc, char **argv) {
 			options.TextureStreamingBytes = *streaming;
 		}
 	}
+	if (arguments.Has("texture-anisotropy")) {
+		const int64_t places = arguments.GetInteger("texture-anisotropy", 0);
+		if (places < 1 || places > 16) {
+			std::fprintf(stderr, "--texture-anisotropy must be from 1 to 16.\n");
+			return 2;
+		}
+		options.TextureAnisotropy = static_cast<uint32_t>(places);
+	}
 	options.Headless = arguments.Has("headless");
 
 	// Ordinary headless runs need a frame budget. A presentation host instead
@@ -385,10 +496,14 @@ int main(int argc, char **argv) {
 	options.ProfileSeconds = arguments.GetNumber("profile-seconds", 0.0);
 	if (auto report = arguments.Get("benchmark-report")) {
 		options.BenchmarkReport = std::filesystem::path(*report);
+		options.BenchmarkWarmup = arguments.GetNumber("benchmark-warmup", options.BenchmarkWarmup);
 		if (options.BenchmarkReport.empty() || !std::isfinite(options.ProfileSeconds) ||
-			options.ProfileSeconds <= 0.0) {
+			options.ProfileSeconds <= 0.0 || !std::isfinite(options.BenchmarkWarmup) ||
+			options.BenchmarkWarmup < 0.0) {
 			std::fprintf(
-				stderr, "--benchmark-report requires a path and finite positive --profile-seconds\n"
+				stderr,
+				"--benchmark-report requires a path, finite positive --profile-seconds and a "
+				"--benchmark-warmup of zero or more\n"
 			);
 			return 2;
 		}
@@ -400,6 +515,18 @@ int main(int argc, char **argv) {
 	if (!std::isfinite(options.ProfileSnapshotInterval) || options.ProfileSnapshotInterval < 0.0 ||
 		(options.ProfileSnapshotInterval > 0.0 && options.ProfileSnapshot.empty())) {
 		std::fprintf(stderr, "--profile-snapshot-interval needs a positive number and --profile-snapshot\n");
+		return 2;
+	}
+	if (auto folded = arguments.Get("profile-folded")) {
+		options.ProfileFolded = std::filesystem::path(*folded);
+	}
+	options.ProfileFoldedFrom = arguments.GetInteger("profile-folded-from", 0);
+	if (auto report = arguments.Get("updates-report")) {
+		options.UpdatesReport = std::filesystem::path(*report);
+	}
+	options.UpdatesAfter = arguments.GetNumber("updates-after", options.UpdatesAfter);
+	if (!std::isfinite(options.UpdatesAfter) || options.UpdatesAfter < 0.0) {
+		std::fprintf(stderr, "--updates-after needs a number of seconds, zero or more\n");
 		return 2;
 	}
 	if (auto report = arguments.Get("heap-report")) {
@@ -436,7 +563,8 @@ int main(int argc, char **argv) {
 	if (!options.GameFile.empty()) {
 		const std::filesystem::path gameRoot = std::filesystem::absolute(options.GameFile).parent_path();
 		const std::filesystem::path localAssets = gameRoot / "assets";
-		if (options.AssetsDirectory.empty() && std::filesystem::exists(localAssets / "shaders")) {
+		if (options.AssetsDirectory.empty() &&
+			std::filesystem::exists(localAssets / "shaders/resources/settings.txt")) {
 			options.AssetsDirectory = localAssets;
 		}
 
@@ -469,6 +597,9 @@ int main(int argc, char **argv) {
 	}
 	if (auto pipeline = arguments.Get("render-pipeline")) {
 		options.RenderPipelineFile = std::filesystem::path(*pipeline);
+	}
+	if (auto profile = arguments.Get("rendering-profile")) {
+		options.RenderingProfile = engine::world::FrameNameInFile(*profile);
 	}
 	if (auto assets = arguments.Get("override-assets-directory")) {
 		options.AssetsDirectory = std::filesystem::path(*assets);
@@ -549,6 +680,11 @@ int main(int argc, char **argv) {
 	}
 	if (auto cache = arguments.Get("content-cache")) {
 		options.ContentCache = std::filesystem::path(*cache);
+	} else if (options.ContentCache.empty() && (options.Browse || !options.ConnectAddress.empty())) {
+		// Somebody else's content is played out of the cache rather than out of
+		// memory, so a client that joins servers has one unless it was told
+		// `--content-cache ""`. Beside the screenshots, and size-capped.
+		options.ContentCache = engine::assets::DefaultLocalPaths().Root.parent_path() / "content-cache";
 	}
 	if (auto element = arguments.Get("click")) {
 		options.ClickElement = std::string(*element);
@@ -613,10 +749,7 @@ int main(int argc, char **argv) {
 		options.ShowFrameGraph = true;
 	}
 
-	// A profiling run wants the graph collecting, or it measures nothing.
-	if (options.ProfileSeconds > 0.0 && options.BenchmarkReport.empty()) {
-		options.ShowFrameGraph = true;
-	}
+	options.ShowFrameGraph = options.ShowFrameGraph || options.OpensFrameGraph();
 
 	const bool observeFrames = arguments.Has("frame-observation-channel");
 	const int64_t observationRun = arguments.GetInteger("frame-observation-channel", 0);
@@ -677,6 +810,8 @@ int main(int argc, char **argv) {
 	// The profiler's sums and averages run beside the frame, not in it. A
 	// benchmark reads each frame back as it ends, so it keeps them inline.
 	engine::core::FrameGraph::SetBackgroundAnalysis(!arguments.Has("benchmark-report"));
+	// A machine at work takes the core from the frame now and then. The graph says so.
+	engine::core::SetCoreWaitsRecorded(true);
 	const int runResult = client.Run();
 	engine::core::FrameGraph::SetBackgroundAnalysis(false);
 	if (frameChannel) {

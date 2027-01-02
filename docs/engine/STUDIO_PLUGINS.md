@@ -137,6 +137,9 @@ the frame graph (Script category). A span still open when the current callback
 returns or yields is closed there. `debug.traceback` and `debug.addlabel` are in
 [SCRIPT_TRACEBACKS.md](SCRIPT_TRACEBACKS.md).
 
+A Luau plugin can set breakpoints in game scripts and read what they recorded
+through `BreakpointService`. See [BREAKPOINTS.md](BREAKPOINTS.md).
+
 An `AnimationTrack` with `IsPlaying` set plays in a world that is not running,
 as a preview: Studio advances playing tracks by the frame time and the
 `Animator` poses the rig in the viewport. A running world advances its tracks
@@ -172,8 +175,8 @@ The log line names the backend: `plugin 'Anatomy' started (native)`, or
 `(interpreted)` on a machine where the native backend is not supported.
 `scriptcheck --describe` reports the same as `pluginBackend`.
 
-Game, server and client scripts always run as bytecode, because
-`just determinism` and `just replay-check` compare runs byte for byte.
+Game scripts can ask for it in the same way. [Native code](../PROFILING.md#native-code)
+says where it runs and what it helps.
 
 For bulk mesh work, `math.mesh`, `math.streams` and `math.deform` are faster
 than either backend and work in game scripts too. See [MATH.md](MATH.md), which

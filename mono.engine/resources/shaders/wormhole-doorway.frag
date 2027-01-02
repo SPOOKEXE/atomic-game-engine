@@ -17,12 +17,19 @@
 // pixel for pixel when this view's eye took it, laid on the opening when another
 // eye did, and one plain colour while there is none.
 //
+// Where rays lit the picture they went through the doorway too (`Glass` in ray-lighting.glsl), and
+// it shows what they found, with all the light there is. Where rays go by something there, as smoke
+// or the limbs that hang out of the far mouth, the layer holds what they found with that over it.
+//
 // Sampler 0 linear depth, 1 the layer (premultiplied, coverage in alpha) or the picture,
-// 2 the world environment (equirect, the sky pass's image).
+// 2 the world environment (equirect, the sky pass's image), and of the rays 3 the light, 4 the
+// guide, 5 what is seen without noise and 6 the moments, which know how far off it is.
 
 #include "projection.glsl"
 #include "wormhole-pass.glsl"
 #include "wormhole-surface.glsl"
+#include "ray-glass-seen.glsl"
+#include "fog.glsl"
 
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
@@ -30,6 +37,32 @@ layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D linearDepth;
 layout(set = 2, binding = 1) uniform sampler2D farWorld;
 layout(set = 2, binding = 2) uniform sampler2D environmentImage;
+layout(set = 2, binding = 3) uniform sampler2D tracedLight;
+layout(set = 2, binding = 4) uniform sampler2D tracedGuide;
+layout(set = 2, binding = 5) uniform sampler2D tracedPlain;
+layout(set = 2, binding = 6) uniform sampler2D tracedMoments;
+
+// What rays saw through the doorway, with the world's fog before it. A pixel on its rim takes
+// what the one beside it has.
+vec4 Traced(ivec2 pixel) {
+	const ivec2 round_[9] = ivec2[9](
+		ivec2(0), ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1), ivec2(-1), ivec2(1, -1), ivec2(-1, 1)
+	);
+	ivec2 scene = textureSize(linearDepth, 0);
+	int scale = int(pass.PictureRect.x + 0.5);
+	for (int index = 0; index < 9; ++index) {
+		ivec2 beside = clamp(pixel + round_[index] * scale, ivec2(0), scene - 1), at = GlassNear(beside, scene, scale);
+		vec4 guide = texelFetch(tracedGuide, at, 0);
+		if (!IsDoorway(guide)) continue;
+		vec4 seen = GlassSeen(tracedLight, tracedGuide, tracedPlain, beside, scene, scale, guide);
+		if (seen.a <= 0.0) continue;
+		float away = texelFetch(tracedMoments, at, 0).w - pass.PictureRect.y;
+		// The sky, which the rays give this distance or more, has none before it.
+		float fog = away < 60000.0 ? FogShare(pass.PictureRect.zw, max(away, 0.0)) : 0.0;
+		return vec4(mix(seen.rgb, pass.TracedFog.rgb, fog), 1.0);
+	}
+	return vec4(0.0);
+}
 
 void main() {
 	vec3 eye;
@@ -56,6 +89,12 @@ void main() {
 		discard;
 	}
 	int picture = int(pass.Picture.x + 0.5);
+	if (picture == 4) {
+		vec4 seen = Traced(ivec2(gl_FragCoord.xy));
+		if (seen.a <= 0.0) discard;
+		outColour = seen;
+		return;
+	}
 	if (picture == 3) {
 		outColour = vec4(pass.PictureRect.rgb, 1.0);
 		return;

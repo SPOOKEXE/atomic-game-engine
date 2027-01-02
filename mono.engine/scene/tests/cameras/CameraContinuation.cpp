@@ -73,6 +73,10 @@ TEST_CASE(
 				type == scene::CameraType::Custom;
 			REQUIRE_FALSE(source.World.Has<scene::Transform>(source.Humanoid));
 			source.World.GetMutable<scene::Camera>(source.Eye)->Type = type;
+			source.World.GetMutable<scene::Camera>(source.Eye)->Projection =
+				scene::CameraProjection::Orthographic;
+			source.World.GetMutable<scene::Camera>(source.Eye)->HideTags = 0b100;
+			destination.World.GetMutable<scene::Camera>(destination.Eye)->HideTags = 0b1;
 			source.World.Set(
 				source.Eye, scene::Transform{CFrame(Vector3{11, 12, 13}) * CFrame::Angles(0.7f, -1.2f, 0.9f)}
 			);
@@ -100,6 +104,15 @@ TEST_CASE(
 				captured->Lens.NearPlane ==
 				Catch::Approx(source.World.Get<scene::Camera>(source.Eye)->NearPlane * scale)
 			);
+			// The picture is as wide on the far side as the seam makes everything, and a
+			// tag's bit stays in the world that named it.
+			const scene::Camera &arrived = *destination.World.Get<scene::Camera>(destination.Eye);
+			CHECK(arrived.Projection == scene::CameraProjection::Orthographic);
+			CHECK(
+				arrived.OrthographicSize ==
+				Catch::Approx(source.World.Get<scene::Camera>(source.Eye)->OrthographicSize * scale)
+			);
+			CHECK(arrived.HideTags == 0b1);
 		}
 	}
 }

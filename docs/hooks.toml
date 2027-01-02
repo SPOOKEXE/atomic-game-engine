@@ -31,7 +31,7 @@ readers = [
 	"mono.engine/render/src/capture/ScriptDataCaptureBridge.cpp",
 ]
 tests = ["mono.engine/render/tests/capture/DataFactoryHookBind.cpp"]
-bench = "just data-capture-hook-bench 5"
+bench = "just bench suite.engine.render.bench.data-capture-hooks"
 limits = "mono.engine/render/include/engine/render/capture/DataFactoryHookBind.hpp"
 summary = """
 `DataFactoryHookBind` owns hook registration, session connections, pending
@@ -56,7 +56,7 @@ tests = [
 	"mono.engine/render/tests/pipeline/PipelineReaders.cpp",
 	"mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp",
 ]
-bench = "just render-hook-bench"
+bench = "just bench suite.engine.render.bench.render-hooks"
 summary = """
 What each `Renderer::Render` call did: records per world, view, graph node and
 pass, and one record per stage that did work, with its draws, dispatches, moved
@@ -232,6 +232,11 @@ boundary = "The lens pass: mouths, pixels, cube texels and table uploads"
 
 [[hook]]
 family = "render"
+name = "render.water"
+boundary = "Water surfaces and the view under them: draws, triangles and uploads"
+
+[[hook]]
+family = "render"
 name = "render.weather"
 boundary = "Weather fields, rays, history, wetness and rain maps"
 
@@ -248,7 +253,7 @@ boundary = "The stateful weather cells stepped on the device"
 [[hook]]
 family = "render"
 name = "render.particles"
-boundary = "Particle emission and integration, and the bytes they uploaded"
+boundary = "Particle emission and integration, the bytes they uploaded, and the mesh particles over the limit"
 
 [[hook]]
 family = "render"
@@ -432,6 +437,21 @@ boundary = "Before the next device particle field buffer is created"
 
 [[hook]]
 family = "test"
+name = "test.planet-narrow-heights"
+boundary = "Where many heights of a planet are asked for, which are then worked out as on a processor without wide lanes"
+
+[[hook]]
+family = "test"
+name = "test.mesh-buffer-failure"
+boundary = "Before the mesh table makes a larger buffer"
+
+[[hook]]
+family = "test"
+name = "test.mesh-submission-failure"
+boundary = "Before the mesh table submits the piece of an upload the hook's value counts to"
+
+[[hook]]
+family = "test"
 name = "test.wormhole-exit-output"
 boundary = "The lens pass writes each pixel's encoded exit instead of colour"
 
@@ -449,6 +469,31 @@ boundary = "A missing lens table is baked on the recording thread"
 family = "test"
 name = "test.wormhole-parallax-off"
 boundary = "The lens pass samples its cubes without parallax correction"
+
+[[hook]]
+family = "test"
+name = "test.scatter-points-off"
+boundary = "The pieces of scattered parts stay with the slices and get no points"
+
+[[hook]]
+family = "test"
+name = "test.ray-water-off"
+boundary = "Traced rays go by every body of water, as if the world had none"
+
+[[hook]]
+family = "test"
+name = "test.ray-doors-off"
+boundary = "Traced rays go by the mouths of wormholes, as if the world had none"
+
+[[hook]]
+family = "test"
+name = "test.sun-tint-off"
+boundary = "The rasteriser leaves the sun behind clear things white"
+
+[[hook]]
+family = "test"
+name = "test.eye-tint-off"
+boundary = "Drawn glass colours what is seen through it once and by itself, not by its metres nor with the glass behind it"
 
 [[hook]]
 family = "test"

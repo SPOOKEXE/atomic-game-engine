@@ -252,6 +252,42 @@ TEST_CASE(
 	CHECK_FALSE(WriteIntent(store, firstHumanoid, bot, Vector3{0.0f, 0.0f, 1.0f}, false));
 }
 
+TEST_CASE("two bots never drive one character", "[scene][intent]") {
+	Hosted world;
+	Store &store = world.Store_;
+	const Entity humanoid = HumanoidOf(store, MakeCharacter(store, CharacterDesc{}));
+	const Entity first = store.Create();
+	const Entity second = store.Create();
+
+	const uint32_t token = AcquireDriver(store, humanoid, DriverKind::Bot, first);
+	REQUIRE(token != 0);
+	CHECK(AcquireDriver(store, humanoid, DriverKind::Bot, second) == 0);
+	CHECK(AcquireDriver(store, humanoid, DriverKind::Bot, NULL_ENTITY) == 0);
+	CHECK(WriteIntent(store, humanoid, token, Vector3{0.0f, 0.0f, 1.0f}, false));
+	// The same one again gets a fresh token.
+	const uint32_t again = AcquireDriver(store, humanoid, DriverKind::Bot, first);
+	REQUIRE(again != 0);
+	CHECK_FALSE(WriteIntent(store, humanoid, token, Vector3{0.0f, 0.0f, 1.0f}, false));
+
+	// A bot that is gone holds nothing, whatever the next one is.
+	store.Destroy(first);
+	const uint32_t script = AcquireDriver(store, humanoid, DriverKind::Script, second);
+	REQUIRE(script != 0);
+
+	// A script with the lease in its name keeps others off `Humanoid:Move`.
+	const Entity third = store.Create();
+	CHECK(ImplicitScriptDriver(store, humanoid, second) == script);
+	CHECK(ImplicitScriptDriver(store, humanoid, third) == 0);
+	CHECK(ImplicitScriptDriver(store, humanoid) == script);
+
+	// What `Humanoid:Move` took by itself is anybody's.
+	REQUIRE(ReleaseDriver(store, humanoid, script));
+	const uint32_t shared = ImplicitScriptDriver(store, humanoid, second);
+	REQUIRE(shared != 0);
+	CHECK(ImplicitScriptDriver(store, humanoid, third) == shared);
+	CHECK(AcquireDriver(store, humanoid, DriverKind::Script, third) != 0);
+}
+
 TEST_CASE("a player's intent lapses to neutral when input stops arriving", "[scene][intent]") {
 	Hosted world;
 	Store &store = world.Store_;

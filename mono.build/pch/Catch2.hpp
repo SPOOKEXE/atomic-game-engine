@@ -8,7 +8,8 @@
 // Measured on `dev` (GCC, -O0, full debug, ccache off) over the sources of
 // test_core, test_ecs, test_scene, test_render and test_studio: test objects
 // went from 755 to 683 CPU-seconds, -9.5%. Adding glm's quaternion header the
-// same way was also measured, at -1% on libraries, and left out.
+// same way was also measured, at -1% on libraries, and left out of the PCH each
+// target builds for itself. The .gch files the whole tree shares do hold it.
 #pragma once
 
 #if __has_include(<catch2/catch_test_macros.hpp>)

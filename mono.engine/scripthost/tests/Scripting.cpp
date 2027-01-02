@@ -173,6 +173,15 @@ TEST_CASE(
 		assert(order[1] == 3 and order[2] == 1)
 		assert(handled)
 		assert(scope:Count() == 0 and scope:IsAlive())
+		-- A connection ends with its scope, and so does an instance.
+		local connection = game:GetService('RunService').Heartbeat:Connect(function() end)
+		local part = Instance.new('Part')
+		part.Parent = workspace
+		local cancelled = false
+		handled = false
+		scope:Add(connection):Add(part):Add({ Cancel = function() cancelled = true end })
+		assert(connection.Connected and scope:Clean())
+		assert(not connection.Connected and part.Parent == nil and cancelled and not handled)
 		assert(scope:Destroy() and not scope:IsAlive())
 	)");
 
@@ -183,6 +192,11 @@ TEST_CASE(
 		scope.AddBulk(() => order.push(1), () => order.push(2));
 		if (scope.Count() !== 2 || !scope.Clean() || order[0] !== 2 || order[1] !== 1) {
 			throw new Error('Scope cleanup failed');
+		}
+		const connection = game.GetService('RunService').Heartbeat.Connect(() => {});
+		scope.Add(connection);
+		if (!connection.Connected || !scope.Clean() || connection.Connected) {
+			throw new Error('Scope kept a connection');
 		}
 	)");
 }
@@ -369,6 +383,16 @@ TEST_CASE("the clock a script reads is the world's anchored clock, never the wal
 			store.AdvanceTick(1.0f / 60.0f);
 		MustRun(*runtime, R"(
 			assert(math.abs(workspace:GetServerTimeNow() - 1800000001.0) < 1e-3, tostring(workspace:GetServerTimeNow()))
+		)");
+
+		// The next message is a tick of the server behind, which is drawn to and not jumped to.
+		engine::world::HearAuthorityTick(store, 4);
+		for (int tick = 0; tick < 6; tick++)
+			store.AdvanceTick(1.0f / 60.0f);
+		engine::world::HearAuthorityTick(store, 3);
+		MustRun(*runtime, R"(
+			local now = workspace:GetServerTimeNow()
+			assert(now > 1800000001.08 and now < 1800000001.1, tostring(now))
 		)");
 	}
 }
@@ -2107,6 +2131,119 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 	}
 }
 
+TEST_CASE("a pad is heard whole when frames outnumber ticks", "[scripting][gamepad]") {
+	using engine::scene::ControllerAxis;
+	using engine::scene::ControllerButton;
+	using engine::scene::ControllerState;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "pad_edges_luau" : "pad_edges_js");
+		store.SetResource(engine::scene::InputState{});
+		store.SetResource(ControllerState{});
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			local function say(text) log.Name = log.Name .. text .. ';' end
+			UIS.GamepadConnected:Connect(function(pad) say('in:' .. pad.Name) end)
+			UIS.GamepadDisconnected:Connect(function(pad) say('out:' .. pad.Name) end)
+			UIS.InputBegan:Connect(function(input) say('+' .. input.KeyCode.Name) end)
+			UIS.InputEnded:Connect(function(input) say('-' .. input.KeyCode.Name) end)
+			UIS.InputChanged:Connect(function(input)
+				say(input.KeyCode.Name .. ':' .. (input.Position.X + input.Position.Z)
+					.. ':' .. (input.Delta.X + input.Delta.Z))
+			end)
+			game:GetService('ContextActionService'):BindAction('Fire', function(_, state)
+				say('fire ' .. state.Name)
+			end, false, Enum.KeyCode.ButtonX)
+			)"
+									   : R"(
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			const say = text => { log.Name = log.Name + text + ';'; };
+			UIS.GamepadConnected.Connect(pad => say('in:' + pad.Name));
+			UIS.GamepadDisconnected.Connect(pad => say('out:' + pad.Name));
+			UIS.InputBegan.Connect(input => say('+' + input.KeyCode.Name));
+			UIS.InputEnded.Connect(input => say('-' + input.KeyCode.Name));
+			UIS.InputChanged.Connect(input => say(input.KeyCode.Name + ':'
+				+ (input.Position.X + input.Position.Z) + ':' + (input.Delta.X + input.Delta.Z)));
+			game.GetService('ContextActionService').BindAction('Fire', (_, state) => {
+				say('fire ' + state.Name);
+			}, false, Enum.KeyCode.ButtonX);
+			)"
+		);
+
+		const auto bit = [](ControllerButton button) { return 1u << static_cast<uint8_t>(button); };
+		const uint32_t a = bit(ControllerButton::A), x = bit(ControllerButton::X);
+
+		// One host frame, as the client writes it, with `ticks` ticks in it.
+		const auto frame = [&](uint32_t buttons, float stick, float trigger, int ticks, bool there = true) {
+			auto &pads = *store.ResourceMutable<ControllerState>();
+			auto &slot = pads.Slots[0];
+			slot.PreviousButtons = slot.Buttons;
+			slot.PreviousConnected = slot.Connected;
+			std::ranges::copy(slot.Axes, slot.PreviousAxes);
+			slot.Connected = there;
+			slot.Buttons = buttons;
+			slot.Axes[static_cast<size_t>(ControllerAxis::LeftX)] = stick;
+			slot.Axes[static_cast<size_t>(ControllerAxis::RightTrigger)] = trigger;
+			pads.LatchPresses();
+			for (int tick = 0; tick < ticks; tick++)
+				REQUIRE(runtime->Heartbeat(0.016f));
+			if (ticks > 0) store.ResourceMutable<ControllerState>()->ConsumeTaps();
+		};
+		// @return What the script heard since the last call.
+		size_t read = 0;
+		const auto heard = [&] {
+			const std::string all = Trace(store, log);
+			return all.substr(std::exchange(read, all.size()));
+		};
+		frame(0, 0.0f, 0.0f, 1, false);
+		(void)heard();
+
+		// Everything that changes does so in frames without a tick.
+		frame(0, 0.0f, 0.0f, 0);
+		frame(0, 0.0f, 0.0f, 1);
+		CHECK(heard() == "in:Gamepad1;");
+		frame(a, 0.0f, 0.0f, 0);
+		frame(a, 0.0f, 0.0f, 2);
+		CHECK(heard() == "+ButtonA;");
+		frame(a, 0.0f, 0.0f, 3);
+		CHECK(heard().empty());
+		frame(0, 0.0f, 0.0f, 0);
+		frame(0, 0.0f, 0.0f, 1);
+		CHECK(heard() == "-ButtonA;");
+
+		// How far a stick came is counted from what was told last.
+		frame(0, 0.25f, 0.0f, 0);
+		frame(0, 0.75f, 0.5f, 0);
+		frame(0, 0.75f, 0.5f, 1);
+		CHECK(heard() == "Thumbstick1:0.75:0.75;ButtonR2:0.5:0.5;");
+		frame(0, 0.5f, 0.5f, 1);
+		CHECK(heard() == "Thumbstick1:0.5:-0.25;");
+
+		// Down and up again between two ticks, told once though two ticks follow.
+		frame(x, 0.5f, 0.5f, 0);
+		frame(0, 0.5f, 0.5f, 2);
+		CHECK(heard() == "fire Begin;+ButtonX;fire End;-ButtonX;");
+		// Let go and pressed again while held.
+		frame(a, 0.5f, 0.5f, 1);
+		frame(a, 0.5f, 0.5f, 1);
+		CHECK(heard() == "+ButtonA;");
+		frame(0, 0.5f, 0.5f, 0);
+		frame(a, 0.5f, 0.5f, 1);
+		CHECK(heard() == "-ButtonA;+ButtonA;");
+
+		frame(0, 0.0f, 0.0f, 0, false);
+		frame(0, 0.0f, 0.0f, 1, false);
+		CHECK(heard() == "out:Gamepad1;-ButtonA;Thumbstick1:0:-0.5;ButtonR2:0:-0.5;");
+	}
+}
+
 TEST_CASE("a key typed into a box is reported as taken and moves nobody", "[scripting][input]") {
 	using engine::scene::InputState;
 	using engine::scene::KeyCode;
@@ -2774,7 +2911,7 @@ TEST_CASE("a bound action can say what it claimed, in both languages", "[scripti
 			assert(vehicle.priorityLevel == 10, 'the priority was lost')
 			assert(#vehicle.inputTypes == 2, 'the keys were lost')
 			assert(vehicle.inputTypes[1] == Enum.KeyCode.E, 'the keys came back in another order')
-			assert(not vehicle.createTouchButton, 'there is no touch surface to have made a button on')
+			assert(not vehicle.createTouchButton, 'a button nobody asked for was made')
 
 			-- **Higher wins, which is Roblox's direction.** The engine's own list
 			-- is sorted highest-priority-first, so reporting our index under
@@ -2815,7 +2952,7 @@ TEST_CASE("a bound action can say what it claimed, in both languages", "[scripti
 			if (!vehicle.inputTypes[0].Equals(Enum.KeyCode.E)) {
 				throw new Error('the keys came back in another order');
 			}
-			if (vehicle.createTouchButton) throw new Error('there is no touch surface');
+			if (vehicle.createTouchButton) throw new Error('a button nobody asked for was made');
 
 			const door = CAS.GetBoundActionInfo('door');
 			if (!(door.stackOrder < vehicle.stackOrder)) {
@@ -3420,6 +3557,34 @@ TEST_CASE("Random is a seeded stream, and both languages draw the same one", "[s
 			assert(math.abs(stream:NextUnitVector2().Magnitude - 1) < 1e-5, 'NextUnitVector2 was not unit length')
 			assert(math.abs(stream:NextUnitVector3().Magnitude - 1) < 1e-5, 'NextUnitVector3 was not unit length')
 		end
+
+		-- Many at once are the numbers that single calls give, and the stream goes on behind them.
+		local many, single = Random.new(77), Random.new(77)
+		many:NextNumber()
+		single:NextNumber()
+		local drawn = many:NextNumbers(100)
+		assert(buffer.len(drawn) == 400, 'NextNumbers gave another count')
+		for index = 0, 99 do
+			assert(buffer.readf32(drawn, index * 4) == single:NextNumber(), 'NextNumbers left the sequence')
+		end
+		assert(many:NextNumber() == single:NextNumber(), 'the stream did not go on')
+		assert(buffer.len(many:NextNumbers(0)) == 0, 'none is a count too')
+		assert(not pcall(function() many:NextNumbers(-1) end), 'a count below zero')
+		assert(not pcall(function() many:NextNumbers(2 ^ 20 + 1) end), 'a count over the limit')
+		assert(many:NextNumber() == single:NextNumber(), 'a refused count moved the stream')
+	)");
+	MustRun(*javascript, R"(
+		const many = Random.new(77);
+		const single = Random.new(77);
+		const drawn = new Float32Array(many.NextNumbers(100));
+		if (drawn.length !== 100) throw new Error('NextNumbers gave another count');
+		for (const value of drawn) {
+			if (value !== single.NextNumber()) throw new Error('NextNumbers left the sequence');
+		}
+		if (many.NextNumber() !== single.NextNumber()) throw new Error('the stream did not go on');
+		let refused = false;
+		try { many.NextNumbers(-1); } catch { refused = true; }
+		if (!refused) throw new Error('a count below zero');
 	)");
 
 	// Read out through parts' positions, storage both VMs share and neither can fake.
@@ -4625,6 +4790,28 @@ TEST_CASE("each script's steps are recorded against it", "[scripting]") {
 
 	CHECK(busySteps > idleSteps);
 	CHECK(busySteps > 0);
+
+	// A script that arrives later is counted too, as every script of a replica is,
+	// and running it again replaces its entry.
+	cache.Set(engine::core::Name("late.luau"), "local total = 0\nfor index = 1, 50 do total += index end\n");
+	const Entity late = Into(store, engine::script::MakeScript(store, "late.luau", "Late", false));
+	REQUIRE(runtime->UpdateScripts() == 1);
+	REQUIRE(runtime->Costs().size() == 3);
+	CHECK(runtime->Costs().back().Instance == late);
+	CHECK(runtime->Costs().back().Steps > 0);
+	CHECK(runtime->Costs().back().Completed);
+	store.Set(late, engine::script::Disabled{});
+	(void)runtime->UpdateScripts();
+	store.Remove<engine::script::Disabled>(late);
+	REQUIRE(runtime->UpdateScripts() == 1);
+	CHECK(runtime->Costs().size() == 3);
+
+	// Sampling asked for up front sees the top level of the first script.
+	limits.ProfileSources = true;
+	const auto sampled = MakeRuntime(store, Language::Luau, limits);
+	REQUIRE(sampled->RunWorldScripts() == 3);
+	CHECK(sampled->Profile().Enabled());
+	CHECK_FALSE(sampled->Profile().Nodes().empty());
 }
 
 namespace {
@@ -6110,6 +6297,7 @@ TEST_CASE("a script reads every CFrame member, and Angles is Roblox's XYZ order"
 
 		near(CFrame.identity.Position.Magnitude, 0, 'identity')
 		near(CFrame.lookAlong(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1)).LookVector.Z, -1, 'lookAlong')
+		near(CFrame.lookAlong(Vector3.new(6e7, 0, 6e7), Vector3.new(0, 0.6, -0.8)).LookVector.Y, 0.6, 'far lookAlong')
 		near(CFrame.fromRotationBetweenVectors(Vector3.new(1, 0, 0), Vector3.new(0, 1, 0))
 			:VectorToWorldSpace(Vector3.new(1, 0, 0)).Y, 1, 'fromRotationBetweenVectors')
 
@@ -6173,6 +6361,7 @@ TEST_CASE("a script reads every CFrame member, and Angles is Roblox's XYZ order"
 		near(f.sub(Vector3.new(1, 0, 0)).X, 2, 'sub');
 		near(CFrame.identity.Position.Magnitude, 0, 'identity');
 		near(CFrame.lookAlong(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1)).LookVector.Z, -1, 'lookAlong');
+		near(CFrame.lookAlong(Vector3.new(6e7, 0, 6e7), Vector3.new(0, 0.6, -0.8)).LookVector.Y, 0.6, 'far lookAlong');
 		near(CFrame.fromMatrix(Vector3.new(0, 0, 0), Vector3.new(2, 0, 0), Vector3.new(0.3, 4, 0))
 			.RightVector.Magnitude, 1, 'fromMatrix');
 	)");
@@ -6398,5 +6587,18 @@ TEST_CASE("a part sets shader values through the shared Material it is pointed a
 
 		part.MaterialInstance = nil
 		part:SetMaterialParameter("other", 3)
+
+		-- Told again what it holds, a part stays as it is. A value of the wrong size is refused all the same.
+		local held = part.MaterialParameters
+		part:SetMaterialParameter("other", 3)
+		assert(part.MaterialParameters == held)
+		assert(not pcall(function() part:SetMaterialParameter("other", Vector3.zero) end), "one number, not three")
+		-- An edited shader is read again: the value moves to its new place.
+		workspace.child.Source = "#pragma parameter vec4 first = 0, 0, 0, 0\n#pragma parameter float other = 1\n"
+			.. "void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n"
+		part:SetMaterialParameter("other", 5)
+		assert(part.MaterialParameters:find("4=5"), "part holds " .. part.MaterialParameters)
+		part:SetMaterialParameter("other", nil)
+		assert(not part.MaterialParameters:find("4="), "part holds " .. part.MaterialParameters)
 	)");
 }

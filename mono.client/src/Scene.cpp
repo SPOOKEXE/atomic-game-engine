@@ -16,17 +16,21 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/RootMotion.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineGraph.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -62,25 +66,33 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/RenderingProfile.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <client/ContentDemand.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <numbers>
@@ -206,10 +218,10 @@ namespace client {
 			const Vector3 localCentre = engine::world::LocalPositionOf(origin, {});
 			store.Set(entity, Transform{CFrame::LookAt(localEye, localCentre)});
 
-			if (engine::scene::Camera *lens = store.GetMutable<engine::scene::Camera>(entity)) {
+			if (engine::scene::Camera *orbitLens = store.GetMutable<engine::scene::Camera>(entity)) {
 				// The far plane follows the orbit rather than being a constant,
 				// so growing the scene does not clip its far side away.
-				lens->FarPlane = distance * 3.0f;
+				orbitLens->FarPlane = distance * 3.0f;
 			}
 		}
 
@@ -620,9 +632,7 @@ namespace client {
 			if (auto *particles = store.ResourceMutable<engine::effects::ParticleSystem>()) {
 				particles->DeviceStepped = true;
 			}
-			if (!store.HasResource<engine::effects::RibbonBuffer>()) {
-				store.SetResource(engine::effects::RibbonBuffer{});
-			}
+			engine::effects::InstallRibbons(store);
 
 			// **Resolved in all three phases, and that is not a duplicate system.**
 			// `ResolveAttachments` is a pure recompute of a cache - one multiply
@@ -654,6 +664,23 @@ namespace client {
 				[](Store &world) { (void)engine::scene::ResolveAttachments(world); },
 				SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 			);
+			// Before the emitters, which it asks for particles, and after the scripts that
+			// play an effect.
+			scheduler.Add(
+				"step-effects",
+				Phase::Simulation,
+				[](Store &world) {
+					(void)engine::effects::StepEffects(world, static_cast<float>(world.Time().Delta));
+				},
+				SystemOrder{
+					{},
+					{"resolve-attachments-after-scripts", "refresh-emitters-after-scripts"},
+					{},
+					{"script-heartbeat"}
+				}
+			);
+			scheduler.SetCategory("step-effects", engine::core::ProfileCategory::Particles);
+			engine::game::RegisterWaterSpraySystem(scheduler);
 			scheduler.Add(
 				"refresh-emitters-after-scripts",
 				Phase::Simulation,
@@ -676,28 +703,19 @@ namespace client {
 				SystemOrder{{}, {"step-particles"}}
 			);
 			scheduler.SetCategory("record-trails", engine::core::ProfileCategory::Particles);
-			// The `PreRender` half of the pair above. `build-ribbons` depends on
-			// it, so everything the host reads after `Present` -
-			// `render::CollectLights`, `CollectParticleBatches` - see a frame
-			// resolved against the transforms this frame is being drawn with.
+			scheduler.Add("step-decals", Phase::Simulation, [](Store &world) {
+				(void)engine::effects::StepDecals(world, static_cast<float>(world.Time().Delta));
+			});
+			scheduler.SetCategory("step-decals", engine::core::ProfileCategory::Particles);
+			// The `PreRender` half of the pair above, so everything the host reads
+			// after `Present` - `effects::BuildRibbons`, `render::CollectLights`,
+			// `CollectParticleBatches` - sees a frame resolved against the
+			// transforms this frame is being drawn with. Ribbons are built by
+			// whoever draws them, as they turn to the eye and a world may be seen
+			// by several.
 			scheduler.Add("resolve-attachments", Phase::PreRender, [](Store &world) {
 				(void)engine::scene::ResolveAttachments(world);
 			});
-			scheduler.Add(
-				"build-ribbons",
-				Phase::PreRender,
-				[](Store &world) {
-					const auto *active = world.Resource<ActiveCamera>();
-					CFrame eye;
-					const bool hasEye =
-						active != nullptr && engine::scene::ResolveViewEye(world, active->Entity, eye);
-					(void)engine::effects::BuildRibbons(
-						world, hasEye ? eye.Position : Vector3::Zero, static_cast<float>(world.Time().Elapsed)
-					);
-				},
-				SystemOrder{{}, {"resolve-attachments"}}
-			);
-			scheduler.SetCategory("build-ribbons", engine::core::ProfileCategory::Particles);
 		}
 
 		// The two resources a script writes `UserInputService` through.
@@ -752,6 +770,10 @@ namespace client {
 				if (auto *input = world.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}
+			});
+
+			// After the scripts of the tick, which hear of a pad's tap from this latch.
+			scheduler.Add("controller-taps", Phase::PostSimulation, [](Store &world) {
 				if (auto *controllers = world.ResourceMutable<engine::scene::ControllerState>();
 					controllers != nullptr) {
 					controllers->ConsumeTaps();
@@ -803,6 +825,7 @@ namespace client {
 		// `Instance.new("ParticleEmitter")`, and a class table that gains the name
 		// afterwards is a scene whose emitters all failed to resolve.
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
 
 		// Register built-in metadata before the script can query it.
 		RecordBuiltinMeshes(store);
@@ -896,17 +919,20 @@ namespace client {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
 		engine::scene::RegisterFallHeightSystem(scheduler);
+		engine::water::RegisterWaterSystem(scheduler);
 		engine::deform::RegisterClothSystem(scheduler, true);
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);
 		engine::scene::RegisterOwnershipSystem(scheduler);
-		engine::scene::RegisterCellSimulationSystem(
-			scheduler, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
-		);
+		const auto files = std::make_shared<engine::world::CellSpill>();
+		engine::scene::RegisterCellSimulationSystem(scheduler, {.Viewed = true, .Spill = files});
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
-		engine::scene::RegisterTerrainSystem(scheduler);
+		engine::scene::RegisterTerrainSystem(scheduler, files);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Presented
+		);
 
 		// The script has now finished authoring `StarterGui`. Clone that completed
 		// template rather than the empty service that existed before it ran. An
@@ -981,7 +1007,9 @@ namespace client {
 			"collect-instances",
 			Phase::PreRender,
 			[](engine::ecs::Store &store) { engine::render::CollectInstances(store); },
-			SystemOrder{{}, {"resolve-materials", "aim-surface-cameras", "build-ribbons", "resolve-bones"}}
+			SystemOrder{
+				{}, {"resolve-materials", "aim-surface-cameras", "resolve-attachments", "resolve-bones"}
+			}
 		);
 		return true;
 	}
@@ -1064,6 +1092,17 @@ namespace client {
 		return engine::render::InstallWorldPipeline(profiles, renderer, world, selected);
 	}
 
+	std::string FrameChoices(const engine::graph::PipelineSet &profiles) {
+		const std::span<const engine::core::Name> builtin = engine::graph::BuiltinFrames();
+		std::vector<engine::core::Name> frames(builtin.begin(), builtin.end());
+		for (const engine::core::Name own : engine::graph::FrameNames(profiles))
+			if (std::ranges::find(frames, own) == frames.end()) frames.push_back(own);
+		std::string choices;
+		for (const engine::core::Name frame : frames)
+			choices += (choices.empty() ? "" : ", ") + std::string(frame.Text());
+		return choices;
+	}
+
 	bool LoadRenderPipelineFile(
 		const std::filesystem::path &path,
 		engine::graph::PipelineSet &profiles,
@@ -1072,31 +1111,63 @@ namespace client {
 	) {
 		std::ifstream input(path, std::ios::binary);
 		if (!input) {
-			error = "could not open";
-			return false;
+			// A built-in frame by name, whatever the set already calls by it.
+			const engine::core::Name frame = engine::world::FrameNameInFile(path.string());
+			const engine::graph::PipelineDocument *builtin = engine::graph::BuiltinFrame(frame);
+			if (builtin == nullptr) {
+				error = "it is neither a file that opens nor one of " + FrameChoices();
+				return false;
+			}
+			const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
+			profiles.Set(name, *builtin);
+			selected = name;
+			return true;
 		}
 		const std::string text(std::istreambuf_iterator<char>(input), {});
 
+		// A set carries a frame with the subgraphs it uses. Everything is worked out on
+		// the side, so a refusal leaves the caller's set alone.
+		const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
+		engine::graph::PipelineSet loaded = profiles;
 		engine::graph::PipelineDocument document;
 		engine::graph::PipelineDocumentError refused;
-		if (engine::graph::Read(text, document, refused) != engine::graph::PipelineDocumentStatus::Ok) {
+		if (text.starts_with("renderpipelines ")) {
+			engine::graph::PipelineSet file;
+			if (engine::graph::Read(text, file, refused) != engine::graph::PipelineDocumentStatus::Ok) {
+				error = std::move(refused.Reason);
+				return false;
+			}
+			const std::vector<engine::core::Name> frames = engine::graph::FrameNames(file);
+			const engine::core::Name main("main");
+			const bool named = std::find(frames.begin(), frames.end(), main) != frames.end();
+			if (!named && frames.size() != 1) {
+				error = frames.empty() ? "the set holds no frame"
+									   : "the set holds several frames and none is named main";
+				return false;
+			}
+			const auto arrived = engine::graph::MergePipelines(loaded, file, "command-line");
+			const engine::core::Name frame = arrived.at((named ? main : frames.front()).Id());
+			document = *loaded.Find(frame);
+			loaded.Remove(frame);
+		} else if (engine::graph::Read(text, document, refused) !=
+				   engine::graph::PipelineDocumentStatus::Ok) {
 			error = std::move(refused.Reason);
 			return false;
 		}
 
 		engine::graph::RegisterRenderNodeKinds();
 		engine::graph::RenderGraph graph;
-		if (engine::graph::Build(document, &profiles, graph, refused) !=
+		if (engine::graph::Build(document, &loaded, graph, refused) !=
 			engine::graph::PipelineDocumentStatus::Ok) {
 			error = std::move(refused.Reason);
 			return false;
 		}
 
-		const engine::core::Name name(COMMAND_LINE_RENDER_PIPELINE);
-		if (!profiles.Set(name, std::move(document))) {
+		if (!loaded.Set(name, std::move(document))) {
 			error = "could not name the pipeline";
 			return false;
 		}
+		profiles = std::move(loaded);
 		selected = name;
 		return true;
 	}
@@ -1127,12 +1198,21 @@ namespace client {
 		 "The bodies the local player owns as this client last stepped them, with their recent places, so "
 		 "an arriving row is told apart from the authority overruling them. Never saved.",
 		 true},
+		{"client.RetainedRows",
+		 "What a replica's draw rows were made from, so that a picture makes again only the rows that "
+		 "changed. Never saved.",
+		 true},
+		{"client.NamedContent",
+		 "The content names this world mentions, kept so that a frame reads only the rows that moved. Never "
+		 "saved.",
+		 true},
 	};
 
 	void RegisterClientComponents() {
 		engine::ecs::Components::Document(CLIENT_COMPONENT_DOCS);
 
 		engine::weather::RegisterWeatherRuntimeComponents();
+		engine::vegetation::RegisterVegetationClasses();
 		// **The simulation's components, registered here because this program
 		// was the only one not doing it.** `mono.server` calls this from
 		// `Simulation.cpp` and `mono.studio` from `Editor.cpp`; the client
@@ -1146,6 +1226,9 @@ namespace client {
 		// refuse. The same paragraph below about `DrawList` is this failure at
 		// v0.7, one component earlier.
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
+		// A world from a script registers no game classes before the table closes.
+		engine::game::RegisterWaterSpray();
 
 		// **A `DrawList` is derived state, and its serialisation says so by
 		// writing nothing.**
@@ -1168,15 +1251,39 @@ namespace client {
 		engine::ecs::Components::Register<FallbackCameraState>("client.FallbackCameraState");
 		engine::ecs::Components::Register<FallbackCameraMarker>("client.FallbackCameraMarker");
 		RegisterClientPredictionComponents();
+		RegisterContentDemand();
+	}
+
+	void ObservePresentation(Store &store) {
+		store.Observe<engine::scene::GpuBodyField>();
+		store.Observe<engine::scene::InstanceGroup>();
+		store.Observe<engine::scene::GpuParticleField>();
+		store.Observe<engine::scene::FoliageField>();
+		store.Observe<engine::scene::FoliageBuilt>();
+		store.Observe<engine::scene::FoliageSpecies>();
+		store.Observe<engine::scene::TerrainRegion>();
+		// A species is found by its name and parent.
+		store.Observe<engine::ecs::InstanceName>();
+		store.Observe<engine::ecs::Hierarchy>();
+		store.Observe<engine::scene::GpuParticleSource>();
+		store.Observe<engine::scene::WeatherVortex>();
+		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
+	}
+
+	bool SettlePresentation(Store &store, const std::function<bool(float)> &progress) {
+		const auto stopped = [&progress](float done) { return progress && !progress(done); };
+		RegisterClientComponents();
+		(void)engine::scene::SyncWorldMembership(store);
+		if (stopped(0.45f)) return false;
+		SyncVisibility(store);
+		if (stopped(0.85f)) return false;
+		(void)WantedContentRevision(store);
+		return !stopped(1.0f);
 	}
 
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {
 		RegisterClientComponents();
-		store.Observe<engine::scene::GpuBodyField>();
-		store.Observe<engine::scene::GpuParticleField>();
-		store.Observe<engine::scene::GpuParticleSource>();
-		store.Observe<engine::scene::WeatherVortex>();
-		store.Observe<engine::weather::StatefulWeatherCheckpoint>();
+		ObservePresentation(store);
 
 		// Game-file and studio worlds need the same built-in metadata.
 		RecordBuiltinMeshes(store);
@@ -1295,7 +1402,9 @@ namespace client {
 			"collect-instances",
 			Phase::PreRender,
 			[](engine::ecs::Store &store) { engine::render::CollectInstances(store); },
-			SystemOrder{{}, {"resolve-materials", "aim-surface-cameras", "build-ribbons", "resolve-bones"}}
+			SystemOrder{
+				{}, {"resolve-materials", "aim-surface-cameras", "resolve-attachments", "resolve-bones"}
+			}
 		);
 	}
 }

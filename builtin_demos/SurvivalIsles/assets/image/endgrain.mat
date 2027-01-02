@@ -1,0 +1,8 @@
+# Sixteen sawn ends, four by four, each with its rings, its splits from the heart and a dark rim.
+colour = endgrain.imagegraph#colour
+normal = endgrain.imagegraph#normal
+packed_pbr = endgrain.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

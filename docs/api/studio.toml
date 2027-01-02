@@ -1,0 +1,199 @@
+title = "Studio plugins"
+order = 17
+summary = "The objects a Studio plugin uses: the plugin itself, toolbars, menus, dock widgets, undo history and selection."
+
+[classes.PluginGuiService]
+summary = "A service that holds loaded plugins and their dock widgets."
+details = """
+It is never saved and never copied into Play. A game script that asks for it is refused, because it needs the `plugin-host` capability.
+"""
+
+[classes.Plugin]
+summary = "The object of a running Studio plugin, which scripts reach through the `plugin` global."
+details = """
+`plugin` is nil in any script that is not a plugin. A plugin is a folder with a `plugin.json` under the `plugins` folder of the config directory.
+
+- Only the file dialogs pick paths, so a plugin cannot name a file on disk. One dialog per plugin is open at a time.
+- Call the methods with a colon. The same names with a dot are older flat calls.
+"""
+example = '''
+--!strict
+local toolbar = plugin:CreateToolbar("Tools")
+local button = toolbar:CreateButton("hello", "Say hello", "", "Hello")
+local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Right, false)
+local widget = plugin:CreateDockWidgetPluginGui("Hello", info)
+widget.Title = "Hello"
+button.Click:Connect(function()
+	widget.Enabled = not widget.Enabled
+end)
+'''
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[classes.Plugin.members]
+GridSize = "The step of the viewport grid."
+CollisionEnabled = "Always false. Read-only."
+IsDebuggable = "Always false. Read-only."
+Activate = "Makes this the active plugin. Another active plugin gets `Deactivation`. An exclusive mouse stops viewport selection."
+CreateDockWidgetPluginGui = "Creates a dock widget with a unique id and returns it. `info` comes from `DockWidgetPluginGuiInfo.new`. Raises on an empty or used id."
+CreateDockWidgetPluginGuiAsync = "Does the same as `CreateDockWidgetPluginGui`."
+CreatePluginAction = "Creates an action that the Plugins menu lists. Raises on an empty or used id."
+CreatePluginMenu = "Creates a popup menu. Raises on an empty id."
+CreateToolbar = "Creates a toolbar tab, or, with `tab` written `<plugin id>/<toolbar id>`, adds the buttons to that tab. Raises on a malformed `tab`."
+Deactivate = "Stops being the active plugin."
+Deactivation = "Fires when this plugin stops being active because another one became active."
+GetClipboard = "Returns the clipboard text."
+GetMouse = "Returns the `PluginMouse` of this plugin."
+GetSelectedRibbonTool = "Returns `Select`, `Move`, `Rotate`, `Scale` or `None`."
+GetSetting = "Returns a saved value of this plugin, or nil."
+IsActivated = "Returns true if this plugin is active."
+IsActivatedWithExclusiveMouse = "Returns true if this plugin is active with an exclusive mouse."
+OpenFile = "Lets the person pick a file and returns `Name` and `Data`, or nil when canceled. `Data` is a buffer, or a string with `asText`. Yields until the dialog closes."
+OpenScript = "Opens a script tab, with the caret at `lineNumber` if given."
+ReadFile = "Returns a file inside the folder of the plugin, or nil if there is none. Raises on a path that leaves the folder or a file over 64 MiB."
+SaveFile = "Suggests `name`, writes `data` to the file the person picks and returns its name, or nil when canceled. At most 256 MiB. Yields until the dialog closes."
+SaveFolder = "Asks for a parent folder and writes `files`, by relative path, into a new folder `name`. Returns the name, or nil when canceled. Yields until the dialog closes."
+SelectRibbonTool = "Selects the Studio tool `Select`, `Move`, `Rotate`, `Scale` or `None`. Raises for any other."
+SetClipboard = "Puts text on the clipboard. At most 16 MiB."
+SetSetting = "Saves a boolean, number, string or table of them under `key`, per plugin id. Nil removes it."
+Unloading = "Fires before the plugin reloads or switches off."
+
+[classes.PluginToolbar]
+summary = "A toolbar tab of a plugin that holds its buttons."
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[classes.PluginToolbar.members]
+CreateButton = "Adds a button with a stable id, a tooltip, an icon and optional text. The text shows, or the id if there is no text. Returns the button."
+
+[classes.PluginToolbarButton]
+summary = "A button on a plugin toolbar."
+details = """
+Set `Enabled`, `Icon` and `ClickableWhenViewportHidden` to control it.
+"""
+[classes.PluginToolbarButton.members]
+Enabled = "False draws the button grayed out, and a person cannot press it."
+Icon = "The icon of the button."
+ClickableWhenViewportHidden = "False by default. A plugin can set and read this value."
+Click = "Fires when a person clicks the button."
+SetActive = "Sets whether the button shows as pressed."
+
+[classes.PluginAction]
+summary = "A named command that a person can pick from a menu."
+[classes.PluginAction.members]
+ActionId = "The id that `CreatePluginAction` got. Read-only."
+Text = "The label of the action in menus. Read-only."
+StatusTip = "The status tip given at creation. Read-only."
+AllowBinding = "The `allowBinding` value given at creation, true by default. Read-only."
+Triggered = "Fires when a person picks the action in the Plugins menu or in a plugin menu."
+
+[classes.PluginMenu]
+summary = "A popup menu that a plugin builds and shows."
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[classes.PluginMenu.members]
+Title = "The title of the menu."
+Icon = "The icon of the menu."
+AddAction = "Adds an action of this plugin as a row. Raises for any other object."
+AddMenu = "Adds a menu of this plugin as a submenu."
+AddNewAction = "Creates an action that only this menu lists, adds it and returns it. Raises on an empty id."
+AddSeparator = "Adds a separator row."
+Clear = "Removes all rows and returns true."
+ShowAsync = "Shows the menu at the mouse and yields. Returns the picked action and fires its `Triggered`, or returns nil when dismissed. Only one menu of a plugin can show."
+
+[classes.PluginMouse]
+summary = "The mouse over the Studio views, as a plugin reads it."
+details = """
+It has `X`, `Y`, `ViewSizeX`, `ViewSizeY`, `Hit`, `Origin` and `Target`, all read-only.
+"""
+[classes.PluginMouse.members]
+X = "The pointer position in pixels from the left edge of the view. Read-only."
+Y = "The pointer position in pixels from the top edge of the view. Read-only."
+ViewSizeX = "The width of the view under the pointer, in pixels. Read-only."
+ViewSizeY = "The height of the view under the pointer, in pixels. Read-only."
+Hit = "A frame at the point the pointer ray hits, or 1000 units along the ray when it hits nothing. It has no rotation. Read-only."
+Origin = "A frame at the start of the pointer ray, with no rotation. Read-only."
+Target = "The instance under the pointer, or nil. Read-only."
+Button1Down = "Fires when the left button goes down while the plugin is active."
+Button1Up = "Fires when the left button comes up while the plugin is active."
+Move = "Fires when the mouse moves while the plugin is active."
+
+[classes.PluginGui]
+summary = "The base class of windows that a plugin draws its interface into."
+
+[classes.DockWidgetPluginGui]
+summary = "A dockable Studio window that a plugin fills with GUI objects."
+details = """
+Create it with `Plugin:CreateDockWidgetPluginGui`. Parent GUI objects to it. It has `Title`, `Enabled` and `WindowsMenuSection`, which lists it in the Windows menu.
+
+`SetImageGraph(json)` puts an image node editor in it, `GetImageGraph` returns the last valid document and `ImageGraphChanged` fires on each valid edit.
+"""
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[classes.DockWidgetPluginGui.members]
+Title = "The title of the window. Raises when you set an empty title."
+WindowsMenuSection = "The section of the Windows menu that lists the widget. Empty by default, which leaves it out."
+BindToClose = "Sets a function that runs when a person tries to close the window. The window stays open until the plugin sets `Enabled` to false. Nil removes the function."
+
+[classes.ChangeHistoryService]
+summary = "The undo history of Studio, for plugins."
+details = """
+Wrap edits in `TryBeginRecording` and `FinishRecording` so a person can undo them as one step. It records instances, saved properties, attributes, tags and script components. It does not record unsaved things, running worlds or computed properties such as `Position`.
+"""
+example = '''
+--!strict
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local id = ChangeHistoryService:TryBeginRecording("AddPart", "Add part")
+if id then
+	local part = Instance.new("Part")
+	part.Parent = workspace
+	ChangeHistoryService:FinishRecording(id, Enum.FinishRecordingOperation.Commit)
+end
+'''
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[classes.ChangeHistoryService.members]
+FinishRecording = "Ends a recording: `Commit` makes one undo step, `Append` adds to the step before, `Cancel` restores the scene. Returns false if the editor cannot finish. `finalOptions` is ignored."
+GetCanRedo = "Returns whether a redo exists and, if so, the name of that step."
+GetCanUndo = "Returns whether an undo exists and, if so, the name of that step."
+IsRecordingInProgress = "Returns whether a recording is open."
+OnRecordingFinished = "Fires when a recording ends, with its name, display name, identifier and operation name."
+OnRecordingStarted = "Fires when a recording starts, with its name and display name."
+OnRedo = "Fires after a redo, with the name of the step."
+OnUndo = "Fires after an undo, with the name of the step."
+Redo = "Redoes one step. Raises if there is nothing to redo."
+ResetWaypoints = "Clears the history. Raises during an editor action."
+SetEnabled = "Turns the history on or off. Raises during an editor action."
+SetWaypoint = "Makes the changes since the previous waypoint into one undo step. Changes before the first waypoint of a session are not recorded."
+TryBeginRecording = "Opens a recording and returns its identifier, or nil if one cannot start. Changes until `FinishRecording` become part of it."
+Undo = "Undoes one step. Raises if there is nothing to undo."
+
+[classes.Selection]
+summary = "The Studio selection, for plugins."
+example = '''
+--!strict
+local Selection = game:GetService("Selection")
+Selection.SelectionChanged:Connect(function()
+	for _, instance in Selection:Get() do
+		print(instance.Name)
+	end
+end)
+'''
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[classes.Selection.members]
+Add = "Adds instances to the selection. Skips destroyed items with a warning."
+Get = "Returns the selected instances."
+Remove = "Removes instances from the selection."
+SelectionChanged = "Fires after the selection changes, on the next plugin beat."
+Set = "Replaces the selection. An empty array clears it. Raises if the argument is not an array."
+
+[enums.FinishRecordingOperation]
+summary = "How `ChangeHistoryService:FinishRecording` ends a recording."
+[enums.FinishRecordingOperation.items]
+Commit = "Makes one undo step."
+Cancel = "Restores the scene and records nothing."
+Append = "Adds the changes to the step before."
+
+[enums.InitialDockState]
+summary = "Where a plugin dock widget first appears."
+[enums.InitialDockState.items]
+Top = "Docks in the centre."
+
+[enums.RibbonTool]
+summary = "A Studio viewport tool. `Plugin:SelectRibbonTool` accepts only `None`, `Select`, `Move`, `Rotate` and `Scale`."
+
+[types]
+DockWidgetPluginGuiInfo = "The first dock state and the sizes of a plugin window."

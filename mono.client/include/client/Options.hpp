@@ -17,7 +17,10 @@
 //
 // @client
 
+#include <engine/core/Name.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -52,6 +55,23 @@ namespace client {
 		// The loopback MCP port, or -1 when the control surface is disabled.
 		int ControlPort = -1;
 
+		// The loopback port of the page with the profilers' graphs, or -1 for off. Zero lets
+		// the system choose.
+		//
+		// @since v0.28
+		int DashboardPort = -1;
+
+		// The loopback port programs outside the engine feed virtual devices through, or -1
+		// for closed. Zero lets the system choose.
+		int DeviceBridgePort = -1;
+
+		// Where the bridge's token is. Empty takes a private folder of this user.
+		std::string DeviceBridgeToken;
+
+		// Whether scripts may play through `AutomationService`. F11 changes it while
+		// the client runs.
+		bool AllowScriptInput = true;
+
 		// Runs one local world as a data-factory host. It installs the lifecycle
 		// and capture bridges but does not permit replicas or multi-world runs.
 		bool DataFactory = false;
@@ -78,6 +98,10 @@ namespace client {
 		// The locale the interface is shown in, as a canonical tag, or empty to
 		// follow the operating system.
 		std::string Locale;
+
+		// The folder this person's own controls are kept in, one file for each
+		// map, or empty to keep none.
+		std::filesystem::path InputProfiles;
 
 		// How many cubes the demo scene builds, per world.
 		uint32_t Entities = 2048;
@@ -114,6 +138,16 @@ namespace client {
 
 		// Whether post-processing render-graph passes are enabled.
 		bool EnablePostProcessing = true;
+
+		// How this player wants the picture upscaled, before what the game says. `Default`
+		// leaves it to the game.
+		// arch-waiver ecs-copy: this player's own choice, which goes before the world's.
+		engine::scene::UpscaleOptions Upscale;
+
+		// Whether a run without a window goes on drawing with the last shader, or the
+		// engine's own, while a new one compiles, as a run with a window does. Otherwise
+		// it waits, so that its pictures show the shaders as they are written.
+		bool ShaderEditsBehind = false;
 
 		// -1 runs until the window is closed. A frame budget is what makes the
 		// client usable from a test or a CI job.
@@ -203,6 +237,11 @@ namespace client {
 		size_t TextureStreamingBytes = DEFAULT_TEXTURE_STREAMING_BYTES;
 		size_t TextureStreamingUploadBytes = 8u * 1024u * 1024u;
 
+		// How many places a material's textures are read at along a surface seen at a
+		// low angle, 1 to 16 (`render::SetTextureAnisotropy`). Zero keeps the
+		// renderer's own default.
+		uint32_t TextureAnisotropy = 0;
+
 		// Bounded local allowance for a staged portal destination. Integrators may
 		// lower either value for constrained devices; exhaustion keeps the mouth
 		// image-only until capacity becomes available.
@@ -234,6 +273,14 @@ namespace client {
 		// Run for this long, then exit. Zero means run until closed.
 		double ProfileSeconds = 0.0;
 
+		// Whether such a run opens the F5 graph by itself, for the person who watches it. A run
+		// without a window has none: it would draw itself into every reading it takes, and what is
+		// written to files is recorded without it, see `RecordsSpans`. Nor has one that writes a
+		// report of times or updates, for the same reason.
+		bool OpensFrameGraph() const {
+			return ProfileSeconds > 0.0 && !Headless && BenchmarkReport.empty() && UpdatesReport.empty();
+		}
+
 		// Write a frame-graph snapshot here when the run ends. Empty writes
 		// none.
 		//
@@ -245,8 +292,8 @@ namespace client {
 		// editor's, because a second spelling for one idea is a second thing to
 		// remember.
 		//
-		// Turning it on turns the frame graph on: recording every span is real
-		// work and `--graph` is otherwise the only thing that asks for it.
+		// Turning it on records every span, which is real work, without opening
+		// the panel that `--graph` asks for.
 		std::filesystem::path ProfileSnapshot;
 
 		// Also write a snapshot every this many seconds, to `ProfileSnapshot`
@@ -254,6 +301,18 @@ namespace client {
 		// each file covers only its own interval. Zero writes only the final
 		// snapshot. Needs `ProfileSnapshot`.
 		double ProfileSnapshotInterval = 0.0;
+
+		// Write every span under the ones around it here when the run ends, summed over the
+		// frames from `ProfileFoldedFrom` on, for `scripts/flamegraph.py`. Empty writes
+		// none. A scene that loads for a while says little by its first frames.
+		std::filesystem::path ProfileFolded;
+		int64_t ProfileFoldedFrom = 0;
+
+		// Whether a file or the page in the browser is asked for, which needs every span recorded.
+		bool RecordsSpans() const {
+			return !ProfileSnapshot.empty() || !ProfileFolded.empty() || !BenchmarkReport.empty() ||
+				   DashboardPort >= 0;
+		}
 
 		// Write a heap report here when the run ends. Empty writes none.
 		//
@@ -265,10 +324,29 @@ namespace client {
 		// @since v0.18
 		std::filesystem::path HeapReport;
 
-		// Writes complete-run benchmark totals before teardown; requires allocator hooks.
+		// Write what was updated in each drawn frame here when the run ends, and what of it
+		// was for nothing: JSON for a `.json` path, otherwise Markdown. Empty writes none.
+		//
+		// @since v0.28
+		std::filesystem::path UpdatesReport;
+
+		// Seconds of the run left out of it. What loading does happens once.
+		// `ProfileSeconds` count from there.
+		double UpdatesAfter = 5.0;
+
+		// Writes what the measured part of the run did, before teardown. It lasts
+		// `ProfileSeconds` and requires allocator hooks.
 		std::filesystem::path BenchmarkReport;
 
-		// Measures a connected run only after the remote world has joined.
+		// Seconds a benchmark run goes on before it is measured.
+		double BenchmarkWarmup = 10.0;
+
+		// Whether a file is asked for that needs the heap sampled from the start.
+		bool SamplesHeap() const {
+			return !HeapReport.empty() || HeapGrowthLimit > 0.0 || !BenchmarkReport.empty();
+		}
+
+		// Warms up and measures a connected run only after the remote world has joined.
 		bool BenchmarkWaitForJoin = false;
 
 		// Fail the run when a tag climbs faster than this, in bytes a second.
@@ -314,9 +392,14 @@ namespace client {
 		// precedence over `--script`.
 		std::filesystem::path GameFile;
 
-		// A render pipeline document for demo worlds. Empty keeps their Default
+		// A render pipeline document for demo worlds, or a built-in frame's name. Empty keeps their Default
 		// PBR selection. Game files own their embedded profile library instead.
 		std::filesystem::path RenderPipelineFile;
+
+		// The rendering profile every world draws with, over what it selects: a
+		// member of `Enum.RenderingProfile`, the engine's or the game's own. Empty
+		// leaves each world its own.
+		engine::core::Name RenderingProfile;
 
 		// Supervised rendering of one game world over an inherited control channel.
 		std::string PresentationWorld;
@@ -393,7 +476,14 @@ namespace client {
 		// Sources are tried in order; `dir:` selects a local store.
 		std::vector<std::string> ContentSources;
 
-		// Where verified content is kept between runs. Empty disables it.
+		// Which copies of an asset to prefer: `auto`, `base`, `desktop`, `mobile`
+		// or `vr`. `auto` is the kind of machine this was built for.
+		//
+		// @since v0.28
+		std::string ContentProfile = "auto";
+
+		// Where verified content is kept between runs. Empty disables it, and
+		// then a delivered video stays in memory for as long as it is open.
 		std::filesystem::path ContentCache;
 
 		// The publisher key this client trusts, as 64 hex characters.
@@ -439,6 +529,11 @@ namespace client {
 		// The seed is never sent. The connector signs the live session
 		// transcript and sends only the public half and signature.
 		std::string PlayKey;
+
+		// The folder this person's own key is kept in, for when `PlayKey` is
+		// empty, or empty to draw one that ends with the run. Servers tell a
+		// person by this key, so losing the folder loses their saved games.
+		std::filesystem::path PlayKeyFolder;
 
 		// Run with no window at all.
 		//
@@ -540,31 +635,8 @@ namespace client {
 		// frame graph's five-second window. Empty writes nothing.
 		std::filesystem::path FrameTimings;
 
-		// Seeded impairment applied where this client's sockets receive, for
-		// acceptance runs. The whole round trip is applied on arrival, so
-		// RoundTripSeconds models that round trip for request and reply pairs.
-		// Every decision is drawn from the arrival number and Seed.
-		struct NetworkImpairment {
-			// Added round-trip delay, in seconds.
-			double RoundTripSeconds = 0.0;
-			// Maximum seeded timing variation, in seconds.
-			double JitterSeconds = 0.0;
-			// Probability that a received packet is dropped.
-			float LossChance = 0.0f;
-			// Probability that a received packet is delivered twice.
-			float DuplicateChance = 0.0f;
-			// Probability that a received packet is delayed behind a later packet.
-			float ReorderChance = 0.0f;
-			// Seed used to make impairment decisions repeatable.
-			uint32_t Seed = 0;
-
-			// Whether any impairment setting changes packet delivery.
-			bool Active() const {
-				return RoundTripSeconds > 0.0 || JitterSeconds > 0.0 || LossChance > 0.0f ||
-					   DuplicateChance > 0.0f || ReorderChance > 0.0f;
-			}
-		};
-		// Network conditions applied by the acceptance-run receive path.
-		NetworkImpairment Impairment;
+		// The simulated network in front of every socket this client opens. The
+		// server applies none of its own, so both directions are here.
+		engine::net::NetworkSetup Network;
 	};
 }

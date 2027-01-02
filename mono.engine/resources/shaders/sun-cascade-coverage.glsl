@@ -1,3 +1,5 @@
+#ifndef SUN_CASCADE_COVERAGE_GLSL
+#define SUN_CASCADE_COVERAGE_GLSL
 // How much of a receiver the near sun cascade answers for.
 //
 // The near map covers a cube around the eye. A receiver near its edge blends
@@ -12,3 +14,4 @@ float SunNearCoverage(vec3 projected) {
 	vec3 edge = min(inside, 1.0 - inside);
 	return clamp(min(edge.x, min(edge.y, edge.z)) / SUN_CASCADE_BAND, 0.0, 1.0);
 }
+#endif

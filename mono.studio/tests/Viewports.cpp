@@ -16,6 +16,7 @@
 #include "EditorState.hpp"
 #include "ProceduralPanel.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -37,6 +38,7 @@
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -49,9 +51,14 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/ProceduralScene.hpp>
@@ -66,8 +73,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <memory>
@@ -83,7 +92,9 @@
 #include <studio/Projection.hpp>
 #include <studio/ViewportDiagnostics.hpp>
 #include <studio/Viewports.hpp>
+#include <thread>
 #include <tuple>
+#include <utility>
 
 namespace studio {
 	struct ViewportCameraProbe {
@@ -353,7 +364,7 @@ namespace studio {
 		}
 
 		static void InstallFactoryTools(Editor &editor, engine::control::Surface &surface) {
-			editor.FactoryHost->InstallTools({.Surface = surface, .RendererReady = true});
+			editor.FactoryHost->InstallTools({.Surface = surface});
 		}
 
 		static bool GizmoCanUndo(const Editor &editor) {
@@ -479,6 +490,70 @@ namespace studio {
 			return {first, second, part};
 		}
 
+		// Two worlds in Play from the start: the second panel is a client, then come the
+		// other world's server and its client, which splits the main panel as well.
+		static void PlayAnother(Editor &editor, WorldId world) {
+			editor.ResizeViewports(3);
+			for (const size_t index : {size_t{1}, size_t{2}}) {
+				editor.Extras[index].World = world;
+				editor.Extras[index].Open = true;
+			}
+			editor.Extras[2].SplitBeside = 1;
+		}
+
+		// Two more clients, each asking for a tab beside the second panel's.
+		static void JoinSecondPanel(Editor &editor, WorldId world) {
+			editor.ResizeViewports(3);
+			for (const size_t index : {size_t{1}, size_t{2}}) {
+				editor.Extras[index].World = world;
+				editor.Extras[index].Open = true;
+				editor.Extras[index].TabBeside = 2;
+			}
+		}
+
+		// Two scenes that can play, the first one active, with the main panel, the
+		// frame graph and no other panel open.
+		static std::array<WorldId, 2> PrepareTwoScenes(Editor &editor) {
+			editor.Universe = std::make_unique<engine::world::Universe>();
+			std::array<WorldId, 2> scenes;
+			for (size_t index = 0; index < scenes.size(); index++) {
+				scenes[index] =
+					editor.Universe->Create({.Name = engine::core::Name(index == 0 ? "Magic" : "Rally")});
+				editor.Universe->Enter(scenes[index], [](engine::ecs::Store &store) {
+					engine::scene::InstallServices(store);
+				});
+			}
+			editor.Active = scenes[0];
+			for (const auto &panel : editor.PanelToggles())
+				*panel.Open = panel.Open == &editor.ShowViewport || panel.Open == &editor.ShowFrameGraph;
+			return scenes;
+		}
+
+		// Shows a scene as a click on its row of the Worlds panel does.
+		static void Activate(Editor &editor, WorldId world) {
+			editor.PendingActivate = world;
+		}
+
+		static bool &MainViewportOpen(Editor &editor) {
+			return editor.ShowViewport;
+		}
+
+		static bool &FrameGraphOpen(Editor &editor) {
+			return editor.ShowFrameGraph;
+		}
+
+		static std::vector<std::string> OpenPanels(Editor &editor) {
+			std::vector<std::string> open;
+			for (const auto &panel : editor.PanelToggles())
+				if (*panel.Open) open.emplace_back(panel.Id);
+			return open;
+		}
+
+		static void OpenLeftTools(Editor &editor) {
+			editor.ShowWorlds = true;
+			editor.ShowLiveInstances = true;
+		}
+
 		static size_t Focused(const Editor &editor) {
 			return editor.FocusedViewport;
 		}
@@ -497,6 +572,14 @@ namespace studio {
 
 		static float SecondYaw(const Editor &editor) {
 			return editor.Extras[0].Yaw;
+		}
+
+		static void AwaitPlayed(Editor &editor, WorldId world) {
+			editor.State->PlayedWorldToFocus = world;
+		}
+
+		static bool AwaitsPlayed(const Editor &editor) {
+			return editor.State->PlayedWorldToFocus.IsValid();
 		}
 
 		static const char *Identity(Editor &editor, size_t index) {
@@ -594,14 +677,26 @@ namespace studio {
 			return editor.Commands->CanRedo();
 		}
 
-		static void LeaveLiveInstancesSelected(Editor &editor) {
+		static void CloseWorldPanels(Editor &editor) {
 			editor.ShowWorlds = false;
 			editor.FocusWorlds = 0;
-			editor.FocusInstances = 4;
+			editor.ShowLiveInstances = false;
+		}
+
+		static bool WorldPanelsClosed(const Editor &editor) {
+			return !editor.ShowWorlds && editor.FocusWorlds == 0 && !editor.ShowLiveInstances;
+		}
+
+		static void OpenWorlds(Editor &editor) {
+			editor.ShowWorlds = true;
+		}
+
+		static bool WorldsOpen(const Editor &editor) {
+			return editor.ShowWorlds;
 		}
 
 		static bool WorldsFocusedForEditing(const Editor &editor) {
-			return editor.ShowWorlds && editor.FocusWorlds > 0 && editor.FocusInstances == 0;
+			return editor.ShowWorlds && editor.FocusWorlds > 0;
 		}
 
 		static void Stop(Editor &editor) {
@@ -631,8 +726,28 @@ namespace studio {
 			editor.ShowFrameGraph = false;
 		}
 
+		// Draws `world` as an editor with a window does, or as one that draws for a picture.
+		static void PresentWindowed(Editor &editor, WorldId world, bool windowed) {
+			editor.Settings.Headless = !windowed;
+			editor.WorldTarget = {96, 96};
+			Show(editor, world);
+			Present(editor, 0);
+			editor.Settings.Headless = true;
+		}
+
+		// The program `world` draws shader `name` with, empty for none.
+		static std::vector<uint32_t> DrawnShader(Editor &editor, WorldId world, engine::core::Name name) {
+			const auto *module = editor.Shaders.Find(name, editor.Universe->NameOf(world));
+			return module != nullptr ? module->SpirV : std::vector<uint32_t>{};
+		}
+
 		static engine::render::PresentationCacheProfile CacheProfile(const Editor &editor) {
 			return editor.ViewportPresentations[0].CacheProfile();
+		}
+
+		// Moves on with every picture the renderer draws, whichever panel's it is.
+		static uint64_t PicturesDrawn(const Editor &editor) {
+			return editor.Renderer.RenderGeneration();
 		}
 
 		static void CachePage(Editor &editor, bool visible) {
@@ -652,6 +767,23 @@ namespace studio {
 			editor.WorldTarget = {96, 96};
 			Present(editor, 0);
 			return editor.Renderer.Visibility();
+		}
+
+		// A part in the main panel's world, in front of a camera at the origin.
+		static Entity StandPart(Editor &editor) {
+			Entity part;
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				part = store.CreateInstance(engine::scene::PartClass(), "Still");
+				store.SetParent(part, engine::scene::WorkspaceOf(store));
+			});
+			PlacePart(editor, part, {0.0f, 0.0f, -10.0f});
+			return part;
+		}
+
+		static void PlacePart(Editor &editor, Entity part, engine::core::Vector3 at) {
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				store.GetMutable<engine::scene::Transform>(part)->Frame = engine::core::CFrame(at);
+			});
 		}
 
 		static void SetFieldOfView(Editor &editor, size_t viewport, float fieldOfView) {
@@ -725,7 +857,7 @@ namespace studio {
 		}
 
 		static float PresentedFieldOfView(const Editor &editor, size_t viewport) {
-			return editor.Overlays[viewport].PresentedFieldOfView;
+			return editor.Overlays[viewport].PresentedLens.FieldOfViewRadians;
 		}
 
 		static engine::world::WorldId PresentedWorld(const Editor &editor, size_t viewport) {
@@ -742,7 +874,7 @@ namespace studio {
 			slot.Presented = true;
 			slot.PresentedWorld = world;
 			slot.PresentedFrame = frame;
-			slot.PresentedFieldOfView = 0.5f;
+			slot.PresentedLens.FieldOfViewRadians = 0.5f;
 			slot.Drawn = true;
 			slot.ClearFrame();
 			CHECK_FALSE(slot.Drawn);
@@ -790,9 +922,9 @@ namespace studio {
 				slot.Presented = true;
 				slot.PresentedWorld = world;
 				slot.PresentedFrame = index == 0 ? first : second;
-				slot.PresentedFieldOfView = index == 0 ? 0.7f : 1.1f;
-				slot.PresentedNearPlane = index == 0 ? 0.25f : 0.5f;
-				slot.PresentedFarPlane = index == 0 ? 200.0f : 400.0f;
+				slot.PresentedLens.FieldOfViewRadians = index == 0 ? 0.7f : 1.1f;
+				slot.PresentedLens.NearPlane = index == 0 ? 0.25f : 0.5f;
+				slot.PresentedLens.FarPlane = index == 0 ? 200.0f : 400.0f;
 			}
 		}
 
@@ -819,6 +951,18 @@ namespace studio {
 			REQUIRE_FALSE(editor.Runs.back().Links.empty());
 			REQUIRE(editor.Runs.back().Links.front() != nullptr);
 			return editor.Runs.back().Links.front()->ReplicaWorld();
+		}
+
+		static engine::render::Renderer &Render(Editor &editor) {
+			return editor.Renderer;
+		}
+
+		static void SetRunMode(Editor &editor, engine::world::WorldId world, RunMode mode) {
+			editor.SetRunMode(world, mode);
+		}
+
+		static RunMode ModeOf(const Editor &editor, engine::world::WorldId world) {
+			return editor.ModeOf(world);
 		}
 
 		static bool AddDemo(Editor &editor, const engine::examples::DemoEntry &demo) {
@@ -910,13 +1054,33 @@ namespace studio {
 		static engine::scene::FlipbookFacts Flipbook(Editor &editor, engine::world::WorldId world) {
 			engine::scene::FlipbookFacts facts;
 			editor.Universe->Enter(world, [&](const engine::ecs::Store &store) {
-				facts = engine::scene::FlipbookOf(store, engine::core::Name("effects/fox_dance.atex"));
+				facts = engine::scene::FlipbookOf(store, engine::core::Name(SHIPPED_FLIPBOOK));
 			});
 			return facts;
 		}
 
-		static bool HasPackagedFlipbook(Editor &editor) {
-			return editor.Renderer.TextureHandle(engine::core::Name("effects/fox_dance.atex")) != nullptr;
+		static constexpr std::string_view SHIPPED_FLIPBOOK = "demoassets/Particles/image/fox_backflip.atex";
+		// The frames that sheet's `.flipbook` file states.
+		static constexpr uint32_t SHIPPED_FLIPBOOK_FRAMES = 48;
+
+		// Names the shipped flipbook in the active world, and answers whether it
+		// arrived with no content source.
+		static bool LoadShippedFlipbook(Editor &editor) {
+			const engine::core::Name texture(SHIPPED_FLIPBOOK);
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				const Entity emitter = store.CreateInstance(
+					engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter")), "Foxes"
+				);
+				REQUIRE(store.SetProperty(emitter, engine::core::Name("Texture"), &texture, sizeof(texture)));
+			});
+			// A worker decodes it, so it lands after some time and not after some number of frames.
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (editor.Renderer.TextureHandle(texture) == nullptr &&
+				   std::chrono::steady_clock::now() < deadline) {
+				editor.PumpContent(1.0 / 60.0);
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			return editor.Renderer.TextureHandle(texture) != nullptr;
 		}
 
 		static void Show(Editor &editor, engine::world::WorldId world) {
@@ -975,6 +1139,70 @@ namespace studio {
 			editor.Extras.resize(1);
 			editor.FollowCamera = main;
 			editor.Extras[0].Follow = extra;
+		}
+
+		static void SetPose(Editor &editor, const engine::core::CFrame &pose) {
+			editor.CameraFrame = pose;
+		}
+		static const engine::core::CFrame &Pose(const Editor &editor) {
+			return editor.CameraFrame;
+		}
+		static void SetFlat(Editor &editor, bool flat) {
+			editor.SetViewportFlat(0, flat);
+		}
+		static void Face(Editor &editor, ViewportSide side) {
+			editor.FaceViewport(0, side);
+		}
+		enum class ViewButton { Wireframe, Flat };
+		static ViewportDirectionControls ViewControls(const Editor &editor, size_t viewport) {
+			const auto &slot = editor.Overlays[viewport];
+			return ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, editor.Settings.Scale);
+		}
+		static ImVec2 MiddleOf(const Editor &editor, ViewButton button, size_t viewport) {
+			const ViewportDirectionControls controls = ViewControls(editor, viewport);
+			const float top = button == ViewButton::Flat ? controls.FlatTop : controls.WireframeTop;
+			return ImVec2(
+				(controls.WireframeLeft + controls.WireframeRight) * 0.5f,
+				top + (controls.WireframeBottom - controls.WireframeTop) * 0.5f
+			);
+		}
+		// Presses a button of a panel as a pointer over it does, without drawing the panel.
+		static void ClickViewButton(Editor &editor, ViewButton button, size_t viewport = 0) {
+			const ImVec2 at = MiddleOf(editor, button, viewport);
+			(viewport == 0 ? editor.ViewportHovered : editor.Extras[viewport - 1].Hovered) = true;
+			for (const bool down : {false, true, false}) {
+				ImGuiIO &io = ImGui::GetIO();
+				io.AddMousePosEvent(at.x, at.y);
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+				editor.Interface.Begin(1.0f / 60.0f);
+				ImGui::GetIO().IniFilename = nullptr;
+				editor.Overlays[viewport].Drawn = true;
+				editor.Overlays[viewport].List = ImGui::GetForegroundDrawList();
+				editor.DrawViewportOverlays();
+				editor.Overlays[viewport].List = nullptr;
+				editor.Interface.End();
+			}
+		}
+		static ViewportFlatness &Flatness(Editor &editor, size_t viewport = 0) {
+			return editor.FlatnessOf(viewport);
+		}
+		static const engine::scene::Camera &PresentedLens(const Editor &editor, size_t viewport = 0) {
+			return editor.Overlays[viewport].PresentedLens;
+		}
+		static engine::core::CFrame PoseOf(Editor &editor, size_t viewport) {
+			const auto *extra = editor.ExtraAt(viewport);
+			return extra != nullptr ? extra->Frame : editor.CameraFrame;
+		}
+		// The open panel that shows a world, or `NO_VIEWPORT`.
+		static size_t PanelOf(Editor &editor, WorldId world) {
+			for (size_t index = 0; index <= editor.Extras.size(); index++)
+				if (editor.ViewportOpen(index) && editor.ViewportWorld(index) == world) return index;
+			return NO_VIEWPORT;
+		}
+		static WorldId FirstClient(const Editor &editor) {
+			REQUIRE_FALSE(editor.Runs.empty());
+			REQUIRE_FALSE(editor.Runs.front().Links.empty());
+			return editor.Runs.front().Links.front()->ReplicaWorld();
 		}
 
 		static std::array<engine::ecs::Entity, 2> Follows(const Editor &editor) {
@@ -1112,7 +1340,7 @@ namespace studio {
 			slot.Drawn = true;
 			PanelProjection panel;
 			panel.CameraFrame = eye;
-			panel.FieldOfViewRadians = 1.2f;
+			panel.Lens.FieldOfViewRadians = 1.2f;
 			panel.ImageMin = {corner.x, corner.y};
 			panel.ImageSize = {size.x, size.y};
 			panel.RenderSize = {size.x, size.y};
@@ -2397,6 +2625,157 @@ namespace {
 	}
 
 	TEST_CASE(
+		"a panel stays as it was left through other scenes, Play and Stop", "[studio][viewports][layout]"
+	) {
+		using Probe = studio::ViewportCameraProbe;
+		using Panels = std::vector<std::string>;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		auto scenes = Probe::PrepareTwoScenes(editor);
+		const auto settle = [&] {
+			for (int count = 0; count < 6; ++count) {
+				ImGui::NewFrame();
+				Probe::DrawInterface(editor);
+				ImGui::Render();
+			}
+		};
+		const auto play = [&](size_t scene) {
+			Probe::SetRunMode(editor, scenes[scene], studio::RunMode::Play);
+			REQUIRE(Probe::ModeOf(editor, scenes[scene]) == studio::RunMode::Play);
+			settle();
+		};
+		const auto stop = [&](size_t scene) {
+			const auto name = editor.Universe->NameOf(scenes[scene]);
+			Probe::SetRunMode(editor, scenes[scene], studio::RunMode::Edit);
+			scenes[scene] = editor.Universe->Find(name);
+			settle();
+		};
+		const auto show = [&](size_t scene) {
+			Probe::Activate(editor, scenes[scene]);
+			settle();
+			REQUIRE(editor.Active == scenes[scene]);
+		};
+		settle();
+		REQUIRE(Probe::OpenPanels(editor) == Panels{"viewport", "frameGraph"});
+
+		// Closed while the second scene plays, it is closed in the first one too.
+		show(1);
+		play(1);
+		Probe::FrameGraphOpen(editor) = false;
+		settle();
+		show(0);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport"});
+		stop(1);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport"});
+		show(1);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport"});
+
+		// Stop takes the client's panel away. With the main one closed that was the
+		// only view, and a tool would grow over the whole window.
+		Probe::FrameGraphOpen(editor) = true;
+		play(1);
+		Probe::MainViewportOpen(editor) = false;
+		settle();
+		CHECK(Probe::OpenPanels(editor) == Panels{"frameGraph"});
+		stop(1);
+		CHECK(Probe::OpenPanels(editor) == Panels{"viewport", "frameGraph"});
+	}
+
+	// `--demo` with `--run play` starts here, before there is a layout.
+	TEST_CASE("clients of a first layout share the centre with the server", "[studio][viewports][layout]") {
+		using Probe = studio::ViewportCameraProbe;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+		Probe::PlayAnother(editor, worlds.First);
+		for (int settle = 0; settle < 8; ++settle) {
+			ImGui::NewFrame();
+			Probe::DrawInterface(editor);
+			ImGui::Render();
+		}
+
+		const auto width = [&editor](size_t index) {
+			const ImGuiWindow *window = ImGui::FindWindowByName(Probe::Identity(editor, index));
+			REQUIRE(window != nullptr);
+			return window->Size.x;
+		};
+		// The servers are tabs of one panel.
+		const float all = width(0) + width(1) + width(3);
+		CAPTURE(width(0), width(1), width(2), width(3));
+		CHECK(width(1) == Catch::Approx(all / 2.0f).margin(4.0f));
+		CHECK(width(0) == Catch::Approx(all / 4.0f).margin(4.0f));
+		CHECK(width(3) == Catch::Approx(all / 4.0f).margin(4.0f));
+	}
+
+	TEST_CASE("more clients are tabs of the first one's panel", "[studio][viewports][layout]") {
+		using Probe = studio::ViewportCameraProbe;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const auto previousScope = studio::Keybinds::CurrentScope();
+		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+		Probe::OpenLeftTools(editor);
+		const auto settle = [&] {
+			for (int count = 0; count < 10; ++count) {
+				ImGui::NewFrame();
+				Probe::DrawInterface(editor);
+				ImGui::Render();
+			}
+		};
+		const auto window = [](const char *name) {
+			const ImGuiWindow *found = ImGui::FindWindowByName(name);
+			REQUIRE(found != nullptr);
+			return found;
+		};
+		const auto width = [&](size_t index) {
+			const ImGuiDockNode *node =
+				ImGui::DockBuilderGetNode(window(Probe::Identity(editor, index))->DockId);
+			REQUIRE(node != nullptr);
+			return node->Size.x;
+		};
+		settle();
+
+		// The tool a person reads is in front of one that shares its dock.
+		REQUIRE(window("Worlds")->DockId == window("Live Instances")->DockId);
+		ImGui::SetWindowFocus("Worlds");
+		settle();
+		REQUIRE(window("Worlds")->DockTabIsVisible);
+		REQUIRE_FALSE(window("Live Instances")->DockTabIsVisible);
+		const float client = width(1);
+		REQUIRE(client == Catch::Approx(width(0)).margin(4.0f));
+
+		Probe::JoinSecondPanel(editor, worlds.Second);
+		// One of them was last left in the tools' dock.
+		ImGui::DockBuilderDockWindow(Probe::Identity(editor, 2), window("Worlds")->DockId);
+		Probe::AwaitPlayed(editor, worlds.Second);
+		settle();
+		const ImGuiID shared = window(Probe::Identity(editor, 1))->DockId;
+		CHECK(window(Probe::Identity(editor, 2))->DockId == shared);
+		CHECK(window(Probe::Identity(editor, 3))->DockId == shared);
+		CHECK(width(1) == client);
+		CHECK(width(0) == Catch::Approx(client).margin(4.0f));
+
+		// The first client is the one played, and the tool is still in front.
+		CHECK_FALSE(Probe::AwaitsPlayed(editor));
+		CHECK(window(Probe::Identity(editor, 1))->DockTabIsVisible);
+		CHECK(Probe::Focused(editor) == 1);
+		CHECK(window("Worlds")->DockTabIsVisible);
+		CHECK_FALSE(window("Live Instances")->DockTabIsVisible);
+		studio::Keybinds::SetScope(previousScope);
+	}
+
+	TEST_CASE(
 		"a camera drag in another viewport does not move the inspectors", "[studio][viewports][input]"
 	) {
 		using Probe = studio::ViewportCameraProbe;
@@ -2410,10 +2789,34 @@ namespace {
 		const auto previousScope = studio::Keybinds::CurrentScope();
 		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
 
+		// Another panel, when a case wants one.
+		std::function<void()> beside;
 		const auto frame = [&] {
 			ImGui::NewFrame();
 			Probe::DrawInterface(editor);
+			if (beside) beside();
 			ImGui::Render();
+		};
+		// How far each panel's camera goes while W is held.
+		const auto fly = [&] {
+			const std::array before{Probe::PoseOf(editor, 0).Position, Probe::PoseOf(editor, 1).Position};
+			io.AddKeyEvent(ImGuiKey_W, true);
+			for (int held = 0; held < 4; ++held)
+				frame();
+			io.AddKeyEvent(ImGuiKey_W, false);
+			frame();
+			return std::array{
+				(Probe::PoseOf(editor, 0).Position - before[0]).Magnitude(),
+				(Probe::PoseOf(editor, 1).Position - before[1]).Magnitude()
+			};
+		};
+		const auto press = [&](ImGuiMouseButton button, ImVec2 at) {
+			io.AddMousePosEvent(at.x, at.y);
+			frame();
+			io.AddMouseButtonEvent(button, true);
+			frame();
+			io.AddMouseButtonEvent(button, false);
+			frame();
 		};
 		for (int settle = 0; settle < 4; ++settle)
 			frame();
@@ -2456,6 +2859,15 @@ namespace {
 			frame();
 			io.AddMousePosEvent(second.x, second.y);
 			frame();
+
+			// Let go, the keys fly the panel that was pressed, wherever the pointer is.
+			INFO("button " << button);
+			io.AddMousePosEvent(first.x, first.y);
+			frame();
+			const auto [stood, flew] = fly();
+			CHECK(stood == 0.0f);
+			CHECK(flew > 0.1f);
+			CHECK(studio::Keybinds::CurrentScope() == studio::Scope::Viewport);
 		}
 
 		// The drag turned the second panel's camera and left the inspectors,
@@ -2465,13 +2877,420 @@ namespace {
 		CHECK(Probe::SelectionWorld(editor) == worlds.First);
 		CHECK(Probe::Selection(editor) == std::vector<engine::ecs::Entity>{worlds.Part});
 
+		// The keys leave with the keyboard, and a press brings them out of a text field to
+		// either panel, whose inspectors stay on the first.
+		std::array<char, 16> text{};
+		bool takeFocus = true;
+		beside = [&] {
+			ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+			ImGui::SetNextWindowSize(ImVec2(80.0f, 40.0f));
+			ImGui::Begin("Beside", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
+			if (std::exchange(takeFocus, false)) ImGui::SetKeyboardFocusHere();
+			ImGui::InputText("##text", text.data(), text.size());
+			ImGui::End();
+		};
+		for (const size_t panel : {size_t{1}, size_t{0}}) {
+			INFO("panel " << panel);
+			takeFocus = true;
+			for (int settle = 0; settle < 4; ++settle)
+				frame();
+			REQUIRE(io.WantTextInput);
+			REQUIRE_FALSE(Probe::HasViewportFocus(editor));
+			CHECK(fly() == std::array{0.0f, 0.0f});
+			press(ImGuiMouseButton_Right, panel == 0 ? first : second);
+			const std::array flown = fly();
+			CHECK(flown[panel] > 0.1f);
+			CHECK(flown[1 - panel] == 0.0f);
+			CHECK(Probe::Focused(editor) == 0);
+			CHECK(Probe::HasViewportFocus(editor) == (panel == 0));
+			CHECK(Probe::Selection(editor) == std::vector<engine::ecs::Entity>{worlds.Part});
+		}
+		beside = {};
+		frame();
+
+		// A click on the tab of the panel that is flown chooses it.
+		press(ImGuiMouseButton_Right, second);
+		REQUIRE(Probe::Focused(editor) == 0);
+		press(
+			ImGuiMouseButton_Left,
+			ImGui::FindWindowByName(Probe::Identity(editor, 1))->DC.DockTabItemRect.GetCenter()
+		);
+		CHECK(Probe::Focused(editor) == 1);
+		press(ImGuiMouseButton_Left, first);
+		REQUIRE(Probe::Focused(editor) == 0);
+		press(ImGuiMouseButton_Right, second);
+
 		// A left click is still how the second panel is chosen.
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-		frame();
-		io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-		frame();
+		press(ImGuiMouseButton_Left, second);
 		CHECK(Probe::Focused(editor) == 1);
 		CHECK(Probe::SelectionWorld(editor) == worlds.Second);
+
+		// Play gives the keyboard to the panel of the client it started, once, and
+		// a person may take it elsewhere after that.
+		Probe::AwaitPlayed(editor, worlds.First);
+		for (int settle = 0; settle < 3; ++settle)
+			frame();
+		CHECK(Probe::Focused(editor) == 0);
+		CHECK(Probe::HasViewportFocus(editor));
+		CHECK_FALSE(Probe::AwaitsPlayed(editor));
+
+		// A hilly ground whose box holds the eye and the air in front of it: a floor and
+		// one far peak. What is clicked is what is seen, and at the sky that is nothing.
+		engine::ecs::Entity ground;
+		editor.Universe->Enter(worlds.First, [&](engine::ecs::Store &store) {
+			using namespace engine;
+			const ecs::Entity mesh = store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+			scene::EditableMeshGeometry geometry;
+			geometry.Positions = {
+				{-100.0f, 0.0f, -100.0f},
+				{-100.0f, 0.0f, 100.0f},
+				{100.0f, 0.0f, 100.0f},
+				{100.0f, 0.0f, -100.0f},
+				{100.0f, 60.0f, 100.0f},
+			};
+			geometry.Normals.assign(5, core::Vector3::YAxis);
+			geometry.UVs.assign(5, core::Vector2{});
+			geometry.Colours.assign(5, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(5, 0.0f);
+			geometry.Indices = {0, 1, 2, 0, 2, 3, 1, 4, 2};
+			REQUIRE(scene::ReplaceEditableMesh(store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+			ground = store.CreateInstance(scene::PartClass(), "Ground");
+			store.Set(ground, scene::Transform{core::CFrame(core::Vector3{0.0f, 30.0f, 0.0f})});
+			store.Set(ground, scene::Bounds{{100.0f, 30.0f, 100.0f}});
+			store.GetMutable<scene::Visual>(ground)->Mesh = scene::EditableMeshContentName(store, mesh);
+			store.Set(worlds.Part, scene::Transform{core::CFrame(core::Vector3{0.0f, 30.0f, 0.0f})});
+			store.Set(worlds.Part, scene::Bounds{{3.0f, 3.0f, 3.0f}});
+		});
+		Probe::PrepareTypingCamera(editor, worlds.First, worlds.Part);
+		frame();
+		const studio::PanelProjection seen = Probe::Projection(editor, 0);
+		const auto along = [&](float down) {
+			return ImVec2(
+				seen.ImageMin.x + seen.ImageSize.x * 0.5f, seen.ImageMin.y + seen.ImageSize.y * down
+			);
+		};
+		const auto selected = [&] { return Probe::Selection(editor); };
+		using Chosen = std::vector<engine::ecs::Entity>;
+		press(ImGuiMouseButton_Left, along(0.1f));
+		CHECK(selected() == Chosen{});
+		press(ImGuiMouseButton_Left, along(0.5f));
+		CHECK(selected() == Chosen{worlds.Part});
+		press(ImGuiMouseButton_Left, along(0.9f));
+		CHECK(selected() == Chosen{ground});
+		press(ImGuiMouseButton_Left, along(0.1f));
+		CHECK(selected() == Chosen{});
+		studio::Keybinds::SetScope(previousScope);
+	}
+
+	// Real clicks through whole interface frames, in each kind of view a panel can show.
+	TEST_CASE(
+		"a panel's view buttons act in every view, and a greyed one says why", "[studio][viewports][input]"
+	) {
+		using namespace engine;
+		using Probe = studio::ViewportCameraProbe;
+		using Button = Probe::ViewButton;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.ConfigInputTrickleEventQueue = false;
+		io.DisplaySize = ImVec2(1600.0f, 900.0f);
+		scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const auto previousScope = studio::Keybinds::CurrentScope();
+		Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+		for (const WorldId world : {worlds.First, worlds.Second})
+			editor.Universe->Enter(world, [](ecs::Store &store) { scene::InstallServices(store); });
+
+		// What covers the picture while a frame is drawn, when a case wants something there.
+		std::function<void()> front;
+		const auto frame = [&] {
+			ImGui::NewFrame();
+			Probe::DrawInterface(editor);
+			if (front) front();
+			ImGui::Render();
+		};
+		const auto settle = [&] {
+			for (int count = 0; count < 8; ++count)
+				frame();
+		};
+		const auto click = [&](ImVec2 at) {
+			io.AddMousePosEvent(at.x, at.y);
+			frame();
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+			frame();
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+			frame();
+		};
+		const auto lens = [&](size_t panel) { return Probe::Projection(editor, panel).Lens; };
+		const auto pictureOf = [&](size_t panel) {
+			const studio::PanelProjection seen = Probe::Projection(editor, panel);
+			return ImVec2(
+				seen.ImageMin.x + seen.ImageSize.x * 0.3f, seen.ImageMin.y + seen.ImageSize.y * 0.7f
+			);
+		};
+		const auto middle = [&](size_t panel) {
+			const studio::PanelProjection seen = Probe::Projection(editor, panel);
+			return seen.ImageMin + seen.ImageSize * 0.5f;
+		};
+		// Whether two corners of the picture look the same way.
+		const auto parallel = [&](size_t panel) {
+			const studio::PanelProjection seen = Probe::Projection(editor, panel);
+			const core::Ray left = seen.PanelToRay(seen.ImageMin + seen.ImageSize * 0.1f);
+			const core::Ray right = seen.PanelToRay(seen.ImageMin + seen.ImageSize * 0.9f);
+			return left.Direction.Dot(right.Direction) > 0.99999f;
+		};
+
+		const auto checkButtons = [&](size_t panel) {
+			REQUIRE(lens(panel).Projection == scene::CameraProjection::Perspective);
+			CHECK_FALSE(parallel(panel));
+			click(Probe::MiddleOf(editor, Button::Flat, panel));
+			CHECK(lens(panel).Projection == scene::CameraProjection::Orthographic);
+			CHECK(parallel(panel));
+			for (size_t other = 0; other <= editor.Extras.size(); other++)
+				if (other != panel) CHECK_FALSE(Probe::Flatness(editor, other).Flat);
+
+			// The wheel zooms it, and the middle of the picture stays where it was.
+			const float before = lens(panel).OrthographicSize;
+			const core::Ray aim = Probe::Projection(editor, panel).PanelToRay(middle(panel));
+			const ImVec2 over = pictureOf(panel);
+			io.AddMousePosEvent(over.x, over.y);
+			frame();
+			io.AddMouseWheelEvent(0.0f, 2.0f);
+			frame();
+			CHECK(lens(panel).OrthographicSize == Catch::Approx(before * 0.88f * 0.88f).epsilon(1e-3));
+			const core::Ray after = Probe::Projection(editor, panel).PanelToRay(middle(panel));
+			CHECK((after.Origin - aim.Origin).Magnitude() < 0.05f);
+
+			click(Probe::MiddleOf(editor, Button::Flat, panel));
+			CHECK(lens(panel).Projection == scene::CameraProjection::Perspective);
+
+			click(Probe::MiddleOf(editor, Button::Wireframe, panel));
+			CHECK(Probe::Render(editor).Wireframe());
+			click(Probe::MiddleOf(editor, Button::Wireframe, panel));
+			CHECK_FALSE(Probe::Render(editor).Wireframe());
+		};
+		// The side of the gizmo the Y axis is on for a level or a tilted camera.
+		const auto upAxis = [&](size_t panel) {
+			const studio::ViewportDirectionControls controls = Probe::ViewControls(editor, panel);
+			return ImVec2(controls.CentreX, controls.CentreY - controls.Radius);
+		};
+		const auto rows = [&](std::string_view label) {
+			for (const studio::TopbarItem &row : editor.TopbarItems("View"))
+				if (row.Label == label) return std::pair{row.Enabled, std::string(row.Hint)};
+			FAIL("no such row");
+			return std::pair{false, std::string{}};
+		};
+		const std::array turning{"Top View", "Isometric View", "Lock Camera Direction"};
+
+		settle();
+		{
+			INFO("an edited scene, and another one in a second panel");
+			click(pictureOf(0));
+			Probe::Select(editor, worlds.First, worlds.Part);
+			checkButtons(0);
+			// None of those clicks was one on the world.
+			CHECK(Probe::Selection(editor) == std::vector<ecs::Entity>{worlds.Part});
+			checkButtons(1);
+			for (const char *label : turning)
+				CHECK(rows(label).first);
+			CHECK(rows("Ground Grid").first);
+
+			for (const size_t panel : {size_t{0}, size_t{1}}) {
+				click(upAxis(panel));
+				CHECK(std::abs(Probe::PoseOf(editor, panel).LookVector().Y) > 0.99f);
+				Probe::Projection(editor, panel);
+			}
+		}
+		{
+			INFO("a window in front of the buttons takes the click");
+			const ImVec2 at = Probe::MiddleOf(editor, Button::Flat, 0);
+			front = [&] {
+				ImGui::SetNextWindowPos(ImVec2(at.x - 60.0f, at.y - 60.0f));
+				ImGui::SetNextWindowSize(ImVec2(120.0f, 120.0f));
+				ImGui::Begin(
+					"In front", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
+				);
+				ImGui::End();
+			};
+			settle();
+			click(at);
+			CHECK_FALSE(Probe::Flatness(editor).Flat);
+			front = {};
+			settle();
+		}
+		{
+			INFO("a scene that runs");
+			Probe::SetRunMode(editor, worlds.First, studio::RunMode::Server);
+			REQUIRE(Probe::ModeOf(editor, worlds.First) == studio::RunMode::Server);
+			settle();
+			checkButtons(0);
+			click(pictureOf(0));
+			CHECK(rows("Top View").first);
+			Probe::SetRunMode(editor, worlds.First, studio::RunMode::Edit);
+			settle();
+			worlds.First = editor.Universe->Find(core::Name("first"));
+		}
+
+		Probe::SetRunMode(editor, worlds.First, studio::RunMode::Play);
+		REQUIRE(Probe::ModeOf(editor, worlds.First) == studio::RunMode::Play);
+		settle();
+		{
+			INFO("the server's view of a played scene");
+			const size_t server = Probe::PanelOf(editor, worlds.First);
+			REQUIRE(server <= editor.Extras.size());
+			checkButtons(server);
+			click(pictureOf(server));
+			CHECK(rows("Top View").first);
+		}
+		{
+			INFO("the player's view");
+			const WorldId replica = Probe::FirstClient(editor);
+			const size_t client = Probe::PanelOf(editor, replica);
+			REQUIRE(client <= editor.Extras.size());
+			checkButtons(client);
+
+			// The game turns this camera, so what would turn it is greyed with the reason.
+			click(pictureOf(client));
+			for (const char *label : turning) {
+				INFO(label);
+				CHECK_FALSE(rows(label).first);
+				CHECK_FALSE(rows(label).second.empty());
+			}
+			CHECK_FALSE(rows("Ground Grid").first);
+			CHECK_FALSE(rows("Ground Grid").second.empty());
+			CHECK(rows("Orthographic View").first);
+			const core::Vector3 look = Probe::PoseOf(editor, client).LookVector();
+			click(upAxis(client));
+			CHECK(Probe::PoseOf(editor, client).LookVector() == look);
+
+			// A press on a button of the panel is not one in the game, whose player has to have
+			// come before it hears any.
+			Probe::TickPlay(editor);
+			settle();
+			const auto pressed = [&](ImVec2 at) {
+				io.AddMousePosEvent(at.x, at.y);
+				frame();
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+				frame();
+				uint8_t buttons = 0;
+				bool played = false;
+				editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+					const auto *input = store.Resource<scene::InputState>();
+					played = input != nullptr && input->Focused;
+					if (input != nullptr) buttons = input->Buttons;
+				});
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+				frame();
+				CHECK(played);
+				return buttons != 0;
+			};
+			CHECK(pressed(pictureOf(client)));
+			CHECK_FALSE(pressed(Probe::MiddleOf(editor, Button::Wireframe, client)));
+			CHECK_FALSE(pressed(Probe::MiddleOf(editor, Button::Wireframe, client)));
+			CHECK(pressed(pictureOf(client)));
+
+			// Looking round with the right button leaves the keyboard with the game, during the
+			// drag and after it, whether this panel or another one had it before.
+			const auto plays = [&] {
+				bool focused = false;
+				editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+					const auto *input = store.Resource<scene::InputState>();
+					focused = input != nullptr && input->Focused;
+				});
+				return focused;
+			};
+			const auto lookRound = [&](ImGuiMouseButton button) {
+				// Dear ImGui keeps the pointer on whole pixels.
+				const ImVec2 middle = pictureOf(client);
+				const ImVec2 at{std::floor(middle.x), std::floor(middle.y)};
+				io.AddMousePosEvent(at.x, at.y);
+				frame();
+				io.AddMouseButtonEvent(button, true);
+				for (int step = 0; step < 4; ++step) {
+					frame();
+					INFO("held for " << step << " frames");
+					CHECK(plays());
+					io.AddMousePosEvent(at.x + 12.0f * static_cast<float>(step), at.y);
+				}
+				io.AddMouseButtonEvent(button, false);
+				for (int step = 0; step < 4; ++step) {
+					frame();
+					INFO("let go for " << step << " frames");
+					CHECK(plays());
+				}
+				CHECK(Probe::Focused(editor) == client);
+				CHECK(Probe::HasViewportFocus(editor));
+				// The pointer is back where it was pressed, so a long turn never leaves it on
+				// the panel beside this one.
+				CHECK(io.MousePos.x == at.x);
+				CHECK(io.MousePos.y == at.y);
+			};
+			const size_t server = Probe::PanelOf(editor, worlds.First);
+			for (const ImGuiMouseButton button : {ImGuiMouseButton_Right, ImGuiMouseButton_Middle}) {
+				INFO("button " << button);
+				{
+					INFO("the game had the keyboard");
+					click(pictureOf(client));
+					REQUIRE(plays());
+					lookRound(button);
+				}
+				{
+					INFO("another view had it");
+					click(pictureOf(server));
+					REQUIRE_FALSE(plays());
+					lookRound(button);
+				}
+				{
+					INFO("a panel had it");
+					front = [] {
+						ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+						ImGui::SetNextWindowSize(ImVec2(40.0f, 40.0f));
+						ImGui::Begin(
+							"Beside", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
+						);
+						ImGui::End();
+					};
+					frame();
+					ImGui::NewFrame();
+					ImGui::SetWindowFocus("Beside");
+					Probe::DrawInterface(editor);
+					front();
+					ImGui::Render();
+					settle();
+					REQUIRE_FALSE(plays());
+					lookRound(button);
+					front = {};
+					settle();
+				}
+				{
+					INFO("from the game to the server's view");
+					click(pictureOf(client));
+					REQUIRE(plays());
+					const ImVec2 at = pictureOf(server);
+					io.AddMousePosEvent(at.x, at.y);
+					frame();
+					io.AddMouseButtonEvent(button, true);
+					frame();
+					io.AddMouseButtonEvent(button, false);
+					settle();
+					const core::Vector3 before = Probe::PoseOf(editor, server).Position;
+					io.AddKeyEvent(ImGuiKey_W, true);
+					for (int step = 0; step < 4; ++step) {
+						frame();
+						CHECK_FALSE(plays());
+						editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+							const auto *input = store.Resource<scene::InputState>();
+							CHECK((input == nullptr || !input->IsKeyDown(scene::KeyCode::W)));
+						});
+					}
+					io.AddKeyEvent(ImGuiKey_W, false);
+					frame();
+					CHECK((Probe::PoseOf(editor, server).Position - before).Magnitude() > 0.1f);
+					// The inspectors stay on the client.
+					CHECK(Probe::Focused(editor) == client);
+				}
+			}
+		}
 		studio::Keybinds::SetScope(previousScope);
 	}
 }
@@ -2760,9 +3579,9 @@ TEST_CASE(
 		});
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-		CHECK(projection.FieldOfViewRadians == 0.73f);
-		CHECK(projection.Near == 0.3f);
-		CHECK(projection.Far == 450.0f);
+		CHECK(projection.Lens.FieldOfViewRadians == 0.73f);
+		CHECK(projection.Lens.NearPlane == 0.3f);
+		CHECK(projection.Lens.FarPlane == 450.0f);
 		const auto other = editor.Universe->Create({.Name = core::Name("overlay.other.camera")});
 		editor.Universe->Enter(other, [&](ecs::Store &store) {
 			scene::InstallServices(store);
@@ -2771,7 +3590,27 @@ TEST_CASE(
 			lens->FieldOfViewRadians = 0.91f;
 		});
 		editor.Active = other;
-		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).FieldOfViewRadians == 0.91f);
+		const auto unset = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(unset.Lens.FieldOfViewRadians == 0.91f);
+		// Nobody set how far this one sees, so the editor's own view distance holds,
+		// and ground that is drawn farther than that is not cut off.
+		CHECK(unset.Lens.FarPlane == studio::Preferences::DEFAULT_VIEW_DISTANCE);
+		editor.Universe->Enter(other, [&](ecs::Store &store) {
+			const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+			REQUIRE(terrain != ecs::NULL_ENTITY);
+			scene::SmoothTerrain ground;
+			ground.Smooth = true;
+			ground.Horizon = 160'000.0f;
+			store.Set(terrain, ground);
+		});
+		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FarPlane == 160'000.0f);
+		// A planet is lit from space too, 3,000 km off.
+		editor.Universe->Enter(other, [&](ecs::Store &store) {
+			const ecs::Entity planet =
+				store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")), "Far");
+			REQUIRE(store.SetParent(planet, scene::TerrainInstanceOf(store)));
+		});
+		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FarPlane > 3.0e6f);
 	}
 
 	SECTION("an unpresented viewport projects from its followed camera") {
@@ -2794,7 +3633,25 @@ TEST_CASE(
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
 		CHECK(projection.CameraFrame.Position == followed.Position);
-		CHECK(projection.FieldOfViewRadians == 0.83f);
+		CHECK(projection.Lens.FieldOfViewRadians == 0.83f);
+
+		// Flat, it looks the same way at the same middle, and the camera itself is not
+		// moved.
+		studio::ViewportCameraProbe::SetFlat(editor, true);
+		const auto flat = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(flat.Lens.Projection == scene::CameraProjection::Orthographic);
+		glm::vec2 ahead{};
+		REQUIRE(flat.WorldToPanel(followed.Position + followed.LookVector() * 10.0f, ahead));
+		CHECK(ahead.x == Catch::Approx(400.0f).margin(0.5));
+		CHECK(ahead.y == Catch::Approx(200.0f).margin(0.5));
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			CHECK(store.Get<scene::Transform>(camera)->Frame.Position == followed.Position);
+			CHECK(store.Get<scene::Camera>(camera)->Projection == scene::CameraProjection::Perspective);
+		});
+		studio::ViewportCameraProbe::SetFlat(editor, false);
+		const auto back = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(back.CameraFrame.Position == followed.Position);
+		CHECK(back.Lens.Projection == scene::CameraProjection::Perspective);
 	}
 
 	SECTION("an unpresented runtime viewport ignores an old follow lens") {
@@ -2817,7 +3674,7 @@ TEST_CASE(
 		studio::ViewportCameraProbe::SetFollows(editor, camera, ecs::NULL_ENTITY);
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 0, 0, 800, 400, 800, 400);
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
-		CHECK(projection.FieldOfViewRadians == scene::Camera{}.FieldOfViewRadians);
+		CHECK(projection.Lens.FieldOfViewRadians == scene::Camera{}.FieldOfViewRadians);
 	}
 }
 
@@ -3188,6 +4045,80 @@ TEST_CASE(
 	}
 
 	{
+		INFO("a flat viewport draws orthographically and leaves the world camera's lens alone");
+		using Probe = studio::ViewportCameraProbe;
+		Probe::SetPose(editor, core::CFrame::LookAt(core::Vector3{0, 10, 10}, core::Vector3::Zero));
+		Probe::SetFlat(editor, true);
+		CHECK(Probe::Pose(editor).Position.Magnitude() < 1e-3f);
+		Probe::Face(editor, studio::ViewportSide::Top);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Orthographic);
+		CHECK(Probe::PresentedLens(editor).FieldOfViewRadians == 0.61f);
+		editor.Universe->Enter(Probe::ViewerWorld(editor, 0), [](ecs::Store &store) {
+			const auto *authored = store.Get<scene::Camera>(scene::WorldCameraOf(store));
+			REQUIRE(authored != nullptr);
+			CHECK(authored->Projection == scene::CameraProjection::Perspective);
+		});
+
+		Probe::SetOverlayRectangle(editor, 0, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
+		Probe::Flatness(editor).Height = 40.0f;
+		Probe::Present(editor, 0);
+		{
+			// What the panel is aimed at has the air before it that a lens of the default angle
+			// has, not that of the kilometres the flat camera stands back.
+			scene::WorldLighting authored;
+			editor.Universe->Enter(Probe::ViewerWorld(editor, 0), [&](ecs::Store &store) {
+				authored = scene::LightingOf(store);
+			});
+			const float back =
+				(Probe::PresentedFrame(editor, 0).Position - Probe::Pose(editor).Position).Magnitude();
+			const float stand = 20.0f / std::tan(scene::Camera{}.FieldOfViewRadians * 0.5f);
+			scene::WorldLighting seen;
+			seen.FogStart = 10.0f;
+			seen.FogEnd = 500.0f;
+			Probe::Flatness(editor).ClearFog(seen, back);
+			CHECK(back - seen.FogStart == Catch::Approx(stand - 10.0f).margin(0.01));
+			CHECK(seen.FogEnd - seen.FogStart == Catch::Approx(490.0f).margin(0.01));
+			CHECK(Probe::Render(editor).CurrentLighting().FogStart == authored.FogStart + back - stand);
+		}
+		const studio::PanelProjection flat = Probe::Projection(editor, 0);
+		// Ten pixels a metre at any height, with X to the right and -Z up.
+		glm::vec2 low{}, high{};
+		REQUIRE(flat.WorldToPanel({5, 0, -3}, low));
+		REQUIRE(flat.WorldToPanel({5, 30, -3}, high));
+		CHECK(low.x == Catch::Approx(450.0f).margin(0.05));
+		CHECK(low.y == Catch::Approx(170.0f).margin(0.05));
+		CHECK(glm::length(low - high) < 0.05f);
+		// A click means the column under it, and nothing behind the camera is drawn.
+		const core::Ray ray = flat.PanelToRay(low);
+		CHECK(ray.Origin.X == Catch::Approx(5.0f).margin(0.01));
+		CHECK(ray.Origin.Z == Catch::Approx(-3.0f).margin(0.01));
+		CHECK(ray.Direction.Y == Catch::Approx(-1.0f));
+		CHECK_FALSE(flat.WorldToPanel({5, 100000, -3}, high));
+		CHECK(flat.DistanceTo({0, 0, 0}) == Catch::Approx(flat.DistanceTo({15, 25, 5})).epsilon(1e-2));
+		CHECK((flat.Around() - Probe::Pose(editor).Position).Magnitude() < 0.1f);
+
+		Probe::SetFlat(editor, false);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
+	}
+
+	{
+		INFO("the button of a second panel changes that panel's picture alone");
+		using Probe = studio::ViewportCameraProbe;
+		Probe::SetOverlayRectangle(editor, 1, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat, 1);
+		Probe::Present(editor, 0);
+		Probe::Present(editor, 1);
+		CHECK(Probe::PresentedLens(editor, 0).Projection == scene::CameraProjection::Perspective);
+		CHECK(Probe::PresentedLens(editor, 1).Projection == scene::CameraProjection::Orthographic);
+		CHECK(Probe::PresentedLens(editor, 1).OrthographicSize == Probe::Flatness(editor, 1).Height);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat, 1);
+		Probe::Present(editor, 1);
+		CHECK(Probe::PresentedLens(editor, 1).Projection == scene::CameraProjection::Perspective);
+	}
+
+	{
 		INFO("overlay projection stays with the camera that made its texture");
 		studio::ViewportCameraProbe::Present(editor, 0);
 		studio::ViewportCameraProbe::SetOverlayRectangle(editor, 0, 100.0f, 50.0f, 800.0f, 400.0f, 1600, 800);
@@ -3419,10 +4350,11 @@ TEST_CASE(
 }
 
 // One editor taken through Play, Stop, a reopened game, and a second Play with
-// two characters.
+// two characters. It reads the editor's state and which rows it submitted, never
+// a picture, so it needs no `[gpu]` and runs with every suite.
 TEST_CASE(
 	"Play shows the client's content, camera and bodies, and leaving it refocuses Worlds",
-	"[studio][viewports][content][camera][first-person-body][worlds][render][gpu]"
+	"[studio][viewports][content][camera][first-person-body][worlds][render]"
 ) {
 	using namespace engine;
 	const SavedGameScratch scratch;
@@ -3435,11 +4367,11 @@ TEST_CASE(
 	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	CHECK(studio::ViewportCameraProbe::HasPackagedFlipbook(editor));
+	REQUIRE(studio::ViewportCameraProbe::LoadShippedFlipbook(editor));
 
 	const engine::scene::FlipbookFacts author = studio::ViewportCameraProbe::Flipbook(editor, editor.Active);
 	CHECK(author.Side == 8);
-	CHECK(author.Frames == 64);
+	CHECK(author.Frames == studio::ViewportCameraProbe::SHIPPED_FLIPBOOK_FRAMES);
 	CHECK(author.FrameRate > 23.0f);
 	CHECK(author.FrameRate < 25.0f);
 
@@ -3447,7 +4379,7 @@ TEST_CASE(
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
 	const engine::scene::FlipbookFacts client = studio::ViewportCameraProbe::Flipbook(editor, replica);
 	CHECK(client.Side == 8);
-	CHECK(client.Frames == 64);
+	CHECK(client.Frames == studio::ViewportCameraProbe::SHIPPED_FLIPBOOK_FRAMES);
 	CHECK(client.FrameRate > 23.0f);
 	CHECK(client.FrameRate < 25.0f);
 
@@ -3487,22 +4419,67 @@ TEST_CASE(
 	}
 
 	{
-		INFO("stopping the last Play run refocuses Worlds");
-		studio::ViewportCameraProbe::Show(editor, authored);
-		CHECK_FALSE(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+		INFO("the viewport's buttons change the picture of a playing client");
+		using Probe = studio::ViewportCameraProbe;
+		const auto lensOfClient = [&] {
+			scene::Camera lens;
+			editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+				const auto *found = store.Get<scene::Camera>(studio::RuntimeCameraOf(store));
+				REQUIRE(found != nullptr);
+				lens = *found;
+			});
+			return lens;
+		};
+		REQUIRE(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat);
+		CHECK(Probe::Flatness(editor).Flat);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedWorld(editor, 0) == replica);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Orthographic);
+		CHECK(Probe::PresentedLens(editor).OrthographicSize > 0.0f);
+		// The game's own camera is not told.
+		CHECK(lensOfClient().Projection == scene::CameraProjection::Perspective);
 
-		studio::ViewportCameraProbe::Stop(editor);
-		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
-		studio::ViewportCameraProbe::Stop(editor);
-		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+		// Things behind each other stay behind each other, wherever they are in view.
+		const studio::PanelProjection flat = Probe::Projection(editor, 0);
+		const core::Vector3 near = flat.Around() + flat.CameraFrame.RightVector();
+		glm::vec2 nearPoint{}, farPoint{};
+		REQUIRE(flat.WorldToPanel(near, nearPoint));
+		REQUIRE(flat.WorldToPanel(near + flat.CameraFrame.LookVector() * 50.0f, farPoint));
+		CHECK(glm::length(nearPoint - farPoint) < 0.5f);
+
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat);
+		CHECK_FALSE(Probe::Flatness(editor).Flat);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
+
+		REQUIRE_FALSE(Probe::Render(editor).Wireframe());
+		Probe::ClickViewButton(editor, Probe::ViewButton::Wireframe);
+		CHECK(Probe::Render(editor).Wireframe());
+		CHECK_FALSE(Probe::Flatness(editor).Flat);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Wireframe);
+		CHECK_FALSE(Probe::Render(editor).Wireframe());
 	}
 
 	{
-		INFO("opening a saved game refocuses Worlds after Live Instances");
+		INFO("stopping the last Play run opens no panel");
+		studio::ViewportCameraProbe::Show(editor, authored);
+		studio::ViewportCameraProbe::CloseWorldPanels(editor);
+		studio::ViewportCameraProbe::Stop(editor);
+		CHECK(studio::ViewportCameraProbe::WorldPanelsClosed(editor));
+		studio::ViewportCameraProbe::Stop(editor);
+		CHECK(studio::ViewportCameraProbe::WorldPanelsClosed(editor));
+	}
+
+	{
+		INFO("opening a saved game brings Worlds forward, and does not open it");
 		const std::filesystem::path game = scratch.Root / "worlds.agame";
 		REQUIRE(editor.SaveGame(game));
 
-		studio::ViewportCameraProbe::LeaveLiveInstancesSelected(editor);
+		studio::ViewportCameraProbe::CloseWorldPanels(editor);
+		REQUIRE(editor.OpenGame(game));
+		CHECK_FALSE(studio::ViewportCameraProbe::WorldsOpen(editor));
+		studio::ViewportCameraProbe::OpenWorlds(editor);
 		REQUIRE(editor.OpenGame(game));
 		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
 	}
@@ -3665,6 +4642,81 @@ TEST_CASE(
 		CHECK_FALSE(controls.WireframeContains(controls.WireframeRight + 1.0f, controls.WireframeTop));
 	}
 
+	SECTION("the flat view toggle sits below the wireframe one") {
+		const studio::ViewportDirectionControls controls =
+			ResolveViewportDirectionControls(100.0f, 50.0f, 800.0f, 1.0f);
+		CHECK(controls.FlatTop > controls.WireframeBottom);
+		CHECK(controls.FlatContains(controls.CentreX, controls.FlatTop + 24.0f));
+		CHECK_FALSE(controls.FlatContains(controls.CentreX, controls.FlatTop + 25.0f));
+		CHECK_FALSE(controls.FlatContains(controls.CentreX, controls.WireframeBottom));
+	}
+
+	SECTION("a flat view keeps what it looks at, from every side and back") {
+		using namespace engine;
+		using studio::ViewportSide;
+		constexpr float FOV = 1.0f;
+		const core::CFrame start(core::Vector3{3, 4, 5}, core::CFrame::Angles(-0.4f, 0.7f, 0).Rotation());
+		const core::Vector3 aimed = start.Position + start.LookVector() * 12.0f;
+		studio::ViewportFlatness flatness;
+		scene::Camera lens;
+		lens.FieldOfViewRadians = FOV;
+		core::CFrame pose = start;
+
+		// A view that is not flat changes nothing.
+		flatness.Apply(lens, 200.0f);
+		CHECK(lens.Projection == scene::CameraProjection::Perspective);
+		CHECK(flatness.Eye(pose, 200.0f).Position == pose.Position);
+		flatness.Leave(pose, FOV);
+		CHECK(pose.Position == start.Position);
+
+		const auto across = [&](const core::CFrame &eye, const scene::Camera &through) {
+			const glm::mat4 matrix = scene::ResolveCamera(eye, through, 1.5f).ViewProjection;
+			const core::Vector3 side = aimed + eye.RightVector() * 2.0f;
+			const glm::vec4 clip = matrix * glm::vec4(side.X, side.Y, side.Z, 1);
+			return glm::vec3(clip) / clip.w;
+		};
+		const glm::vec3 before = across(pose, lens);
+		flatness.Enter(pose, 12.0f, FOV);
+		CHECK((pose.Position - aimed).Magnitude() < 1e-4f);
+		flatness.Apply(lens, 200.0f);
+		CHECK(lens.Projection == scene::CameraProjection::Orthographic);
+		CHECK(scene::ValidLens(lens));
+		const glm::vec3 after = across(flatness.Eye(pose, 200.0f), lens);
+		CHECK(after.x == Catch::Approx(before.x).epsilon(1e-3));
+		CHECK(after.y == Catch::Approx(before.y).margin(1e-3));
+		// As much is drawn behind the point as in front of it.
+		CHECK(after.z == Catch::Approx(0.5f).margin(1e-2));
+
+		struct Side {
+			ViewportSide From;
+			core::Vector3 Look, Up;
+		};
+		const std::array SIDES{
+			Side{ViewportSide::Top, {0, -1, 0}, {0, 0, -1}},
+			Side{ViewportSide::Bottom, {0, 1, 0}, {0, 0, 1}},
+			Side{ViewportSide::Front, {0, 0, 1}, {0, 1, 0}},
+			Side{ViewportSide::Back, {0, 0, -1}, {0, 1, 0}},
+			Side{ViewportSide::Left, {1, 0, 0}, {0, 1, 0}},
+			Side{ViewportSide::Right, {-1, 0, 0}, {0, 1, 0}},
+			Side{ViewportSide::Isometric, core::Vector3{-1, -1, -1}.Unit(), core::Vector3{-1, 2, -1}.Unit()},
+		};
+		for (const Side &side : SIDES) {
+			CAPTURE(static_cast<int>(side.From));
+			const studio::ViewportCameraPose faced = studio::FaceSide(aimed, side.From);
+			CHECK((faced.Frame.LookVector() - side.Look).Magnitude() < 1e-4f);
+			CHECK((faced.Frame.UpVector() - side.Up).Magnitude() < 1e-4f);
+			CHECK((faced.Frame.Position - aimed).Magnitude() < 1e-4f);
+		}
+
+		const float height = flatness.Height;
+		flatness.Zoom(1.0f);
+		CHECK(flatness.Height < height);
+		flatness.Zoom(-1.0f);
+		CHECK(flatness.Height == Catch::Approx(height));
+		flatness.Leave(pose, FOV);
+		CHECK((pose.Position - start.Position).Magnitude() < 1e-3f);
+	}
+
 	SECTION("wireframe toggle follows Studio interface scale") {
 		const studio::ViewportDirectionControls controls =
 			ResolveViewportDirectionControls(0.0f, 0.0f, 1000.0f, 2.0f);
@@ -3788,7 +4840,7 @@ TEST_CASE(
 		REQUIRE(companion != ecs::NULL_ENTITY);
 		CHECK(store.ClassOf(companion) == script::LocalScriptClass());
 		CHECK_FALSE(ecs::Store::IsPredicted(companion));
-		const core::Name source("examples/scripts/client/DemoCameras/Materials.client.luau");
+		const core::Name source("examples/Materials/Materials.client.luau");
 		CHECK(script::ActiveSourceOf(store, companion) == source);
 		const auto *cache = store.Resource<script::SourceCache>();
 		REQUIRE(cache != nullptr);
@@ -3852,16 +4904,54 @@ TEST_CASE(
 	editor.Shutdown();
 }
 
+TEST_CASE("a demo of several worlds comes, plays and stops whole", "[studio][viewports][demo-worlds][gpu]") {
+	using namespace engine;
+	studio::Editor editor;
+	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
+	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "WormholeLoop.luau");
+	REQUIRE(demo.has_value());
+	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+	const WorldId one = editor.Universe->Find(core::Name("loop.one"));
+	const WorldId two = editor.Universe->Find(core::Name("loop.two"));
+	REQUIRE(one.IsValid());
+	REQUIRE(two.IsValid());
+	CHECK(editor.Active == one);
+	// A second copy under other names would have doorways that lead nowhere.
+	CHECK_FALSE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+
+	const auto mouths = [&editor](WorldId world) {
+		size_t found = 0;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			store.Each<const scene::Wormhole>([&](ecs::Entity, const scene::Wormhole &) { found++; });
+		});
+		return found;
+	};
+	studio::ViewportCameraProbe::SetRunMode(editor, one, studio::RunMode::Play);
+	studio::ViewportCameraProbe::TickPlay(editor);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, one) == studio::RunMode::Play);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, two) == studio::RunMode::Server);
+	CHECK(mouths(one) > 0);
+	CHECK(mouths(two) > 0);
+
+	studio::ViewportCameraProbe::SetRunMode(editor, one, studio::RunMode::Edit);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, one) == studio::RunMode::Edit);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, two) == studio::RunMode::Edit);
+	editor.Shutdown();
+}
+
 TEST_CASE(
-	"Insert Object under the server's weather panel in Play shows on the client",
+	"Insert Object under the server's panel in Play shows on the client",
 	"[studio][viewports][playergui][gpu]"
 ) {
 	using namespace engine;
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "Weather.luau");
-	REQUIRE(demo.has_value());
-	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+	editor.Universe->Enter(editor.Active, [&](ecs::Store &store) {
+		const auto screen = store.CreateInstance(gui::GuiClass("ScreenGui"), "Server Controls");
+		REQUIRE(store.SetParent(screen, store.FindFirstRoot("StarterGui")));
+		const auto panel = store.CreateInstance(gui::GuiClass("Frame"), "Server Panel");
+		REQUIRE(store.SetParent(panel, screen));
+	});
 	const WorldId replica = studio::ViewportCameraProbe::StartPlay(editor);
 	studio::ViewportCameraProbe::TickPlay(editor);
 	// The explorer lists the server's panel beside the client's copy; the
@@ -3873,8 +4963,8 @@ TEST_CASE(
 		const auto playerGui = store.FindFirstChild(local->Instance, "PlayerGui");
 		store.EachChild(playerGui, [&](ecs::Entity child) {
 			if (!ecs::IsClientLocalInstance(store, child) &&
-				store.InstanceNameOf(child) == core::Name("Weather Controls"))
-				sourceFrame = store.FindFirstChild(child, "Weather Panel");
+				store.InstanceNameOf(child) == core::Name("Server Controls"))
+				sourceFrame = store.FindFirstChild(child, "Server Panel");
 		});
 	});
 	REQUIRE(sourceFrame != ecs::NULL_ENTITY);
@@ -3895,6 +4985,44 @@ TEST_CASE(
 		}));
 	});
 	studio::ViewportCameraProbe::Stop(editor);
+	editor.Shutdown();
+}
+
+// A Play client's world has a new name on every Play, so what the renderer files under it
+// is unreachable after Stop and only takes the card's memory.
+TEST_CASE("Stop gives back what the renderer held for the run's worlds", "[studio][viewports][worlds][gpu]") {
+	using namespace engine;
+	using Probe = studio::ViewportCameraProbe;
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor, 1));
+	const core::Name mesh("run.mesh"), picture("run.picture");
+	const core::Name authored = editor.Universe->NameOf(editor.Active);
+	for (int cycle = 0; cycle < 2; ++cycle) {
+		INFO("Play/Stop cycle " << cycle);
+		const auto replica = Probe::StartPlay(editor);
+		REQUIRE(replica.IsValid());
+		const core::Name played = editor.Universe->NameOf(replica);
+		REQUIRE(played != authored);
+		for (const core::Name owner : {authored, played, core::Name()}) {
+			REQUIRE(
+				Probe::Render(editor).AddMesh(mesh, assets::MakeBuiltin(assets::BuiltinMesh::Cube), owner)
+			);
+			REQUIRE(
+				Probe::Render(editor).AddTexture(
+					picture, assets::MakeBuiltin(assets::BuiltinTexture::Checker), owner
+				)
+			);
+		}
+		Probe::Stop(editor);
+		for (const core::Name owner : {authored, played}) {
+			INFO("world " << owner.Text());
+			CHECK(Probe::Render(editor).MeshRevision(mesh, owner) == 0);
+			CHECK(Probe::Render(editor).TextureHandle(picture, owner) == nullptr);
+		}
+		// Shared content belongs to no world and stays.
+		CHECK(Probe::Render(editor).MeshRevision(mesh) != 0);
+		CHECK(Probe::Render(editor).TextureHandle(picture) != nullptr);
+	}
 	editor.Shutdown();
 }
 
@@ -3967,7 +5095,9 @@ TEST_CASE(
 	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	(void)studio::ViewportCameraProbe::BodyVisibility(editor);
+	// The first picture is new whatever its rows are, so they are signed from the second on.
+	for (int frame = 0; frame < 2; ++frame)
+		(void)studio::ViewportCameraProbe::BodyVisibility(editor);
 	studio::ViewportCameraProbe::RetainCacheImages(editor);
 	const auto before = studio::ViewportCameraProbe::CacheProfile(editor);
 	for (size_t opportunity = 0; opportunity < 4; opportunity++)
@@ -3986,6 +5116,130 @@ TEST_CASE(
 	const size_t scene = static_cast<size_t>(engine::render::PresentationCacheLayer::SceneImage);
 	CHECK(visible.Activities()[scene].Hits == hidden.Activities()[scene].Hits + 1);
 	CHECK(visible.Activities()[scene].Writes == hidden.Activities()[scene].Writes);
+}
+
+// The rows are read only where nothing else of a panel's picture moved, so what else moves is
+// kept for each panel by itself.
+TEST_CASE("a still panel is drawn again when nothing but a part moves", "[studio][viewports][cache][gpu]") {
+	using Probe = studio::ViewportCameraProbe;
+	SavedGameScratch scratch;
+	const auto previous = studio::ConfigRoot();
+	struct Restore {
+		std::filesystem::path Previous;
+		~Restore() {
+			studio::SetConfigRoot(Previous);
+		}
+	} restore{previous};
+	studio::SetConfigRoot(scratch.Root);
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor, 2));
+	Probe::ShowSecondWorld(editor);
+	const engine::ecs::Entity part = Probe::StandPart(editor);
+	Probe::SetMainTarget(editor, 96, 96);
+	// Drawn for a picture, so every frame is finished and counts, and says honestly whether
+	// its objects moved.
+	const auto redrawn = [&] {
+		Probe::Present(editor, 0);
+		return Probe::CacheProfile(editor).LastDamage().Objects;
+	};
+	const auto place = [&](float x) { Probe::PlacePart(editor, part, {x, 0.0f, -10.0f}); };
+	for (int frame = 0; frame < 4; ++frame) {
+		(void)redrawn();
+		Probe::Present(editor, 1);
+	}
+	CHECK_FALSE(redrawn());
+
+	place(0.5f);
+	CHECK(redrawn());
+	CHECK_FALSE(redrawn());
+
+	// Another panel whose camera moves takes nothing from it.
+	for (int frame = 0; frame < 3; ++frame) {
+		Probe::SetFieldOfView(editor, 1, 0.7f + 0.1f * static_cast<float>(frame));
+		Probe::Present(editor, 1);
+		CHECK_FALSE(redrawn());
+	}
+	place(1.0f);
+	CHECK(redrawn());
+	(void)redrawn();
+	Probe::Present(editor, 1);
+
+	// With a window, two still panels of two worlds leave each other's picture alone.
+	Probe::RetainCacheImages(editor);
+	const uint64_t drawn = Probe::PicturesDrawn(editor);
+	for (int frame = 0; frame < 3; ++frame)
+		for (const size_t viewport : {0, 1})
+			Probe::Present(editor, viewport);
+	CHECK(Probe::PicturesDrawn(editor) == drawn);
+	CHECK_FALSE(Probe::CacheProfile(editor).LastDamage().Any());
+}
+
+// Whoever types a shader in Studio goes on typing while it compiles. It reads the programs the
+// editor drew with, never a picture, so it needs no `[gpu]`.
+TEST_CASE(
+	"Studio draws the last shader while the edited one compiles, and waits for it in a picture",
+	"[studio][viewports][shaders]"
+) {
+	using namespace engine;
+	using Probe = studio::ViewportCameraProbe;
+	const SavedGameScratch scratch;
+	struct ConfigRestore {
+		std::filesystem::path Previous = studio::ConfigRoot();
+		~ConfigRestore() {
+			studio::SetConfigRoot(Previous);
+		}
+	} restore;
+	studio::SetConfigRoot(scratch.Root);
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor, 1));
+	const WorldId world = editor.Active;
+	const core::Name name("Typed");
+	ecs::Entity shader;
+	const auto type = [&](const std::string &colour) {
+		const std::string text = "void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+								 "	DefaultSurface(i, o);\n"
+								 "	o.Albedo = " +
+								 colour + ";\n}\n";
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			REQUIRE(scene::SetShaderSource(store, shader, text));
+		});
+	};
+	editor.Universe->Enter(world, [&](ecs::Store &store) {
+		shader = store.CreateInstance(scene::ShaderScriptClass(), "Typed");
+		store.SetParent(shader, scene::WorkspaceOf(store));
+		const auto part = store.CreateInstance(scene::PartClass(), "Wall");
+		store.SetParent(part, scene::WorkspaceOf(store));
+		const auto material = store.CreateInstance(scene::MaterialClass(), "Paint");
+		store.GetMutable<scene::MaterialRef>(material)->Shader = name;
+		store.SetParent(material, part);
+	});
+	const auto until = [] { return std::chrono::steady_clock::now() + std::chrono::seconds(20); };
+	type("vec3(1, 0, 0)");
+	// A window does not wait for a first text either: the engine's own surface stands in for it.
+	Probe::PresentWindowed(editor, world, true);
+	CHECK(Probe::DrawnShader(editor, world, name).empty());
+	for (const auto end = until();
+		 Probe::DrawnShader(editor, world, name).empty() && std::chrono::steady_clock::now() < end;)
+		Probe::PresentWindowed(editor, world, true);
+	const auto red = Probe::DrawnShader(editor, world, name);
+	REQUIRE_FALSE(red.empty());
+
+	// The frame that finds the edit draws the last one, and a later frame the new one.
+	type("vec3(0, 1, 0)");
+	Probe::PresentWindowed(editor, world, true);
+	CHECK(Probe::DrawnShader(editor, world, name) == red);
+	for (const auto end = until();
+		 Probe::DrawnShader(editor, world, name) == red && std::chrono::steady_clock::now() < end;)
+		Probe::PresentWindowed(editor, world, true);
+	const auto green = Probe::DrawnShader(editor, world, name);
+	CHECK(green != red);
+	CHECK_FALSE(green.empty());
+
+	// A picture shows the shader as it is written.
+	type("vec3(1, 0, 0)");
+	Probe::PresentWindowed(editor, world, false);
+	CHECK(Probe::DrawnShader(editor, world, name) == red);
+	editor.Shutdown();
 }
 
 TEST_CASE(
@@ -4016,7 +5270,7 @@ TEST_CASE(
 			CHECK(script::ActiveLanguageOf(store, instance) == language);
 			CHECK(
 				script::ActiveSourceOf(store, instance) ==
-				core::Name(std::string("examples/scripts/") + std::string(file))
+				core::Name(std::string("examples/ForestVillage/") + std::string(file))
 			);
 		});
 		for (size_t run = 0; run < 2; ++run) {
@@ -4398,12 +5652,12 @@ TEST_CASE(
 		const auto right = studio::ViewportCameraProbe::Projection(editor, 1);
 		CHECK(left.CameraFrame.Position == first.Position);
 		CHECK(right.CameraFrame.Position == second.Position);
-		CHECK(left.FieldOfViewRadians == 0.7f);
-		CHECK(right.FieldOfViewRadians == 1.1f);
-		CHECK(left.Near == 0.25f);
-		CHECK(right.Near == 0.5f);
-		CHECK(left.Far == 200.0f);
-		CHECK(right.Far == 400.0f);
+		CHECK(left.Lens.FieldOfViewRadians == 0.7f);
+		CHECK(right.Lens.FieldOfViewRadians == 1.1f);
+		CHECK(left.Lens.NearPlane == 0.25f);
+		CHECK(right.Lens.NearPlane == 0.5f);
+		CHECK(left.Lens.FarPlane == 200.0f);
+		CHECK(right.Lens.FarPlane == 400.0f);
 
 		editor.Universe->Enter(world, [&](ecs::Store &store) {
 			const auto workspace = scene::InstallServices(store);
@@ -4444,17 +5698,13 @@ TEST_CASE(
 			gui::Router router;
 			const auto route = [&](const studio::PanelProjection &panel,
 								   const core::CFrame *geometry = nullptr) {
-				scene::Camera camera;
-				camera.FieldOfViewRadians = panel.FieldOfViewRadians;
-				camera.NearPlane = panel.Near;
-				camera.FarPlane = panel.Far;
 				return render::RouteGuiPointer(
 					store,
 					list,
 					screen,
 					router,
 					pointer,
-					&camera,
+					&panel.Lens,
 					&panel.CameraFrame,
 					panel.RenderSize.x / panel.RenderSize.y,
 					geometry

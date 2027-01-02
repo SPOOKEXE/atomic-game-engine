@@ -235,13 +235,16 @@ TEST_CASE("the fused cull and bound walk answers exactly what the two separate o
 		// The box is compared for **exact** equality rather than approximately: the
 		// unions run over the same instances in the same order, so the floats have
 		// to be identical, and an `Approx` here would let a reordering through.
-		const std::vector<DrawInstance> instances{
+		std::vector<DrawInstance> instances{
 			At(Vector3{0.0f, 0.0f, -5.0f}),
 			At(Vector3{0.0f, 0.0f, 5.0f}),
 			At(Vector3{2.0f, 1.0f, -20.0f}, 1.5f),
 			At(Vector3{0.0f, 0.0f, -400.0f}),
 			At(Vector3{-3.0f, -2.0f, -8.0f}),
+			At(Vector3{0.0f, 0.0f, 0.75f}),
 		};
+		// The last stands behind the eye, and has bones that may reach before it.
+		instances.back().SkinCount = 2;
 
 		const Frustum frustum = Looking();
 
@@ -355,9 +358,111 @@ TEST_CASE("a spread-out world keeps fine shadow texels around the eye", "[graph]
 	CHECK(stepped == light);
 }
 
+TEST_CASE("a thing that falls off a world leaves the raster of the sun's map alone", "[graph][shadow]") {
+	// A character that stood on the edge of a field of balls and stepped off it made the
+	// shadow of each ball flicker: every frame of the fall fitted a wider map, and in each
+	// the edge of a shadow fell on other texels.
+	const AABB field{Vector3{-128.0f, -1.0f, -128.0f}, Vector3{128.0f, 6.0f, 128.0f}};
+	const Vector3 direction{-0.45f, -0.8f, -0.4f};
+	const auto rasters = [&](uint32_t sizes) {
+		size_t count = 0;
+		float width = 0.0f;
+		glm::vec2 phase{0.0f};
+		for (int frame = 0; frame < 120; ++frame) {
+			const float seconds = float(frame) / 60.0f;
+			const Vector3 falling{seconds * 8.0f, 4.0f - 30.0f * seconds * seconds, 136.0f};
+			const AABB world = field.Union(AABB::FromCentre(falling, Vector3{1.0f, 2.5f, 1.0f}));
+			const glm::mat4 light = FitDirectionalLight(world, direction, 2048, sizes);
+			for (const Vector3 &corner : {world.Minimum, world.Maximum}) {
+				const glm::vec3 clip = Project(light, corner);
+				CHECK(std::max({std::abs(clip.x), std::abs(clip.y), std::abs(clip.z - 0.5f) * 2.0f}) <= 1.0f);
+			}
+			// Where in its texel a fixed point of the world lies. A twentieth of a texel is
+			// far below what a shadow's soft edge shows.
+			const glm::vec2 texel = glm::vec2(Project(light, Vector3{10.0f, 0.0f, 20.0f})) * 1024.0f;
+			const glm::vec2 moved = texel - phase - glm::round(texel - phase);
+			if (TexelWidth(light) != Approx(width).epsilon(1e-5) || glm::length(moved) > 0.05f) ++count;
+			width = TexelWidth(light);
+			phase = texel;
+		}
+		return count;
+	};
+	CHECK(rasters(0) > 40);
+	CHECK(rasters(engine::graph::DIRECTIONAL_SHADOW_SIZES) <= 8);
+
+	// What that costs a map: the texels of the size above it at worst.
+	const float exact = TexelWidth(FitDirectionalLight(field, direction, 2048));
+	const float stepped =
+		TexelWidth(FitDirectionalLight(field, direction, 2048, engine::graph::DIRECTIONAL_SHADOW_SIZES));
+	CHECK(stepped >= exact * 0.999f);
+	CHECK(stepped < exact * 1.05f);
+}
+
 TEST_CASE("a small world keeps its whole-world shadow fit", "[graph][shadow]") {
 	const AABB world = AABB::FromCentre(Vector3::Zero, Vector3{30.0f, 2.0f, 30.0f});
 	const AABB domain = engine::graph::DirectionalShadowDomain(world, Vector3{200.0f, 0.0f, 0.0f});
 	CHECK(domain.Minimum == world.Minimum);
 	CHECK(domain.Maximum == world.Maximum);
+}
+
+TEST_CASE("a shadow map is asked only for what can darken it", "[graph][shadow]") {
+	using engine::graph::ShadowCasterTest;
+	const Vector3 down{0.0f, -1.0f, 0.0f};
+	// A map of 64 texels, each of two metres or a little more.
+	const AABB world = AABB::FromCentre(Vector3::Zero, Vector3{36.0f, 36.0f, 36.0f});
+	const glm::mat4 light = FitDirectionalLight(world, down, 64);
+	const float texel = TexelWidth(light) * 2048.0f / 64.0f;
+	const ShadowCasterTest any(light, 64, 0.0f), whole(light, 64, 1.0f);
+
+	CHECK(any.Casts(At({0.0f, 0.0f, 0.0f}, 0.001f)));
+	CHECK(any.Casts(At({0.0f, 5000.0f, 0.0f})));
+	CHECK(any.Casts(At({0.0f, -5000.0f, 0.0f})));
+	CHECK_FALSE(any.Casts(At({5000.0f, 0.0f, 0.0f})));
+	CHECK_FALSE(any.Casts(At({0.0f, 0.0f, -5000.0f})));
+	// Its middle is outside and a corner is not.
+	CHECK(any.Casts(At({texel * 33.0f, 0.0f, 0.0f}, texel * 2.0f)));
+
+	CHECK(whole.Casts(At({0.0f, 0.0f, 0.0f}, texel * 0.51f)));
+	CHECK_FALSE(whole.Casts(At({0.0f, 0.0f, 0.0f}, texel * 0.49f)));
+	// A pole under a sun straight above is as small as its top, and long once it
+	// lies down.
+	DrawInstance pole = At({0.0f, 0.0f, 0.0f});
+	pole.HalfExtent = {0.1f, texel * 3.0f, 0.1f};
+	CHECK_FALSE(whole.Casts(pole));
+	pole.Frame = CFrame::Angles(1.57f, 0.0f, 0.0f);
+	CHECK(whole.Casts(pole));
+	pole.Frame = CFrame::Angles(0.0f, 0.0f, 1.57f);
+	CHECK(whole.Casts(pole));
+
+	// By the eight corners of each thing, seen from the light.
+	int kept = 0, spared = 0;
+	for (int step = 0; step < 4000; ++step) {
+		const float turn = float(step) * 0.7f, away = texel * 30.0f * float(step % 97) / 96.0f;
+		const float width = 0.1f * float(1 + step % 5);
+		DrawInstance thing = At({std::cos(turn) * away, float(step % 7), std::sin(turn) * away});
+		const Vector3 at = thing.Frame.Position;
+		thing.HalfExtent = {width, texel * float(step % 11) / 8.0f, width};
+		thing.Frame = CFrame::Angles(turn, turn * 0.3f, 0.0f);
+		thing.Frame.Position = at;
+		glm::vec2 least{1.0e9f}, most{-1.0e9f};
+		for (int corner = 0; corner < 8; ++corner) {
+			const Vector3 way{
+				(corner & 1) != 0 ? thing.HalfExtent.X : -thing.HalfExtent.X,
+				(corner & 2) != 0 ? thing.HalfExtent.Y : -thing.HalfExtent.Y,
+				(corner & 4) != 0 ? thing.HalfExtent.Z : -thing.HalfExtent.Z
+			};
+			const Vector3 to = at + thing.Frame.VectorToWorldSpace(way);
+			const glm::vec2 seen = glm::vec2(light * glm::vec4(to.X, to.Y, to.Z, 1.0f)) * 32.0f;
+			least = glm::min(least, seen);
+			most = glm::max(most, seen);
+		}
+		const float across = std::max(most.x - least.x, most.y - least.y);
+		// Rounding decides at the very edge.
+		if (std::abs(across - 1.0f) < 0.001f) continue;
+		CHECK(any.Casts(thing));
+		CHECK(whole.Casts(thing) == (across > 1.0f));
+		++(across > 1.0f ? kept : spared);
+	}
+	CHECK(kept > 1000);
+	CHECK(spared > 1000);
 }

@@ -1,0 +1,53 @@
+Give the SDL GPU backend shaders for the WebGPU driver.
+
+The backend holds SPIR-V, DXBC and Metal. SDL's WebGPU driver takes WGSL only, so
+the first panel drawn in a browser had no shader and every frame after it was
+refused. Only the browser build applies this.
+
+--- a/backends/imgui_impl_sdlgpu3.cpp
++++ b/backends/imgui_impl_sdlgpu3.cpp
+@@ -430,6 +430,26 @@
+         ImGui_ImplSDLGPU3_DestroyTexture(tex);
+ }
+ 
++#ifdef SDL_GPU_SHADERFORMAT_WGSL
++// sdlgpu3/shader.vert and shader.frag, with the groups of SDL's WebGPU driver: a fragment stage starts at 2.
++static const char wgsl_vertex[] = R"(
++struct Uniforms { scale: vec2f, translate: vec2f }
++struct Varying { @builtin(position) position: vec4f, @location(0) color: vec4f, @location(1) uv: vec2f }
++@group(1) @binding(0) var<uniform> uniforms: Uniforms;
++@vertex fn main(@location(0) position: vec2f, @location(1) uv: vec2f, @location(2) color: vec4f) -> Varying {
++    let at = position * uniforms.scale + uniforms.translate;
++    return Varying(vec4f(at.x, -at.y, 0.0, 1.0), color, uv);
++}
++)";
++static const char wgsl_fragment[] = R"(
++@group(2) @binding(0) var image: texture_2d<f32>;
++@group(2) @binding(1) var image_sampler: sampler;
++@fragment fn main(@location(0) color: vec4f, @location(1) uv: vec2f) -> @location(0) vec4f {
++    return color * textureSample(image, image_sampler, uv);
++}
++)";
++#endif
++
+ static void ImGui_ImplSDLGPU3_CreateShaders()
+ {
+     // Create the shader modules
+@@ -472,6 +492,17 @@
+         fragment_shader_info.code = dxbc_fragment;
+         fragment_shader_info.code_size = sizeof(dxbc_fragment);
+     }
++#ifdef SDL_GPU_SHADERFORMAT_WGSL
++    else if (strcmp(driver, "webgpu") == 0)
++    {
++        vertex_shader_info.format = SDL_GPU_SHADERFORMAT_WGSL;
++        vertex_shader_info.code = (const Uint8*)wgsl_vertex;
++        vertex_shader_info.code_size = sizeof(wgsl_vertex) - 1;
++        fragment_shader_info.format = SDL_GPU_SHADERFORMAT_WGSL;
++        fragment_shader_info.code = (const Uint8*)wgsl_fragment;
++        fragment_shader_info.code_size = sizeof(wgsl_fragment) - 1;
++    }
++#endif
+ #ifdef __APPLE__
+     else
+     {

@@ -12,6 +12,8 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <cstddef>
+
 namespace engine::ecs {
 	class Store;
 }
@@ -41,6 +43,12 @@ namespace engine::physics {
 	// bodies it slept with wake when the next step begins, as they do for every
 	// operation below that says it wakes.
 	bool SetSleeping(ecs::Store &store, ecs::Entity body, bool sleeping);
+
+	// Wakes every sleeping body whose own pull is no longer the one it fell asleep under:
+	// its `GravityController` was made, turned, moved or taken away. Before gravity.
+	//
+	// @return How many it woke.
+	size_t WakeTurnedGravity(ecs::Store &store);
 
 	// Sets a simulated body's linear velocity and wakes it. Static bodies and
 	// non-finite values are refused. On the root of a standing character the part
@@ -84,11 +92,6 @@ namespace engine::physics {
 	// against it wake.
 	bool Teleport(ecs::Store &store, ecs::Entity body, const core::CFrame &frame);
 
-	// Has a change to a dynamic body's mass, density or collider felt at once.
-	// Every step weighs the bodies it moves, so all this does is wake one that is
-	// asleep.
-	bool RebuildMass(ecs::Store &store, ecs::Entity body);
-
 	// Replaces a dynamic body's persistent world-space force in newtons. A
 	// nonzero load wakes it; zero clears without waking. The load is applied once
 	// per completed physics step until changed.
@@ -98,10 +101,4 @@ namespace engine::physics {
 	// A nonzero load wakes it; zero clears without waking. The load is applied
 	// once per completed physics step until changed.
 	bool SetAppliedTorque(ecs::Store &store, ecs::Entity body, const core::Vector3 &torque);
-
-	// Wakes loaded dynamic bodies, applies `RigidBody` linear and angular
-	// damping as drag, then adds their persistent forces and torques to
-	// velocities for one physics step. Pipeline ownership calls this
-	// immediately before integration.
-	void ApplyPersistentLoads(ecs::Store &store);
 }

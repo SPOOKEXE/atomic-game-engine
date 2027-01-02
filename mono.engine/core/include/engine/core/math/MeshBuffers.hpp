@@ -42,6 +42,10 @@ namespace engine::core::math::mesh {
 	// iterations over 25k vertices is still a few milliseconds.
 	inline constexpr uint32_t MAX_SMOOTH_ITERATIONS = 256;
 
+	// The most cubes deep `Depth` marches from one vertex, for the same reason:
+	// an endless `limit`, or a cube too small to advance by, refuses.
+	inline constexpr double MAX_DEPTH_STEPS = 65536.0;
+
 	// Quads between consecutive rings of `sides` vertices.
 	bool BandsInto(Bytes indices, uint32_t rings, uint32_t sides, bool closed);
 
@@ -171,7 +175,9 @@ namespace engine::core::math::mesh {
 	// march begins `starts[v]` along the ray; a start at `limit` (as f32)
 	// skips it.
 	// Writes f32 depth + inset per vertex, `limit` + inset where nothing is
-	// hit. Everything runs in doubles in the order of the equivalent Luau.
+	// hit. Refuses when `limit` is more than `MAX_DEPTH_STEPS` cubes away or the
+	// triangles touch over two million cubes. Everything runs in doubles in the
+	// order of the equivalent Luau.
 	//   positions, normals  f32 x, y, z per vertex
 	//   triangles           u32 a, b, c per triangle
 	//   starts              f32 per vertex

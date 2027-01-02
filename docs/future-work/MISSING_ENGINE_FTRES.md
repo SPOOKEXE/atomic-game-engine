@@ -64,7 +64,7 @@ Two especially important limits:
    movement inputs, and retains visual correction for smoothing. The remaining gap is a shared,
    player-independent capsule and movement-mode simulation with richer
    collision-aware parity. The existing rewind helper retains positions, not
-   complete historical combat hitboxes. The Arena example (`mono.engine/examples/assets/scripts/Arena.luau`)
+   complete historical combat hitboxes. The Arena example (`builtin_demos/Arena/Arena.luau`)
    explicitly resolves shots against current physics state.
 2. The raytrace shader (`mono.engine/resources/shaders/raytrace.comp`) marches
    the visible depth buffer. The global-illumination shader (`mono.engine/resources/shaders/global-illumination.comp`)
@@ -107,7 +107,7 @@ specific game, follow the genre table later in this document instead.
 | 7 | [P01: solved general constraints](#p01-solve-the-existing-generic-constraints) | Physics games, vehicles, ragdolls | L | Makes existing authored joint data do useful runtime work. |
 | 8 | [R03: material graph](#r03-material-graphs-instances-and-permutation-control) | Artists across genres | L | Makes existing shader support practical without hand-authoring every GLSL program. |
 | 9 | [G04: team vision](#g04-team-vision-fog-of-war-and-gameplay-relevance) | MOBAs, RTS games, tactical shooters | M/L | Connects game visibility to authoritative information disclosure. |
-| 10 | [R01: baked lighting and probes](#r01-baked-lighting-reflection-probes-and-a-deliberate-gi-path) | Indoor shooters, RPGs, low-end clients | L | Offers controllable indirect light without starting with a full real-time GI system. |
+| 10 | [R01: baked lighting and probes](#r01-baked-lighting-reflection-probes-and-a-deliberate-gi-path) | Indoor shooters, RPGs, low-end clients | L | Bounced light, baked light probes and reflection probes are built. Probes that stream with a world are what is left. |
 | 11 | [W02: world cell streaming](#w02-world-cell-streaming-with-explicit-activation) | Open worlds, MMOs, survival games | XL | Needs lifecycle and content contracts, not just distance culling. |
 | 12 | [W07: multiplayer fault and load scenes](#w07-repeatable-multiplayer-fault-scenes-and-load-profiles) | All multiplayer development | M/L | Proves the features together under latency, churn, and content pressure. |
 
@@ -115,13 +115,10 @@ specific game, follow the genre table later in this document instead.
 
 ### G01. Character intent, shared movement, and prediction parity
 
-P1. Extension and planned. Owners: [character runtime](../system-plans/characters/runtime.md)
-and [input system](../system-plans/input-system.md).
-
-The character plan also defines player-independent NPC characters, player roster
-and possession ownership, and the lease boundary between a human driver and AI.
-The [navigation and AI plan](../system-plans/navigation-ai-system.md) specifies the
-correlated named-action request and acknowledgement seam.
+P1. Built: one intent row for players, bots, scripts and replays, possession, driver
+leases, the capsule sweep and the replay of inputs. See
+[CHARACTERS.md](../engine/CHARACTERS.md). Named action requests and their answers are
+open in the [characters plan](../system-plans/characters.md#intent-actions).
 
 The native client already predicts movement, reconciles authoritative state,
 replays unconfirmed move inputs, and retains visual correction for smoothing.
@@ -158,7 +155,7 @@ matters to actual gunplay.
 ### G03. Reusable abilities, attributes, effects, and gameplay cues
 
 P1 for MOBAs, RPGs, and hero shooters. Extension; a complete shared contract was
-not found. Existing MagicCore examples (`mono.engine/examples/assets/scripts/libraries/MagicCore`)
+not found. Existing MagicCore examples (`builtin_demos/shared/libraries/MagicCore`)
 already implement substantial spell, projectile, and status-effect behaviour.
 
 Extract only the reusable needs: typed attributes, resource costs, cooldowns,
@@ -243,8 +240,8 @@ provide useful references for state inspection and candidate scoring.
 
 ### G08. Animation graphs, masks, synchronisation, and event markers
 
-Planned in [characters/animation.md](../system-plans/characters/animation.md):
-markers, masks, additive layers, sync groups, Luau animation graphs and the default controllers.
+Built: see [CHARACTERS.md](../engine/CHARACTERS.md#tracks). Named rig masks, other additive
+references and node editing are open in the [characters plan](../system-plans/characters.md#animation).
 
 ### G09. Retargeting, procedural rig controls, and avatar deformation
 
@@ -282,17 +279,10 @@ live spectating. Use this to inspect G02 and G04 before building a broadcast UI.
 
 ### P01. Solve the existing generic constraints
 
-P1. Extension and planned: [physics expansion](../system-plans/physics-expansion.md).
-
-The saved, script-visible six-axis constraint (`mono.engine/scene/include/engine/scene/Constraints.hpp`)
-is not currently solved. Connect it to the existing contact/impulse pipeline,
-including limits, drives, break thresholds, sleeping, and assembly ownership.
-Unify the relevant weld path as the plan specifies.
-
-First useful slice: a hinged door, driven sliding platform, pendulum, and
-breakable joint all interact with ordinary bodies. Inspect impulses and limit
-error. This is a better foundation for physical gameplay than independently
-adding a vehicle solver and a ragdoll solver.
+Done. Every `Constraint` is a row of the same solve as the contacts, with limits, motors and
+servos, break thresholds, sleep and welded assemblies. Long chains and nets hold, because
+the bodies that joints connect are solved as one system. See "The solver" in
+[How physics works](../engine/PHYSICS.md), and the `JointChainStress` example world.
 
 ### P02. Contact policies and complete physical events
 
@@ -307,24 +297,22 @@ edit, a destroyed body, a disabled collider, a streamed-out part and a teleport
 each end a contact exactly once. Queries use the same groups as the solver and
 can ask for a camera, an aim or a movement.
 
-See "Collision groups and filtering", "Triggers and contact events" and
-"Materials and contact rules" in the
-[physics plan](../system-plans/physics-expansion.md), and the `ContactRules`
-example world.
+See "Collision" in the [Physics skill](../../skills/atomic-physics/SKILL.md), and the
+`ContactRules` example world.
 
 ### P03. Complete fast-body collision and batched world queries
 
 Done. Exact first-hit and all-hit casts for every convex shape and compounds,
 overlaps, nearest points, one filter for C++ and scripts, explicit truncation, and
 batches of rays, casts and overlaps that answer exactly what the single calls answer.
-`just batch-query-bench` compares the two.
+`just bench suite.engine.physics.bench.batch-queries` compares the two.
 
 `BasePart.CollisionDetection` sets how a body is checked between steps: `Discrete`,
 `Swept` (the default) or `Continuous`, which solves impacts where they happen inside
 the step. `mono.complexsims/suites/physics/tests/e2e/ContinuousCollision.cpp` holds a fast projectile against
 a thin moving blocker and a rotating body, and the `CollisionModes` example world
 shows the three side by side. Missed contacts and costs are in
-"Continuous collision detection" in the [physics plan](../system-plans/physics-expansion.md).
+"Fast bodies" in [How physics works](../engine/PHYSICS.md).
 
 ### P04. Vehicles and physical character rigs
 
@@ -346,9 +334,9 @@ Vehicles and ragdolls are built: a car of ordinary parts with `WheelConstraint`s
 and a `VehicleController`, driven through one lease by a seated player, a bot, a
 script or a replay; whole-assembly ownership the server judges and takes back;
 and a `RagdollController` that makes a character go limp on the shared solver and
-get up where there is room. `DrivingRange.luau` shows both. What they miss is in
-"Vehicles" and "Character ragdolls" in the
-[physics plan](../system-plans/physics-expansion.md). Buoyancy is not built.
+get up where there is room. `DrivingRange.luau` shows both. What they miss is in the
+[physics plan](../system-plans/physics.md). Parts float through `WaterBody` and
+`Buoyancy`, see [WATER.md](../engine/WATER.md).
 
 ### P05. Bounded destruction and breakable assemblies
 
@@ -385,18 +373,13 @@ systems should supply inputs where appropriate.
 
 ### R01. Baked lighting, reflection probes, and a deliberate GI path
 
-P1/P2. Extension; a complete light-baking/probe workflow was not found. Existing
-ambient estimates and portal radiance should remain explicitly described.
+P1/P2. Diffuse light is there: `LightProbeVolume` is baked in Studio and lights
+what stands and what moves, `ReflectionProbe` gives what shines the room it is in,
+and `Lighting.BouncedLight` traces the picture. See
+[BOUNCED_LIGHT.md](../engine/BOUNCED_LIGHT.md). Existing ambient estimates and
+portal radiance should remain explicitly described.
 
-Start with baked indirect lighting for static geometry and sampled lighting for
-moving characters. Add authored reflection probes and predictable blending.
-Offer bake diagnostics, invalidation, streaming ownership, and clear limitations
-for moving/emissive objects. Decide later whether dynamic GI needs probes,
-distance fields, or geometry tracing.
-
-First useful slice: an indoor room with an off-screen coloured bounce source
-and a character walking from outside to inside. Compare against a reference
-capture and inspect leaks. Unity's [Adaptive Probe Volumes](https://docs.unity3d.com/Manual/urp/probevolumes-concept.html)
+Open: probes that belong to a streamed cell and come and go with it. Unity's [Adaptive Probe Volumes](https://docs.unity3d.com/Manual/urp/probevolumes-concept.html)
 and Godot's [GI comparison](https://docs.godotengine.org/en/stable/tutorials/3d/global_illumination/introduction_to_global_illumination.html)
 show why several lighting tiers can be useful.
 
@@ -433,35 +416,42 @@ Extend the existing compiler/library rather than adding another shader path.
 
 ### R04. Projected decals and mesh-particle effect authoring
 
-P2. Extension and planned: [VFX system](../system-plans/vfx-system.md). Face-bound
+P2. Built, with a graph editor still planned: [visual effects plan](../system-plans/vfx.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
-Add pooled world-projected decals with receiver layers, depth/normal fading,
-bounded lifetime, and PBR channels where supported. These support bullet holes,
-scorches, footprints, puddles, and MOBA area indicators. Extend effect authoring
-with mesh-particle outputs and coordinated events as separate useful slices.
+Projected decals are built: `ProjectedDecal` and its `Stamp` pool, with the rules
+for transparent receivers, mirrors, portals, moving parts and characters in the
+[guide](../engine/PROJECTED_DECALS.md). They were studied against Godot's
+[projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html).
 
-First useful slice: repeated impacts on curved geometry with a hard pool limit;
-transparent receivers and portals have an explicit policy. Godot documents
-[projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html);
-Unity's [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
+Mesh particles and coordinated events are built: `ParticleEmitter.Mesh`, and
+`VisualEffect` with its `EffectEvent` rows and Studio's Effect Timeline. See
+[Effects](../engine/EFFECTS.md). `ParticleEmitter2D` does the same for the
+[interface](../engine/INTERFACE_PARTICLES.md).
+
+What remains is authoring by graph, which the plan describes. Unity's
+[VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
 is an authoring reference, not evidence that Atomic lacks GPU particles.
 
 ### R05. HLOD, impostors, and foliage authoring
 
-P2. Extension. Automatic mesh LOD, resident cluster pages, GPU selection, and
-occlusion already exist. The remaining workflow is aggregation and residency
-across large authored regions, plus vegetation authoring.
+P2. Extension. Foliage, its brush, impostors and proxies for unloaded cells are built:
 
-Generate region proxies, merged material atlases or impostors, foliage
-placements, and stable transitions. Keep distant visual proxies separate from
-collision, AI, and replication fidelity. Add wind and interaction only through
-the existing field inputs where they fit.
+- `FoliageField` draws plants by the hundred thousand with wind, culled on the GPU,
+  and Studio paints them. See [Foliage](../engine/FOLIAGE.md).
+- Bake proxies merges each streamed cell, and each block of 64, into one coarse mesh
+  with one picture that shows while the cells are not loaded. Collision, AI and
+  replication do not read it. See [HLOD](../engine/HLOD.md), which has the forest
+  and village measured: triangles, draws, memory and popping.
+- Past their simplest mesh, plants and parts with automatic LOD are drawn as one
+  square made on the device, which turns with the viewer. A mesh it does not look
+  like keeps its simplest level. See [Impostors](../engine/IMPOSTORS.md).
 
-First useful slice: a forest and village remain visible when their detailed
-cells are unloaded. Measure draw/instance work, residency, and visible popping.
-Unreal's [World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine)
-shows a distinct benefit beyond per-mesh triangle reduction.
+The comparison was Unreal's
+[World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine).
+
+What remains is a smaller proxy: it is about 1 MiB a cell without block compressed
+pictures.
 
 ### R06. View-driven mip residency before virtual texturing
 
@@ -475,6 +465,10 @@ bounded uploads, eviction, and prewarming. Begin with ordinary mip streaming.
 Introduce sparse tiled virtual textures only if terrain/material scale needs
 them and backend support justifies the added machinery.
 
+For the ground this was measured on 2026-12-23, and virtual texturing was not built.
+The numbers, and when to look again, are in
+[Smooth terrain](../engine/SMOOTH_TERRAIN.md#virtual-texturing-was-measured-and-not-built).
+
 Prove rapid travel through a textured town under a fixed GPU memory budget,
 including a second camera and a teleport. Inspect requested versus resident
 detail and upload spikes. References: Unity's [mipmap streaming](https://docs.unity3d.com/Manual/TextureStreaming.html)
@@ -482,20 +476,21 @@ and Unreal's [virtual texturing](https://dev.epicgames.com/documentation/en-us/u
 
 ### R07. Temporal upscaling and frame-budget quality control
 
-P2. Extension. Temporal AA, motion-vector features, history, reduced-size
-resources, and GPU measurements already provide parts of the foundation.
+P2. Upscaling is done; the frame-budget control is not.
 
-Add separate render/display resolutions, deliberate history invalidation,
-disocclusion handling, reactive treatment of transparent effects, and an
-upscaler adapter. Dynamic resolution needs a stable GPU-time controller and
-minimum quality bounds. Keep UI at display resolution and handle portal and
-multi-viewport histories independently.
+The `upscale` node splits a view into a drawn size and a shown size, with the
+engine's own temporal upscaler, its own network, FSR 1, FSR 2.2.1 or, in a build with NVIDIA's SDK, DLSS. The `velocity` node gives it
+the motion of the camera and of parts that moved, posed or deformed. Each view
+keeps its own history, which starts over after a cut, a teleport or a resize.
+Translucent effects count as reactive, and the interface stays at display size.
+[RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+errors, and why Intel XeSS cannot run here. Players, servers and games choose the
+upscaler, the drawn size and the target. The shipped
+frames `RasterUpscaled`, `RayTracedPerformance`, `RayTracedQuality` and `PathTraced` all use it.
 
-First useful slice: moving foliage, thin geometry, particles, a camera cut,
-and a resize. Compare image sequences, latency, and frame time against native
-resolution. Unreal's [Temporal Super Resolution](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)
-documents this as a complete temporal workflow. No particular vendor upscaler
-or licensing arrangement is assumed here.
+Still missing: a controller that picks the scale from measured device time, with a
+smallest allowed quality. It needs a time that does not follow the card's power
+saving, which moves the same pass by up to fifteen times.
 
 ### R08. Real geometry ray queries and reference path tracing
 
@@ -515,15 +510,32 @@ same arrays and find the same hit.
 - `TraceReference` (`raytrace/PathTracer.hpp`) and the `reference-trace` node draw
   the reference picture: diffuse and GGX surfaces under the sun, point, spot,
   emissive and sky light. Emissive and sky light are sampled both from the light and
-  from the surface and weighed together. It starts again only when
+  from the surface and weighed together. Plants are in it leaf by leaf, in a scene that
+  lasts as long as the picture is drawn. It starts again only when
   something it shows changed, and stops at a noise or sample target that
   `ReferenceStateOf` reports. One seed gives one picture.
-- The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
+- The reference is drawn in pieces, so that it never holds the device for long. A piece
+  is some of the picture's 8 by 8 tiles, scattered over it. The first piece is one tile,
+  and later ones grow while the device's own clocks say they stay under
+  `most-milliseconds` (4 by default, 15 at most). A piece over 15 ms makes the next one
+  smaller. When the smallest piece takes that long, the picture stops with an error that
+  names the time and the scene. On a processor that draws, where no desktop waits for the
+  piece, that takes 5 s. However it is cut, a picture of as many samples is the
+  same to the bit. Nothing is traced while the scene is still arriving.
+- The mirror room of the `Lighting` demo shows an object behind the camera in a mirror, a shadow
   cast from outside the view and colour carried between walls. Tests hold each of
   these, a white furnace, the trees against brute force, and the picture against
   the rasteriser where light arrives straight.
 
-`just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
+- The `ray-trace` and `path-trace` nodes (`raytrace/RayLighting.hpp`) use the same
+  trees and paths in real time. Four frames ship with the engine and are picked with
+  `Lighting.RenderingProfile`, `--rendering-profile` or Studio. What they trace is
+  thinned by distance and held to a budget of triangles, and foliage enters as boxes of
+  haze, which holds over 131,072 things on sixteen kilometres.
+  [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+  errors against the reference.
+
+`just bench suite.engine.render.bench.ray-trace`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
 each of two runs on a machine busy with other builds:
 
 | Work | Time |
@@ -535,11 +547,13 @@ each of two runs on a machine busy with other builds:
 | 65,536 nearest hits on the device, asked to answered | 2.2 to 2.8 ms |
 | Reference picture, 640 by 360, three bounces | 1.0 ms a sample |
 
-What it leaves out: portals, particles, fog, bending through glass, authored
+What it leaves out: portals, particles, fog, light focused by glass, authored
 surface shaders, device-only deformers and parallax are not traced. It samples at
 most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
 energy at grazing angles. The rasteriser's highlights are not energy conserving,
-so only its diffuse light is comparable. A Nanite-like geometry system stays a
+so only its diffuse light is comparable. The real-time nodes light opaque surfaces
+and glass, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
+`path-trace`. The `Raytrace` properties of `Lighting` set them for a world. A Nanite-like geometry system stays a
 separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw
@@ -581,25 +595,21 @@ is a useful API reference and explicitly warns about immediate synchronisation.
 
 ### C02. Simulation and animation levels of detail
 
-Planned in [characters/runtime.md](../system-plans/characters/runtime.md#simulation-lod)
-and [characters/animation.md](../system-plans/characters/animation.md#animation-lod).
+Built: see [CHARACTERS.md](../engine/CHARACTERS.md#tiers). Budgets for each world and
+throttling by screen size are open in the [characters plan](../system-plans/characters.md#simulation-tiers).
 
 ### C03. Reusable graph assets, versioning, and live replacement
 
-P2. Extension. Typed documents, validation, execution, and graph editors already
-exist. A complete cross-asset subgraph/version/override workflow was not found.
+P2. Extension. Render graphs have it since v0.28: typed ports, parameters,
+versions with migrations, content revisions, published copies, errors at the
+source node, and replacement that keeps the last working frame. See
+[the render graph guide](../engine/RENDER_GRAPH.md#subgraphs-as-assets).
 
-Add reusable subgraphs with named typed ports, immutable asset revisions,
-instance parameters, migrations, diagnostics mapped to the source node, and
-transactional replacement. Define retained-state/history compatibility before
-swapping a live graph. Reuse existing document, validation, and editor
-infrastructure where compatible. Keep domain execution and timing rules
-explicit; audio, image baking, and frame scheduling need different contracts.
-
-First useful slice: two effects use one authored subgraph. Update it, show the
-affected instances, and reject an incompatible update without losing the
-previous working output. Do not turn this into a universal gameplay language
-before material/VFX/behaviour users establish their actual common needs.
+Material, image and audio graphs do not. Give them the same words once two of
+their users need one shared subgraph. Keep domain execution and timing rules
+explicit; audio, image baking, and frame scheduling need different contracts. Do
+not turn this into a universal gameplay language before material/VFX/behaviour
+users establish their actual common needs.
 
 ### C04. Physical GPU queue overlap and parallel recording
 
@@ -660,7 +670,7 @@ P2; P1 for a terrain-centred game. Extension and planned:
 [terrain system](../system-plans/terrain-system.md).
 
 Saved `Workspace.Terrain` data and the scripted
-`mono.engine/examples/assets/scripts/libraries/TerrainCore`/TerrainRuntime (`mono.engine/examples/assets/scripts/libraries/TerrainRuntime/init.luau`)
+`builtin_demos/shared/libraries/TerrainCore`/TerrainRuntime (`builtin_demos/shared/libraries/TerrainRuntime/init.luau`)
 already provide height fields, chunked greedy box generation, edits, pooled
 parts, and staged rebuilds. The larger gap is a reusable landscape asset and
 Studio workflow with terrain-specific mesh/collision outputs, seams, material
@@ -675,8 +685,8 @@ rendering, networking, and asset placement.
 
 ### W02. World cell streaming with explicit activation
 
-P1 for MMOs/open worlds. Extension and planned:
-[world streaming](../system-plans/world-streaming.md).
+P1 for MMOs/open worlds. Cells are built:
+[world streaming](../engine/WORLD_STREAMING.md).
 
 Asset delivery, interest filtering, multiple worlds, portals, and chunk indexes
 are real foundations. Add cell manifests, staged load/activate/deactivate,
@@ -788,7 +798,8 @@ advertise an MMO player capacity from an empty-world connection test.
 
 ### U01. Project-owned gameplay actions and device profiles
 
-P1/P2. Extension and planned: [input system](../system-plans/input-system.md).
+P1/P2. Built in v0.28 ([guide](../engine/INPUT_ACTIONS.md)). The text below is the proposal
+it came from. What is still open: [input plan](../system-plans/input.md).
 
 Raw devices, IME, GUI actions, and named `ContextActionService` callbacks
 already exist. Add serialisable typed game actions, contexts, composite axes,
@@ -803,7 +814,7 @@ samples rather than introducing a second movement input path.
 
 ### U02. Audio effects, spatial filtering, and acoustic zones
 
-P2. Extension and planned: [audio system](../system-plans/audio-system.md).
+P2. Extension and planned: [audio](../system-plans/audio.md).
 
 The current graph has Player, Fader, Emitter, Bus, and Output nodes. Extend it
 with filters, sends, reverb, limiting, ducking, voice prioritisation, and
@@ -834,7 +845,7 @@ For video, prove a seek past the part that has arrived and bounded residency.
 ### U04. Camera rigs, sequences, and cinematic authoring
 
 P2. Extension and planned:
-[camera/cinematics](../system-plans/camera-and-cinematics.md).
+[camera and feel](../system-plans/camera-and-feel.md).
 
 Follow cameras, first-person modes, portal views, and scripted cameras already
 exist. Add reusable rigs, blending, rails, target framing, shake channels, and
@@ -849,7 +860,7 @@ cinematic timeline the required way to implement ordinary gameplay.
 
 ### U05. VR views, tracked controllers and bodies, and calibration
 
-P2/P3. Planned in the [VR system plan](../system-plans/vr-system.md). This is a
+P2/P3. Planned in [VR and body devices](../system-plans/vr-and-devices.md). This is a
 proposal, with Rift S as a requested validation target rather than confirmed
 runtime support.
 

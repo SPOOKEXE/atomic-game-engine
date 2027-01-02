@@ -20,8 +20,8 @@ cmake -S "$root" --preset "$preset" > /dev/null
 cmake --build "$build" --target client
 
 client="$build/client/client"
-scene="$build/assets/examples/scripts/Interface.luau"
-text_scene="$build/assets/examples/scripts/UiTextVisual.luau"
+scene="$build/assets/examples/Interface/Interface.luau"
+text_scene="$build/assets/examples/UiTextVisual/UiTextVisual.luau"
 if [ ! -x "$client" ]; then
 	echo "no client at $client" >&2
 	exit 1

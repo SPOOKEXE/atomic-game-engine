@@ -35,11 +35,12 @@ namespace engine::render::detail {
 			   target.Lifetime == graph::ResourceLifetime::Transient && (colour || sampledImages) &&
 			   (source.Format == target.Format || (HoldsLight(source.Format) && HoldsLight(target.Format))) &&
 			   source.Width == target.Width && source.Height == target.Height &&
-			   source.Divisor == target.Divisor && source.Access == target.Access && source.Samples == 1 &&
-			   target.Samples == 1 && source.Depth == 1 && target.Depth == 1 && source.Layers == 1 &&
-			   target.Layers == 1 && source.FirstMip == 0 && target.FirstMip == 0 && source.MipCount == 1 &&
-			   target.MipCount == 1 && source.ColourSpace == target.ColourSpace &&
-			   source.AlphaSpace == target.AlphaSpace && source.Owner == target.Owner;
+			   source.Divisor == target.Divisor && source.ViewScale == target.ViewScale &&
+			   source.Access == target.Access && source.Samples == 1 && target.Samples == 1 &&
+			   source.Depth == 1 && target.Depth == 1 && source.Layers == 1 && target.Layers == 1 &&
+			   source.FirstMip == 0 && target.FirstMip == 0 && source.MipCount == 1 && target.MipCount == 1 &&
+			   source.ColourSpace == target.ColourSpace && source.AlphaSpace == target.AlphaSpace &&
+			   source.Owner == target.Owner;
 	}
 
 	inline graph::ResourceId IdentityPort(const graph::Node &node, bool write) {

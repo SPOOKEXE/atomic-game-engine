@@ -29,21 +29,6 @@ namespace engine::world {
 		}
 	}
 
-	const char *Describe(PlacementAction action) {
-		switch (action) {
-		case PlacementAction::Place:
-			return "place";
-		case PlacementAction::Spawn:
-			return "spawn";
-		case PlacementAction::Wait:
-			return "wait";
-		case PlacementAction::HoldDown:
-			return "hold-down";
-		}
-		// No default label, so adding an action is a compiler warning here.
-		return "?";
-	}
-
 	Placement DecidePlacement(const PlacementInputs &world, std::span<const PlacementHost> hosts) {
 		if (world.Losses >= world.LossLimit) {
 			return {PlacementAction::HoldDown, {}};

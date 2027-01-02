@@ -73,8 +73,7 @@ namespace engine::deform::detail {
 		const size_t n = system.Positions.size();
 		Pairs.clear();
 		Corners.clear();
-		// A sleeping particle meets no shape (cloth-pieces.md PS13), nor do
-		// its links and faces.
+		// A sleeping particle meets no shape, nor do its links and faces.
 		const std::vector<uint8_t> &asleep = system.Asleep;
 		auto awake = [&](uint32_t p) { return asleep.empty() || !asleep[p]; };
 		if (surface) {

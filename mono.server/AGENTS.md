@@ -55,6 +55,9 @@ because `replication` may not link `scene`. The rules live in `scene`; this is p
   sends a position or a hit result, and shots are cast against the server's current state with no lag compensation.
 - Two limits can turn a player away: `Options::MaximumClients` when it asks for a player and `Players.MaxPlayers` in the
   world. Keep the warning on the second, or somebody sits connected to a world they can never enter.
+- `AdmitFresh` numbers a player by the key its client proved (`game::UserIdOf`). Games save under that number, so never
+  give two live players the same one. Somebody back on a new connection waits in `Returning` until the old one is
+  settled.
 - The transport holds `MaximumClients + MaximumViewers`. A viewer is a client with no player, looking in through a
   wormhole in another world, and must never take a player's place.
 - A client that says `Approach` first is sent what is near the wormholes to other worlds and no more: `ViewerRegion` in a
@@ -72,6 +75,8 @@ ephemeral one and logs it.
 - `Initialise` builds worlds, then listens, announces, opens the store and starts the relay. `BeginServingContent` takes
   collision shapes and root motion from the store before it gives the store and manifest away, and pushes them into
   worlds already built.
+- `demoassets/` names come from the server's own files on every simulated world, with or without a store
+  ([guide](../docs/engine/DEMO_ASSETS.md)). It never sends them to a client.
 - `server.content-mode` is `relay` by default, which hands out no endpoint. `redirect` gives clients origins and a grant.
 - `ContentRelay` limits each client on the server's side, because a limit in the client is one a hostile client does not
   run. Its counters stay apart: refused, rate-limited and full are different incidents.
@@ -83,6 +88,10 @@ ephemeral one and logs it.
 - `just stress` reads the `tick ms` log line. Keep its form.
 - Control tools are registered as hooks in `ControlHooks.cpp`. `engine_info` here is this program's own row, so do not
   also add the shared one. `host_link` and `host_players` fail with a message when the server is not listening.
+- `--graph` and the control tool `frame_statistics` share `FrameProfiler`. Only the driver reads its keys: a child host
+  has the same terminal. Reports cover this process alone.
+- `followUpdates` in `Server::Run` is the only place that switches `core::DeltaProfile`. A new reader of it adds its
+  wish there: one that switched it off for itself would take it from the others.
 
 ## Hosts in other processes
 
@@ -100,9 +109,25 @@ When a host dies, its worlds return elsewhere from the last checkpoint
 ([`world`](../mono.engine/world/AGENTS.md) has placement). The game has to know that:
 
 - Scripts run again from their first line on a restored world and must look for what is already there.
-- Everything since the checkpoint is gone. A body that left through a portal in that time exists in both worlds.
+- Everything since the checkpoint is gone. A body that left through a portal in that time exists in both worlds. One that
+  went from shard to shard of a split world does not: the driver's transfer log puts the shard right.
 - The portal journal is under that host's own `--datastore-root`, so a transfer open on the dead host is ended and not
   resumed.
+
+## Split worlds
+
+`--split-world` runs one world as several shards ([guide](../docs/engine/SPLIT_WORLDS.md)).
+
+- A server that listens serves one shard, so with `--listen` every shard but the home shard is a `--remote-world`.
+- The home shard makes every character (`scene/streaming/ShardBirths.hpp`). While a player is there for one, the shard that
+  serves their client keeps it and sends it nothing: ask `scene::IsBeingBorn` before you let a client go.
+- A host that got no Begin for two seconds drops its clients: the world may be running elsewhere.
+- `ServerCrossings.cpp` lets a player's client follow them to another shard, as `game/ShardFollow.hpp` draws it. The border
+  holds a player until their client is ready there. Ask `scene::IsHere`, never `Alive`, whether a player is in this shard.
+- `shard_status` and `shard_move_cell` are in `ControlShards.cpp`. `ServerShards.cpp` has the checks at start.
+- `--shard-budget` lets the driver move cells by itself. Without it no shard measures its cells.
+- `--record` goes to one host and holds its shard. `--replay` runs that alone and without `--split-world`.
+- Scripts and clients read the world's name, never a shard's. `Server::ServerInstanceOf` is the place that says so.
 
 ## Shutdown order
 

@@ -84,6 +84,11 @@ namespace cdn {
 		// with it.
 		bool Alone = false;
 
+		// Assets of different partitions never share a group, whatever their
+		// affinity. A phone that downloads its own copy of a texture must not be
+		// sent the desktop copy, or the plain one it replaces, along with it.
+		uint32_t Partition = 0;
+
 		// When the player needs it; lower is sooner. A group takes the lowest
 		// priority among its members, because a group is wanted as soon as its
 		// most urgent member is.

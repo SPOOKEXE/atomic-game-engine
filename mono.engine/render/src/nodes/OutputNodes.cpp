@@ -8,6 +8,7 @@
 // is deliberately not here: `ViewRecording::Finish` records it after this node,
 // so a graph preview or an authored capture holds only the game image.
 
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/DoorwayImage.hpp"
@@ -62,7 +63,7 @@ namespace engine::render {
 		target.cycle = true;
 		SDL_GPUDepthStencilTargetInfo z{};
 		z.texture = depth.Texture;
-		z.clear_depth = 1;
+		z.clear_depth = SceneDepth::EMPTY;
 		z.load_op = SDL_GPU_LOADOP_CLEAR;
 		z.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		z.cycle = true;
@@ -71,7 +72,7 @@ namespace engine::render {
 		const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 		SDL_SetGPUViewport(pass, &viewport);
 		if (Prepared.DrawInterface && Input.GameInterfaceHook) {
-			const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
+			const auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 			Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
 				WorldInterfaceCapture{
 					Live.Command,
@@ -290,7 +291,7 @@ namespace engine::render {
 		interfaceTarget.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		interfaceTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		interfaceTarget.store_op = SDL_GPU_STOREOP_STORE;
-		interfaceTarget.cycle = true;
+		interfaceTarget.cycle = State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &interfaceTarget, 1, nullptr);
 		if (pass == nullptr) return false;
 		if (!drawInterface) {
@@ -618,6 +619,7 @@ namespace engine::render {
 				preview.Route.Slot != Input.TargetSlot) {
 				continue;
 			}
+			ENGINE_PROFILE_CAT("draw resource preview", core::ProfileCategory::Render);
 			graph::ResourceId resource;
 			for (uint32_t value = 1; value <= Prepared.Pipeline->Graph.ResourceCount(); value++) {
 				const graph::ResourceId candidate{value};
@@ -667,14 +669,20 @@ namespace engine::render {
 				info.layer_count_or_depth = 1;
 				info.num_levels = 1;
 				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-				writeTexture = gpu::CreateTexture(State->Device, &info);
+				writeTexture = gpu::TakeTarget(State->Device, &info);
 				if (writeTexture == nullptr) {
 					continue;
 				}
 				preview.Slots.Made(writeSlot, previewWidth, previewHeight);
 			}
 			const Impl::NamedTexture target{writeTexture, previewWidth, previewHeight, State->ColourFormat()};
-			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
+			// As it is stored, a scene's depth is black but for what is close to the camera.
+			const scene::Camera &lens = Prepared.DrawCamera;
+			const float depthShare =
+				!IsSceneDepth(*Prepared.Pipeline->Graph.FindResourceDesc(resource), source) ? 0.0f
+				: lens.Projection == scene::CameraProjection::Perspective ? lens.NearPlane / lens.FarPlane
+																		  : -1.0f;
+			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum, depthShare)) {
 				preview.Slots.Publish(writeSlot);
 				preview.Refresh = false;
 			}
@@ -692,14 +700,23 @@ namespace engine::render {
 		const Impl::NamedTexture target =
 			Prepared.Offscreen
 				? Impl::
-					  NamedTexture{Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()}
+					  NamedTexture{Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()}
 				: Impl::NamedTexture{swapchain, Prepared.Width, Prepared.Height, State->ColourFormat()};
-		if (!DrawImage(source, target, SDL_GPU_LOADOP_CLEAR)) {
+		const bool drawn = [&] {
+			ENGINE_PROFILE_CAT("draw output image", core::ProfileCategory::Render);
+			return DrawImage(source, target, SDL_GPU_LOADOP_CLEAR);
+		}();
+		if (!drawn) {
 			ENGINE_WARN("'{}' has no image wired into it", context.Name.Text());
 			return true;
 		}
 		Live.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
-		if (State->EnsureHistory(Input.TargetSlot, Prepared.SceneWidth, Prepared.SceneHeight)) {
+		ENGINE_PROFILE_CAT("keep image for the next frame", core::ProfileCategory::Render);
+		// No size gives up what a graph that did read it left behind.
+		const bool kept = Prepared.Pipeline->ReadsLastFrame;
+		if (State->EnsureHistory(
+				Input.TargetSlot, kept ? Prepared.OutputWidth : 0, kept ? Prepared.OutputHeight : 0
+			)) {
 			Impl::SceneSlot &history = State->SlotAt(Input.TargetSlot);
 			const Impl::NamedTexture historyTarget{
 				history.History,

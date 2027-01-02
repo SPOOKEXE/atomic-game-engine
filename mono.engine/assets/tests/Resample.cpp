@@ -12,6 +12,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/assets/TexturePixel.hpp>
 #include <engine/core/Float16.hpp>
+#include <engine/core/ImageLimits.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -562,5 +563,86 @@ TEST_CASE(
 		CHECK_FALSE(BuildMipChain(invalid));
 		CHECK(invalid.Mips == priorMips);
 		CHECK_FALSE(invalid.IsValid());
+	}
+}
+
+TEST_CASE("an image past the game side cap is shrunk, stripped to a mip or refused", "[assets][resample]") {
+	using engine::assets::DropOversizedMips;
+	using engine::assets::FitGameImage;
+	using engine::assets::FitsGameImage;
+	constexpr uint32_t CAP = engine::core::MAXIMUM_GAME_IMAGE_SIDE;
+
+	const auto solid = [](uint32_t width, uint32_t height) {
+		TextureData image;
+		image.Width = width;
+		image.Height = height;
+		image.Format = TextureFormat::R8;
+		image.Pixels.assign(size_t(width) * height, std::byte{90});
+		return image;
+	};
+
+	// At the cap nothing changes, and one pixel past it on either side shrinks with
+	// the aspect kept.
+	{
+		TextureData fits = solid(CAP, 2);
+		CHECK(FitsGameImage(fits));
+		CHECK(DropOversizedMips(fits));
+		CHECK(fits.Width == CAP);
+
+		TextureData out;
+		REQUIRE(FitGameImage(solid(CAP * 2, 512), out));
+		CHECK(out.Width == CAP);
+		CHECK(out.Height == 256);
+		CHECK(out.Pixels.front() == std::byte{90});
+		CHECK(out.IsValid());
+		REQUIRE(FitGameImage(solid(3, CAP + 1), out));
+		CHECK(out.Width == 2);
+		CHECK(out.Height == CAP);
+		REQUIRE(FitGameImage(solid(1, CAP * 4), out));
+		CHECK(out.Width == 1);
+		CHECK(out.Height == CAP);
+	}
+
+	// A baked chain gives up its top levels and keeps the rest, by either path.
+	{
+		TextureData baked = solid(CAP * 4, 8);
+		REQUIRE(BuildMipChain(baked));
+		const uint32_t levels = baked.LevelCount();
+		TextureData copied;
+		REQUIRE(FitGameImage(baked, copied));
+		REQUIRE(DropOversizedMips(baked));
+		CHECK(baked.Width == CAP);
+		CHECK(baked.Height == 2);
+		CHECK(baked.LevelCount() == levels - 2);
+		CHECK(baked.IsValid());
+		CHECK(copied.Width == baked.Width);
+		CHECK(copied.Pixels == baked.Pixels);
+		CHECK(copied.Mips == baked.Mips);
+	}
+
+	// With no level that fits a container is refused and left alone.
+	{
+		TextureData bare = solid(CAP + 1, 4);
+		CHECK_FALSE(DropOversizedMips(bare));
+		CHECK(bare.Width == CAP + 1);
+		CHECK(bare.IsValid());
+		TextureData out = solid(1, 1);
+		CHECK_FALSE(FitGameImage(TextureData{}, out));
+		CHECK(out.Width == 1);
+	}
+
+	// A flipbook sheet keeps a whole number of pixels in every cell.
+	{
+		TextureData sheet = solid(4 * 1500, 4 * 700);
+		sheet.FlipbookSide = 4;
+		sheet.FlipbookFrames = 7;
+		sheet.FlipbookFrameRate = 12.0f;
+		TextureData out;
+		REQUIRE(FitGameImage(sheet, out));
+		CHECK(FitsGameImage(out));
+		CHECK(out.Width == 4 * 1024);
+		CHECK(out.Height == 4 * 477);
+		CHECK(out.FlipbookFrames == 7);
+		CHECK(out.FlipbookFrameRate == 12.0f);
 	}
 }

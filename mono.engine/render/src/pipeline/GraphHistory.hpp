@@ -20,8 +20,8 @@ namespace engine::render {
 	) {
 		uint64_t signature = contentSignature;
 		for (const glm::mat4 *matrix : {&matrices.ViewProjection, &matrices.Projection})
-			for (size_t column = 0; column < 4; column++)
-				for (size_t row = 0; row < 4; row++)
+			for (glm::length_t column = 0; column < 4; column++)
+				for (glm::length_t row = 0; row < 4; row++)
 					signature =
 						scene::MixSignature(signature, std::bit_cast<uint32_t>((*matrix)[column][row]));
 		signature = scene::MixSignature(signature, width);
@@ -68,10 +68,11 @@ namespace engine::render {
 		bool Ready = false;
 		bool Pending = false;
 
+		// A command that has written the storage no longer finds in it what was there before.
 		bool Matches(uint64_t candidate, const void *command) const {
-			return (Ready && Signature == candidate) ||
-				   (Pending && PendingCommand == GpuCommandIdentity(command) &&
-					PendingSignature == candidate);
+			if (Pending && PendingCommand == GpuCommandIdentity(command))
+				return PendingSignature == candidate;
+			return Ready && Signature == candidate;
 		}
 
 		uint64_t SignatureFor(const void *command) const {

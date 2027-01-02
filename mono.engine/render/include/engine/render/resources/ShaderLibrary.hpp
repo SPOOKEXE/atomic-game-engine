@@ -48,11 +48,13 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -84,8 +86,8 @@ namespace engine::render {
 		std::vector<uint32_t> GBufferSpirV;
 
 		// A surface's `Vertex` hook in each engine vertex stage, in
-		// `VertexStage` order; all empty without one.
-		std::array<std::vector<uint32_t>, 4> VertexSpirV;
+		// `VertexStage` order; empty where `ShaderAssembly::Vertex` is.
+		std::array<std::vector<uint32_t>, VERTEX_STAGE_COUNT> VertexSpirV;
 
 		// A `bake/` surface written into UV space; see `ShaderAssembly::Bake`.
 		std::vector<uint32_t> BakeSpirV;
@@ -104,6 +106,12 @@ namespace engine::render {
 
 		// The named images a pass reads, in binding order.
 		std::vector<core::Name> Images;
+
+		// Whether its pictures may change with the clock alone; see `ShaderAssembly::Timed`.
+		bool Timed = true;
+
+		// How the surface is drawn in layers; see `ShaderAssembly::Shells`.
+		scene::SurfaceShells Shells;
 
 		// Identity of accepted words, independent of source identity and revision.
 		// Zero when no program is accepted; failed edits preserve this with SpirV.
@@ -180,17 +188,41 @@ namespace engine::render {
 	// The built-in lens shaders are listed by `scene::BuiltInLensShaderNames`,
 	// beside `ShaderLens`, so scripts can read the list without the renderer.
 
+	class ShaderPrograms;
+
+	// Keeps what this process compiles, the engine's own shaders and a game's alike, and reads
+	// there what an earlier run or another program of this build compiled. For a program with a
+	// person before it, called once as it starts; without it nothing is kept past the process.
+	//
+	// @return `~/Documents/atomic-game-engine/shaders-compiled`. It may be deleted at any time.
+	std::filesystem::path KeepShaderPrograms();
+
+	// What `ShaderLibrary::Refresh` does about the text of a shader that is not compiled yet.
+	enum class ShaderEdits : uint8_t {
+		// It is compiled when the call returns. For tests, captures and whoever draws one picture.
+		Finish,
+		// Background tasks compile it and a later call takes it. Until then an edited shader stays
+		// as it was, and one never built is not there: a material draws as the engine's own
+		// surface, a pass, a lens or a grade is left out. So whoever draws goes on calling. A text
+		// that this process compiled before, for any world, is there at once.
+		Behind,
+	};
+
 	// Every shader a world's materials name, resolved and kept.
 	//
-	// One compiler serves all owners. Each owner retains its own named modules;
+	// All libraries of a process share one compiler and what it compiled, so a text that
+	// several worlds draw with is compiled once. Each owner retains its own named modules;
 	// refreshing one world cannot evict or replace another world's accepted code.
 	// The empty owner preserves the single-world shared namespace.
 	//
 	// @since v0.15
 	class ShaderLibrary {
 	  public:
-		// Builds a library with its own runtime compiler.
+		// Builds a library that shares what the process compiled.
 		ShaderLibrary();
+
+		// Builds one that shares it with those given the same `programs`, and no others.
+		explicit ShaderLibrary(std::shared_ptr<ShaderPrograms> programs);
 
 		// Releases the compiler and every module.
 		~ShaderLibrary();
@@ -211,6 +243,17 @@ namespace engine::render {
 			core::Name name, const assets::ShaderData &data, std::string_view variant, core::Name owner
 		);
 
+		// Installs what `BakeMaterialGraph` wrote. A shader whose graph names this
+		// asset (`scene::BakedShader`) takes every program it holds for the exact
+		// text it would compile, and compiles the rest, so an old bake is slow and
+		// never wrong. A graph whose bake has not arrived waits up to three
+		// seconds for it before it is compiled.
+		// @param name The asset's name.
+		// @param owner The world it serves, or empty for all of them.
+		// @return Why it was refused; what was installed before stands.
+		std::optional<std::string>
+		InstallBaked(core::Name name, const assets::ShaderData &data, core::Name owner = {});
+
 		// Resolves everything this world's materials name.
 		//
 		// **Idempotent, and that is the property the frame loop depends on.** A
@@ -223,10 +266,11 @@ namespace engine::render {
 		//
 		// @param store The world.
 		// @param owner Residency namespace. Use a distinct name for each live world.
+		// @param edits Whether new text may be compiled behind.
 		// @return How many modules changed - compiled, loaded, or dropped.
 		//         Zero is the steady state, and is what a caller checks before
 		//         handing anything to a device.
-		size_t Refresh(ecs::Store &store, core::Name owner = {});
+		size_t Refresh(ecs::Store &store, core::Name owner = {}, ShaderEdits edits = ShaderEdits::Finish);
 
 		// Resolves every lens program named by an enabled `ShaderLens`. Lens
 		// modules live in a separate cache because their fragment interface has
@@ -234,8 +278,13 @@ namespace engine::render {
 		//
 		// @param store The world.
 		// @param owner Residency namespace. Use a distinct name for each live world.
+		// @param edits Whether new text may be compiled behind.
 		// @return How many lens modules changed, compiled, loaded or dropped.
-		size_t RefreshLenses(ecs::Store &store, core::Name owner = {});
+		size_t
+		RefreshLenses(ecs::Store &store, core::Name owner = {}, ShaderEdits edits = ShaderEdits::Finish);
+
+		// Whether any shader is being compiled behind the frame.
+		bool Making() const;
 
 		// The module a name resolved to, or null.
 		//

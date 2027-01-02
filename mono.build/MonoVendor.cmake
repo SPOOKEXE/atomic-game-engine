@@ -132,8 +132,8 @@ endfunction()
 # configure has to work on a machine with no Vulkan SDK and no SDL development
 # packages at all, and the only way to be sure of that is to not configure them.
 #
-# Shared rather than static, so that a driver update does not mean relinking the
-# engine, and because the Android and Apple packaging paths both expect it.
+# Static, so that a program is one file. SDL still loads the display, audio and driver
+# libraries of the machine at run time, so nothing about those is fixed at link time.
 if(MONO_BUILD_CLIENT)
 	if(NOT EXISTS "${MONO_VENDOR}/sdl/CMakeLists.txt")
 		message(FATAL_ERROR "mono.vendor/sdl is missing. Run `just setup`.")
@@ -155,8 +155,8 @@ if(MONO_BUILD_CLIENT)
 	# nothing in this engine would have called into.
 	set(SDL_RENDER      OFF CACHE BOOL "" FORCE)
 
-	set(SDL_SHARED      ON  CACHE BOOL "" FORCE)
-	set(SDL_STATIC      OFF CACHE BOOL "" FORCE)
+	set(SDL_SHARED      OFF CACHE BOOL "" FORCE)
+	set(SDL_STATIC      ON  CACHE BOOL "" FORCE)
 	set(SDL_TESTS       OFF CACHE BOOL "" FORCE)
 	set(SDL_EXAMPLES    OFF CACHE BOOL "" FORCE)
 	set(SDL_INSTALL     OFF CACHE BOOL "" FORCE)
@@ -179,7 +179,7 @@ if(MONO_BUILD_CLIENT)
 	# turned the precompiled header off" while the compile line carries `/Yu` is
 	# worse than no setting at all.
 
-	# Apply Vulkan sampler and texture backing correctness patches in every client
+	# Apply the Vulkan correctness and Wayland framebuffer patches in every client
 	# build. The separate private queue extension remains optional until the
 	# renderer opts into that workload.
 	option(MONO_SDL_VULKAN_QUEUES "Build the private SDL Vulkan queue extension" ON)
@@ -187,12 +187,21 @@ if(MONO_BUILD_CLIENT)
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-compute-samplers.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
-		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/wayland-framebuffer.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-refusals.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
 		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
-	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+	if(EMSCRIPTEN)
+		include("${CMAKE_CURRENT_LIST_DIR}/MonoSdlBrowser.cmake")
+		mono_prepare_sdl_browser("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+		set(SDL_WEBGPU ON CACHE BOOL "" FORCE)
+		set(SDL_PTHREADS ON CACHE BOOL "" FORCE)
+	else()
+		mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
+	endif()
 	set(SDL_REVISION "${mono_sdl_revision}" CACHE STRING "Pinned SDL source and project patches" FORCE)
 	add_subdirectory("${mono_sdl_source}" "${CMAKE_BINARY_DIR}/mono.vendor/sdl" EXCLUDE_FROM_ALL)
 
@@ -213,15 +222,15 @@ if(MONO_BUILD_CLIENT)
 	endif()
 
 	if(MONO_SDL_VULKAN_QUEUES)
-		target_compile_definitions(SDL3-shared PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
-		target_include_directories(SDL3-shared PRIVATE
+		target_compile_definitions(SDL3-static PRIVATE ATOMIC_GPU_QUEUE_EXTENSION)
+		target_include_directories(SDL3-static PRIVATE
 			"${CMAKE_SOURCE_DIR}/mono.build/private"
 			"${mono_sdl_source}/src/video/khronos")
 	endif()
 
 	# SDL declares its include directories PUBLIC and not SYSTEM, and 149
 	# first-party translation units carry them. mono_vendor_system above.
-	mono_vendor_system(SDL3-shared SDL3-static SDL3_Headers)
+	mono_vendor_system(SDL3-static SDL3_Headers)
 
 	# SDL's Vulkan backend loads MoltenVK dynamically on Apple. The source is a
 	# pinned submodule and the matching upstream release artifact is fetched by
@@ -234,11 +243,13 @@ if(MONO_BUILD_CLIENT)
 			"${MONO_MOLTENVK_ROOT}/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib")
 		if(NOT EXISTS "${moltenvk_library}")
 			message(FATAL_ERROR
-				"MoltenVK 1.4.2 is missing. Run scripts/fetch-moltenvk.sh before configuring.")
+				"MoltenVK 1.4.2 is missing. Run scripts/toolchain/fetch-moltenvk.sh before configuring.")
 		endif()
-		add_library(MoltenVK-runtime SHARED IMPORTED GLOBAL)
+		# Never on a link line: a program that links the library has to find it beside
+		# itself before it starts, and one that ships as one file has it inside.
+		add_library(MoltenVK-runtime INTERFACE IMPORTED GLOBAL)
 		add_library(MoltenVK::Runtime ALIAS MoltenVK-runtime)
-		set_target_properties(MoltenVK-runtime PROPERTIES IMPORTED_LOCATION "${moltenvk_library}")
+		set_target_properties(MoltenVK-runtime PROPERTIES MONO_RUNTIME_FILE "${moltenvk_library}")
 	endif()
 endif()
 
@@ -247,7 +258,12 @@ endif()
 # upstream CMake, whose Corrosion bootstrap fetches another repository at
 # configure time. The lock file fixes the Rust dependency graph; building here
 # keeps the product-only adapter private to client-tier programs.
-if(MONO_BUILD_CLIENT)
+if(EMSCRIPTEN)
+	# A page has no native accessibility service to link. mono.client's src/platform/web/
+	# answers for it, and names nothing of AccessKit.
+	add_library(vendor_accesskit_none INTERFACE)
+	add_library(Vendor::accesskit-c ALIAS vendor_accesskit_none)
+elseif(MONO_BUILD_CLIENT)
 	if(NOT EXISTS "${MONO_VENDOR}/accesskit-c/Cargo.toml")
 		message(FATAL_ERROR "mono.vendor/accesskit-c is missing. Run `just setup`.")
 	endif()
@@ -260,15 +276,29 @@ if(MONO_BUILD_CLIENT)
 	set(MONO_ACCESSKIT_TARGET "${CMAKE_SOURCE_DIR}/.cache/cargo/accesskit-c" CACHE PATH
 		"Cargo target directory for AccessKit C, shared by build directories")
 	set(MONO_ACCESSKIT_ARTIFACT_DIR "${MONO_ACCESSKIT_TARGET}")
-	set(MONO_ACCESSKIT_CARGO_ENV "CARGO_TARGET_DIR=${MONO_ACCESSKIT_TARGET}")
+	if(MONO_STATIC_CRT)
+		# Of its own: the library has the same name for either runtime, and a build that
+		# finds one there does not make it again.
+		string(APPEND MONO_ACCESSKIT_ARTIFACT_DIR "/static-crt")
+	endif()
+	set(MONO_ACCESSKIT_CARGO_ENV "CARGO_TARGET_DIR=${MONO_ACCESSKIT_ARTIFACT_DIR}")
+	if(MONO_STATIC_CRT)
+		list(APPEND MONO_ACCESSKIT_CARGO_ENV "RUSTFLAGS=-Ctarget-feature=+crt-static")
+	endif()
 	set(MONO_ACCESSKIT_TARGET_FLAG)
 	if(MONO_ACCESSKIT_RUST_TARGET)
-		set(MONO_ACCESSKIT_ARTIFACT_DIR "${MONO_ACCESSKIT_TARGET}/${MONO_ACCESSKIT_RUST_TARGET}")
+		string(APPEND MONO_ACCESSKIT_ARTIFACT_DIR "/${MONO_ACCESSKIT_RUST_TARGET}")
 		set(MONO_ACCESSKIT_TARGET_FLAG --target "${MONO_ACCESSKIT_RUST_TARGET}")
 		string(TOUPPER "${MONO_ACCESSKIT_RUST_TARGET}" MONO_ACCESSKIT_TARGET_ENV)
 		string(REGEX REPLACE "[^A-Z0-9]" "_" MONO_ACCESSKIT_TARGET_ENV "${MONO_ACCESSKIT_TARGET_ENV}")
+		# Rust hands MSVC link.exe options. cl ignores the output path among them and writes the
+		# export library into the working directory, which is the submodule.
+		set(MONO_ACCESSKIT_LINKER "${CMAKE_C_COMPILER}")
+		if(MSVC)
+			set(MONO_ACCESSKIT_LINKER "${CMAKE_LINKER}")
+		endif()
 		list(APPEND MONO_ACCESSKIT_CARGO_ENV
-			"CARGO_TARGET_${MONO_ACCESSKIT_TARGET_ENV}_LINKER=${CMAKE_C_COMPILER}")
+			"CARGO_TARGET_${MONO_ACCESSKIT_TARGET_ENV}_LINKER=${MONO_ACCESSKIT_LINKER}")
 	endif()
 	set(MONO_ACCESSKIT_PROFILE debug)
 	set(MONO_ACCESSKIT_RELEASE_FLAG)
@@ -618,9 +648,14 @@ target_include_directories(vendor_pl_mpeg SYSTEM INTERFACE "${MONO_VENDOR}/pl_mp
 if(MONO_BUILD_CLIENT)
 	# Studio's history observes the selection before ImGui processes edits.
 	include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedImgui.cmake")
-	mono_prepare_patched_imgui(MONO_IMGUI_VENDOR)
+	set(imgui_page_patches "")
+	if(EMSCRIPTEN)
+		set(imgui_page_patches "${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/webgpu-shaders.patch")
+	endif()
+	mono_prepare_patched_imgui(MONO_IMGUI_VENDOR ${imgui_page_patches})
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/before-input-callback.patch"
+		${imgui_page_patches}
 		"${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedImgui.cmake")
 
 	# imgui ships no CMakeLists either, and the backends are deliberately not
@@ -636,6 +671,7 @@ if(MONO_BUILD_CLIENT)
 		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdlgpu3.cpp"
 	)
 	add_library(Vendor::imgui ALIAS vendor_imgui)
+	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
 
 	# SYSTEM on the includes so that imgui's own warnings are not ours: the
 	# `ci` preset builds first-party code with -Werror and a vendored header
@@ -643,7 +679,6 @@ if(MONO_BUILD_CLIENT)
 	target_include_directories(vendor_imgui SYSTEM PUBLIC
 		"${MONO_IMGUI_VENDOR}"
 		"${MONO_IMGUI_VENDOR}/backends")
-	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
 	target_compile_features(vendor_imgui PUBLIC cxx_std_20)
 	# All consumers share ImWchar's layout and retain supplementary Unicode input.
 	target_compile_definitions(vendor_imgui PUBLIC IMGUI_USE_WCHAR32)
@@ -710,7 +745,11 @@ if(MONO_BUILD_CLIENT)
 	# it is what compiles the engine's own GLSL, and building it here means a
 	# fresh clone needs no shader compiler installed. libshaderc comes along
 	# with it and is what the cooker will link when there is one.
+	# glslc runs while building, so a browser build has no use for one of its own.
 	set(SHADERC_SKIP_EXECUTABLES      OFF CACHE BOOL "" FORCE)
+	if(EMSCRIPTEN)
+		set(SHADERC_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+	endif()
 	set(SHADERC_SKIP_COPYRIGHT_CHECK  ON  CACHE BOOL "" FORCE)
 	set(SHADERC_SKIP_INSTALL          ON  CACHE BOOL "" FORCE)
 	# The engine authors GLSL. glslang has deprecated its HLSL front end and
@@ -724,27 +763,16 @@ if(MONO_BUILD_CLIENT)
 	# a new warning in a future GCC must not turn into a failed engine build.
 	set(SHADERC_ENABLE_WERROR_COMPILE OFF CACHE BOOL "" FORCE)
 
-	# **The dynamic C runtime, because everything else here uses it.**
+	# **The C runtime everything else here uses.** Left alone, shaderc picks the static one
+	# for its own targets while glslang, added below by this file, takes CMake's choice, and
+	# `glslc` then fails to link with LNK2038 for every object in glslang.
 	#
-	# shaderc defaults this off, and off means it sets `CMAKE_MSVC_RUNTIME_LIBRARY`
-	# to the *static* runtime for its own targets. glslang is added by this file
-	# a few lines below rather than by shaderc, so it takes CMake's default and
-	# gets the dynamic one - and linking `glslc` then fails with a screenful of
-	#
-	#   error LNK2038: mismatch detected for 'RuntimeLibrary': value
-	#   'MD_DynamicRelease' doesn't match value 'MT_StaticRelease' in main.cc.obj
-	#
-	# one line per object in glslang. Two runtimes in one process is the thing
-	# LNK2038 exists to refuse, so this is a real conflict rather than a warning
-	# to suppress.
-	#
-	# Dynamic rather than making glslang static, because dynamic is what the rest
-	# of this build already is: SDL is a shared library here, and MSVC's default
-	# for everything else is `/MD`. Aligning the odd one out is one line;
-	# aligning everything else to it is not.
-	#
-	# MSVC-only in effect - the option does nothing on any other toolchain.
-	set(SHADERC_ENABLE_SHARED_CRT     ON  CACHE BOOL "" FORCE)
+	# MSVC only: the option does nothing on any other toolchain.
+	if(MONO_STATIC_CRT)
+		set(SHADERC_ENABLE_SHARED_CRT OFF CACHE BOOL "" FORCE)
+	else()
+		set(SHADERC_ENABLE_SHARED_CRT ON CACHE BOOL "" FORCE)
+	endif()
 
 	# SPIRV-Headers, SPIRV-Tools and glslang are added here rather than by
 	# shaderc's own third_party/CMakeLists.txt, which guards SPIRV-Tools and
@@ -762,8 +790,6 @@ if(MONO_BUILD_CLIENT)
 	# Setting GLSLANG_ENABLE_INSTALL in the cache does not help either: that
 	# plain set() creates a normal variable which shadows the cache entry for
 	# glslang's scope, and CMP0077 makes its option() honour the normal one.
-	set(SPIRV_HEADERS_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
-	set(SPIRV_HEADERS_SKIP_INSTALL  ON CACHE BOOL "" FORCE)
 	add_subdirectory("${MONO_VENDOR}/shaderc/third_party/spirv-headers" EXCLUDE_FROM_ALL)
 	# spirv-headers, unlike the other two, is added by shaderc with no
 	# `if (NOT TARGET ...)` guard, so it would be added twice and CMake stops
@@ -899,9 +925,9 @@ endif()
 # nothing about who may link it; that stays a tier question, decided by whatever
 # module first lists it.
 #
-# Nothing links it yet. EXCLUDE_FROM_ALL keeps all 202 objects out of an
-# ordinary build until something asks for Vendor::cryptopp, so the cost today is
-# roughly a second of configure time for the ISA probes.
+# EXCLUDE_FROM_ALL keeps all 202 objects out of a build that links nothing
+# from Vendor::cryptopp, so the cost there is roughly a second of configure time
+# for the ISA probes.
 if(NOT EXISTS "${MONO_VENDOR}/cryptopp-cmake/CMakeLists.txt")
 	message(FATAL_ERROR "mono.vendor/cryptopp-cmake is missing. Run `just setup`.")
 endif()
@@ -920,6 +946,11 @@ set(CRYPTOPP_BUILD_SHARED  OFF CACHE BOOL "" FORCE)
 # CPM.cmake, which downloads *itself* at configure time before it does anything
 # else. ccache still works through CMAKE_CXX_COMPILER_LAUNCHER if wanted.
 set(USE_CCACHE             OFF CACHE BOOL "" FORCE)
+if(EMSCRIPTEN)
+	# WebAssembly's own vectors answer to the SSE names, and to none of the assembly behind them.
+	set(CRYPTOPP_DISABLE_ASM ON CACHE BOOL "" FORCE)
+	set(BLAKE3_SIMD_TYPE "none" CACHE STRING "" FORCE)
+endif()
 add_subdirectory("${MONO_VENDOR}/cryptopp-cmake" EXCLUDE_FROM_ALL)
 
 # cryptopp-cmake marks its include directories PUBLIC but not SYSTEM, and the
@@ -1095,13 +1126,12 @@ mono_vendor_system(mono_miniz)
 add_library(Vendor::miniz ALIAS mono_miniz)
 
 # --- Luau -------------------------------------------------------------------
-# The script VM, vendored ahead of its consumer.
+# The script VM.
 #
 # Luau was settled as the VM before the bindings manifest generates its
 # declaration files, because a `.d.ts` and a Luau type file are written against
-# a value model rather than in the abstract. This is that answer. **Nothing
-# links it yet** - v0.6 is where a script runs - and EXCLUDE_FROM_ALL is what
-# makes vendoring it early cost nothing until then.
+# a value model rather than in the abstract. This is that answer.
+# EXCLUDE_FROM_ALL keeps it out of a build that links no script module.
 #
 # MIT, twice over: Roblox's own text in LICENSE.txt and Lua.org's in
 # lua_LICENSE.txt, since Luau is a fork of Lua 5.1. Both are permissive and both
@@ -1126,6 +1156,39 @@ set(LUAU_WERROR OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${MONO_VENDOR}/luau" EXCLUDE_FROM_ALL)
 
+# The interpreter with `patches/luau`: it calls the engine's C++ functions without
+# a call frame. The other sources are upstream's, and `scriptluau` puts the patched
+# header on its include path to mark such a function.
+include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedSources.cmake")
+mono_prepare_patched_sources(MONO_LUAU_PATCHED luau
+	VM/src/lbuiltins.h VM/src/lvmexecute.cpp VM/src/lvmutils.cpp
+	CodeGen/src/CodeGenUtils.cpp CodeGen/src/EmitInstructionX64.cpp CodeGen/src/IrTranslateBuiltins.cpp
+	CodeGen/src/IrTranslation.cpp)
+# Builds patched files of a Luau target in place of upstream's.
+function(mono_use_patched_luau target folder)
+	get_target_property(sources ${target} SOURCES)
+	foreach(name IN LISTS ARGN)
+		set(before ${sources})
+		list(FILTER sources EXCLUDE REGEX "${folder}/${name}$")
+		if(before STREQUAL sources)
+			message(FATAL_ERROR "mono.vendor/luau no longer builds ${name}. See mono.vendor/patches/luau.")
+		endif()
+		list(APPEND sources "${MONO_LUAU_PATCHED}/${folder}/${name}")
+	endforeach()
+	set_property(TARGET ${target} PROPERTY SOURCES "${sources}")
+	target_include_directories(${target} PRIVATE "${MONO_VENDOR}/luau/${folder}")
+endfunction()
+mono_use_patched_luau(Luau.VM VM/src lvmexecute.cpp lvmutils.cpp)
+mono_use_patched_luau(Luau.CodeGen CodeGen/src
+	CodeGenUtils.cpp EmitInstructionX64.cpp IrTranslateBuiltins.cpp IrTranslation.cpp)
+# The patched header goes ahead of the one the VM's own folder has.
+target_include_directories(Luau.CodeGen BEFORE PRIVATE "${MONO_LUAU_PATCHED}/VM/src")
+# Upstream sets this on the file it builds.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND MSVC_VERSION GREATER_EQUAL 1924)
+	set_source_files_properties("${MONO_LUAU_PATCHED}/VM/src/lvmexecute.cpp"
+		TARGET_DIRECTORY Luau.VM PROPERTIES COMPILE_FLAGS /d2ssa-pre-)
+endif()
+
 # Same reason as Crypto++, BLAKE3 and Zstd.
 # Luau.Bytecode is on the list because it was the one Luau target still arriving
 # as a plain -I, on 20 translation units.
@@ -1138,13 +1201,12 @@ mono_vendor_system(Luau.VM Luau.Compiler Luau.Ast Luau.Common Luau.Bytecode
 # are what running a game script needs. The rest stay unaliased until something
 # asks:
 #
-# - **`Luau.CodeGen` is the native-code backend, linked for plugin runtimes
-#   only.** This repository diffs two runs byte for byte - `just determinism`
-#   and `just replay-check` - and a JIT is a second execution path for the same
-#   script, so game, server and client runtimes stay interpreted until that is
-#   measured. A Studio plugin never runs in a replayed or replicated world, so
-#   `LuauRuntime` creates the backend on a plugin's state alone, and compiles
-#   only chunks that opt in with `--!native` or `@native`.
+# - **`Luau.CodeGen` is the native-code backend, for chunks that ask for it**
+#   with `--!native` or `@native`. This repository diffs two runs byte for byte -
+#   `just determinism` and `just replay-check` - so native code has to answer what
+#   bytecode answers. `patches/luau/native-code.patch` sees to that, and
+#   `engine.scripthost.nativescripts` compares the two. `MayRunNative` in
+#   `LuauRuntime.cpp` says which runtimes get none.
 # - **`Luau.Require` resolves `require` against a filesystem.** A game's scripts
 #   arrive through `assets` and the CDN, content-addressed and signed. A resolver
 #   that reads paths would be a second way in that none of that covers.
@@ -1193,12 +1255,10 @@ add_library(Vendor::luau_analysis ALIAS Luau.Analysis)
 #   and `JS_SetMaxStackSize` are what bound untrusted user code, which is every
 #   script this engine runs.
 #
-# No JIT: it is a bytecode interpreter, which is the same reason game runtimes
-# never create `Luau.CodeGen` one block up. MIT, Bellard and Gordon, continued by the ng
+# No JIT: it is a bytecode interpreter. MIT, Bellard and Gordon, continued by the ng
 # fork after the two projects merged efforts. No external dependencies.
 #
-# **Nothing links it yet** - v0.6 is where a script runs - and EXCLUDE_FROM_ALL
-# is what keeps that free.
+# EXCLUDE_FROM_ALL keeps it out of a build that links no script module.
 if(NOT EXISTS "${MONO_VENDOR}/quickjs/CMakeLists.txt")
 	message(FATAL_ERROR "mono.vendor/quickjs is missing. Run `just setup`.")
 endif()
@@ -1235,6 +1295,10 @@ list(REMOVE_ITEM qjs_sources quickjs.c)
 list(APPEND qjs_sources "${MONO_QUICKJS_FRAMES}/QuickJsFrames.c")
 set_property(TARGET qjs PROPERTY SOURCES "${qjs_sources}")
 target_include_directories(qjs PUBLIC "${MONO_QUICKJS_FRAMES}")
+# That unit includes the patched `quickjs.c`: its native loops count against a
+# script's budget. First on the path, or it would find upstream's.
+mono_prepare_patched_sources(MONO_QUICKJS_PATCHED quickjs quickjs.c)
+target_include_directories(qjs BEFORE PRIVATE "${MONO_QUICKJS_PATCHED}")
 
 # Same reason as Crypto++, BLAKE3, Zstd and Luau.
 mono_vendor_system(qjs)
@@ -1299,6 +1363,97 @@ mono_vendor_system(ngtcp2_static)
 # Vendor:: to match the rest. `ngtcp2_static` is upstream's own target name and
 # keeps working; this is the spelling the rest of the tree should use.
 add_library(Vendor::ngtcp2 ALIAS ngtcp2_static)
+
+# --- mbedTLS ----------------------------------------------------------------
+# TLS with public servers, for scripts' `https://` and `wss://`. `quic/Tls` pins
+# one game server's key and cannot check a certificate chain.
+#
+# **Upstream's CMake is not used.** Its Git tree leaves out files that a Python
+# script with two packages writes, and a server build may ask for no Python. Two
+# of them are needed: a patch carries them, and the sources are listed here.
+#
+# `mono.build/mbedtls/` has the configuration. Portable C and not gated on a
+# tier: who may link it is `Engine::net`'s business alone.
+set(MONO_MBEDTLS "${MONO_VENDOR}/mbedtls")
+set(MONO_MBEDTLS_PATCH "${MONO_VENDOR}/patches/mbedtls/generated-driver-wrappers.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+	"${MONO_MBEDTLS_PATCH}" "${MONO_MBEDTLS}/include/mbedtls/build_info.h")
+if(NOT EXISTS "${MONO_MBEDTLS}/tf-psa-crypto/core/psa_crypto.c")
+	message(FATAL_ERROR "mono.vendor/mbedtls is missing. Run `just setup`.")
+endif()
+file(STRINGS "${MONO_MBEDTLS}/include/mbedtls/build_info.h" version_line
+	REGEX "define MBEDTLS_VERSION_STRING ")
+if(NOT version_line MATCHES "\"4[.]1[.]2\"")
+	message(FATAL_ERROR "mono.vendor/mbedtls moved. Make its generated files again: "
+		"mono.vendor/patches/mbedtls/generated-driver-wrappers.patch says how.")
+endif()
+unset(version_line)
+
+# Unpack the generated files once per patch, into a folder named by its hash.
+function(mono_prepare_mbedtls_generated output)
+	find_package(Git REQUIRED)
+	file(SHA256 "${MONO_MBEDTLS_PATCH}" key)
+	set(relative ".cache/vendor/mbedtls/${key}")
+	set(destination "${CMAKE_SOURCE_DIR}/${relative}")
+	file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.cache/vendor/mbedtls")
+	file(LOCK "${CMAKE_SOURCE_DIR}/.cache/vendor/mbedtls/prepare.lock" GUARD FUNCTION TIMEOUT 120)
+	if(NOT EXISTS "${destination}")
+		file(REMOVE_RECURSE "${destination}.tmp")
+		file(MAKE_DIRECTORY "${destination}.tmp")
+		# A Git hook exports its repository, and an export of this tree may sit
+		# inside another one. Neither may move the paths.
+		execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+				--unset=GIT_DIR --unset=GIT_WORK_TREE --unset=GIT_INDEX_FILE --unset=GIT_PREFIX
+				"GIT_CEILING_DIRECTORIES=${CMAKE_SOURCE_DIR}/.cache/vendor"
+				"${GIT_EXECUTABLE}" -c core.autocrlf=false apply --whitespace=nowarn "${MONO_MBEDTLS_PATCH}"
+			WORKING_DIRECTORY "${destination}.tmp" RESULT_VARIABLE result)
+		if(NOT result EQUAL 0 OR NOT EXISTS "${destination}.tmp/psa_crypto_driver_wrappers.h")
+			message(FATAL_ERROR "Could not unpack mbedTLS's generated files.")
+		endif()
+		file(RENAME "${destination}.tmp" "${destination}")
+	endif()
+	set(${output} "${destination}" PARENT_SCOPE)
+endfunction()
+mono_prepare_mbedtls_generated(MONO_MBEDTLS_GENERATED)
+
+file(GLOB MONO_MBEDTLS_SOURCES
+	"${MONO_MBEDTLS}/library/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/core/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/extras/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/platform/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/utilities/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/drivers/builtin/src/*.c")
+# These two only check the configuration, with more generated headers. Compile
+# them by hand against a release archive after changing `mono.build/mbedtls/`.
+list(FILTER MONO_MBEDTLS_SOURCES EXCLUDE REGEX "/(mbedtls|tf_psa_crypto)_config[.]c$")
+add_library(vendor_mbedtls STATIC EXCLUDE_FROM_ALL
+	${MONO_MBEDTLS_SOURCES}
+	"${MONO_MBEDTLS_GENERATED}/psa_crypto_driver_wrappers_no_static.c")
+unset(MONO_MBEDTLS_SOURCES)
+target_include_directories(vendor_mbedtls
+	SYSTEM PUBLIC
+		"${CMAKE_SOURCE_DIR}/mono.build/mbedtls"
+		"${MONO_MBEDTLS}/include"
+		"${MONO_MBEDTLS}/tf-psa-crypto/include"
+		"${MONO_MBEDTLS}/tf-psa-crypto/drivers/builtin/include"
+	PRIVATE
+		"${MONO_MBEDTLS}/library"
+		"${MONO_MBEDTLS}/tf-psa-crypto/core"
+		"${MONO_MBEDTLS}/tf-psa-crypto/dispatch"
+		"${MONO_MBEDTLS}/tf-psa-crypto/extras"
+		"${MONO_MBEDTLS}/tf-psa-crypto/platform"
+		"${MONO_MBEDTLS}/tf-psa-crypto/utilities"
+		"${MONO_MBEDTLS}/tf-psa-crypto/drivers/builtin/src"
+		"${MONO_MBEDTLS_GENERATED}")
+# Every reader must see the configuration the library was built with.
+target_compile_definitions(vendor_mbedtls PUBLIC
+	"MBEDTLS_CONFIG_FILE=<mbedtls_config.h>"
+	"TF_PSA_CRYPTO_CONFIG_FILE=<crypto_config.h>")
+target_compile_features(vendor_mbedtls PRIVATE c_std_99)
+if(WIN32)
+	target_link_libraries(vendor_mbedtls PUBLIC bcrypt ws2_32)
+endif()
+add_library(Vendor::mbedtls ALIAS vendor_mbedtls)
 
 # --- vendor sources compile without warnings --------------------------------
 # SYSTEM includes keep vendored headers quiet in our code; this keeps vendored

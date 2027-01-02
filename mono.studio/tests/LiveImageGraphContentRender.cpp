@@ -68,7 +68,7 @@ namespace {
 	}
 
 	void WriteLiveConsumerCamera(const std::filesystem::path &builder, std::string_view heartbeat = {}) {
-		const auto directory = builder.parent_path() / "client/DemoCameras";
+		const auto directory = builder.parent_path();
 		std::filesystem::create_directories(directory);
 		std::ofstream output(directory / (builder.stem().string() + ".client.luau"));
 		REQUIRE(output.good());

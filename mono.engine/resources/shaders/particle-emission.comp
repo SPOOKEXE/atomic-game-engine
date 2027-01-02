@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // Advances emitter clocks and writes newborn states directly into the resident
 // particle pool. One invocation out of each block's flat work run owns that
@@ -7,7 +8,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-const uint STATE_WORDS = 15u;
+const uint STATE_WORDS = 16u;
 const uint STATE_VELOCITY = 0u;
 const uint STATE_AGE = 3u;
 const uint STATE_LIFETIME = 4u;
@@ -17,18 +18,25 @@ const uint STATE_SEED = 9u;
 const uint STATE_POSITION = 10u;
 const uint STATE_GENERATION = 13u;
 const uint STATE_ROTATION = 14u;
+const uint STATE_SCALE = 15u;
+
+// How many numbers each source particle has for those of a trail laid along it.
+const uint TRAIL_NUMBERS = 4096u;
 
 const uint WORK_WORDS = 2u;
 
-const uint PARAM_WORDS = 75u;
+const uint PARAM_WORDS = 81u;
 const uint PARAM_ROTATION = 0u;
 const uint PARAM_POSITION = 4u;
+const uint PARAM_ACCELERATION = 7u;
+const uint PARAM_DRAG = 10u;
 const uint PARAM_FIRST = 11u;
 const uint PARAM_CAPACITY = 12u;
 const uint PARAM_FLAGS = 13u;
 const uint PARAM_CELLS = 14u;
 const uint PARAM_PLAYBACK = 15u;
 const uint PARAM_GENERATION = 17u;
+const uint PARAM_MAX_SPEED = 18u;
 const uint PARAM_OWNER = 24u;
 const uint PARAM_CONTINUOUS_RATE = 25u;
 const uint PARAM_REQUESTED = 26u;
@@ -44,23 +52,39 @@ const uint PARAM_SHAPE_PARTIAL = 46u;
 const uint PARAM_SHAPE = 47u;
 const uint PARAM_SHAPE_STYLE = 48u;
 const uint PARAM_SHAPE_DIRECTION = 49u;
+const uint PARAM_EVEN = 75u;  // evenly spaced places that births take in turn, or 0
+const uint PARAM_TRAIL_SOURCE = 76u;  // one more than the block it is laid along, or 0
+const uint PARAM_TRAIL_RATE = 77u;  // a second, along each of that one's particles
+const uint PARAM_TRAIL_LANES = 78u;
+const uint PARAM_TRAIL_INHERITANCE = 79u;
 
 // generation, monotonic spawn index, fractional rate debt, consumed explicit
-// request total, and whether the guaranteed first birth still owes its phase.
-const uint EMITTER_WORDS = 5u;
+// request total, whether the guaranteed first birth still owes its phase, and the
+// rows the block had when it was last stepped.
+const uint EMITTER_WORDS = 7u;
 const uint EMITTER_GENERATION = 0u;
 const uint EMITTER_SPAWNED = 1u;
 const uint EMITTER_PENDING = 2u;
 const uint EMITTER_REQUESTED = 3u;
 const uint EMITTER_PHASE_PENDING = 4u;
+const uint EMITTER_FIRST = 5u;
+const uint EMITTER_CAPACITY = 6u;
+
+const uint BIRTH_WORDS = 11u;
+const uint BIRTH_PLACED = 1u << 31u;
 
 layout(set = 0, binding = 0) readonly buffer Work { uint words[]; } work_;
 layout(set = 0, binding = 1) readonly buffer Params { uint words[]; } params;
+// A burst that starts somewhere else than its emitter: block, generation, the first
+// of its requests, how many with `BIRTH_PLACED` when the point counts, the point, the
+// velocity it adds, and how large and fast its particles are. In the order of the blocks.
+layout(set = 0, binding = 2) readonly buffer Births { uint words[]; } births;
 layout(set = 1, binding = 0) buffer States { uint words[]; } states;
 layout(set = 1, binding = 1) buffer Emitters { uint words[]; } emitters;
 
 layout(set = 2, binding = 0) uniform Step {
-	// x: elapsed simulation seconds. y: flat work item count.
+	// x: elapsed simulation seconds. y: flat work item count. z: births with a start.
+	// w: 1 for the pass that lays trails along what the first one gave birth to.
 	vec4 Delta;
 } step_;
 
@@ -86,48 +110,7 @@ vec3 TurnedBy(vec4 turn, vec3 value) {
 	return value + 2.0 * cross(axis, crossed);
 }
 
-// SplitMix64's finaliser, expressed as two words because the portable shader
-// profile does not require 64-bit integers. This is the same seed construction
-// and constant sequence as ParticleSystem.cpp, including the high half of each
-// multiply.
-uvec2 ShiftRight64(uvec2 value, uint amount) {
-	if (amount == 0u) {
-		return value;
-	}
-	if (amount < 32u) {
-		return uvec2((value.x >> amount) | (value.y << (32u - amount)), value.y >> amount);
-	}
-	return uvec2(value.y >> (amount - 32u), 0u);
-}
-
-uvec2 Add64(uvec2 left, uvec2 right) {
-	uint low = left.x + right.x;
-	return uvec2(low, left.y + right.y + uint(low < left.x));
-}
-
-uvec2 Multiply64(uvec2 left, uvec2 right) {
-	uint high;
-	uint low;
-	umulExtended(left.x, right.x, high, low);
-	high += left.x * right.y + left.y * right.x;
-	return uvec2(low, high);
-}
-
-uint Mix(uvec2 seed) {
-	seed = Add64(seed, uvec2(0x7F4A7C15u, 0x9E3779B9u));
-	uvec2 mixed = seed ^ ShiftRight64(seed, 30u);
-	mixed = Multiply64(mixed, uvec2(0x1CE4E5B9u, 0xBF58476Du));
-	mixed ^= ShiftRight64(mixed, 27u);
-	mixed = Multiply64(mixed, uvec2(0x133111EBu, 0x94D049BBu));
-	mixed ^= ShiftRight64(mixed, 31u);
-	return mixed.y;
-}
-
-float Unit(uint emitter, uint particle, uint purpose) {
-	// (emitter << 40) xor (particle << 8) xor purpose.
-	uvec2 seed = uvec2((particle << 8u) ^ purpose, (emitter << 8u) ^ (particle >> 24u));
-	return float(Mix(seed) >> 8u) * (1.0 / 16777216.0);
-}
+#include "particle-random.glsl"
 
 float Between(uint base, uint word, uint emitter, uint particle, uint purpose) {
 	float minimum = ParamFloat(base, word);
@@ -137,6 +120,37 @@ float Between(uint base, uint word, uint emitter, uint particle, uint purpose) {
 vec3 SafeUnit(vec3 value, vec3 fallback) {
 	float squared = dot(value, value);
 	return squared > 0.0 ? value * inversesqrt(squared) : fallback;
+}
+
+// `EvenPlace` in `ParticleSystem.cpp` is the host's copy.
+vec3 EvenPlace(uint base, uint shape, uint emitter, uint particle) {
+	uint places = ParamUint(base, PARAM_EVEN);
+	float count = float(places);
+	float place = float(particle % places) + 0.5;
+	vec3 even;
+	if (shape == 1u) {
+		const float GOLDEN_ANGLE = 2.3999632;
+		even.y = 1.0 - 2.0 * place / count;
+		float radius = sqrt(max(1.0 - even.y * even.y, 0.0));
+		even.x = cos(place * GOLDEN_ANGLE) * radius;
+		even.z = sin(place * GOLDEN_ANGLE) * radius;
+	} else {
+		float angle = place / count * 6.283185307179586;
+		even = vec3(cos(angle), 0.0, sin(angle));
+	}
+	if ((ParamUint(base, PARAM_FLAGS) & 64u) == 0u) return even;
+	uint round_ = particle / places;
+	float share = Unit(emitter, round_, 18u);
+	float first = Unit(emitter, round_, 19u) * 6.283185307179586;
+	float second = Unit(emitter, round_, 20u) * 6.283185307179586;
+	float narrow = sqrt(1.0 - share);
+	float wide = sqrt(share);
+	return TurnedBy(vec4(sin(first) * narrow, cos(first) * narrow, sin(second) * wide, cos(second) * wide), even);
+}
+
+// Whether births take such places. A box has no round to share out.
+bool Even(uint base, uint shape) {
+	return ParamUint(base, PARAM_EVEN) > 0u && shape != 0u;
 }
 
 vec3 SpawnPoint(uint base, uint emitter, uint particle) {
@@ -149,6 +163,15 @@ vec3 SpawnPoint(uint base, uint emitter, uint particle) {
 	uint shape = ParamUint(base, PARAM_SHAPE);
 	bool surface = ParamUint(base, PARAM_SHAPE_STYLE) == 1u;
 
+	if (Even(base, shape)) {
+		vec3 even = EvenPlace(base, shape, emitter, particle);
+		if (!surface) {
+			float inward = Unit(emitter, particle, 4u);
+			even *= shape == 1u ? pow(inward, 1.0 / 3.0) : sqrt(inward);
+		}
+		if (shape == 2u && (ParamUint(base, PARAM_FLAGS) & 64u) == 0u) even.y = point.y;
+		return even * halfExtent;
+	}
 	if (shape == 1u) {
 		point = SafeUnit(point, vec3(0.0));
 		if (!surface) {
@@ -184,7 +207,10 @@ vec3 SpawnPoint(uint base, uint emitter, uint particle) {
 vec3 SpawnDirection(uint base, vec3 localPoint, uint emitter, uint particle) {
 	uint shape = ParamUint(base, PARAM_SHAPE);
 	vec3 direction = ParamVector(base, PARAM_EMISSION);
-	if (shape != 0u && dot(localPoint, localPoint) > 0.0) {
+	if (Even(base, shape)) {
+		// Out of a point as well, where the shape has no size.
+		direction = EvenPlace(base, shape, emitter, particle);
+	} else if (shape != 0u && dot(localPoint, localPoint) > 0.0) {
 		direction = normalize(localPoint);
 	}
 
@@ -242,11 +268,15 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 	states.words[stateAt + STATE_POSITION + 1u] = floatBitsToUint(position.y);
 	states.words[stateAt + STATE_POSITION + 2u] = floatBitsToUint(position.z);
 	states.words[stateAt + STATE_GENERATION] = generation;
+	states.words[stateAt + STATE_SCALE] = floatBitsToUint(1.0);
 
 	float degrees = Between(base, PARAM_ROTATION_RANGE, emitter, particle, 12u);
 	uint rotation = uint(fract(degrees / 360.0 + 1.0) * 65535.0) & 0xFFFFu;
 	uint flags = ParamUint(base, PARAM_FLAGS);
-	if ((flags & 6u) != 0u) {
+	if ((flags & 16u) != 0u) {
+		// A mesh's cell is the attitude it is born with.
+		rotation |= uint(Unit(emitter, particle, 15u) * 65536.0) << 16u;
+	} else if ((flags & 6u) != 0u) {
 		uint cells = ParamUint(base, PARAM_CELLS);
 		uint phase = 0u;
 		if (cells > 1u) {
@@ -256,6 +286,145 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 		rotation |= phase << 16u;
 	}
 	states.words[stateAt + STATE_ROTATION] = rotation;
+}
+
+vec3 StateVector(uint at) {
+	return vec3(
+		uintBitsToFloat(states.words[at]),
+		uintBitsToFloat(states.words[at + 1u]),
+		uintBitsToFloat(states.words[at + 2u])
+	);
+}
+
+void SetStateVector(uint at, vec3 value) {
+	states.words[at] = floatBitsToUint(value.x);
+	states.words[at + 1u] = floatBitsToUint(value.y);
+	states.words[at + 2u] = floatBitsToUint(value.z);
+}
+
+// Makes a newborn smaller or larger than its emitter says. The host's copy has its name.
+void Resize(uint base, uint row, float scale) {
+	if (scale == 1.0) return;
+	uint stateAt = row * STATE_WORDS;
+	vec3 inherited = ParamVector(base, PARAM_INHERITED);
+	vec3 offset = StateVector(stateAt + STATE_OFFSET) * scale;
+	states.words[stateAt + STATE_SCALE] = floatBitsToUint(scale);
+	SetStateVector(
+		stateAt + STATE_VELOCITY, inherited + (StateVector(stateAt + STATE_VELOCITY) - inherited) * scale
+	);
+	SetStateVector(stateAt + STATE_OFFSET, offset);
+	SetStateVector(stateAt + STATE_POSITION, ParamVector(base, PARAM_POSITION) + TurnedBy(ParamTurn(base), offset));
+}
+
+// Moves a newborn to where its burst starts. `PlaceBirth` is the host's copy.
+void Place(uint base, uint row, uint burst) {
+	uint stateAt = row * STATE_WORDS;
+	Resize(base, row, uintBitsToFloat(births.words[burst + 10u]));
+	vec3 velocity = vec3(
+		uintBitsToFloat(births.words[burst + 7u]),
+		uintBitsToFloat(births.words[burst + 8u]),
+		uintBitsToFloat(births.words[burst + 9u])
+	);
+	vec3 moved = vec3(0.0);
+	if ((births.words[burst + 3u] & BIRTH_PLACED) != 0u) {
+		moved = vec3(
+			uintBitsToFloat(births.words[burst + 4u]),
+			uintBitsToFloat(births.words[burst + 5u]),
+			uintBitsToFloat(births.words[burst + 6u])
+		) - ParamVector(base, PARAM_POSITION);
+	}
+	vec4 turn = ParamTurn(base);
+	vec3 offset = TurnedBy(vec4(-turn.xyz, turn.w), moved);
+	for (uint axis = 0u; axis < 3u; axis++) {
+		uint at = stateAt + STATE_VELOCITY + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + velocity[axis]);
+		at = stateAt + STATE_POSITION + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + moved[axis]);
+		at = stateAt + STATE_OFFSET + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + offset[axis]);
+	}
+}
+
+// Lays one trail's births of this step along one of its source's particles. `LayTrail` in
+// `ParticleSystem.cpp` is the host's copy, after the step where this is before it: these
+// are born with less than no age, and the step that follows brings them to where they are.
+//
+// The invocations of a trail's own first rows do it, one for each of the source's rows, as
+// it always has more rows than that.
+void LayTrail(uint base, uint first, uint row) {
+	uint source = ParamUint(base, PARAM_TRAIL_SOURCE);
+	uint lanes = ParamUint(base, PARAM_TRAIL_LANES);
+	float rate = ParamFloat(base, PARAM_TRAIL_RATE);
+	if (source == 0u || lanes == 0u || !(rate > 0.0)) return;
+	uint sourceBase = (source - 1u) * PARAM_WORDS;
+	uint sourceRows = ParamUint(sourceBase, PARAM_CAPACITY);
+	if (row >= sourceRows) return;
+
+	uint along = (ParamUint(sourceBase, PARAM_FIRST) + row) * STATE_WORDS;
+	uint generation = ParamUint(sourceBase, PARAM_GENERATION);
+	float from = uintBitsToFloat(states.words[along + STATE_AGE]);
+	float lifetime = uintBitsToFloat(states.words[along + STATE_LIFETIME]);
+	if (states.words[along + STATE_GENERATION] != generation || !(from < lifetime)) return;
+	float to = min(from + step_.Delta.x, lifetime);
+
+	// The straight way the step will take it, forces that vary from place to place aside.
+	vec3 velocity = StateVector(along + STATE_VELOCITY) *
+		max(0.0, 1.0 - ParamFloat(sourceBase, PARAM_DRAG) * step_.Delta.x) +
+		ParamVector(sourceBase, PARAM_ACCELERATION) * step_.Delta.x;
+	float fastest = ParamFloat(sourceBase, PARAM_MAX_SPEED);
+	if (fastest > 0.0 && dot(velocity, velocity) > fastest * fastest) velocity = normalize(velocity) * fastest;
+	vec3 position = StateVector(along + STATE_POSITION);
+
+	uint seed = states.words[along + STATE_SEED];
+	uint owner = ParamUint(base, PARAM_OWNER);
+	uint each = ParamUint(base, PARAM_CAPACITY) / lanes;
+	uint lane = first + (seed + generation * sourceRows) % lanes * each;
+	float inheritance = ParamFloat(base, PARAM_TRAIL_INHERITANCE);
+	vec3 origin = ParamVector(base, PARAM_POSITION);
+	float phase = Unit(owner, seed, 16u);
+	uint birth = uint(from * rate + phase);
+	uint last = min(uint(to * rate + phase), birth + each);
+	for (; birth <= last; birth++) {
+		uint particle = seed * TRAIL_NUMBERS + birth;
+		// Each falls somewhere in its own share of the second, or they would lie like beads
+		// on a string.
+		float when = (float(birth) - phase + Unit(owner, particle, 17u)) / rate;
+		if (when < from || when >= to) continue;
+		float ahead = when - from;
+		uint at = lane + birth % each;
+		Spawn(base, at, owner, particle, ParamUint(base, PARAM_GENERATION));
+		// A small star leaves a small trail.
+		Resize(base, at, uintBitsToFloat(states.words[along + STATE_SCALE]));
+		uint stateAt = at * STATE_WORDS;
+		vec3 own = StateVector(stateAt + STATE_VELOCITY) + velocity * inheritance;
+		SetStateVector(stateAt + STATE_VELOCITY, own);
+		SetStateVector(
+			stateAt + STATE_POSITION,
+			StateVector(stateAt + STATE_POSITION) - origin + position + (velocity - own) * ahead
+		);
+		states.words[stateAt + STATE_AGE] = floatBitsToUint(-ahead);
+	}
+}
+
+// Brings a block's living particles to the rows the host moved it to. Each goes where its
+// number puts it in the longer ring, so the next births find the free rows. What an
+// earlier block left in the new rows is emptied first.
+void Rehouse(uint from, uint held, uint first, uint capacity, uint generation) {
+	for (uint row = 0u; row < capacity; row++) {
+		states.words[(first + row) * STATE_WORDS + STATE_GENERATION] = 0u;
+	}
+	for (uint row = 0u; row < held; row++) {
+		uint source = (from + row) * STATE_WORDS;
+		float age = uintBitsToFloat(states.words[source + STATE_AGE]);
+		float lifetime = uintBitsToFloat(states.words[source + STATE_LIFETIME]);
+		if (states.words[source + STATE_GENERATION] != generation || age >= lifetime) {
+			continue;
+		}
+		uint target = (first + states.words[source + STATE_SEED] % capacity) * STATE_WORDS;
+		for (uint word = 0u; word < STATE_WORDS; word++) {
+			states.words[target + word] = states.words[source + word];
+		}
+	}
 }
 
 void main() {
@@ -269,6 +438,10 @@ void main() {
 	uint base = block * PARAM_WORDS;
 	uint first = ParamUint(base, PARAM_FIRST);
 	uint capacity = ParamUint(base, PARAM_CAPACITY);
+	if (step_.Delta.w > 0.5) {
+		LayTrail(base, first, stateRow - first);
+		return;
+	}
 	if (stateRow != first || capacity == 0u) {
 		return;
 	}
@@ -289,6 +462,14 @@ void main() {
 		pending = uintBitsToFloat(emitters.words[runtimeAt + EMITTER_PENDING]);
 		handledRequests = emitters.words[runtimeAt + EMITTER_REQUESTED];
 		phasePending = emitters.words[runtimeAt + EMITTER_PHASE_PENDING];
+		uint from = emitters.words[runtimeAt + EMITTER_FIRST];
+		uint held = emitters.words[runtimeAt + EMITTER_CAPACITY];
+		// After a step longer than a life nothing in the old rows is alive, and the host
+		// may have given them to another block.
+		if (from != first || held != capacity) {
+			bool lost = step_.Delta.x >= ParamFloat(base, PARAM_LIFETIME + 1u);
+			Rehouse(from, lost ? 0u : held, first, capacity, generation);
+		}
 	}
 
 	pending += max(ParamFloat(base, PARAM_CONTINUOUS_RATE), 0.0) * step_.Delta.x;
@@ -312,9 +493,32 @@ void main() {
 		Spawn(base, first + particle % capacity, owner, particle, generation);
 	}
 
+	// The requested ones are the last born, in the order they were asked for. A burst is
+	// listed for a while and its requests are new only once.
+	uint bursts = uint(step_.Delta.z);
+	uint at = 0u;
+	for (uint end = bursts; requested > 0u && at < end;) {
+		uint middle = (at + end) / 2u;
+		if (births.words[middle * BIRTH_WORDS] < block) at = middle + 1u;
+		else end = middle;
+	}
+	for (; requested > 0u && at < bursts && births.words[at * BIRTH_WORDS] == block; at++) {
+		uint burst = at * BIRTH_WORDS;
+		if (births.words[burst + 1u] != generation) continue;
+		uint from = max(births.words[burst + 2u], handledRequests);
+		uint count = births.words[burst + 3u] & ~BIRTH_PLACED;
+		uint to = min(births.words[burst + 2u] + count, requestedTotal);
+		for (uint request = from; request < to; request++) {
+			uint back = requestedTotal - request;
+			if (back <= capacity) Place(base, first + (spawned - back) % capacity, burst);
+		}
+	}
+
 	emitters.words[runtimeAt + EMITTER_GENERATION] = generation;
 	emitters.words[runtimeAt + EMITTER_SPAWNED] = spawned;
 	emitters.words[runtimeAt + EMITTER_PENDING] = floatBitsToUint(pending);
 	emitters.words[runtimeAt + EMITTER_REQUESTED] = requestedTotal;
 	emitters.words[runtimeAt + EMITTER_PHASE_PENDING] = phasePending;
+	emitters.words[runtimeAt + EMITTER_FIRST] = first;
+	emitters.words[runtimeAt + EMITTER_CAPACITY] = capacity;
 }

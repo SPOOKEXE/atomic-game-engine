@@ -1,6 +1,8 @@
 // Shared ground-plane coverage, axis colours, clipping and fade.
 // The in-pass draw and the image composite must evaluate the same grid.
 
+#include "scene-depth.glsl"
+
 layout(set = 3, binding = 0) uniform Grid {
 	// The pair, because the ray needs one and the clip bounds the other.
 	//@{
@@ -50,8 +52,8 @@ bool EvaluateGroundGrid(vec2 uv, out vec4 colourAlpha) {
 	// builds the position, and this is the same flip read backwards.
 	const vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
 
-	const vec4 nearPoint = grid.InverseViewProjection * vec4(ndc, 0.0, 1.0);
-	const vec4 farPoint = grid.InverseViewProjection * vec4(ndc, 1.0, 1.0);
+	const vec4 nearPoint = grid.InverseViewProjection * vec4(ndc, DEPTH_NEAR, 1.0);
+	const vec4 farPoint = grid.InverseViewProjection * vec4(ndc, DEPTH_FAR, 1.0);
 	if (nearPoint.w == 0.0) {
 		return false;
 	}

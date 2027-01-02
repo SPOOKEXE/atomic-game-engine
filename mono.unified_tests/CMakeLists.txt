@@ -61,6 +61,13 @@ mono_add_library(unified_tests
 
 		# The beacon and the directory, for the discovery axis.
 		Mono::network
+
+		# The network lab's worlds, and the virtual clients that crowd them.
+		Engine::game
+		Engine::physics
+		Engine::script
+		Engine::world
+		Tool::loadtest
 	ALLOW_TIER_ESCAPE Mono::server
 )
 
@@ -72,6 +79,14 @@ mono_add_program(unified_tests
 		Engine::core
 		Engine::scene
 )
+
+# The network lab. A tool beside the others: it is run by a recipe and a script
+# and never shipped.
+add_executable(netlab app/NetworkLab.cpp)
+target_link_libraries(netlab PRIVATE Mono::unified_tests Engine::core Engine::net)
+target_compile_options(netlab PRIVATE ${MONO_COMPILE_OPTIONS})
+set_target_properties(netlab PROPERTIES
+	RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/tools")
 
 if(TARGET test_unified_tests)
 	target_link_libraries(test_unified_tests PRIVATE Tool::assetc Engine::testing)

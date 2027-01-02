@@ -222,28 +222,73 @@ TEST_CASE("a short sample is refused", "[net][quic][crypto]") {
 	CHECK_FALSE(Mask(HeaderCipher::Aes128, key, sample, mask));
 }
 
-// --- Retry ------------------------------------------------------------------
+// --- a key kept for a whole phase --------------------------------------------
 
-TEST_CASE("the Retry integrity tag matches RFC 9001 A.4", "[net][quic][crypto]") {
-	const std::vector<std::byte> original = Hex("8394c8f03e515708");
-	const std::vector<std::byte> retry = Hex("ff000000010008f067a5502a4262b5746f6b656e");
+TEST_CASE("a kept key answers what a fresh one does, packet after packet", "[net][quic][crypto]") {
+	for (const Aead suite : {Aead::Aes128Gcm, Aead::Aes256Gcm, Aead::ChaCha20Poly1305}) {
+		INFO("suite " << static_cast<int>(suite));
+		std::vector<std::byte> key(KeyBytes(suite));
+		for (size_t index = 0; index < key.size(); index++)
+			key[index] = static_cast<std::byte>(index * 13 + 5);
+		const std::vector<std::byte> iv = Hex("fa044b2f42a3fd3b46fb255c");
 
-	std::array<std::byte, TAG_BYTES> tag{};
-	REQUIRE(RetryTag(original, retry, tag));
-	CHECK(Same(tag, "04a265ba2eff4d829058fb3f0f2496ba"));
+		PacketCipher sealer(suite, key);
+		PacketCipher opener(suite, key);
+		for (uint64_t number = 0; number < 40; number++) {
+			INFO("packet " << number);
+			const auto nonce = NonceFor(iv, number);
+			const std::vector<std::byte> header(number % 5, static_cast<std::byte>(number));
+			// Sizes on and off a block, and none at all.
+			std::vector<std::byte> plaintext((number * 29) % 1171);
+			for (size_t index = 0; index < plaintext.size(); index++)
+				plaintext[index] = static_cast<std::byte>(index + number);
+
+			std::vector<std::byte> fresh(plaintext.size() + TAG_BYTES);
+			REQUIRE(Seal(suite, key, nonce, header, plaintext, fresh));
+			// In place, as QUIC frames a packet.
+			std::vector<std::byte> kept = plaintext;
+			kept.resize(plaintext.size() + TAG_BYTES);
+			REQUIRE(sealer.Seal(nonce, header, std::span(kept).first(plaintext.size()), kept));
+			CHECK(kept == fresh);
+
+			// A forged packet is refused and does not cost the one behind it.
+			std::vector<std::byte> forged = kept;
+			forged[forged.size() - 1 - number % TAG_BYTES] ^= std::byte{0x20};
+			std::vector<std::byte> opened(plaintext.size());
+			CHECK_FALSE(opener.Open(nonce, header, forged, opened));
+			REQUIRE(opener.Open(nonce, header, kept, opened));
+			CHECK(opened == plaintext);
+			CHECK_FALSE(opener.Open(NonceFor(iv, number + 1), header, kept, opened));
+		}
+	}
+
+	for (const HeaderCipher cipher : {HeaderCipher::Aes128, HeaderCipher::Aes256, HeaderCipher::ChaCha20}) {
+		INFO("header cipher " << static_cast<int>(cipher));
+		const std::vector<std::byte> key(KeyBytes(cipher), std::byte{0x5a});
+		HeaderMasker masker(cipher, key);
+		for (int packet = 0; packet < 40; packet++) {
+			std::array<std::byte, SAMPLE_BYTES> sample{};
+			for (size_t index = 0; index < sample.size(); index++)
+				sample[index] = static_cast<std::byte>(packet * 31 + static_cast<int>(index) * 7);
+			std::array<std::byte, MASK_BYTES> fresh{};
+			std::array<std::byte, MASK_BYTES> kept{};
+			REQUIRE(Mask(cipher, key, sample, fresh));
+			REQUIRE(masker.Mask(sample, kept));
+			CHECK(kept == fresh);
+		}
+	}
 }
 
-TEST_CASE("a Retry tag over a different original connection id differs", "[net][quic][crypto]") {
-	// What the tag proves is that whoever sent the Retry saw the client's first
-	// packet. A tag that did not depend on the original connection id would
-	// prove nothing and an off-path attacker could forge one.
-	const std::vector<std::byte> retry = Hex("ff000000010008f067a5502a4262b5746f6b656e");
-
-	std::array<std::byte, TAG_BYTES> mine{};
-	std::array<std::byte, TAG_BYTES> theirs{};
-	REQUIRE(RetryTag(Hex("8394c8f03e515708"), retry, mine));
-	REQUIRE(RetryTag(Hex("8394c8f03e515709"), retry, theirs));
-	CHECK(mine != theirs);
+TEST_CASE("a kept key of the wrong length holds nothing", "[net][quic][crypto]") {
+	const std::vector<std::byte> longer(32, std::byte{1});
+	const std::vector<std::byte> nonce = Hex("fa044b2f42a3fd3b46fb255c");
+	std::vector<std::byte> sealed(TAG_BYTES);
+	std::array<std::byte, MASK_BYTES> mask{};
+	const std::array<std::byte, SAMPLE_BYTES> sample{};
+	CHECK_FALSE(PacketCipher(Aead::Aes128Gcm, longer).Seal(nonce, {}, {}, sealed));
+	CHECK_FALSE(PacketCipher().Seal(nonce, {}, {}, sealed));
+	CHECK_FALSE(HeaderMasker(HeaderCipher::Aes128, longer).Mask(sample, mask));
+	CHECK_FALSE(HeaderMasker().Mask(sample, mask));
 }
 
 // --- the shared helpers -----------------------------------------------------
@@ -255,14 +300,11 @@ TEST_CASE("a byte comparison refuses different lengths", "[net][quic][crypto]") 
 	CHECK(SameBytes(left, left));
 }
 
-TEST_CASE("every suite names itself and states its key length", "[net][quic][crypto]") {
+TEST_CASE("every suite states its key length", "[net][quic][crypto]") {
 	CHECK(KeyBytes(Aead::Aes128Gcm) == 16);
 	CHECK(KeyBytes(Aead::Aes256Gcm) == 32);
 	CHECK(KeyBytes(Aead::ChaCha20Poly1305) == 32);
 	CHECK(KeyBytes(HeaderCipher::Aes128) == 16);
 	CHECK(KeyBytes(HeaderCipher::Aes256) == 32);
 	CHECK(KeyBytes(HeaderCipher::ChaCha20) == 32);
-
-	CHECK(std::string_view(Describe(Aead::ChaCha20Poly1305)) == "AEAD_CHACHA20_POLY1305");
-	CHECK(std::string_view(Describe(HeaderCipher::ChaCha20)) == "ChaCha20");
 }

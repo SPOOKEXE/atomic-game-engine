@@ -1,0 +1,527 @@
+title = "Core"
+order = 1
+summary = "The instance base class, the data model, core services, scripts, signals and script utilities."
+
+[classes.Instance]
+summary = "The base class of every object in the tree, with the shared methods for names, parents, children, tags, attributes and components."
+details = """
+An instance is an ECS entity, and each property is a view of its components. Set `Parent` to put an instance in the tree.
+
+- `WaitForChild` needs a timeout.
+- A client may change only its own local instances. A server script cannot change client-local instances. Such a write raises.
+- Property and attribute signals arrive on the next `Heartbeat`, not inside the assignment."""
+example = '''
+local folder = Instance.new("Folder")
+folder.Name = "Doors"
+folder.Parent = workspace
+
+local door = Instance.new("Part")
+door.Name = "Front"
+door:SetAttribute("Locked", true)
+door:AddTag("Door")
+door.Parent = folder
+
+local found = folder:FindFirstChild("Front")
+if found then
+    print(found:GetFullName(), found:GetAttribute("Locked"))
+end
+'''
+guides = ["skills/atomic-scripting/SKILL.md"]
+[classes.Instance.members]
+AddTag = "Puts a tag on the instance. Returns `false` when the world has no room for a new tag name."
+RemoveTag = "Takes a tag off the instance. Returns `false` when there is nothing to remove."
+HasTag = "Returns `true` when the instance carries the tag."
+GetTags = "Returns the tags of the instance, sorted by name. The list is empty for an instance with no tags."
+Destroy = "Destroys the instance and all its descendants, and drops their connections. Does nothing for an instance that is already destroyed. A service that is part of the world refuses."
+Clone = "Returns a copy of the instance. Returns `nil` when the instance cannot be copied."
+GetChildren = "Returns the direct children."
+GetDescendants = "Returns all instances below this one, depth first."
+FindFirstChild = "Returns the first child with the name, or `nil`. Set `recursive` to search all descendants."
+WaitForChild = "Returns the child with the name, and yields until it arrives. Returns `nil` after `timeout` seconds. Raises without a timeout, and when too many waits are open at once."
+FindFirstChildOfClass = "Returns the first child whose class is exactly `className`, or `nil`."
+FindFirstChildWhichIsA = "Returns the first child that is of the class or of a subclass, or `nil`. Set `recursive` to search all descendants."
+FindFirstChildWhichHasComponent = "Returns the first child that carries the component, such as `scene.Visual`, or `nil`. An unknown component name matches nothing."
+FindFirstChildWhichHasComponents = "Returns the first child that carries all the components, or `nil`. An empty list matches the first child. Raises when the argument is not a list of names."
+FindFirstAncestor = "Returns the nearest ancestor with the name, or `nil`."
+FindFirstAncestorOfClass = "Returns the nearest ancestor whose class is exactly `className`, or `nil`."
+FindFirstAncestorWhichIsA = "Returns the nearest ancestor of the class or of a subclass, or `nil`."
+GetFullName = "Returns the dotted path of names from the service down to the instance."
+IsDescendantOf = "Returns `true` when `ancestor` is above this instance in the tree. With `game`, tells if the instance is in the tree at all."
+IsAncestorOf = "Returns `true` when `descendant` is below this instance in the tree."
+ClearAllChildren = "Destroys all children and their descendants."
+IsA = "Returns `true` when the class of the instance is `className` or a subclass of it. Returns `false` for an unknown class name."
+GetPropertyChangedSignal = "Returns a signal that fires when the property changes. Raises when the instance has no such property."
+ChildAdded = "Fires when an instance becomes a child of this one."
+ChildRemoved = "Fires when a child leaves this instance."
+DescendantAdded = "Fires when an instance appears anywhere below this one."
+DescendantRemoving = "Fires immediately, before an instance leaves this subtree, so the handler can still read it."
+AncestryChanged = "Fires when this instance or one of its ancestors gets a new parent."
+Changed = "Fires when a property or attribute changes, with its name. On a `ValueBase` it also passes the name, not the new value."
+Equals = "Returns `true` when both handles name the same instance. JavaScript needs this because `===` does not. In Luau `==` also works."
+GetAttribute = "Returns the value of the attribute, or `nil` when it is not set."
+SetAttribute = "Sets an attribute on the instance. Pass `nil` to remove it. Raises for a value type that an attribute cannot hold, such as a table or an instance."
+GetAttributes = "Returns all attributes as a table from name to value."
+GetAttributeChangedSignal = "Returns a signal that fires when the attribute changes. A property with the same name fires it too."
+GetComponent = "Returns the fields of a component as a table, or `nil` when the instance does not carry it."
+SetComponent = "Writes fields of a component, and adds the component when it is missing. Raises for an unknown field or a value that the field cannot hold."
+HasComponent = "Returns `true` when the instance carries the component."
+RemoveComponent = "Removes a component from the instance."
+GetComponents = "Returns the names of the components on the instance."
+new = "Creates an instance of a creatable class, and parents it when `parent` is given."
+
+[classes.Folder]
+summary = "A container that groups instances and has no behaviour of its own."
+
+[classes.Configuration]
+summary = "A container for the settings values of an object."
+
+[classes.PVInstance]
+summary = "The base class of instances that have a place in the world."
+[classes.PVInstance.members]
+GetPivot = "Returns the world frame of the pivot, which is the handle that `PivotOffset` sets. Returns the identity for something with no placement."
+PivotTo = "Moves the instance so that its pivot is at `target`. Does nothing for something with no placement."
+GetRenderCFrame = "Returns where the part is drawn this frame, between ticks or from client prediction. Raises when the instance is not a `BasePart`."
+
+[classes.WorldRoot]
+summary = "The base class of a model that holds a simulated world of parts."
+
+[classes.WorldModel]
+summary = "A `WorldRoot` that you can put below another instance."
+
+[classes.DataModel]
+summary = "The root of the tree, available as the global `game`, which holds the services."
+guides = ["skills/atomic-scripting/SKILL.md"]
+[classes.DataModel.members]
+JobId = "The name of the server world. A client gives the name of the server world it mirrors. Read-only."
+PlaceId = "The place part of `JobId`, which a game teleports to. Read-only."
+PrivateServerId = "The id of a reserved server, empty on a public server. Read-only."
+Workspace = "The `Workspace` service, the same instance as the global `workspace`. Read-only."
+GetService = "Returns the service of that class name. Raises for a name that the engine does not provide."
+
+[classes.Service]
+summary = "The base class of the services that `game:GetService` returns."
+
+[classes.Workspace]
+summary = "The service that holds the 3D world and answers spatial queries about it."
+details = """
+Query methods take an optional `RaycastParams`. The length of a `direction` or `motion` vector is how far a cast goes. A vector of zero length finds nothing.
+
+- `Raycast` and the single-hit casts return one `RaycastResult` or `nil`.
+- `Overlap...` methods return a list of parts that touch a volume.
+- Batch methods take at most 4096 queries and run on all cores."""
+example = '''
+local params = RaycastParams.new()
+params.FilterType = "Exclude"
+params.FilterDescendantsInstances = { workspace.CurrentCamera }
+
+local hit = workspace:Raycast(Vector3.new(0, 20, 0), Vector3.new(0, -50, 0), params)
+if hit then
+    print(hit.Instance.Name, hit.Position, hit.Distance)
+end
+
+for _, part in workspace:OverlapSphere(Vector3.zero, 8) do
+    print("near:", part.Name)
+end
+'''
+guides = ["skills/atomic-physics/SKILL.md"]
+[classes.Workspace.members]
+BulkMoveTo = "Sets the `CFrame` of many parts in one call. Raises when the two lists differ in length."
+BulkPivotTo = "Moves many instances by their pivots in one call. Raises when the two lists differ in length. Roblox has no such method."
+KeepWorldAwake = "Holds the world awake for a stated reason. Any instance takes this method. Server only."
+LetWorldSleep = "Releases the hold that `KeepWorldAwake` made. Server only."
+IsKeepingWorldAwake = "Returns `true` when this instance holds the world awake."
+BlockCast = "Returns every part that a moving box meets, nearest first. `params` filters what the query can find."
+Blockcast = "Returns where a moving box first lands, or `nil`."
+Capsulecast = "Returns where a moving capsule first lands, or `nil`. `height` includes both caps."
+GetClosestPoint = "Returns the nearest surface within `radius`, or `nil`. `Distance` is negative when the point is inside a part."
+GetGravityAt = "Returns the pull at a position in metres per second squared: `Gravity`, or that of the planets. It does not see a `GravityController`; `BasePart:GetGravity` does."
+GetUpAt = "Returns the way up at a position, of length one: away from the nearest `TerrainPlanet`, or +Y in a flat world."
+GetMaterialAt = "Returns the surface name of the part at the point, an empty string for a part without one, or `nil` in open air."
+GetPartBoundsInBox = "Returns the parts that touch a turned box. The test uses exact shapes, not bounds."
+GetPartBoundsInRadius = "Returns the parts that touch a sphere. Same as `OverlapSphere`."
+GetPartsInPart = "Returns the parts that the shape of `part` touches, without `part` itself. Raises for a part with an exact triangle collider."
+GetRainExposure = "Returns 1 when rain reaches the position, and 0 under a roof."
+GetServerTimeNow = "Returns the Unix time of the server in seconds. A client gets the value from the last replicated server clock."
+GetWaterAt = "Returns the water over or under the point, with waves, or `nil` on dry land."
+GetWormholeArm = "Returns how a line from `origin` along `direction` enters the first wormhole mouth, or `nil` when it enters none. A camera script uses it to cast its arm in two pieces."
+OverlapBox = "Returns the parts that touch an upright box. `size` is the full extent."
+OverlapCapsule = "Returns the parts that touch a capsule."
+OverlapSphere = "Returns the parts that touch a sphere."
+OverlapSphereBatch = "Returns one list of parts for each center. Takes at most 4096 centers and reports at most 65536 parts."
+Raycast = "Returns the first hit on the way, or `nil`."
+RaycastAll = "Returns every hit on the way, nearest first."
+RaycastBatch = "Casts up to 4096 rays. Returns one result for each ray in order, and `false` for a miss. Raises when the lists differ in length."
+RaycastThroughPortals = "Same as `Raycast`. It stays for older scripts."
+Shapecast = "Returns where the shape of `part`, moved from its place, first lands, or `nil`. The part never hits itself."
+SphereCast = "Returns every part that a moving ball meets, nearest first."
+Spherecast = "Returns where a moving ball first lands, or `nil`."
+SpherecastBatch = "Casts up to 4096 balls of one radius. Returns one result for each, and `false` for a miss."
+
+[classes.ReplicatedFirst]
+summary = "The service whose contents a joining client gets and runs before the rest of the tree."
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.ReplicatedStorage]
+summary = "The service for content that the server and clients share. Scripts in it do not run."
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.ServerScriptService]
+summary = "The service that holds server scripts."
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.ServerStorage]
+summary = "The service for server-only content. Clients never get it, and scripts in it do not run."
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.CollectionService]
+summary = "The service that finds instances by their tags."
+details = "Use tags to mark a group, such as every door, and then get all of them. `Instance:AddTag` and `CollectionService:AddTag` do the same thing. Instances outside the tree are not in `GetTagged`."
+example = '''
+local CollectionService = game:GetService("CollectionService")
+
+local function setup(door: Instance)
+    print("door ready:", door.Name)
+end
+
+CollectionService:GetInstanceAddedSignal("Door"):Connect(setup)
+for _, door in CollectionService:GetTagged("Door") do
+    setup(door)
+end
+'''
+[classes.CollectionService.members]
+AddTag = "Puts a tag on the instance. Returns `false` when the world has no room for a new tag name."
+GetAllTags = "Returns every tag name that the world holds, sorted. A name can stay after nothing carries it."
+GetInstanceAddedSignal = "Returns a signal that fires with an instance when it gets the tag, or when a tagged instance enters the tree."
+GetInstanceRemovedSignal = "Returns a signal that fires with an instance when it loses the tag or leaves the tree. A destroyed instance does not fire it."
+GetTagged = "Returns the instances in the tree that carry the tag, in the order the world was built. Returns an empty list for an unknown tag."
+GetTags = "Returns the tags of the instance, sorted."
+HasTag = "Returns `true` when the instance carries the tag."
+RemoveTag = "Takes a tag off the instance. Returns `false` when there is nothing to remove."
+TagAdded = "Fires with the name when a tag is first used in the world."
+TagRemoved = "Fires with the name when a full tag table takes back an unused name."
+
+[classes.Debris]
+summary = "The service that destroys instances after a delay."
+[classes.Debris.members]
+AddItem = "Destroys the instance after `lifetime` seconds. The default is 10. A second call keeps the earlier time. When the queue is full, the oldest item is destroyed at once."
+
+[classes.RunService]
+summary = "The service that tells which side a script runs on and fires every tick and frame."
+details = "`Heartbeat` fires once for each simulation tick. `RenderStepped` and render step bindings fire once for each drawn frame, on a client only. There is no `Stepped` event."
+example = '''
+local RunService = game:GetService("RunService")
+
+local elapsed = 0
+local connection = RunService.Heartbeat:Connect(function(deltaTime)
+    elapsed += deltaTime
+end)
+
+if RunService:IsClient() then
+    RunService:BindToRenderStep("Follow", Enum.RenderPriority.Camera, function(delta)
+        print(delta, elapsed)
+    end)
+end
+
+task.delay(5, function()
+    connection:Disconnect()
+    RunService:UnbindFromRenderStep("Follow")
+end)
+'''
+guides = ["docs/engine/SCRIPT_TIME.md", "skills/atomic-scripting/SKILL.md"]
+[classes.RunService.members]
+BindToRenderStep = "Calls `fn` with the frame time in seconds once for each drawn frame on a client. A lower priority runs first, and all bindings run before `RenderStepped`. A binding with the same name replaces the old one."
+Heartbeat = "Fires once for each tick, with the tick time in seconds."
+IsClient = "Returns `true` when the script runs as a client."
+IsReplica = "Returns `true` when another side owns the data of this world. Guard writes with it. Roblox has no such method."
+IsServer = "Returns `true` when the script runs as the server."
+IsStudio = "Returns `true` when the script runs in Studio."
+RenderStepped = "Fires once for each drawn frame on a client, with the frame time in seconds. It does not fire on a server."
+UnbindFromRenderStep = "Removes the binding with that name."
+
+[classes.TweenService]
+summary = "The service that animates properties over time."
+details = "A tween steps on simulation ticks. It reads the start values when you call `Play`. Only values with a midpoint can tween, so a boolean or an instance reference raises."
+example = '''
+local TweenService = game:GetService("TweenService")
+
+local part = Instance.new("Part")
+part.Parent = workspace
+
+local info = TweenInfo.new(2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+local tween = TweenService:Create(part, info, { Position = Vector3.new(0, 10, 0) })
+tween.Completed:Connect(function()
+    print("arrived")
+end)
+tween:Play()
+'''
+guides = ["skills/atomic-math/SKILL.md"]
+[classes.TweenService.members]
+Create = "Returns a tween from the current values of `instance` to `goals`. Raises for a property that is missing, read-only or not blendable, and when the world has too many running tweens."
+GetValue = "Returns the eased value of `alpha` for a style and a direction."
+
+[classes.UpdateCadenceService]
+summary = "The server service that spreads NPC perception and behaviour work over ticks."
+details = "Call `Configure` once for each actor. Then, each tick, call `BeginUpdate` for a domain. When the answer says `due`, do the work and commit it with the token. Intervals and staleness limits are in ticks."
+guides = ["skills/atomic-scripting/SKILL.md"]
+[classes.UpdateCadenceService.members]
+BeginUpdate = "Asks if work for a domain is due on this tick. Returns `due`, `reason` and a `token` for the commit. A second call replaces the earlier token. `sourceRevision` is a number from 1 that changes when your inputs change."
+Behaviour = "Returns the last committed move direction of the actor, or `nil`."
+CombatReady = "Returns `true` when perception and behaviour are both current for this tick and revision."
+CommitBehaviour = "Stores the move direction for an admitted update and sends it to the humanoid. The direction has a length of at most 1. Returns `false` when the token or revision no longer matches."
+CommitPerception = "Stores what the actor saw for an admitted update. Returns `false` when the token or revision no longer matches."
+Configure = "Sets the cadence of an actor, in ticks. `identity` is a stable name for the actor. Returns `false` for a bad value, a different identity or too many actors. Give an optional interval and its staleness together, and staleness must be at least the interval."
+Cover = "Returns the cover points within `radius` studs of the actor. Points that shield from the last seen target come first, then the nearest."
+Perception = "Returns the last committed observation of the actor, or `nil`."
+SetCombat = "Turns combat on or off for a configured actor. Returns `false` when the actor is not configured."
+
+[classes.ValueBase]
+summary = "The base class of instances that hold one value in `Value`."
+
+[classes.StringValue]
+summary = "A value object that holds a string."
+
+[classes.BoolValue]
+summary = "A value object that holds a boolean."
+
+[classes.CFrameValue]
+summary = "A value object that holds a `CFrame`."
+
+[classes.Color3Value]
+summary = "A value object that holds a `Color3`."
+
+[classes.IntValue]
+summary = "A value object that holds a whole number."
+
+[classes.NumberValue]
+summary = "A value object that holds a number."
+
+[classes.ObjectValue]
+summary = "A value object that holds a reference to another instance."
+
+[classes.Vector3Value]
+summary = "A value object that holds a `Vector3`."
+
+[classes.RayValue]
+summary = "A value object that holds a `Ray`."
+
+[classes.LuaSourceContainer]
+summary = "The base class of instances that hold script source."
+guides = ["skills/atomic-scripting/SKILL.md"]
+[classes.LuaSourceContainer.members]
+Source = "The program text of the script. Only a plugin can read or set it. A running script keeps the old text until its next start."
+
+[classes.Script]
+summary = "A script that runs on the server."
+details = "It runs under `Workspace`, `ServerScriptService` or a `Backpack`. The server never sends a `Script` or its children to clients. There is no `RunContext`."
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.LocalScript]
+summary = "A script that runs on a client."
+details = "It runs under the local player, its character or `ReplicatedFirst`. A `LocalScript` in `Workspace` runs nowhere."
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.ModuleScript]
+summary = "A script that other scripts load with `require`."
+details = "It runs once for each runtime and must return exactly one value. The server and each client get their own copy. A require cycle raises. Put modules that clients use in `ReplicatedStorage`."
+example = '''
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local module = ReplicatedStorage:FindFirstChild("Config")
+if module and module:IsA("ModuleScript") then
+    local config = require(module)
+    print(config)
+end
+'''
+guides = ["skills/atomic-scripting/SKILL.md"]
+
+[classes.BindableEvent]
+summary = "An object that sends a signal between scripts on the same side."
+details = "Use it to tell other scripts that something happened. It does not cross the network. Use `RemoteEvent` for that."
+example = '''
+local ready = Instance.new("BindableEvent")
+
+ready.Event:Connect(function(name: string)
+    print(name, "is ready")
+end)
+
+ready:Fire("Gate")
+'''
+[classes.BindableEvent.members]
+Event = "Fires with the arguments of `Fire`."
+Fire = "Fires `Event` with the arguments. Raises when events fire inside each other too deeply."
+
+[classes.BindableFunction]
+summary = "An object that calls a function of another script on the same side and returns its results."
+[classes.BindableFunction.members]
+Invoke = "Calls the `OnInvoke` callback with the arguments and returns its results. It can yield."
+
+[classes.SettingsService]
+summary = "The service that adds rows to the client Escape menu."
+guides = ["skills/atomic-scripting/SKILL.md"]
+[classes.SettingsService.members]
+ClearMenuActions = "Removes all added menu rows. Client only."
+RemoveMenuAction = "Removes the row with that name. Returns `false` when there is none. Client only."
+SetMenuAction = "Adds or replaces a row in the Escape menu and returns a signal that fires when the player selects it. A label has at most 64 bytes, and there are at most 12 rows. Client only."
+
+[classes.LocalizationService]
+summary = "The service that gives translators for locales and reads localization tables."
+[classes.LocalizationService.members]
+GetTableEntries = "Returns the entries of one table, or of all tables in the world when no table is given. Raises for a table with bad CSV."
+GetTranslatorForLocaleAsync = "Returns the `Translator` for a locale such as `fr` or `pt-BR`. Raises for text that is not a locale, and when there are already 256 locales."
+GetTranslatorForPlayerAsync = "Returns the `Translator` for the locale of the player. Uses the default locale when the player has not reported one."
+
+[classes.LocalizationTable]
+summary = "A table of source texts and their translations, stored as CSV."
+details = "A key has at most 256 bytes and a text at most 4096, both in UTF-8. A table holds at most 16384 entries and 64 locales, and 4 MiB of CSV."
+[classes.LocalizationTable.members]
+GetEntries = "Returns all entries of the table."
+RemoveEntry = "Removes the entry with the key, or with the source when there is no key. Raises when both are empty."
+RemoveEntryValue = "Removes the text of one locale from an entry. Raises when both key and source are empty."
+RemoveTargetLocale = "Removes a locale and all its texts from the table."
+SetEntries = "Replaces all entries. Raises for an entry that is not valid."
+SetEntry = "Adds an entry, or replaces the one with the same key or source."
+SetEntryKey = "Changes the key of an entry. Raises when there is no entry, or another has the new key."
+SetEntryValue = "Sets the text of one locale for an entry, and adds the entry when it is missing."
+
+[classes.Translator]
+summary = "An object that translates text into one locale."
+[classes.Translator.members]
+FormatByKey = "Returns the text of the key, with the arguments put in. Takes at most 8 arguments, strings or numbers. Raises when no table has the key."
+Translate = "Returns the translation of the source `text`, or the text itself when there is none. A table of the `context` object takes priority over the world tables."
+
+[datatypes.EngineWorld]
+summary = "The global `World`, which defines your own ECS components and queries entities."
+details = """
+Components that you define are saved with the world. The tag `replicated` also shares them with clients. Only the server makes new definitions and changes tags.
+
+`ForEach` passes each entity and the value of each component to your function. `ForEachParallel` is read-only."""
+example = '''
+World:DefineComponent("game.Health", { Current = "number", Max = "number" })
+World:SetComponentTags("game.Health", { "replicated" })
+
+local part = Instance.new("Part")
+part.Parent = workspace
+part:SetComponent("game.Health", { Current = 80, Max = 100 })
+
+World:ForEach("game.Health", function(entity: Instance, health: any)
+    print(entity.Name, health.Current, health.Max)
+end)
+'''
+guides = ["docs/engine/SCRIPT_COMPONENTS.md", "skills/atomic-scripting/SKILL.md"]
+[datatypes.EngineWorld.members]
+Count = "Returns how many entities carry all the named components."
+CreateEntity = "Returns a new entity with no class and no place in the tree."
+DefineComponent = "Declares a component with named field types. Returns `true` when this call made it, and `false` when the same one exists. Raises when the fields differ from the earlier declaration."
+ExposeComponentField = "Sets whether a field of a script component is exposed."
+ForEach = "Takes component names and then a function, and calls it for each match as `body(entity, value...)`. The body may write."
+ForEachParallel = "Same as `ForEach`, but every write raises inside the body and the order is not fixed."
+GetComponentMetadata = "Returns the tags and field information of a component, or `nil`."
+GetComponentSchema = "Returns the field types of a component in the form that `DefineComponent` takes, or `nil`."
+HasComponentType = "Returns `true` when a component of that name is declared."
+Query = "Returns the entities that carry all the components, in a fixed order. Raises for an unknown component name."
+QueryFiltered = "Returns the entities with all `include` components and none of the `exclude` components."
+SetComponentFieldTags = "Replaces the tags of one field of a script component. Server only."
+SetComponentTags = "Replaces the tags of a script component. The tag `replicated` shares it with clients. Server only."
+
+[datatypes.Tween]
+summary = "An animation of properties that `TweenService:Create` makes."
+[datatypes.Tween.members]
+Cancel = "Stops the tween. Returns `false` when the tween no longer exists."
+Completed = "Fires when the tween ends. It does not fire after `Cancel`."
+Pause = "Holds a playing tween. Returns `false` when it is not playing."
+Play = "Starts the tween, or continues a paused one. Returns `false` when the tween or its target is gone."
+
+[datatypes.Scope]
+summary = "A list of resources that you clean up together."
+details = "`Add` accepts a function, a thread, or an object with `Destroy`, `Disconnect` or `Cancel`. Cleanup runs the newest item first. An error in one item goes to the error handler and the cleanup continues."
+[datatypes.Scope.members]
+new = "Returns an empty scope."
+Add = "Adds one resource and returns the scope. Raises when the scope is destroyed."
+AddBulk = "Adds a list of resources, or all the arguments, and returns the scope. Raises when the scope is destroyed."
+Clean = "Releases all items. The scope stays usable."
+Count = "Returns the number of items."
+Destroy = "Releases all items and closes the scope."
+IsAlive = "Returns `false` after `Destroy`."
+Remove = "Takes a resource out without cleanup. Returns `false` when the scope does not hold it."
+SetErrorHandler = "Sets the function that gets the message of a failed cleanup. Without one, the engine logs a warning."
+
+[datatypes.RBXScriptConnection]
+summary = "The link between a signal and a connected function."
+[datatypes.RBXScriptConnection.members]
+Connected = "Is `true` while the function is connected."
+Disconnect = "Stops the calls to the function."
+
+[datatypes.Traceback]
+summary = "A call stack as a value, which reads as text and which `debug.traceback` returns."
+guides = ["docs/engine/SCRIPT_TRACEBACKS.md"]
+[datatypes.Traceback.members]
+Message = "The message that was given to `debug.traceback`, or `nil`."
+Steps = "The frames of the stack as a list."
+byte = "Works like `string.byte` on the text of the traceback."
+find = "Works like `string.find` on the text of the traceback."
+format = "Works like `string.format` on the text of the traceback."
+gmatch = "Works like `string.gmatch` on the text of the traceback."
+gsub = "Works like `string.gsub` on the text of the traceback."
+insert = "Copies the steps of `other` into this traceback, below your frame or below the label or step `at`. `start` and `stop` limit the copy to steps between two labels. Returns this traceback."
+len = "Works like `string.len` on the text of the traceback."
+lower = "Works like `string.lower` on the text of the traceback."
+match = "Works like `string.match` on the text of the traceback."
+rep = "Works like `string.rep` on the text of the traceback."
+reverse = "Works like `string.reverse` on the text of the traceback."
+split = "Works like `string.split` on the text of the traceback."
+sub = "Works like `string.sub` on the text of the traceback."
+upper = "Works like `string.upper` on the text of the traceback."
+
+[enums.LocalizedArgumentType]
+summary = "The kind of value that a localized text argument holds."
+[enums.LocalizedArgumentType.items]
+Date = "A date."
+
+[enums.RenderPriority]
+summary = "The order of render step bindings."
+[enums.RenderPriority.items]
+First = "0."
+Input = "100."
+Camera = "200."
+Character = "300."
+Last = "2000."
+
+[enums.ScriptLanguage]
+summary = "The language of a script source."
+
+[enums.ServiceScope]
+summary = "Which sides of a session see a service."
+[enums.ServiceScope.items]
+Shared = "Server and clients."
+Server = "Server only."
+Client = "Client only."
+
+[enums.StreamingMode]
+summary = "How streaming loads an instance."
+[enums.StreamingMode.items]
+Automatic = "Loads with the cell of its pivot."
+AlwaysLoaded = "Never unloads."
+Children = "Stays loaded, and each child streams by its own place."
+
+[globals]
+World = "The `EngineWorld` of this script, for ECS components and queries."
+delay = "Raises an error. Use `task.delay`."
+elapsedTime = "Returns the simulated seconds of the world. Same as `time`."
+game = "The `DataModel`, the root of the tree."
+plugin = "The `Plugin` instance of a Studio plugin. It is `nil` in all other scripts."
+require = "Runs a `ModuleScript` once in this runtime and returns its value. Also takes a path such as `./name`, which walks instances."
+script = "The instance that holds the running script."
+spawn = "Raises an error. Use `task.spawn`."
+tick = "Returns the tick number of the world, not Unix time."
+time = "Returns the simulated seconds since the world started."
+wait = "Raises an error. Use `task.wait`."
+warn = "Prints the arguments as a warning."
+workspace = "The `Workspace` of this world."
+
+[types]
+EngineAttribute = "Every type of value that an instance attribute can hold."
+LocalizationEntry = "One row of a localization table: `Key`, `Source`, `Context`, `Example` and texts by locale in `Values`."
+NpcCadenceAdmission = "The answer of `BeginUpdate`: `due`, `reason` and `token`."
+NpcPerception = "What an NPC last saw: `visible` and `target_position`."
+NpcCoverPoint = "A cover point near an NPC: `id`, `position`, `distance` and `shields`."
+TracebackStep = "One frame or label of a traceback."

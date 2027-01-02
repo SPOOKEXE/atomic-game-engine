@@ -133,6 +133,15 @@ namespace engine::assets {
 		// rather than somewhere confusing.
 		static constexpr uint32_t MAGIC = 0x314D4341; // "ACM1"
 
+		// The most bytes one asset may add up to. A chunk list costs 36 bytes a row
+		// and may name the same chunk every time, so without a ceiling a small
+		// manifest describes petabytes that a reader then reserves.
+		static constexpr uint64_t MAXIMUM_ASSET_BYTES = 1ull << 30;
+
+		// The most bytes one bundle may add up to, which is what
+		// `delivery::GroupCodec` will expand.
+		static constexpr uint64_t MAXIMUM_BUNDLE_BYTES = 4ull << 30;
+
 		// The format version. Bumped when the layout changes, and refused when
 		// unknown - a reader that guesses at a version it does not know is a
 		// reader that mis-parses attacker-controlled bytes.

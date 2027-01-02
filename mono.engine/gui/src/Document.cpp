@@ -1130,19 +1130,6 @@ namespace engine::gui {
 		return true;
 	}
 
-	bool DecodeAndImportDocument(
-		ecs::Store &store,
-		core::ByteReader &reader,
-		std::vector<ecs::Entity> &roots,
-		DocumentReport &report,
-		const DocumentLimits &limits,
-		std::vector<ecs::Entity> *themes
-	) {
-		UiDocument document;
-		if (!DecodeDocument(reader, document, report, limits)) return false;
-		return ImportDocument(store, document, roots, report, limits, themes);
-	}
-
 	bool
 	ExportDocument(const ecs::Store &store, ecs::Entity root, UiDocument &document, DocumentReport &report) {
 		report.Issues.clear();

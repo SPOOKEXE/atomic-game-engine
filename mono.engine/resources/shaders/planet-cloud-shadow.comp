@@ -1,0 +1,78 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// What the clouds of a planet take of the sun, as the sun sees them.
+//
+// A map lies across the sunlight through the middle of the planet, and not along any ground, so one map
+// serves all sides of a ball. The first cascades lie round the eye and the last holds the whole planet. A
+// texel follows one line of sunlight down and keeps the depth over it at four heights, for clouds within
+// the shell; `WeatherShadowFactor` reads it.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define PLACE_SET 2
+#define PLACE_BINDING 0
+#include "engine-place-rows.glsl"
+#include "planet-cloud-rows.glsl"
+
+layout(set = 0, binding = 0) uniform samplerCube cloudCover;
+layout(set = 0, binding = 1) uniform sampler3D cloudNoise;
+layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D depthImage;
+layout(set = 2, binding = 1) uniform Pass {
+	PlanetCloudShell Shell;
+	// For each cascade xy its middle from the eye across the sunlight, z half its width.
+	vec4 Rings[4];
+	vec4 ToSun;
+	// Texels along a cascade, and cascades.
+	uvec4 Quality;
+} pass;
+#define CLOUD_SHELL pass.Shell
+#include "planet-cloud-field.glsl"
+#include "planet-cloud-sun.glsl"
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	int side = int(pass.Quality.x), ring = pixel.y / side;
+	if (pixel.x >= side || ring >= int(pass.Quality.y)) return;
+	vec4 region = pass.Rings[ring];
+	vec2 across = region.xy + ((vec2(pixel.x, pixel.y % side) + 0.5) / float(side) * 2.0 - 1.0) * region.z;
+	vec3 right, over;
+	PlanetSunAxes(pass.ToSun.xyz, right, over);
+	vec3 from = right * across.x + over * across.y;
+
+	// Where this line of sunlight comes down through each height, on the side of the sun.
+	float out_ = PLACE_BODY.w + PLACE_EYE.w, ahead = out_ * dot(pass.ToSun.xyz, PLACE_BODY.xyz);
+	float more = dot(from, from) + 2.0 * out_ * dot(from, PLACE_BODY.xyz);
+	float heights[5] = float[5](CLOUD_SHELL.Levels.x, CLOUD_SHELL.Levels.y, CLOUD_SHELL.Levels.z, CLOUD_SHELL.Levels.w, CLOUD_SHELL.Heights.z);
+	float along[5];
+	float lowest = 0.0;
+	bool misses = false;
+	for (int level = 4; level >= 0; --level) {
+		float over_ = more + (PLACE_EYE.w - heights[level]) * (2.0 * PLACE_BODY.w + PLACE_EYE.w + heights[level]);
+		float span = ahead * ahead - over_;
+		misses = span <= 0.0;
+		if (misses) along[level] = level == 4 ? 0.0 : -ahead;
+		else along[level] = ahead > 0.0 ? -over_ / (ahead + sqrt(span)) : sqrt(span) - ahead;
+	}
+	float wide = 2.0 * region.z / float(side);
+	vec4 depths = vec4(0.0);
+	float depth = 0.0;
+	for (int level = 3; level >= 0; --level) {
+		int steps = level == 3 ? 6 : 3;
+		float length_ = (along[level + 1] - along[level]) / float(steps);
+		// Low sunlight goes a long way in a step, and must not take one place for all of it.
+		float middle = 0.5 * (along[level + 1] + along[level]);
+		float climbs = clamp(abs(ahead + middle) / (PLACE_BODY.w + heights[level]), 0.0, 1.0);
+		float shows = max(wide, 0.7 * length_ * (1.0 - climbs));
+		if (length_ > 0.0)
+			for (int step_ = 0; step_ < steps; ++step_) {
+				vec3 at = from + pass.ToSun.xyz * (along[level] + (float(step_) + 0.5) * length_);
+				float height = AltitudeBeside(PLACE_BODY.xyz, PLACE_BODY.w, PLACE_EYE.w, at);
+				PlanetCloudCover cover = PlanetCloudCoverAt(at, shows);
+				float clear;
+				depth += PlanetCloudDensity(at, height, shows, cover, clear) * length_;
+			}
+		depths[level] = depth;
+	}
+	imageStore(depthImage, pixel, min(depths, vec4(60000.0)));
+}

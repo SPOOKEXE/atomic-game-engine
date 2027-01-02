@@ -4,13 +4,16 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -28,14 +31,14 @@
 namespace engine::render {
 	namespace {
 		// A sheet no view named for this many frames gives its particles up.
-		constexpr uint64_t IDLE_FRAMES = 120;
-		constexpr uint32_t NONE = ~0u;
+		constexpr uint64_t CLOTH_IDLE_FRAMES = 120;
+		constexpr uint32_t NO_CLOTH_SLOT = ~0u;
 		constexpr uint32_t GROUP = 64;
 		// `SHEET_ROWS` in `cloth-common.glsl`.
 		constexpr uint32_t SHEET_ROWS = 6;
 
 		// `ClothUniforms` in `cloth-common.glsl`.
-		struct Uniforms {
+		struct ClothUniforms {
 			std::array<uint32_t, 4> Counts{};
 			std::array<uint32_t, 4> At{};
 		};
@@ -50,7 +53,7 @@ namespace engine::render {
 			const char *Name;
 			uint32_t Readonly, Writable;
 		};
-		constexpr std::array<KernelSource, KernelCount> KERNELS{{
+		constexpr std::array<KernelSource, KernelCount> CLOTH_KERNELS{{
 			{"cloth-predict.comp", 2, 2},
 			{"cloth-links.comp", 3, 2},
 			{"cloth-collide.comp", 3, 1},
@@ -122,10 +125,24 @@ namespace engine::render {
 		bool Ready() {
 			if (!Loaded && Host.Device != nullptr) {
 				Loaded = true;
-				for (size_t k = 0; k < KERNELS.size(); ++k)
-					Pipelines[k] = Host.LoadComputePipeline(
-						KERNELS[k].Name, 0, KERNELS[k].Readonly, 0, KERNELS[k].Writable, GROUP, 1
-					);
+				ENGINE_PROFILE_CAT("cloth pipelines", core::ProfileCategory::Cloth);
+				parallel::Jobs::For(
+					CLOTH_KERNELS.size(),
+					1,
+					[this](size_t begin, size_t end) {
+						for (size_t k = begin; k < end; ++k)
+							Pipelines[k] = Host.LoadComputePipeline(
+								CLOTH_KERNELS[k].Name,
+								0,
+								CLOTH_KERNELS[k].Readonly,
+								0,
+								CLOTH_KERNELS[k].Writable,
+								GROUP,
+								1
+							);
+					},
+					2
+				);
 			}
 			return std::all_of(Pipelines.begin(), Pipelines.end(), [](auto *p) { return p != nullptr; });
 		}
@@ -181,7 +198,7 @@ namespace engine::render {
 				if (one.Size == 0) continue;
 				const SDL_GPUTransferBufferLocation from{Upload, at};
 				const SDL_GPUBufferRegion into{one.Into, one.Offset, one.Size};
-				SDL_UploadToGPUBuffer(copy, &from, &into, false);
+				gpu::UploadBuffer(copy, &from, &into, false, "cloth.sheets");
 				at += one.Size;
 			}
 			return true;
@@ -196,7 +213,7 @@ namespace engine::render {
 			Kernel kernel,
 			std::initializer_list<SDL_GPUBuffer *> reads,
 			std::initializer_list<SDL_GPUBuffer *> writes,
-			const Uniforms &uniforms,
+			const ClothUniforms &uniforms,
 			uint32_t count
 		) {
 			std::array<SDL_GPUStorageBufferReadWriteBinding, 2> bindings{};
@@ -422,7 +439,7 @@ namespace engine::render {
 		for (uint32_t round = 0; round < rounds; ++round) {
 			const Most &top = most[round];
 			for (uint32_t substep = 0; substep < top.Substeps; ++substep) {
-				Uniforms uniforms;
+				ClothUniforms uniforms;
 				uniforms.Counts = {Particles, sheetCount, 0, Particles};
 				uniforms.At = {round, substep, 0, 0};
 				Dispatch(
@@ -496,7 +513,7 @@ namespace engine::render {
 		for (SDL_GPUBuffer *buffer : {Positions, Previous}) {
 			const SDL_GPUBufferRegion from{buffer, 0, bytes};
 			const SDL_GPUTransferBufferLocation into{Download, at};
-			SDL_DownloadFromGPUBuffer(copy, &from, &into);
+			gpu::DownloadBuffer(copy, &from, &into, "cloth.particles");
 			at += bytes;
 		}
 		SDL_EndGPUCopyPass(copy);
@@ -524,7 +541,7 @@ namespace engine::render {
 		bool changed = false;
 		for (auto &[key, slot] : state.Slots) {
 			if (named.contains(key)) slot.Frame = state.Frame;
-			if (state.Frame - slot.Frame > IDLE_FRAMES)
+			if (state.Frame - slot.Frame > CLOTH_IDLE_FRAMES)
 				changed = true;
 			else
 				wanted.emplace(key, slot);
@@ -557,6 +574,7 @@ namespace engine::render {
 			timing = state.Timestamps.Begin(command);
 			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Mark(command);
 		}
+		if (changed) ENGINE_DELTA("render.cloth.build");
 		if (changed && !state.Rebuild(command, wanted)) {
 			ENGINE_ERROR("device cloth: {}", SDL_GetError());
 			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Abandon(timing);
@@ -636,7 +654,8 @@ namespace engine::render {
 
 	uint32_t ClothStage::FirstOf(core::Name world, const scene::DeviceClothSheet &sheet) const {
 		const auto found = Held->Slots.find({world.Id(), sheet.Group});
-		return found != Held->Slots.end() && found->second.Build == sheet.Build ? found->second.First : NONE;
+		return found != Held->Slots.end() && found->second.Build == sheet.Build ? found->second.First
+																				: NO_CLOTH_SLOT;
 	}
 
 	uint32_t ClothStage::Particles() const {

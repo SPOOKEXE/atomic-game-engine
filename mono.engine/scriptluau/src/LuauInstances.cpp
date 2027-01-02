@@ -7,11 +7,15 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/world/CellGrid.hpp>
@@ -67,6 +71,11 @@ namespace engine::script {
 			return store.IsA(instance, ecs::Classes::Find(core::Name("RemoteEvent")));
 		}
 
+		// The methods only the live Workspace answers. `OpenWorkspace` makes the table.
+		void PushWorkspaceMethods(lua_State *state) {
+			lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace.methods");
+		}
+
 		// This world's builtin `Workspace`, including a scene arriving after VM startup.
 		//
 		// The registry preserves builtin identity while its handle resolves the
@@ -79,6 +88,19 @@ namespace engine::script {
 			}
 			lua_pop(state, 1);
 			return workspace;
+		}
+
+		// Whether instances of a class may be the Workspace service. Asked for each
+		// child of a list, and those are mostly of one class, so the last class that
+		// is not a Workspace is remembered.
+		bool MayBeWorkspace(LuauContext &context, ecs::ClassId id) {
+			const uint64_t revision = ecs::Classes::Revision();
+			if (id == context.PlainClass && revision == context.PlainClassRevision) return false;
+			static const core::Name WORKSPACE("Workspace");
+			if (ecs::Classes::IsA(id, ecs::Classes::Find(WORKSPACE))) return true;
+			context.PlainClass = id;
+			context.PlainClassRevision = revision;
+			return false;
 		}
 
 		// Pushes the one userdata this VM holds for `entity`, making it on first use.
@@ -94,10 +116,10 @@ namespace engine::script {
 			}
 			// `WorkspaceOf` scans every root, so it is asked only about an
 			// instance of the Workspace class: the one that can be the service.
-			static const core::Name WORKSPACE("Workspace");
-			const Store *world = ContextOf(state).World;
+			LuauContext &context = ContextOf(state);
+			const Store *world = context.World;
 			if (entity != ecs::NULL_ENTITY && world != nullptr &&
-				world->IsA(entity, ecs::Classes::Find(WORKSPACE))) {
+				MayBeWorkspace(context, world->ClassOf(entity))) {
 				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
 				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr &&
 					entity == scene::WorkspaceOf(*world)) {
@@ -105,12 +127,10 @@ namespace engine::script {
 				}
 				lua_pop(state, 1);
 			}
-			lua_getfield(state, LUA_REGISTRYINDEX, "engine.instance.cache");
+			lua_getref(state, context.InstanceCacheRef);
 			const bool cached = lua_istable(state, -1);
-			void *key = reinterpret_cast<void *>(static_cast<uintptr_t>(entity.Id));
 			if (cached) {
-				lua_pushlightuserdata(state, key);
-				lua_rawget(state, -2);
+				GetWideKey(state, -1, entity.Id);
 				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr) {
 					lua_remove(state, -2);
 					return;
@@ -119,7 +139,7 @@ namespace engine::script {
 			}
 			// The service comes back as its global, so a table key made from one
 			// finds the other. Asked only when no userdata is held yet.
-			const bool soundService = ContextOf(state).SoundServiceHandle != nullptr && world != nullptr &&
+			const bool soundService = context.SoundServiceHandle != nullptr && world != nullptr &&
 									  entity != ecs::NULL_ENTITY && entity == scene::SoundServiceOf(*world);
 			if (soundService) {
 				lua_getfield(state, LUA_REGISTRYINDEX, "engine.soundservice");
@@ -129,9 +149,8 @@ namespace engine::script {
 				*static_cast<Entity *>(memory) = entity;
 			}
 			if (cached) {
-				lua_pushlightuserdata(state, key);
-				lua_pushvalue(state, -2);
-				lua_rawset(state, -4);
+				lua_pushvalue(state, -1);
+				SetWideKey(state, -3, entity.Id);
 				lua_remove(state, -2);
 			} else {
 				lua_remove(state, -2);
@@ -241,6 +260,7 @@ namespace engine::script {
 			{"PlayerEnteredRegion", SignalKind::PlayerEnteredRegion},
 			{"PlayerLeftRegion", SignalKind::PlayerLeftRegion},
 			{"PlayerRemoving", SignalKind::PlayerRemoving},
+			{"RegionChanged", SignalKind::TerrainRegionChanged},
 			{"RegionLeaving", SignalKind::RegionLeaving},
 			{"RegionReady", SignalKind::RegionReady},
 			{"Running", SignalKind::HumanoidRunning},
@@ -303,17 +323,17 @@ namespace engine::script {
 				return true;
 			if (name.starts_with("On") && name.ends_with("Invoke")) return true;
 			return VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() ||
-				   FindSignal(name);
+				   IsWebSocketSignalName(name) || FindSignal(name);
 		}
 
-		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
-		int MethodRef(lua_State *state, LuauContext &context, int atom) {
-			std::vector<int> &refs = context.InstanceMethodRefs;
+		// The registry ref of the closure `atom` names in the table `push` puts on
+		// the stack, or `LUA_NOREF`. `refs` keeps the answers for that table.
+		int MethodRef(lua_State *state, std::vector<int> &refs, int atom, void (*push)(lua_State *)) {
 			if (refs.size() <= static_cast<size_t>(atom)) refs.resize(MethodAtomCount(), METHOD_REF_UNKNOWN);
 			int &ref = refs[static_cast<size_t>(atom)];
 			if (ref != METHOD_REF_UNKNOWN) return ref;
 			const std::string name(MethodAtomName(atom));
-			PushMethods(state);
+			push(state);
 			lua_getfield(state, -1, name.c_str());
 			ref = lua_isfunction(state, -1) ? lua_ref(state, -1) : LUA_NOREF;
 			lua_pop(state, 2);
@@ -339,7 +359,13 @@ namespace engine::script {
 			std::vector<LuauContext::InstanceRoute> &row = routes[id.Index];
 			if (row.size() <= static_cast<size_t>(atom)) row.resize(MethodAtomCount());
 			LuauContext::InstanceRoute &route = row[static_cast<size_t>(atom)];
-			if (route.Kind != ROUTE_UNKNOWN) return route;
+			if (route.Kind != ROUTE_UNKNOWN) {
+				if (route.Only == ecs::NULL_ENTITY || route.Only == instance) return route;
+				// A scene that arrives may bring the Workspace back under another handle.
+				if (instance != WorkspaceEntity(state)) return FULL;
+				route.Only = instance;
+				return route;
+			}
 			route.Kind = ROUTE_INDEX;
 			const std::string_view name = MethodAtomName(atom);
 			if (NameIsSpecial(name)) return route;
@@ -347,7 +373,11 @@ namespace engine::script {
 				route.Property = property;
 				route.Kind = ROUTE_PROPERTY;
 			} else if (!IsOtherClassMethod(store, instance, name)) {
-				route.Method = MethodRef(state, context, atom);
+				route.Method = MethodRef(state, context.InstanceMethodRefs, atom, PushMethods);
+				if (route.Method == LUA_NOREF && instance == WorkspaceEntity(state)) {
+					route.Method = MethodRef(state, context.WorkspaceMethodRefs, atom, PushWorkspaceMethods);
+					route.Only = instance;
+				}
 				if (route.Method != LUA_NOREF) route.Kind = ROUTE_METHOD;
 			}
 			return route;
@@ -414,6 +444,12 @@ namespace engine::script {
 			return 1;
 		}
 
+		// Raises for what another shard owns, with its name.
+		void RaiseForShardCopy(lua_State *state, const Store &store, Entity instance) {
+			if (const std::string refusal = ShardCopyRefusal(store, instance); !refusal.empty())
+				luaL_errorL(state, "%s", refusal.c_str());
+		}
+
 		// Writes the value at index three to a property `InstanceNewIndex`
 		// has found on a live instance.
 		void WriteInstancePropertyFrom(
@@ -442,6 +478,7 @@ namespace engine::script {
 				if (!WriteInstanceProperty(
 						store, instance, property, &value, sizeof(value), clientExecution
 					)) {
+					RaiseForShardCopy(state, store, instance);
 					luaL_errorL(state, "could not write '%s'", field);
 				}
 				return;
@@ -457,7 +494,11 @@ namespace engine::script {
 			// rejecting the write is the case that matters: a script author
 			// cannot tell "rejected" from "applied and then overwritten by the
 			// next delta" without being told.
+			//
+			// The write itself refuses what another shard owns, so only a refused
+			// one pays for finding out why.
 			if (!WriteInstanceProperty(store, instance, property, bytes, property.Size, clientExecution)) {
+				RaiseForShardCopy(state, store, instance);
 				if (store.AdoptOnly()) {
 					luaL_errorL(
 						state,
@@ -538,6 +579,10 @@ namespace engine::script {
 				PushSignal(state, *sound, instance);
 				return 1;
 			}
+			if (const std::optional<SignalKind> socket = WebSocketSignalNamed(store, instance, name)) {
+				PushSignal(state, *socket, instance);
+				return 1;
+			}
 			if (const SignalMember *signal = FindSignal(name)) {
 				PushSignal(state, signal->Kind, instance);
 				return 1;
@@ -597,7 +642,7 @@ namespace engine::script {
 					return 1;
 				}
 
-				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace.methods");
+				PushWorkspaceMethods(state);
 				lua_getfield(state, -1, field);
 				if (!lua_isnil(state, -1)) {
 					lua_remove(state, -2);
@@ -773,6 +818,7 @@ namespace engine::script {
 				luaL_errorL(state, "could not create a '%s'", className);
 			}
 			if (created.Failure == InstanceCreateFailure::ParentRefused) {
+				RaiseForShardCopy(state, store, parent);
 				luaL_errorL(state, "could not parent the new '%s'", className);
 			}
 
@@ -1036,7 +1082,8 @@ namespace engine::script {
 		lua_pushstring(state, "v");
 		lua_setfield(state, -2, "__mode");
 		lua_setmetatable(state, -2);
-		lua_setfield(state, LUA_REGISTRYINDEX, "engine.instance.cache");
+		context.InstanceCacheRef = lua_ref(state, -1);
+		lua_pop(state, 1);
 
 		// The method table, in the registry so `__index` hands back one shared
 		// closure per method rather than building one per access.
@@ -1217,7 +1264,7 @@ namespace engine::script {
 				// same fact lived, and the two would come apart the first time
 				// something parented a player by hand.
 				if (listened(SignalKind::PlayerAdded, change.To) &&
-					IsPlayerOfService(*context.World, change.To, change.Instance)) {
+					HasPlayerJoined(*context.World, change.To, change.Instance)) {
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1, {}, change.Instance));
 				}
@@ -1293,7 +1340,9 @@ namespace engine::script {
 
 			// One value, and nil for a wait that ran out - which is what Roblox's
 			// timeout form answers and what `if child then` reads.
-			if (resumption.Child == ecs::NULL_ENTITY) {
+			if (resumption.Met) {
+				lua_pushboolean(thread, *resumption.Met ? 1 : 0);
+			} else if (resumption.Child == ecs::NULL_ENTITY) {
 				lua_pushnil(thread);
 			} else {
 				PushInstanceValue(thread, resumption.Child);
@@ -1518,6 +1567,22 @@ namespace engine::script {
 		if (news.UnderPressure) {
 			lua_pushboolean(state, *news.UnderPressure);
 			fire(SignalKind::BudgetPressureChanged, 1);
+		}
+		return firstError;
+	}
+
+	std::string PumpTerrainRegions(lua_State *state, uint64_t &cursor) {
+		const ecs::Store &store = *ContextOf(state).World;
+		std::string firstError;
+		std::vector<scene::TerrainRegionKey> changed;
+		scene::TakeTerrainRegionChanges(store, cursor, changed);
+		const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+		if (!ContextOf(state).Signals.Connected(SignalKind::TerrainRegionChanged, terrain)) return firstError;
+		for (const scene::TerrainRegionKey &key : changed) {
+			const std::string name = scene::TerrainRegionName(key);
+			lua_pushlstring(state, name.data(), name.size());
+			std::string failed = FireSignal(state, SignalKind::TerrainRegionChanged, terrain, 1);
+			if (firstError.empty()) firstError = std::move(failed);
 		}
 		return firstError;
 	}

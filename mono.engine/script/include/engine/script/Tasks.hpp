@@ -205,11 +205,6 @@ namespace engine::script {
 			return Waiting.size() + Deferred.size() + Held.size();
 		}
 
-		// Empties both queues and reports every thread to release.
-		//
-		// @param released Appended with every thread the queue held.
-		void Clear(std::vector<CallbackRef> &released);
-
 	  private:
 		// One scheduled resume.
 		struct Wait {

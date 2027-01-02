@@ -1,0 +1,1098 @@
+title = "Interface"
+order = 6
+summary = "The classes and enums of game interfaces: screen, surface and billboard roots, elements, layouts, styles, node canvases and 3D adornments."
+
+[classes.GuiService]
+summary = "The service for screen areas, gamepad or keyboard selection and platform facts."
+details = """
+The `GuiService` methods for the screen areas answer zeros where no interface has been laid out, such as on a server. Use them in a client script.
+"""
+example = '''
+local GuiService = (game :: any):GetService("GuiService") :: GuiService
+
+local topLeft, bottomRight = GuiService:GetGuiInset()
+local safe = GuiService:GetInsetArea(Enum.ScreenInsets.DeviceSafeInsets)
+print("insets", topLeft, bottomRight, "safe area", safe)
+if GuiService:IsTenFootInterface() then
+	print("shown on a television")
+end
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.GuiService.members]
+GetGuiInset = "Returns two `Vector2` values: how far the area of an ordinary `ScreenGui` is from the top left and from the bottom right corner of the screen, in pixels. Returns zeros where no interface is laid out. Raises on any object other than `GuiService`."
+GetInsetArea = "Returns the part of the screen for an `Enum.ScreenInsets` value as a `Rect`, in the same pixels as `AbsolutePosition` and the pointer. Returns zeros where no interface is laid out."
+IsTenFootInterface = "Returns true when the emulated device shows the world on a television across a room. Returns false on a desktop host."
+
+[classes.StarterGui]
+summary = "The service that holds the interface templates each player gets a copy of."
+details = """
+Put a `ScreenGui` in `StarterGui`. Each player gets a copy in their `PlayerGui`. A client script that builds an interface parents it to `PlayerGui`.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.StarterGui.members]
+GetGuiObjectsAtPosition = "Returns every visible `GuiObject` under this container that contains the point, in draw order. The point is in canvas pixels. It includes elements that do not take clicks. Call it on a `PlayerGui` to see what one player has on screen."
+
+[classes.GuiBase]
+summary = "The abstract base of everything that draws as part of an interface or as an adornment."
+
+[classes.GuiBase2d]
+summary = "The abstract base of 2D interface objects: elements and collectors."
+details = """
+Layout gives each one `AbsolutePosition`, `AbsoluteSize` and `AbsoluteRotation` in canvas pixels. All three are read-only.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.GuiBase3d]
+summary = "The abstract base of objects that draw a shape in the 3D world."
+
+[classes.PVAdornment]
+summary = "The abstract base of adornments that draw around a part or model."
+details = """
+Set `Adornee`, or parent the adornment to the object. Turn `InteractionEnabled` on to receive pointer events. Only the player's client gets them.
+"""
+guides = ["skills/atomic-rendering/references/adornments.md"]
+[classes.PVAdornment.members]
+OnMouse1Down = "Fires when the primary button goes down on the adornment."
+OnMouse1Up = "Fires when the primary button comes up, on the adornment where the press began."
+OnMouse2Down = "Fires when the secondary button goes down on the adornment."
+OnMouse2Up = "Fires when the secondary button comes up, on the adornment where the press began."
+OnMouse1Changed = "Fires with `(x, y)` when the pointer moves while the primary button holds this adornment. Only adornments raise it. Client only."
+OnMouse2Changed = "Fires with `(x, y)` when the pointer moves while the secondary button holds this adornment. Only adornments raise it. Client only."
+InputBegan = "Fires with an `InputObject` when a button goes down on the adornment. Client only."
+InputEnded = "Fires with an `InputObject` when that button comes up. Client only."
+
+[classes.SelectionBox]
+summary = "An adornment that outlines the bounding box of its adornee. Use it to show a selection."
+details = """
+Set `LineThickness` for the lines. The faces are filled only when `SurfaceTransparency` is less than 1.
+"""
+example = '''
+local part = Instance.new("Part")
+part.Anchored = true
+part.Parent = workspace
+
+local box = Instance.new("SelectionBox")
+box.Adornee = part
+box.Color3 = Color3.fromRGB(75, 210, 230)
+box.LineThickness = 0.05
+box.Parent = part
+'''
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.SelectionSphere]
+summary = "An adornment that outlines a sphere around its adornee."
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.HandleAdornment]
+summary = "The abstract base of the shaped adornments, with a `CFrame` offset from the adornee."
+details = """
+You cannot create it. Create one of the shape classes. `SizeRelativeOffset` moves the shape in multiples of the adornee's half size.
+"""
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.BoxHandleAdornment]
+summary = "A box drawn relative to a part. Use it for markers and gizmos."
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.SphereHandleAdornment]
+summary = "A sphere drawn relative to a part."
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.CylinderHandleAdornment]
+summary = "A cylinder, tube or arc drawn relative to a part, along its local Z axis."
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.LineHandleAdornment]
+summary = "A line drawn from a part along its local Z axis."
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.ConeHandleAdornment]
+summary = "A cone drawn relative to a part."
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.Handles]
+summary = "A set of grab handles on the faces of a part, such as for a move tool."
+details = """
+`Faces` is a bit mask of the faces that get a handle. 63 is all six.
+"""
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.ArcHandles]
+summary = "A set of rotation rings around a part, such as for a rotate tool."
+details = """
+`Axes` is a bit mask of the rings. 7 is all three.
+"""
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.Highlight]
+summary = "An effect that tints and outlines a part or a model. Use it to make something stand out."
+details = """
+It covers the `Adornee` and everything under it. With no `Adornee` it covers its parent. It descends from `Instance`, not from `PVAdornment`. At most 31 draw in one world; the rest are not drawn.
+"""
+example = '''
+local model = Instance.new("Model")
+model.Parent = workspace
+
+local highlight = Instance.new("Highlight")
+highlight.FillColor = Color3.fromRGB(255, 200, 0)
+highlight.FillTransparency = 0.6
+highlight.OutlineColor = Color3.new(1, 1, 1)
+highlight.DepthMode = Enum.HighlightDepthMode.Occluded
+highlight.Parent = model
+'''
+guides = ["skills/atomic-rendering/references/adornments.md"]
+
+[classes.GuiObject]
+summary = "The abstract base of every element that has a position and a size."
+details = """
+`Position` and `Size` are `UDim2`: a scale of the parent plus pixels. An element draws only inside a `ScreenGui`, `SurfaceGui`, `BillboardGui` or plugin window.
+
+Pointer signals reach the client only. A server `Script` that connects one gets a warning. Read `AbsoluteSize` after layout.
+
+To move an element from code, use `TweenService` or the `Tween*` methods. The `Virtual*` methods raise input for tests.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.GuiObject.members]
+InputBegan = "Fires with an `InputObject` when a mouse button or finger goes down on the element. Client only."
+InputChanged = "Fires with an `InputObject` when the pointer moves over the element or the wheel turns over it. Client only."
+InputEnded = "Fires with an `InputObject` when the press ends, on the element where it began. Client only."
+MouseEnter = "Fires with `(x, y)` in canvas pixels when the pointer comes over the element. Client only."
+MouseLeave = "Fires with `(x, y)` in canvas pixels when the pointer leaves the element. Client only."
+MouseMoved = "Fires with `(x, y)` in canvas pixels when the pointer moves over the element. Client only."
+OnMouse1Down = "Fires when the primary button goes down on the element."
+OnMouse1Up = "Fires when the primary button comes up, on the element where the press began."
+OnMouse2Down = "Fires when the secondary button goes down on the element."
+OnMouse2Up = "Fires when the secondary button comes up, on the element where the press began."
+TweenPosition = "Animates `Position` to a goal. The easing direction comes before the style, the defaults are `Quad`, `Out` and 1 second, and the callback gets no argument. Returns false, and does nothing, if another tween drives the object and `override` is not true, or if the tween cannot start."
+TweenSize = "Animates `Size` to a goal, with the same arguments and result as `TweenPosition`."
+TweenSizeAndPosition = "Animates `Size` and `Position` together. The size comes first. The other arguments and the result match `TweenPosition`."
+VirtualHover = "Fires `MouseEnter` at the center of the element, for tests. Does not move the pointer. Raises if the object is not a `GuiObject`."
+VirtualMove = "Fires `MouseMoved` and `InputChanged` at the given canvas point, for tests. Does not move the pointer."
+VirtualUnhover = "Fires `MouseLeave` at the center of the element, for tests."
+
+[classes.Frame]
+summary = "A plain box. Use it for panels and to group other elements."
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local panel = Instance.new("Frame")
+panel.AnchorPoint = Vector2.new(0.5, 0.5)
+panel.Position = UDim2.fromScale(0.5, 0.5)
+panel.Size = UDim2.fromOffset(300, 200)
+panel.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+panel.BorderSizePixel = 0
+panel.Parent = screen
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.CanvasGroup]
+summary = "A frame that fades and tints its whole subtree as one image."
+details = """
+Use `GroupTransparency` and `GroupColor3`. Overlapping children do not show through each other while the group fades.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.ScrollingFrame]
+summary = "A frame whose content is larger than its window and scrolls."
+details = """
+Set `CanvasSize`, or set `AutomaticCanvasSize` so the canvas fits the children. `CanvasPosition` is in pixels. For a very long list, add a `UIVirtualCollection`.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local scroller = Instance.new("ScrollingFrame")
+scroller.Size = UDim2.fromOffset(240, 200)
+scroller.CanvasSize = UDim2.fromOffset(0, 0)
+scroller.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroller.ScrollingDirection = Enum.ScrollingDirection.Y
+scroller.Parent = screen
+
+local list = Instance.new("UIListLayout")
+list.Parent = scroller
+for index = 1, 30 do
+	local row = Instance.new("TextLabel")
+	row.Size = UDim2.new(1, 0, 0, 24)
+	row.Text = "Row " .. index
+	row.Parent = scroller
+end
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.ScrollingFrame.members]
+VirtualScroll = "Scrolls as if the wheel turned by `notches`, then fires `InputChanged`. A positive number scrolls toward the start. Raises if the object is not a `ScrollingFrame`."
+
+[classes.NodeCanvas]
+summary = "A frame that shows and edits a graph of nodes and wires, with pan and zoom."
+details = """
+Put `NodeCanvasNode` and `NodeCanvasGroup` objects under it. Each node holds `NodeCanvasPort` and `NodeCanvasWidget` children. Wires are `NodeCanvasLink` objects under the canvas. Make them with `Connect`, which checks value types and cycles.
+
+The canvas classes start with a dark style, so a new one looks like a node editor without more setup.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local canvas = Instance.new("NodeCanvas")
+canvas.Size = UDim2.fromScale(1, 1)
+canvas.Parent = screen
+
+local function node(id: string, x: number, direction: Enum.NodePortDirection): NodeCanvasPort
+	local body = Instance.new("NodeCanvasNode")
+	body.NodeId = id
+	body.Title = id
+	body.Position = UDim2.fromOffset(x, 40)
+	body.Parent = canvas
+	local port = Instance.new("NodeCanvasPort")
+	port.PortId = "value"
+	port.ValueType = "number"
+	port.Direction = direction
+	port.Parent = body
+	return port
+end
+
+local output = node("source", 40, Enum.NodePortDirection.Output)
+local input = node("target", 360, Enum.NodePortDirection.Input)
+canvas:Connect(output, input)
+'''
+guides = ["skills/atomic-studio-plugins/SKILL.md", "docs/engine/INPUT.md"]
+[classes.NodeCanvas.members]
+Connect = "Wires an output port to an input port under this canvas and returns the new `NodeCanvasLink`. An input that takes one wire drops its old one. Raises with the reason when the wire is refused, such as for types that do not match or a full port."
+Disconnect = "Removes the wire that ends at the input port. Returns true if it removed one."
+InsertRequested = "Fires when the user asks for a new node: the node coordinates, the screen point, the port a dropped wire came from or nil, and the wire whose `+` they pressed or nil. The script creates the node."
+RefreshGroups = "Places the groups that are not `Manual` and the automatic ports again. Returns how many groups and ports it changed."
+
+[classes.NodeCanvasNode]
+summary = "One node of a graph, with a header, ports and widgets. It goes under a `NodeCanvas` or a `NodeCanvasGroup`."
+details = """
+`NodeId` must be stable, because links find nodes by id. `State`, `Progress` and `StatusText` show the work of a node. Position and size of nodes in a managed group use pixel offsets only.
+"""
+
+[classes.NodeCanvasGroup]
+summary = "A named box that holds nodes of a graph."
+details = """
+With `Layout` set to `AroundEdge` or `SmallestSpace`, the box follows its nodes. Call `NodeCanvas:RefreshGroups` to update it.
+"""
+
+[classes.NodeCanvasPort]
+summary = "An input or output terminal of a node. It is a child of the node."
+details = """
+`PortId` is unique among the ports of one direction on a node. Two ports connect only when their `ValueType` values are compatible.
+"""
+
+[classes.NodeCanvasLink]
+summary = "A wire from an output port to an input port, stored by node and port ids."
+details = """
+Make it with `NodeCanvas:Connect`. It holds names, not object references, so it keeps its ends after a save or replication.
+"""
+
+[classes.NodeCanvasWaypoint]
+summary = "A point that a wire passes through. It is a child of a `NodeCanvasLink`."
+
+[classes.NodeCanvasWidget]
+summary = "An editable control on a node, such as a slider, number, toggle, dropdown or color."
+details = """
+Set `Kind` to choose the control and `Key` to name it. It is a child of its node.
+"""
+
+[classes.GuiButton]
+summary = "The abstract base of clickable elements."
+details = """
+Connect `Activated` for most buttons: it covers mouse, touch, gamepad and keyboard. `AutoButtonColor` shades the button on hover and press.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.GuiButton.members]
+Activated = "Fires when the button is activated: a press and release on it, or a gamepad, keyboard or accessibility activation. It has no arguments. Client only."
+MouseButton1Click = "Fires together with `Activated`. Client only."
+MouseButton1Down = "Fires when a press begins on the button. Client only."
+MouseButton1Up = "Fires when the press ends, on the button where it began. Client only."
+MouseButton2Click = "Fires when the secondary button goes down and up on the button. Client only."
+MouseButton2Down = "Fires when the secondary button goes down on the button. Client only."
+MouseButton2Up = "Fires when the secondary button comes up, on the button where it went down. Client only."
+EmulateClick = "Fires `Activated` and `MouseButton1Click` without moving the pointer or changing focus. Raises if the object is not a `GuiButton`."
+VirtualLeftClick = "Fires the signals of a full primary click: down, up and activation. For tests."
+VirtualLeftHold = "Fires `InputBegan` and `MouseButton1Down`. For tests."
+VirtualLeftRelease = "Fires `InputEnded` and `MouseButton1Up`. For tests."
+VirtualRightClick = "Fires the signals of a full secondary click: down, up and `MouseButton2Click`. For tests."
+VirtualRightHold = "Fires `InputBegan` and `MouseButton2Down`. For tests."
+VirtualRightRelease = "Fires `InputEnded` and `MouseButton2Up`. For tests."
+
+[classes.TextButton]
+summary = "A button that shows text."
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local button = Instance.new("TextButton")
+button.Size = UDim2.fromOffset(160, 32)
+button.Text = "Resume"
+button.Parent = screen
+
+button.Activated:Connect(function()
+	screen.Enabled = false
+end)
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.TextButton.members]
+SetLocalizedStringArgument = "Sets a string argument of the translated message, as on `TextLabel`."
+SetLocalizedNumberArgument = "Sets a number argument of the translated message, as on `TextLabel`."
+SetLocalizedDateArgument = "Sets a date argument, in whole Unix seconds, as on `TextLabel`."
+ClearLocalizedArgument = "Removes an argument. Returns true if the button or box had it."
+
+[classes.ImageButton]
+summary = "A button that shows an image."
+details = """
+`HoverImage` and `PressedImage` replace `Image` under the pointer and while held.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.GuiLabel]
+summary = "The abstract base of elements that only show content."
+
+[classes.TextLabel]
+summary = "An element that shows text."
+details = """
+Use `TextScaled` to fit the text to the box, and read `TextFits` and `TextBounds` to measure it. There is no `TextService`. With `RichText` on, the label reads tags such as `<b>` and `<font color>`; bad markup shows as written.
+
+A label can translate its text: set `LocalizationKey` and fill the `{name}` fields with the `SetLocalized*Argument` methods.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local label = Instance.new("TextLabel")
+label.Size = UDim2.fromOffset(200, 32)
+label.BackgroundTransparency = 1
+label.TextColor3 = Color3.new(1, 1, 1)
+label.LocalizationKey = "shop.coins"
+label.Text = "{count} coins"
+label:SetLocalizedNumberArgument("count", 25)
+label.Parent = screen
+'''
+guides = ["skills/atomic-ui/SKILL.md", "docs/engine/LOCALIZATION.md"]
+[classes.TextLabel.members]
+SetLocalizedStringArgument = "Sets the string that fills `{name}` in the translated message. A label takes at most eight arguments. Raises on an empty name or a string that is too long."
+SetLocalizedNumberArgument = "Sets the number that fills `{name}` in the translated message. Raises if the number is not finite."
+SetLocalizedDateArgument = "Sets the date that fills `{name}`, in whole Unix seconds. Raises on a fraction or a value that is not finite."
+ClearLocalizedArgument = "Removes the argument. Returns true if the label had it."
+
+[classes.ImageLabel]
+summary = "An element that shows an image."
+details = """
+`ScaleType` picks how the image fills the box. `Slice` with `SliceCenter` keeps the corners of a panel sharp at any size. Read `IsLoaded` to know if this machine has the image.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.TextBox]
+summary = "An element where the player types text."
+details = """
+A `TextBox` has its own `Text`, `PlaceholderText` and, with `Password`, hidden characters. A server write to `Text` does not reach a client that already joined, so that it does not overwrite typed words.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local box = Instance.new("TextBox")
+box.Size = UDim2.fromOffset(200, 32)
+box.PlaceholderText = "Name"
+box.Text = ""
+box.ClearTextOnFocus = false
+box.Parent = screen
+
+box.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		print("typed", box.Text)
+	end
+end)
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.TextBox.members]
+SetLocalizedStringArgument = "Sets a string argument of the translated message, as on `TextLabel`."
+SetLocalizedNumberArgument = "Sets a number argument of the translated message, as on `TextLabel`."
+SetLocalizedDateArgument = "Sets a date argument, in whole Unix seconds, as on `TextLabel`."
+ClearLocalizedArgument = "Removes an argument. Returns true if the button or box had it."
+Focused = "Fires when the box takes keyboard focus. Client only."
+FocusLost = "Fires when the box loses focus. `enterPressed` is true when Return released it. Client only."
+CaptureFocus = "Gives this box the keyboard focus and fires `Focused`. A box that had focus gets `FocusLost(false)`. Same as `VirtualFocus`."
+ReleaseFocus = "Takes focus from this box and fires `FocusLost(false)`. Does nothing if it has no focus. Same as `VirtualUnfocus`."
+VirtualFocus = "Focuses the box and fires `Focused`, for tests. Raises if the object is not a `TextBox`."
+VirtualSubmit = "Presses Return in this box, for tests. Fires `FocusLost(true)` when that releases the box. Raises if the box is not focused."
+VirtualText = "Types the text into this box, for tests. Raises if the box is not focused."
+VirtualUnfocus = "Releases focus and fires `FocusLost(false)`, for tests."
+
+[classes.ViewportFrame]
+summary = "An element that renders 3D objects inside the interface."
+details = """
+Put the objects under it, in a `WorldModel` if they need one, and set `CurrentCamera`. With no camera it draws nothing. `UpdateMode` sets how often it renders again. `PhysicsEnabled` gives it a physics world of its own.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local view = Instance.new("ViewportFrame")
+view.Size = UDim2.fromOffset(200, 200)
+view.Parent = screen
+
+local part = Instance.new("Part")
+part.Anchored = true
+part.Parent = view
+
+local camera = Instance.new("Camera")
+camera.CFrame = CFrame.lookAt(Vector3.new(6, 5, 6), Vector3.zero)
+camera.Parent = view
+view.CurrentCamera = camera
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.LayerCollector]
+summary = "The abstract base of `ScreenGui`, `SurfaceGui`, `BillboardGui` and plugin windows: the roots that draw elements."
+details = """
+`Enabled` hides the whole tree. `DisplayOrder` orders collectors. `ScaleMode` with `ReferenceResolution` scales a design size to the canvas.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.ScreenGui]
+summary = "A root that draws its elements on the screen."
+details = """
+Put it in `StarterGui`, or in `PlayerGui` from a client script. `ResetOnSpawn` copies it again when the player respawns. `ScreenInsets` keeps content clear of cutouts and platform bars.
+"""
+example = '''
+local player = game:GetService("Players").LocalPlayer
+local screen = Instance.new("ScreenGui")
+screen.Name = "Hud"
+screen.ResetOnSpawn = false
+screen.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
+screen.Parent = player:WaitForChild("PlayerGui", 10) :: Instance
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.SurfaceGui]
+summary = "A root that draws its elements on a face of a part."
+details = """
+Set `Adornee`, or parent it to the part, and set `Face`. `SizingMode` picks a fixed `CanvasSize` or a number of `PixelsPerStud`. `MaxDistance`, `LightInfluence` and `AlwaysOnTop` set how it shows in the world.
+"""
+example = '''
+local part = Instance.new("Part")
+part.Anchored = true
+part.Size = Vector3.new(8, 4, 1)
+part.Parent = workspace
+
+local sign = Instance.new("SurfaceGui")
+sign.Face = Enum.NormalId.Front
+sign.SizingMode = Enum.SurfaceSizingMode.PixelsPerStud
+sign.PixelsPerStud = 50
+sign.Parent = part
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.fromScale(1, 1)
+title.TextScaled = true
+title.Text = "Shop"
+title.Parent = sign
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.BillboardGui]
+summary = "A root that draws its elements over a part, facing the camera."
+details = """
+Use it for name plates and markers. In `Size`, the scale is in studs and the offset is in pixels. `StudsOffset` moves it, and `MaxDistance` hides it when the camera is far.
+"""
+example = '''
+local part = Instance.new("Part")
+part.Anchored = true
+part.Parent = workspace
+
+local plate = Instance.new("BillboardGui")
+plate.Size = UDim2.fromOffset(160, 40)
+plate.StudsOffset = Vector3.new(0, 3, 0)
+plate.MaxDistance = 60
+plate.Parent = part
+
+local name = Instance.new("TextLabel")
+name.Size = UDim2.fromScale(1, 1)
+name.Text = "Ada"
+name.Parent = plate
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIBase]
+summary = "The abstract base of objects that change how an element looks or lays out."
+
+[classes.UIComponent]
+summary = "The abstract base of layouts, constraints and modifiers that you parent to an element."
+
+[classes.UILayout]
+summary = "The abstract base of layouts that place the children of their parent."
+details = """
+A layout sets the positions of its siblings. `SortOrder` picks their order.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIListLayout]
+summary = "A layout that stacks the siblings in a row or a column."
+details = """
+`Padding` is the space between items. `Wraps` starts a new line when the row is full. `HorizontalFlex`, `VerticalFlex` and a `UIFlexItem` share spare room. There is no `AbsoluteContentSize`: set `AutomaticSize` on the parent instead.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local menu = Instance.new("Frame")
+menu.Size = UDim2.fromOffset(200, 0)
+menu.AutomaticSize = Enum.AutomaticSize.Y
+menu.Parent = screen
+
+local list = Instance.new("UIListLayout")
+list.Padding = UDim.new(0, 4)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+list.Parent = menu
+
+for index, text in { "Play", "Settings", "Quit" } do
+	local button = Instance.new("TextButton")
+	button.Size = UDim2.new(1, 0, 0, 32)
+	button.Text = text
+	button.LayoutOrder = index
+	button.Parent = menu
+end
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIGridLayout]
+summary = "A layout that places the siblings in cells of one size."
+details = """
+Set `CellSize` and `CellPadding`. `FillDirectionMaxCells` limits a line. `StartCorner` picks where the fill begins.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local bag = Instance.new("Frame")
+bag.Size = UDim2.fromOffset(220, 220)
+bag.Parent = screen
+
+local grid = Instance.new("UIGridLayout")
+grid.CellSize = UDim2.fromOffset(48, 48)
+grid.CellPadding = UDim2.fromOffset(4, 4)
+grid.Parent = bag
+
+for _ = 1, 12 do
+	local slot = Instance.new("ImageButton")
+	slot.Parent = bag
+end
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UITableLayout]
+summary = "A layout that arranges the children as rows of cells, with columns that line up."
+details = """
+Each child of the parent is a row, and its children are cells. `FillDirection` can make the children columns instead.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIPageLayout]
+summary = "A layout that shows one sibling at a time and slides between them."
+details = """
+Set `CurrentPage` to move to a page. There are no `Next`, `Previous` or `JumpTo` methods. `Animated`, `TweenTime` and `Circular` set the slide.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIConstraint]
+summary = "The abstract base of objects that limit the size of their parent."
+
+[classes.UIMask]
+summary = "A modifier that clips its parent and the children to a rounded rectangle."
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIAspectRatioConstraint]
+summary = "A constraint that holds the parent at a ratio of width to height."
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UISizeConstraint]
+summary = "A constraint that keeps the size of the parent between a minimum and a maximum in pixels."
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UITextSizeConstraint]
+summary = "A constraint that limits the text size that `TextScaled` can pick."
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIPadding]
+summary = "A modifier that adds space inside the edges of its parent."
+details = """
+Each side is a `UDim`. The layout of the children starts inside the padding.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UICorner]
+summary = "A modifier that rounds the corners of its parent."
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIStroke]
+summary = "A modifier that draws an outline around its parent or around its text."
+details = """
+`ApplyStrokeMode` `Border` outlines the box. `Contextual` outlines the glyphs of a text element, or the box of any other element. An element can have several strokes, ordered by `ZIndex`.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIScale]
+summary = "A modifier that scales its parent and everything inside it, including text and pixel offsets."
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIFlexItem]
+summary = "A modifier on one item of a list that sets how it grows or shrinks."
+details = """
+Parent it to the item, not to the layout. `FlexMode` `Custom` reads `GrowRatio` and `ShrinkRatio`.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIGradient]
+summary = "A modifier that applies a color and transparency ramp to what its parent draws."
+details = """
+The ramp color multiplies the color of the parent. Set `Rotation` to turn it and `Offset` to slide it.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIDragDetector]
+summary = "A modifier that lets the player drag its parent element."
+details = """
+`DragStyle` picks free movement, movement along `DragAxis`, rotation or `Scriptable`, which moves nothing and leaves the work to your script. `BoundingUI` keeps the element inside another one. The drag writes `Position`.
+
+The three drag signals are on the detector, not on the element.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local window = Instance.new("Frame")
+window.Size = UDim2.fromOffset(200, 120)
+window.Parent = screen
+
+local drag = Instance.new("UIDragDetector")
+drag.DragStyle = Enum.UIDragDetectorDragStyle.TranslatePlane
+drag.Parent = window
+
+drag.DragContinue:Connect(function(x, y, dx, dy)
+	print("pointer", x, y, "moved", dx, dy)
+end)
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.UIDragDetector.members]
+DragStart = "Fires with the pointer `(x, y)` and a travel of zero when a drag begins. Client only."
+DragContinue = "Fires with the pointer `(x, y)` and the travel `(dx, dy)` since the start while the drag moves. Client only."
+DragEnd = "Fires with the pointer `(x, y)` and the total travel when the drag ends. Client only."
+VirtualDragBegin = "Fires `DragStart` at the point, for tests. Does not move the element. Raises if the object is not a `UIDragDetector`."
+VirtualDragContinue = "Fires `DragContinue` with the point and travel, for tests. Does not move the element."
+VirtualDragEnd = "Fires `DragEnd` with the point and travel, for tests. Does not move the element."
+
+[classes.UIBinding]
+summary = "An object that copies an attribute into a property of its parent."
+details = """
+Parent it to the element it drives. `SourcePath` is instance names from the top, such as `Workspace/Post`. When the source or attribute is missing, the target gets `Fallback` and `Valid` is false. In the row template of a `UIVirtualCollection`, `$item.Field` reads the record of the row.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+workspace:SetAttribute("Round", "Round 1")
+
+local label = Instance.new("TextLabel")
+label.Size = UDim2.fromOffset(160, 32)
+label.Parent = screen
+
+local binding = Instance.new("UIBinding")
+binding.SourcePath = "Workspace"
+binding.Attribute = "Round"
+binding.Target = "Text"
+binding.Fallback = "waiting"
+binding.Parent = label
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIModalScope]
+summary = "A modifier that keeps pointer, focus and selection inside its parent while it is enabled."
+details = """
+Use it for dialogs, so that the player cannot use what is behind them.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIAnimation]
+summary = "A saved interface animation that plays on its parent element."
+details = """
+Author the tracks in Studio, at most 16 tracks of 16 keys each. A script sets only `Playing` and `StartTime`.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIStyle]
+summary = "A style rule that sets the look of elements."
+details = """
+A rule under an element is a local rule. The order is theme, class rules, local rule, then a property that a script sets directly. A rule can require a state such as hover, press, focus, selected or disabled. Author rules in the UI Authoring panel of Studio.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UITheme]
+summary = "A set of style tokens and rules that a `ScreenGui`, or another root, picks with `Theme`."
+details = """
+Author tokens in the UI Authoring panel of Studio. They have no script property.
+"""
+guides = ["skills/atomic-ui/SKILL.md"]
+
+[classes.UIVirtualCollection]
+summary = "A data source that shows a very long list in a `ScrollingFrame` with few row objects."
+details = """
+Parent it to the `ScrollingFrame`. Its first `GuiObject` child is the row template. Set `ItemCount` and `FixedExtent`, then publish the records around the scroll position with `SetVirtualPage`. A `UIBinding` in the template with `$item.Field` fills each row.
+"""
+example = '''
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("StarterGui")
+
+local scroller = Instance.new("ScrollingFrame")
+scroller.Size = UDim2.fromOffset(240, 240)
+scroller.Parent = screen
+
+local collection = Instance.new("UIVirtualCollection")
+collection.ItemCount = 1000
+collection.FixedExtent = 24
+collection.Parent = scroller
+
+local row = Instance.new("TextLabel")
+row.Size = UDim2.new(1, 0, 0, 24)
+row.Parent = collection
+local binding = Instance.new("UIBinding")
+binding.SourcePath = "$item.Title"
+binding.Target = "Text"
+binding.Parent = row
+
+local records = {}
+for index = 1, 32 do
+	table.insert(records, { Key = "item" .. index, Fields = { Title = "Item " .. index } })
+end
+collection:SetVirtualPage(0, 0, records, 1)
+'''
+guides = ["skills/atomic-ui/SKILL.md"]
+[classes.UIVirtualCollection.members]
+SetVirtualPage = "Publishes one page of records, starting at item index `first` (from 0), with `extentBefore` pixels of content before it. Each record has a unique `Key`, a `Fields` table and an optional `Extent` height. A page holds at most 4096 records of 64 fields. Raises on invalid data and keeps the old page."
+
+[enums.ApplyStrokeMode]
+summary = "What a `UIStroke` outlines."
+[enums.ApplyStrokeMode.items]
+Contextual = "The content, such as the glyphs of a text element."
+Border = "The box of the element."
+
+[enums.ArrangeMode]
+summary = "How an element places its own children without a layout object."
+[enums.ArrangeMode.items]
+None = "Children place themselves, or a layout child places them."
+Vertical = "One below the other."
+Horizontal = "One beside the other."
+Grid = "Cells of one size."
+
+[enums.AspectMode]
+summary = "How an element keeps its ratio of width to height."
+[enums.AspectMode.items]
+None = "No ratio of its own. A `UIAspectRatioConstraint` child applies."
+Fit = "The largest box of the ratio inside the set size."
+FillParent = "The parent's size on the dominant axis sets the other axis."
+
+[enums.AspectType]
+summary = "How a `UIAspectRatioConstraint` finds the size."
+[enums.AspectType.items]
+FitWithinMaxSize = "The largest shape inside the parent's size."
+ScaleWithParentSize = "Keeps `DominantAxis` and derives the other."
+
+[enums.AutomaticSize]
+summary = "Which axes of an element grow to fit its content."
+
+[enums.BorderMode]
+summary = "Where the border sits against the rectangle of the element."
+[enums.BorderMode.items]
+Outline = "Grows outward."
+Middle = "Straddles the edge."
+Inset = "Grows inward."
+
+[enums.CollectorScaleMode]
+summary = "How the reference resolution of a root maps to its canvas."
+[enums.CollectorScaleMode.items]
+Stretch = "Scales each axis on its own."
+Fit = "Keeps the ratio and fits inside."
+Fill = "Keeps the ratio and covers the canvas."
+Integer = "Keeps the ratio and uses whole-number scales."
+None = "One authored pixel is one pixel."
+
+[enums.CornerMode]
+summary = "How an element rounds its own corners."
+[enums.CornerMode.items]
+None = "Square, or what a `UICorner` child says."
+Rounded = "A set radius."
+Pill = "A radius of half the shorter side."
+
+[enums.DominantAxis]
+summary = "The axis that an aspect ratio keeps."
+
+[enums.EasingDirection]
+summary = "Which end of an easing curve is eased."
+[enums.EasingDirection.items]
+In = "Eases the start."
+Out = "Eases the end."
+InOut = "Eases both ends."
+
+[enums.EasingStyle]
+summary = "The shape of the curve of a tween or slide."
+[enums.EasingStyle.items]
+Linear = "Constant speed."
+Back = "Goes past the goal, then returns."
+Elastic = "Springs around the goal."
+Bounce = "Bounces at the goal."
+
+[enums.ElasticBehavior]
+summary = "Whether a drag can pull a scrolling canvas past its end."
+[enums.ElasticBehavior.items]
+WhenScrollable = "Only on an axis that has something to scroll."
+Always = "Also when the content fits."
+Never = "The canvas stops at its end."
+
+[enums.FillDirection]
+summary = "The direction in which a layout fills."
+
+[enums.Font]
+summary = "A font face, chosen by its role. The packaged faces cover Latin, Greek and Cyrillic."
+
+[enums.GuiState]
+summary = "What the pointer of the local player does to an element."
+[enums.GuiState.items]
+Idle = "Nothing."
+Hover = "The pointer is over it."
+Press = "It is held."
+NonInteractable = "`Interactable` is off."
+
+[enums.HighlightDepthMode]
+summary = "Whether a `Highlight` shows through objects in front of it."
+[enums.HighlightDepthMode.items]
+AlwaysOnTop = "Draws through them."
+Occluded = "They hide it."
+
+[enums.HorizontalAlignment]
+summary = "Where a layout puts its content from left to right."
+
+[enums.InputPortLayout]
+summary = "How a node places ports that have no set position."
+[enums.InputPortLayout.items]
+Manual = "Ports keep their own positions."
+Separate = "Spreads ports along their edge."
+Squash = "Packs ports from the first corner of the edge."
+Rows = "One row for each port pair and widget, and the node grows to fit."
+
+[enums.ItemLineAlignment]
+summary = "Where an item sits across its line in a list."
+[enums.ItemLineAlignment.items]
+Automatic = "Follows the alignment of the layout."
+Stretch = "Fills the line."
+
+[enums.LineJoinMode]
+summary = "How a `UIStroke` turns square corners."
+[enums.LineJoinMode.items]
+Round = "An arc."
+Bevel = "A straight cut."
+Miter = "A sharp corner."
+
+[enums.NodeBypassMode]
+summary = "What a node does in place of its work."
+[enums.NodeBypassMode.items]
+None = "The node runs."
+Bypass = "Passes `BypassInput` to `BypassOutput`."
+
+[enums.NodeGridStyle]
+summary = "How a node canvas draws its grid."
+
+[enums.NodeGroupLayout]
+summary = "How a node group finds its rectangle."
+[enums.NodeGroupLayout.items]
+Manual = "You set it."
+AroundEdge = "Surrounds its nodes with `Padding`."
+SmallestSpace = "Fits its nodes with no margin."
+
+[enums.NodeLinkRoute]
+summary = "The path of a wire."
+
+[enums.NodePortDirection]
+summary = "Whether a port takes a value or sends one."
+
+[enums.NodePortEdge]
+summary = "The edge of a node where a port is drawn. It does not change what can connect."
+
+[enums.NodePortShape]
+summary = "The shape of the dot of a port."
+
+[enums.NodeState]
+summary = "The last result of the work of a node, shown as its outline color."
+[enums.NodeState.items]
+Idle = "No outline."
+Bypassed = "The node was bypassed."
+
+[enums.NodeWidgetKind]
+summary = "The control that a `NodeCanvasWidget` shows."
+[enums.NodeWidgetKind.items]
+Step = "A read-only row with a status dot: `Value` 0 pending, 1 running, 2 done, 3 failed."
+Image = "A thumbnail of the image named in `Text`."
+
+[enums.OutlineMode]
+summary = "What the own outline of an element goes around."
+[enums.OutlineMode.items]
+None = "No outline of its own. `UIStroke` children still draw."
+Border = "The box."
+Text = "The glyphs, or the box of an element with no text."
+
+[enums.PaddingMode]
+summary = "Which edges of an element have padding of its own."
+[enums.PaddingMode.items]
+None = "No padding of its own. A `UIPadding` child applies."
+All = "One amount on all edges."
+Sides = "An amount for each edge."
+
+[enums.ResamplerMode]
+summary = "How an image is filtered when it draws at another size."
+[enums.ResamplerMode.items]
+Default = "Smooth filtering."
+Pixelated = "Keeps hard pixel edges."
+
+[enums.SafeAreaCompatibility]
+summary = "Whether backgrounds reach into the strips beside screen cutouts."
+[enums.SafeAreaCompatibility.items]
+None = "Elements draw where the layout puts them."
+FullscreenExtension = "An element that covers the safe area draws its background over the whole screen."
+
+[enums.ScaleType]
+summary = "How an image fills its element."
+[enums.ScaleType.items]
+Stretch = "Stretches to the box."
+Slice = "Nine-slice with `SliceCenter`."
+Tile = "Repeats at `TileSize`."
+Fit = "Keeps the ratio and fits inside."
+Crop = "Keeps the ratio and covers the box."
+
+[enums.ScreenInsets]
+summary = "Which part of the screen a `ScreenGui` covers."
+[enums.ScreenInsets.items]
+None = "The whole screen."
+DeviceSafeInsets = "Clear of the device's cutouts."
+CoreUISafeInsets = "Clear of cutouts and of what the platform covers. The default."
+TopbarSafeInsets = "The strip along the top of the safe area."
+
+[enums.ScrollBarInset]
+summary = "Whether a scroll bar takes room from the content."
+[enums.ScrollBarInset.items]
+None = "The bar draws over the content."
+ScrollBar = "Takes room while the bar shows."
+Always = "Always takes room."
+
+[enums.ScrollingDirection]
+summary = "The axes a scrolling frame can scroll."
+
+[enums.SizeConstraint]
+summary = "Which parent axes the scale of a size uses."
+[enums.SizeConstraint.items]
+RelativeXY = "Width for X, height for Y."
+RelativeXX = "The parent's width for both."
+RelativeYY = "The parent's height for both."
+
+[enums.SizeLimitMode]
+summary = "Which size limits an element applies itself."
+[enums.SizeLimitMode.items]
+None = "No limit of its own. A `UISizeConstraint` child applies."
+Range = "Both limits."
+
+[enums.SortOrder]
+summary = "The order in which a layout places children."
+[enums.SortOrder.items]
+Name = "By name."
+LayoutOrder = "By `LayoutOrder`."
+
+[enums.StartCorner]
+summary = "The corner where a grid starts to fill."
+
+[enums.StrokeSizingMode]
+summary = "The unit of the thickness of a `UIStroke`."
+[enums.StrokeSizingMode.items]
+FixedSize = "Pixels."
+ScaledSize = "A fraction of the smaller side of the element, or of the text size for glyphs."
+
+[enums.SurfaceSizingMode]
+summary = "How a `SurfaceGui` gets its canvas size."
+[enums.SurfaceSizingMode.items]
+FixedSize = "`CanvasSize` pixels."
+PixelsPerStud = "The face size times `PixelsPerStud`."
+
+[enums.TextDirection]
+summary = "The base reading direction of text."
+[enums.TextDirection.items]
+Auto = "From the first strong character."
+
+[enums.TextFitMode]
+summary = "What a label does with text that is longer than its box."
+[enums.TextFitMode.items]
+Overflow = "One line at the set size."
+Wrap = "More lines at the set size."
+Scale = "More lines, and a smaller size until the text fits."
+
+[enums.TextTruncate]
+summary = "What happens to text that does not fit."
+[enums.TextTruncate.items]
+None = "No cut mark."
+AtEnd = "Cut at the end."
+
+[enums.TextXAlignment]
+summary = "Where text sits from left to right."
+
+[enums.TextYAlignment]
+summary = "Where text sits from top to bottom."
+
+[enums.UIDragDetectorDragStyle]
+summary = "What a drag does."
+[enums.UIDragDetectorDragStyle.items]
+TranslatePlane = "Moves freely."
+TranslateLine = "Moves along `DragAxis`."
+TranslateLineOrPlane = "Along a line if an axis is set, else freely."
+Rotate = "Turns the element."
+Scriptable = "Moves nothing. A script reads the signals."
+
+[enums.UIDragDetectorDragStyleResponse]
+summary = "Which part of `Position` a drag writes."
+[enums.UIDragDetectorDragStyleResponse.items]
+Offset = "Pixels."
+Scale = "Fractions of the parent."
+CustomOffset = "Writes nothing. A script decides."
+CustomScale = "Writes nothing. A script decides."
+
+[enums.UIFlexAlignment]
+summary = "How a list shares spare room on one axis."
+[enums.UIFlexAlignment.items]
+None = "Spare room stays empty."
+Fill = "Items or lines stretch."
+SpaceAround = "Equal space around each item."
+SpaceBetween = "Space only between items."
+SpaceEvenly = "Equal space between items and at the ends."
+
+[enums.UIFlexMode]
+summary = "How an item grows and shrinks in a list."
+[enums.UIFlexMode.items]
+None = "Keeps its size."
+Grow = "Grows only."
+Shrink = "Shrinks only."
+Fill = "Grows and shrinks."
+Custom = "Uses `GrowRatio` and `ShrinkRatio`."
+
+[enums.VerticalAlignment]
+summary = "Where a layout puts its content from top to bottom."
+
+[enums.VerticalScrollBarPosition]
+summary = "The side of the vertical scroll bar."
+
+[enums.ViewportUpdateMode]
+summary = "When a `ViewportFrame` renders again."
+[enums.ViewportUpdateMode.items]
+OnChange = "After its content changes."
+EveryFrame = "Each frame."
+FixedRate = "Each `UpdateEveryFrames` frames."
+Manual = "When `InvalidationRevision` changes."
+
+[enums.ZIndexBehavior]
+summary = "How `ZIndex` values compare inside one root."
+[enums.ZIndexBehavior.items]
+Global = "Across the whole tree."
+Sibling = "Only between siblings."

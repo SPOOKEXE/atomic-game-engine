@@ -1,8 +1,11 @@
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/TextureFormatSupport.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/TextureBlocks.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/resources/DefaultTexture.hpp>
@@ -23,8 +26,28 @@
 namespace engine::render {
 
 	namespace {
-		uint64_t TextureKey(const core::Name &name, core::Name owner) {
-			return (uint64_t(owner.Id()) << 32) | name.Id();
+		SDL_GPUSamplerCreateInfo SharedSamplerSettings() {
+			SDL_GPUSamplerCreateInfo sampler{};
+			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+
+			// Imported model coordinates may exceed one; repeat avoids edge smearing.
+			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+
+			// **`max_lod` is the field that turns the chain on**, and leaving it at
+			// its zero-initialised value is the whole of how a mip chain gets built,
+			// uploaded and never sampled: `mipmap_mode` has said LINEAR since v0.8,
+			// and a clamp of zero pins every fetch to level zero regardless. The
+			// bound is past `assets::MipLevelCount`'s largest answer, which is what
+			// "as many levels as the texture has" is spelled as here - SDL takes a
+			// LOD clamp rather than a level count, so a per-texture number would have
+			// to be a per-texture sampler.
+			sampler.min_lod = 0.0f;
+			sampler.max_lod = 32.0f;
+			return sampler;
 		}
 
 		std::optional<size_t>
@@ -32,11 +55,9 @@ namespace engine::render {
 			if (!storage) return std::nullopt;
 			uint64_t bytes = 0;
 			for (uint32_t level = 0; level < image.LevelCount(); level++) {
-				const uint64_t pixels =
-					uint64_t(assets::MipExtent(image.Width, level)) * assets::MipExtent(image.Height, level);
-				if (pixels > std::numeric_limits<uint64_t>::max() / storage->BytesPerPixel)
-					return std::nullopt;
-				const uint64_t levelBytes = pixels * storage->BytesPerPixel;
+				const uint64_t levelBytes = storage->LevelBytes(
+					assets::MipExtent(image.Width, level), assets::MipExtent(image.Height, level)
+				);
 				if (levelBytes > std::numeric_limits<size_t>::max() - bytes) return std::nullopt;
 				bytes += levelBytes;
 			}
@@ -53,6 +74,36 @@ namespace engine::render {
 		Shutdown();
 	}
 
+	SDL_GPUSampler *TextureTable::MaterialSampler(uint32_t fade, uint32_t bias) {
+		const size_t index = size_t(fade) * (BIAS_STEPS + 1) + bias;
+		if (index >= MaterialSamplers.size() || (index == 0 && MaterialAnisotropy == 1)) return SharedSampler;
+		const std::atomic_ref slot(MaterialSamplers[index]);
+		if (SDL_GPUSampler *held = slot.load(std::memory_order_acquire); held != nullptr) return held;
+		SDL_GPUSamplerCreateInfo info = SharedSamplerSettings();
+		info.min_lod = float(fade) / float(FADE_STEPS);
+		info.mip_lod_bias = -0.25f * float(bias);
+		info.enable_anisotropy = MaterialAnisotropy > 1;
+		info.max_anisotropy = float(MaterialAnisotropy);
+		SDL_GPUSampler *made = SDL_CreateGPUSampler(Device, &info);
+		if (made == nullptr) return SharedSampler;
+		// Two threads can make the same one; the second gives way.
+		SDL_GPUSampler *before = nullptr;
+		if (slot.compare_exchange_strong(before, made, std::memory_order_acq_rel)) return made;
+		SDL_ReleaseGPUSampler(Device, made);
+		return before;
+	}
+
+	void TextureTable::SetAnisotropy(uint32_t places) {
+		places = std::clamp(places, 1u, MAXIMUM_ANISOTROPY);
+		if (places == MaterialAnisotropy) return;
+		MaterialAnisotropy = places;
+		// The device keeps one until the frames that read through it are done.
+		for (SDL_GPUSampler *&sampler : MaterialSamplers) {
+			if (sampler != nullptr) SDL_ReleaseGPUSampler(Device, sampler);
+			sampler = nullptr;
+		}
+	}
+
 	bool TextureTable::Initialise(SDL_GPUDevice *device, bool retainSources, size_t maximumBytes) {
 		Device = device;
 		RetainSources = retainSources;
@@ -61,32 +112,13 @@ namespace engine::render {
 			return false;
 		}
 
-		SDL_GPUSamplerCreateInfo sampler{};
-		sampler.min_filter = SDL_GPU_FILTER_LINEAR;
-		sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
-		sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
-
-		// Imported model coordinates may exceed one; repeat avoids edge smearing.
-		sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-
-		// **`max_lod` is the field that turns the chain on**, and leaving it at
-		// its zero-initialised value is the whole of how a mip chain gets built,
-		// uploaded and never sampled: `mipmap_mode` has said LINEAR since v0.8,
-		// and a clamp of zero pins every fetch to level zero regardless. The
-		// bound is past `assets::MipLevelCount`'s largest answer, which is what
-		// "as many levels as the texture has" is spelled as here - SDL takes a
-		// LOD clamp rather than a level count, so a per-texture number would have
-		// to be a per-texture sampler.
-		sampler.min_lod = 0.0f;
-		sampler.max_lod = 32.0f;
-
+		SDL_GPUSamplerCreateInfo sampler = SharedSamplerSettings();
 		SharedSampler = SDL_CreateGPUSampler(Device, &sampler);
 		if (SharedSampler == nullptr) {
 			ENGINE_ERROR("texture table: sampler: {}", SDL_GetError());
 			return false;
 		}
+		MaterialSamplers.assign(size_t(FADE_STEPS * FADE_LEVELS + 1) * (BIAS_STEPS + 1), nullptr);
 
 		sampler.min_filter = SDL_GPU_FILTER_NEAREST;
 		sampler.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -143,10 +175,28 @@ namespace engine::render {
 		// Registered as ordinary entries rather than as another special handle -
 		// `engine.Checker` is content that happens to be generated, and a part
 		// naming it takes the path every other texture takes.
-		for (uint8_t index = 0; index < assets::BUILTIN_TEXTURE_COUNT; index++) {
-			const auto builtin = static_cast<assets::BuiltinTexture>(index);
-			if (!Add(core::Name(assets::BuiltinName(builtin)), assets::MakeBuiltin(builtin))) {
-				ENGINE_ERROR("texture table: built-in {} was refused", assets::BuiltinName(builtin));
+		return AddBuiltins();
+	}
+
+	bool TextureTable::AddBuiltins() {
+		// Kept, since every table wants the same ones and some take a while to make.
+		static const auto sheets = [] {
+			std::array<assets::TextureData, assets::BUILTIN_TEXTURE_COUNT> made;
+			for (uint8_t index = 0; index < made.size(); index++)
+				made[index] = assets::MakeBuiltin(static_cast<assets::BuiltinTexture>(index));
+			return made;
+		}();
+		for (uint8_t index = 0; index < sheets.size(); index++) {
+			const std::string_view text = assets::BuiltinName(static_cast<assets::BuiltinTexture>(index));
+			const core::Name name(text);
+			// One that is here already is only added again to become a streamed one.
+			if (const auto held = Textures.find(TextureKey(name, {}));
+				held != Textures.end() &&
+				(held->second.Stream != nullptr ||
+				 std::max(sheets[index].Width, sheets[index].Height) <= StreamBaseSide))
+				continue;
+			if (!Add(name, sheets[index])) {
+				ENGINE_ERROR("texture table: built-in {} was refused", text);
 				return false;
 			}
 		}
@@ -154,9 +204,16 @@ namespace engine::render {
 	}
 
 	void TextureTable::Shutdown() {
-		for (const auto &[frame, texture] : Retired)
-			if (Device != nullptr) gpu::ReleaseTexture(Device, texture);
+		for (auto &[key, entry] : Textures)
+			DropIncoming(entry);
+		for (const RetiredTexture &retired : Retired)
+			if (Device != nullptr) gpu::ReleaseTexture(Device, retired.Texture);
+		for (SDL_GPUSampler *sampler : MaterialSamplers)
+			if (Device != nullptr && sampler != nullptr) SDL_ReleaseGPUSampler(Device, sampler);
 		Retired.clear();
+		MaterialSamplers.clear();
+		Fading.clear();
+		IncomingBytes = RetiredBytes = StreamPeak = 0;
 		if (Device != nullptr) {
 			AbandonBands();
 			for (const auto &[name, entry] : Textures) {
@@ -195,9 +252,11 @@ namespace engine::render {
 		const ChannelStorage &storage,
 		std::string_view label,
 		size_t &bytes,
-		uint32_t firstLevel
+		uint32_t firstLevel,
+		uint32_t filledLevels
 	) {
 		ENGINE_PROFILE_CAT("texture upload", core::ProfileCategory::Assets);
+		ENGINE_DELTA("render.textures.upload");
 		const auto uploadSize = UploadedByteCount(image, storage);
 		if (Device == nullptr || !uploadSize || *uploadSize > std::numeric_limits<uint32_t>::max() ||
 			!detail::SupportsTextureFormat(Device, image.Format) || firstLevel >= image.LevelCount())
@@ -205,8 +264,10 @@ namespace engine::render {
 		const uint32_t levels = image.LevelCount() - firstLevel;
 		size_t chainBytes = 0;
 		for (uint32_t level = 0; level < levels; level++)
-			chainBytes += size_t(assets::MipExtent(image.Width, firstLevel + level)) *
-						  assets::MipExtent(image.Height, firstLevel + level) * storage.BytesPerPixel;
+			chainBytes += static_cast<size_t>(storage.LevelBytes(
+				assets::MipExtent(image.Width, firstLevel + level),
+				assets::MipExtent(image.Height, firstLevel + level)
+			));
 
 		// **Every level staged back to back in one buffer**, so a chain costs one
 		// transfer allocation and one copy pass rather than fifteen of each. The
@@ -224,7 +285,8 @@ namespace engine::render {
 		info.width = assets::MipExtent(image.Width, firstLevel);
 		info.height = assets::MipExtent(image.Height, firstLevel);
 		info.layer_count_or_depth = 1;
-		info.num_levels = levels;
+		info.num_levels = std::max(levels, filledLevels);
+		if (filledLevels > 1) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info, storage.Layout);
@@ -255,9 +317,9 @@ namespace engine::render {
 			for (uint32_t level = 0; staged && level < levels; level++) {
 				const uint32_t chain = firstLevel + level;
 				const std::span<const std::byte> source = chain == 0 ? base : image.Mips[chain - 1];
-				const uint64_t pixels =
-					uint64_t(assets::MipExtent(image.Width, chain)) * assets::MipExtent(image.Height, chain);
-				const size_t destinationBytes = static_cast<size_t>(pixels * storage.BytesPerPixel);
+				const size_t destinationBytes = static_cast<size_t>(storage.LevelBytes(
+					assets::MipExtent(image.Width, chain), assets::MipExtent(image.Height, chain)
+				));
 				staged = detail::CopyPixelsForUpload(
 					image.Format, storage, source, std::span(mapped + written, destinationBytes)
 				);
@@ -272,6 +334,7 @@ namespace engine::render {
 		}
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		SubmissionRange timing(Device, command, "gpu texture upload");
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 
 		size_t offset = 0;
@@ -282,8 +345,10 @@ namespace engine::render {
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = transfer;
 			source.offset = static_cast<uint32_t>(offset);
-			source.pixels_per_row = width;
-			source.rows_per_layer = height;
+			// A row of blocks is counted in the pixels it covers, whole blocks.
+			const uint32_t edge = storage.BytesPerBlock != 0 ? 3u : 0u;
+			source.pixels_per_row = (width + edge) & ~edge;
+			source.rows_per_layer = (height + edge) & ~edge;
 
 			SDL_GPUTextureRegion region{};
 			region.texture = texture;
@@ -293,21 +358,20 @@ namespace engine::render {
 			region.d = 1;
 
 			gpu::UploadTexture(
-				copy,
-				&source,
-				&region,
-				false,
-				static_cast<uint64_t>(width) * height * storage.BytesPerPixel,
-				"texture mips"
+				copy, &source, &region, false, storage.LevelBytes(width, height), "texture mips"
 			);
-			offset += static_cast<size_t>(width) * height * storage.BytesPerPixel;
+			offset += static_cast<size_t>(storage.LevelBytes(width, height));
 		}
 
 		SDL_EndGPUCopyPass(copy);
+		if (filledLevels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
 
-		bytes = uploadBytes;
+		bytes = filledLevels > 1
+					? static_cast<size_t>(storage.ChainBytes(image.Width, image.Height, filledLevels))
+					: uploadBytes;
 		return texture;
 	}
 
@@ -338,6 +402,7 @@ namespace engine::render {
 			.FlipbookFrameDurations = image.FlipbookFrameDurations,
 			.FlipbookCumulativeEnds = {},
 			.CellRead = false,
+			.Mean = {},
 			.SourcePixels = {},
 			.CopyStatus = TextureCopyStatus::Unsupported,
 			.Stream = {},
@@ -348,6 +413,7 @@ namespace engine::render {
 			elapsed += duration;
 			entry.FlipbookCumulativeEnds.push_back(elapsed);
 		}
+		entry.Mean = Average(image.Format, image.Width, image.Height, source);
 		if (retainSource) {
 			entry.SourcePixels.assign(source.begin(), source.end());
 			entry.CopyStatus = TextureCopyStatus::Copied;
@@ -406,6 +472,15 @@ namespace engine::render {
 		if (Device == nullptr || !name.IsValid() || !image.IsValid()) {
 			return false;
 		}
+		// A device that cannot sample these blocks still draws the picture. It
+		// costs the memory the blocks saved, so delivery offers each device the
+		// blocks it has and this is the fallback.
+		if (assets::BytesPerBlock(image.Format) != 0 &&
+			!detail::SupportsTextureFormat(Device, image.Format)) {
+			assets::TextureData decoded;
+			return assets::DecodeBlocks(image, decoded) &&
+				   AddFrom(name, decoded, decoded.Pixels, ScanChannels(decoded, decoded.Pixels), owner);
+		}
 		return AddFrom(name, image, image.Pixels, ScanChannels(image, image.Pixels), owner);
 	}
 
@@ -421,7 +496,11 @@ namespace engine::render {
 			shape.FlipbookFrames != 0 || !shape.FlipbookFrameDurations.empty() ||
 			uint64_t(shape.Width) * shape.Height * stride != pixels.size())
 			return false;
-		return AddFrom(name, shape, pixels, {}, owner);
+		const auto storage = detail::DeviceStorageFor(Device, shape.Format, {});
+		if (!storage) return false;
+		return AddFrom(
+			name, shape, pixels, {}, owner, detail::FilledLevels(Device, *storage, shape.Width, shape.Height)
+		);
 	}
 
 	bool TextureTable::Refill(
@@ -435,15 +514,19 @@ namespace engine::render {
 		const auto storage = detail::TextureStorageFor(shape.Format);
 		const size_t bytes =
 			storage ? size_t(shape.Width) * shape.Height * storage->BytesPerPixel : size_t{0};
+		const uint32_t levels = Device != nullptr && storage
+									? detail::FilledLevels(Device, *storage, shape.Width, shape.Height)
+									: 1;
 		if (Device == nullptr || found == Textures.end() || !storage || found->second.Width != shape.Width ||
 			found->second.Height != shape.Height || found->second.Format != shape.Format ||
-			found->second.Bytes != bytes || found->second.Stream != nullptr ||
-			!found->second.SourcePixels.empty() || !shape.Mips.empty() ||
+			found->second.Bytes != storage->ChainBytes(shape.Width, shape.Height, levels) ||
+			found->second.Stream != nullptr || !found->second.SourcePixels.empty() || !shape.Mips.empty() ||
 			uint64_t(shape.Width) * shape.Height * assets::BytesPerPixel(shape.Format) != pixels.size()) {
 			return AddBorrowed(name, shape, pixels, owner);
 		}
 
 		ENGINE_PROFILE_CAT("texture refill", core::ProfileCategory::Assets);
+		ENGINE_DELTA("render.textures.refill");
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
 		transferInfo.size = static_cast<uint32_t>(bytes);
@@ -460,6 +543,7 @@ namespace engine::render {
 		}
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
+		SubmissionRange timing(Device, command, "gpu texture refill");
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		SDL_GPUTextureTransferInfo source{};
 		source.transfer_buffer = transfer;
@@ -470,12 +554,17 @@ namespace engine::render {
 		region.w = shape.Width;
 		region.h = shape.Height;
 		region.d = 1;
-		// Cycled, because a frame in flight may still sample the last picture.
+		// Cycled, because a frame in flight may still sample the last picture. That gives every
+		// level new memory, so the smaller ones are filled again too.
 		gpu::UploadTexture(copy, &source, &region, true, bytes, "texture refill");
 		SDL_EndGPUCopyPass(copy);
+		if (levels > 1) SDL_GenerateMipmapsForGPUTexture(command, found->second.Texture);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		gpu::ReleaseTransferBuffer(Device, transfer);
+		found->second.Mean = Average(shape.Format, shape.Width, shape.Height, pixels);
 		found->second.Revision = ++ContentGeneration;
+		found->second.Content = 0;
 		return true;
 	}
 
@@ -484,7 +573,8 @@ namespace engine::render {
 		const assets::TextureData &image,
 		std::span<const std::byte> base,
 		const core::ChannelLayout &layout,
-		core::Name owner
+		core::Name owner,
+		uint32_t filledLevels
 	) {
 		// The chain counts against the ceiling too - it is a third of a texture's
 		// device memory, and a pre-check that ignored it would let a full table
@@ -492,7 +582,10 @@ namespace engine::render {
 		const auto storage = detail::DeviceStorageFor(Device, image.Format, layout);
 		const auto uploadSize = UploadedByteCount(image, storage);
 		if (!uploadSize || !detail::SupportsTextureFormat(Device, image.Format)) return false;
-		const size_t bytes = *uploadSize;
+		const size_t bytes =
+			filledLevels > 1
+				? static_cast<size_t>(storage->ChainBytes(image.Width, image.Height, filledLevels))
+				: *uploadSize;
 		const auto existing = Textures.find(TextureKey(name, owner));
 		const size_t oldBytes =
 			existing == Textures.end() ? 0 : std::min(UploadedBytes, existing->second.Bytes);
@@ -519,12 +612,14 @@ namespace engine::render {
 				   ) > StreamBaseSide)
 				++firstLevel;
 		size_t uploadBytes = 0;
-		SDL_GPUTexture *texture = Upload(image, base, *storage, name.Text(), uploadBytes, firstLevel);
+		SDL_GPUTexture *texture =
+			Upload(image, base, *storage, name.Text(), uploadBytes, firstLevel, filledLevels);
 		if (texture == nullptr) {
 			return false;
 		}
 
-		const bool retainSource = RetainSources && !sourceTooLarge && !retainedOverLimit;
+		// A stream keeps the whole chain, so `Copy` reads the base level from there.
+		const bool retainSource = RetainSources && !sourceTooLarge && !retainedOverLimit && !streams;
 		Entry prepared;
 		Entry *destination = existing == Textures.end() ? nullptr : &existing->second;
 		try {
@@ -539,6 +634,8 @@ namespace engine::render {
 			prepared.CopyStatus = TextureCopyStatus::Unsupported;
 		else if (sourceTooLarge)
 			prepared.CopyStatus = TextureCopyStatus::OverLimit;
+		else if (streams)
+			prepared.CopyStatus = TextureCopyStatus::Copied;
 		else if (retainedOverLimit)
 			prepared.CopyStatus = TextureCopyStatus::Unsupported;
 
@@ -548,7 +645,17 @@ namespace engine::render {
 			auto stream = std::make_shared<Entry::Streamed>();
 			stream->Source = std::make_shared<const assets::TextureData>(image);
 			stream->Base = stream->Resident = stream->Wanted = firstLevel;
-			stream->Label = std::string(name.Text());
+			stream->Table = this;
+			stream->ChainBytes.resize(image.LevelCount());
+			size_t chain = 0;
+			for (uint32_t level = image.LevelCount(); level-- > 0;) {
+				chain += static_cast<size_t>(storage->LevelBytes(
+					assets::MipExtent(image.Width, level), assets::MipExtent(image.Height, level)
+				));
+				stream->ChainBytes[level] = chain;
+			}
+			// An eighth of the base on each side still tells one material from another.
+			stream->Tail = std::min(firstLevel + 3, image.LevelCount() - 1);
 			prepared.Stream = std::move(stream);
 		}
 		if (destination->Texture != nullptr) gpu::ReleaseTexture(Device, destination->Texture);
@@ -610,11 +717,15 @@ namespace engine::render {
 				return TextureBandStatus::Refused;
 			}
 		}
-		const size_t rowBytes = size_t(image.Width) * storage->BytesPerPixel;
-		const size_t sourceRow = size_t(image.Width) * assets::BytesPerPixel(image.Format);
-		const auto rows = static_cast<uint32_t>(
-			std::min<size_t>(std::max<size_t>(1, bandBytes / rowBytes), image.Height - Bands.Row)
-		);
+		// A band is whole rows, of pixels or of blocks.
+		const uint32_t unit = storage->BytesPerBlock != 0 ? 4 : 1;
+		const size_t rowBytes = static_cast<size_t>(storage->LevelBytes(image.Width, unit));
+		const size_t sourceRow = static_cast<size_t>(assets::LevelBytes(image.Format, image.Width, unit));
+		const uint32_t firstRow = Bands.Row / unit;
+		const auto rows = static_cast<uint32_t>(std::min<size_t>(
+			std::max<size_t>(1, bandBytes / rowBytes), (image.Height + unit - 1) / unit - firstRow
+		));
+		const uint32_t pixelRows = std::min(rows * unit, image.Height - Bands.Row);
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
 		transferInfo.size = static_cast<uint32_t>(rowBytes * rows);
@@ -626,27 +737,29 @@ namespace engine::render {
 			mapped != nullptr && detail::CopyPixelsForUpload(
 									 image.Format,
 									 *storage,
-									 std::span(image.Pixels).subspan(sourceRow * Bands.Row, sourceRow * rows),
+									 std::span(image.Pixels).subspan(sourceRow * firstRow, sourceRow * rows),
 									 std::span(mapped, rowBytes * rows)
 								 );
 		if (mapped != nullptr) SDL_UnmapGPUTransferBuffer(Device, transfer);
 		SDL_GPUCommandBuffer *command = copied ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
 		if (command != nullptr) {
+			SubmissionRange timing(Device, command, "gpu texture upload");
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 			SDL_GPUTextureTransferInfo source{};
 			source.transfer_buffer = transfer;
-			source.pixels_per_row = image.Width;
-			source.rows_per_layer = rows;
+			source.pixels_per_row = (image.Width + unit - 1) / unit * unit;
+			source.rows_per_layer = rows * unit;
 			SDL_GPUTextureRegion region{};
 			region.texture = Bands.Texture;
 			region.y = Bands.Row;
 			region.w = image.Width;
-			region.h = rows;
+			region.h = pixelRows;
 			region.d = 1;
 			gpu::UploadTexture(
 				copy, &source, &region, false, static_cast<uint64_t>(rowBytes) * rows, "texture bands"
 			);
 			SDL_EndGPUCopyPass(copy);
+			timing.End();
 			copied = SDL_SubmitGPUCommandBuffer(command);
 		}
 		if (transfer != nullptr) gpu::ReleaseTransferBuffer(Device, transfer);
@@ -654,7 +767,7 @@ namespace engine::render {
 			AbandonBands();
 			return TextureBandStatus::Refused;
 		}
-		Bands.Row += rows;
+		Bands.Row += pixelRows;
 		if (Bands.Row < image.Height) return TextureBandStatus::Partial;
 		try {
 			Entry entry = Describe(Bands.Texture, *size, image, storage->Layout, image.Pixels, false);
@@ -776,10 +889,57 @@ namespace engine::render {
 		return true;
 	}
 
+	namespace {
+		// Read first: many threads mark one texture, and a store takes the line from all of them.
+		void MarkRead(bool &mark) {
+			if (std::atomic_ref shared(mark); !shared.load(std::memory_order_relaxed))
+				shared.store(true, std::memory_order_relaxed);
+		}
+	}
+
 	SDL_GPUTexture *TextureTable::Find(const core::Name &name, core::Name owner) const {
 		if (!name.IsValid()) {
 			return nullptr;
 		}
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Touched);
+		NoteRead(found->second);
+		return found->second.Texture;
+	}
+
+	SDL_GPUTexture *TextureTable::FindForHost(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Touched);
+		return found->second.Texture;
+	}
+
+	void TextureTable::WatchReads(const core::Name &name, core::Name owner, uint64_t mark) {
+		if (const auto found = Textures.find(TextureKey(name, owner)); found != Textures.end())
+			found->second.Watched = mark;
+	}
+
+	uint64_t TextureTable::TakeWatchedReads() {
+		return std::atomic_ref(Reads).exchange(0, std::memory_order_relaxed);
+	}
+
+	void TextureTable::NoteRead(const Entry &entry) const {
+		if (entry.Watched != 0) std::atomic_ref(Reads).fetch_or(entry.Watched, std::memory_order_relaxed);
+	}
+
+	SDL_GPUTexture *TextureTable::FindWorn(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return nullptr;
+		if (const auto &stream = found->second.Stream; stream != nullptr) MarkRead(stream->Worn);
+		NoteRead(found->second);
+		return found->second.Texture;
+	}
+
+	SDL_GPUTexture *TextureTable::Peek(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return nullptr;
 		const auto found = Textures.find(TextureKey(name, owner));
 		return found == Textures.end() ? nullptr : found->second.Texture;
 	}
@@ -807,6 +967,16 @@ namespace engine::render {
 		return true;
 	}
 
+	uint64_t TextureTable::SRGBTextures(std::vector<const void *> &out, uint64_t seen) const {
+		// A level that streams in replaces the texture and moves the second one only.
+		const uint64_t now = TimingGeneration + ContentGeneration;
+		if (now == seen) return now;
+		out.clear();
+		for (const auto &[key, entry] : Textures)
+			if (entry.Texture != nullptr && assets::IsSRGB(entry.Format)) out.push_back(entry.Texture);
+		return now;
+	}
+
 	core::ChannelLayout TextureTable::LayoutOf(const core::Name &name, core::Name owner) const {
 		if (!name.IsValid()) return {};
 		const auto found = Textures.find(TextureKey(name, owner));
@@ -819,6 +989,13 @@ namespace engine::render {
 		return found == Textures.end() ? 0 : found->second.Revision;
 	}
 
+	uint64_t TextureTable::ContentRevisionOf(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return 0;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return 0;
+		return found->second.Content != 0 ? found->second.Content : found->second.Revision;
+	}
+
 	TextureCopyStatus TextureTable::Copy(
 		const core::Name &name, assets::TextureData &out, size_t byteLimit, core::Name owner
 	) const {
@@ -827,12 +1004,14 @@ namespace engine::render {
 		if (found == Textures.end()) return TextureCopyStatus::Missing;
 		const Entry &entry = found->second;
 		if (entry.CopyStatus != TextureCopyStatus::Copied) return entry.CopyStatus;
-		if (entry.SourcePixels.size() > byteLimit) return TextureCopyStatus::OverLimit;
+		const std::vector<std::byte> &source =
+			entry.Stream != nullptr ? entry.Stream->Source->Pixels : entry.SourcePixels;
+		if (source.size() > byteLimit) return TextureCopyStatus::OverLimit;
 		assets::TextureData copied;
 		copied.Width = entry.Width;
 		copied.Height = entry.Height;
 		copied.Format = entry.Format;
-		copied.Pixels = entry.SourcePixels;
+		copied.Pixels = source;
 		copied.FlipbookSide = entry.FlipbookSide;
 		copied.FlipbookFrames = entry.FlipbookFrames;
 		copied.FlipbookFrameRate = entry.FlipbookFrameRate;
@@ -840,6 +1019,53 @@ namespace engine::render {
 		if (!copied.IsValid()) return TextureCopyStatus::Invalid;
 		out = std::move(copied);
 		return TextureCopyStatus::Copied;
+	}
+
+	std::optional<glm::vec4> TextureTable::MeanOf(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) {
+			static const std::optional<glm::vec4> SHEET = [] {
+				const assets::TextureData &sheet = DefaultTexture();
+				return Average(sheet.Format, sheet.Width, sheet.Height, sheet.Pixels);
+			}();
+			return SHEET;
+		}
+		const auto found = Textures.find(TextureKey(name, owner));
+		return found == Textures.end() ? std::nullopt : found->second.Mean;
+	}
+
+	std::optional<glm::vec4> TextureTable::Average(
+		assets::TextureFormat format, uint32_t width, uint32_t height, std::span<const std::byte> pixels
+	) {
+		const bool curved = format == assets::TextureFormat::RGBA8,
+				   single = format == assets::TextureFormat::R8;
+		if (!curved && !single && format != assets::TextureFormat::RGBA8_LINEAR) return {};
+		const size_t stride = single ? 1 : 4;
+		if (width == 0 || height == 0 || pixels.size() < size_t(width) * height * stride) return {};
+		static const std::array<float, 256> LINEAR = [] {
+			std::array<float, 256> values{};
+			for (size_t level = 0; level < values.size(); ++level) {
+				const double value = double(level) / 255.0;
+				values[level] =
+					float(value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4));
+			}
+			return values;
+		}();
+		constexpr uint32_t MOST = 64;
+		const uint32_t columns = std::min(width, MOST), rows = std::min(height, MOST);
+		glm::dvec4 sum(0.0);
+		for (uint32_t row = 0; row < rows; ++row)
+			for (uint32_t column = 0; column < columns; ++column) {
+				const size_t x = (size_t(column) * 2 + 1) * width / (columns * 2);
+				const size_t y = (size_t(row) * 2 + 1) * height / (rows * 2);
+				const std::byte *const texel = pixels.data() + (y * width + x) * stride;
+				for (int channel = 0; channel < 4; ++channel) {
+					const auto level = std::to_integer<size_t>(texel[single ? 0 : channel]);
+					sum[channel] += single && channel == 3	 ? 1.0
+									: curved && channel != 3 ? LINEAR[level]
+															 : double(level) / 255.0;
+				}
+			}
+		return glm::vec4(sum / double(columns * rows));
 	}
 
 	bool TextureTable::Adopt(
@@ -992,153 +1218,5 @@ namespace engine::render {
 		});
 		if (removed != 0) TimingGeneration++;
 		return removed;
-	}
-
-	void TextureTable::SetStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide) {
-		StreamBudget = budget;
-		StreamUploadPerFrame = uploadPerFrame;
-		StreamBaseSide = std::max(baseSide, 1u);
-	}
-
-	void
-	TextureTable::RequestDetail(const core::Name &name, core::Name owner, uint32_t level, float priority) {
-		const auto found = Textures.find(TextureKey(name, owner));
-		if (found == Textures.end() || found->second.Stream == nullptr) return;
-		auto &stream = *found->second.Stream;
-		// The finest asked for this frame, or the first ask since the last.
-		if (stream.LastRequested != StreamFrame) {
-			stream.Wanted = level;
-			stream.Priority = priority;
-		} else {
-			stream.Wanted = std::min(stream.Wanted, level);
-			stream.Priority = std::max(stream.Priority, priority);
-		}
-		stream.LastRequested = StreamFrame;
-	}
-
-	void TextureTable::Prewarm(const core::Name &name, core::Name owner, uint32_t level, uint32_t frames) {
-		const auto found = Textures.find(TextureKey(name, owner));
-		if (found == Textures.end() || found->second.Stream == nullptr) return;
-		auto &stream = *found->second.Stream;
-		stream.PrewarmLevel = level;
-		stream.PrewarmUntil = StreamFrame + frames;
-	}
-
-	TextureTable::StreamState TextureTable::StreamingState(const core::Name &name, core::Name owner) const {
-		const auto found = Textures.find(TextureKey(name, owner));
-		if (found == Textures.end() || found->second.Stream == nullptr) return {};
-		const auto &stream = *found->second.Stream;
-		return {
-			.Streamed = true,
-			.Requested = stream.Wanted,
-			.Resident = stream.Resident,
-			.Base = stream.Base,
-			.Levels = stream.Source->LevelCount(),
-		};
-	}
-
-	void TextureTable::UpdateStreaming() {
-		// What a frame in flight may still sample goes after three more frames.
-		std::erase_if(Retired, [&](const auto &retired) {
-			if (retired.first + 3 > StreamFrame) return false;
-			gpu::ReleaseTexture(Device, retired.second);
-			return true;
-		});
-		StreamUploaded = 0;
-		if (StreamBudget == 0 || Device == nullptr) {
-			++StreamFrame;
-			return;
-		}
-		// A request holds for a second; past that the texture falls back.
-		constexpr uint64_t HOLD = 60;
-		struct Plan {
-			Entry *Held;
-			uint32_t Target;
-		};
-		std::vector<Plan> plans;
-		size_t fixed = 0;
-		const auto chain = [](const Entry &entry, uint32_t first) {
-			const assets::TextureData &image = *entry.Stream->Source;
-			const auto storage = detail::TextureStorageFor(entry.Format, entry.Layout);
-			size_t bytes = 0;
-			for (uint32_t level = first; level < image.LevelCount(); ++level)
-				bytes += size_t(assets::MipExtent(image.Width, level)) *
-						 assets::MipExtent(image.Height, level) * (storage ? storage->BytesPerPixel : 4);
-			return bytes;
-		};
-		for (auto &[key, entry] : Textures) {
-			if (entry.Stream == nullptr) {
-				fixed += entry.Bytes;
-				continue;
-			}
-			auto &stream = *entry.Stream;
-			const bool asked = stream.LastRequested + HOLD >= StreamFrame;
-			const bool warm = stream.PrewarmUntil >= StreamFrame;
-			uint32_t target = stream.Base;
-			if (asked) target = std::min(target, stream.Wanted);
-			if (warm) target = std::min(target, stream.PrewarmLevel);
-			// A prewarmed texture outranks what views ask for.
-			if (warm) stream.Priority = std::max(stream.Priority, 1e6f);
-			plans.push_back({&entry, target});
-		}
-		// Inside the budget: the least wanted gives up detail first.
-		std::sort(plans.begin(), plans.end(), [](const Plan &a, const Plan &b) {
-			return a.Held->Stream->Priority < b.Held->Stream->Priority;
-		});
-		const auto total = [&] {
-			size_t bytes = fixed;
-			for (const Plan &plan : plans)
-				bytes += chain(*plan.Held, plan.Target);
-			return bytes;
-		};
-		for (size_t bytes = total(); bytes > StreamBudget;) {
-			bool coarsened = false;
-			for (Plan &plan : plans) {
-				if (plan.Target >= plan.Held->Stream->Base) continue;
-				const size_t before = chain(*plan.Held, plan.Target);
-				++plan.Target;
-				bytes -= before - chain(*plan.Held, plan.Target);
-				coarsened = true;
-				if (bytes <= StreamBudget) break;
-			}
-			if (!coarsened) break;
-		}
-		// Coarser first (it frees memory), then finer by priority, one level at a
-		// time so no frame uploads a whole chain at once.
-		std::stable_sort(plans.begin(), plans.end(), [](const Plan &a, const Plan &b) {
-			const bool aFrees = a.Target > a.Held->Stream->Resident,
-					   bFrees = b.Target > b.Held->Stream->Resident;
-			if (aFrees != bFrees) return aFrees;
-			return a.Held->Stream->Priority > b.Held->Stream->Priority;
-		});
-		for (const Plan &plan : plans) {
-			auto &stream = *plan.Held->Stream;
-			if (plan.Target == stream.Resident) continue;
-			const uint32_t next = plan.Target < stream.Resident ? stream.Resident - 1 : plan.Target;
-			const size_t cost = chain(*plan.Held, next);
-			if (next < stream.Resident && StreamUploaded > 0 && StreamUploaded + cost > StreamUploadPerFrame)
-				continue;
-			// Never past the budget, even for one frame.
-			const size_t grows = cost > plan.Held->Bytes ? cost - plan.Held->Bytes : 0;
-			if (UploadedBytes + grows > StreamBudget || UploadedBytes + grows > MaximumBytes) continue;
-			size_t bytes = 0;
-			SDL_GPUTexture *texture = Upload(
-				*stream.Source,
-				stream.Source->Pixels,
-				*detail::TextureStorageFor(plan.Held->Format, plan.Held->Layout),
-				stream.Label,
-				bytes,
-				next
-			);
-			if (texture == nullptr) continue;
-			Retired.emplace_back(StreamFrame, plan.Held->Texture);
-			UploadedBytes = UploadedBytes - plan.Held->Bytes + bytes;
-			plan.Held->Texture = texture;
-			plan.Held->Bytes = bytes;
-			plan.Held->Revision = ++ContentGeneration;
-			stream.Resident = next;
-			StreamUploaded += bytes;
-		}
-		++StreamFrame;
 	}
 }

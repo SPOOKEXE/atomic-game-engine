@@ -1,6 +1,6 @@
 # launcher - module invariants
 
-L13, `client` tier. A window that picks a mode, builds a command line and starts the staged program. Configured only
+Program band (no layer), `client` tier. A window that picks a mode, builds a command line and starts the staged program. Configured only
 under `MONO_BUILD_CLIENT`, because it links a renderer and Dear ImGui.
 
 ## It links none of the programs it starts
@@ -36,8 +36,9 @@ something from a program, add a flag to that program.
 
 ## Programs and children
 
-- Programs are found at `<stage>/<name>/<name>`, relative to this one. There is no path setting: one would go stale
-  and start the wrong build. Each mode row shows its program's version, so a half-rebuilt tree is visible.
+- `core::Paths::Sibling` finds the programs: `<stage>/<name>/<name>`, or single file downloads of the same version in
+  this program's folder. There is no path setting: one would go stale and start the wrong build. Each mode row shows
+  its program's version, so a half-rebuilt tree is visible.
 - A missing program greys out its mode and gives the path that was looked at (`Descriptions::Failure`). It is normal:
   not every preset stages every program.
 - A child inherits this process's streams. `parallel::Capture` is for `--describe` only.

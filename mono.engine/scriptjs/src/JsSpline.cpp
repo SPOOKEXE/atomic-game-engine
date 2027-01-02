@@ -121,7 +121,7 @@ namespace engine::script {
 			SELF;
 			JSValue out = JS_NewArray(context);
 			for (uint32_t i = 0; i < spline->Count; ++i)
-				JS_SetPropertyUint32(context, out, i, MakeVector3(context, spline->Points[i]));
+				DefineJsItem(context, out, i, MakeVector3(context, spline->Points[i]));
 			return out;
 		}
 
@@ -183,7 +183,7 @@ namespace engine::script {
 			JSValue out = JS_NewArray(context);
 			for (uint32_t i = 0; i < uint32_t(count); ++i) {
 				const float distance = spline->Length() * float(i) / (count - 1);
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context,
 					out,
 					i,

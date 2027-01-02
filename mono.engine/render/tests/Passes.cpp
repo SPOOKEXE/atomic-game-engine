@@ -456,8 +456,8 @@ TEST_CASE("document admission schedules after restoring builtin metadata", "[ren
 
 TEST_CASE("the default PBR graph compiles into the graph backend", "[render][graph]") {
 	Renderer renderer;
-	CHECK(renderer.SetPipeline(Name("Default PBR#1"), DefaultGraph()));
-	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Default PBR#1")});
+	CHECK(renderer.SetPipeline(Name("DefaultPBR#1"), DefaultGraph()));
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("DefaultPBR#1")});
 }
 
 TEST_CASE("default and named PBR installs have the same execution plan", "[render][graph]") {
@@ -553,6 +553,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"occlusion-trace",
 		"occlusion",
 		"lit",
+		"water-cells",
 		"sky-lit",
 		"weather-clouds",
 		"weather-cloud-depth",
@@ -598,13 +599,21 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"local-shadows",
 		"surface-capture",
 		"gbuffer",
+		"foliage",
+		"impostors",
+		"terrain",
+		"particle-meshes",
 		"depth-peel",
 		"depth-linearise",
+		"decals",
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
+		"bounced-light",
 		"screen-space-reflections",
 		"lighting-passes",
+		"water-simulate",
+		"water-surface",
 		"sky",
 		"weather-integrate",
 		"weather-history",
@@ -613,6 +622,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"water-underwater",
 		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
@@ -658,6 +668,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"camera",
 		"last-frame",
 		"entities",
+		"water-simulate",
 		"weather-history",
 		"cull-frustum",
 		"order-draw",
@@ -666,12 +677,19 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"local-shadows",
 		"surface-capture",
 		"gbuffer",
+		"foliage",
+		"impostors",
+		"terrain",
+		"particle-meshes",
 		"depth-linearise",
+		"decals",
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
+		"bounced-light",
 		"screen-space-reflections",
 		"lighting-passes",
+		"water-surface",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
@@ -679,6 +697,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"water-underwater",
 		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
@@ -709,6 +728,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"camera",
 		"last-frame",
 		"entities",
+		"water-simulate",
 		"weather-history",
 		"cull-frustum",
 		"order-draw",
@@ -717,12 +737,19 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"local-shadows",
 		"surface-capture",
 		"gbuffer",
+		"foliage",
+		"impostors",
+		"terrain",
+		"particle-meshes",
 		"depth-linearise",
+		"decals",
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
+		"bounced-light",
 		"screen-space-reflections",
 		"lighting-passes",
+		"water-surface",
 		"sky",
 		"weather-integrate",
 		"weather-reconstruct",
@@ -730,6 +757,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"mirror-overlay",
 		"transparent",
 		"highlights",
+		"water-underwater",
 		"transparent-passes",
 		"wormholes",
 		"shader-lenses",
@@ -753,7 +781,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 43 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 52 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -794,7 +822,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	// composition copy. These are plan bounds; inactive outputs allocate no target.
 	// The adornments pass keeps the 1,228,800-byte depth live past the tone map.
 	CHECK(profile.PeakBytes == 49'281'024);
-	CHECK(profile.TotalBytes == 72'628'224);
+	CHECK(profile.TotalBytes == 72'935'424);
 	CHECK(profile.AllocatedBytes == 42'393'600);
 	CHECK(profile.AliasedResources == 3);
 
@@ -839,6 +867,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"-",
 		"-",
 		"lit",
+		"-",
 		"sky-lit",
 		"weather-clouds",
 		"weather-cloud-depth",
@@ -865,18 +894,25 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"concurrent:world@cpu:mesh-residency@graphics:skybox-compute@compute:weather-residency@graphics",
 		"concurrent:shadow@graphics:rain-exposure@graphics:clouds-compute@compute:weather-field@compute",
 		"concurrent:surface-wetness@graphics:weather-summary@compute:weather-shadow-map@compute",
-		"serial:camera@cpu:last-frame@graphics:entities@cpu:weather-history@graphics",
+		"serial:camera@cpu:last-frame@graphics:entities@cpu:water-simulate@graphics:weather-history@graphics",
 		"serial:cull-frustum@cpu",
 		"serial:order-draw@cpu",
 		"serial:delta-upload@graphics",
 		"concurrent:select-lod@compute:local-shadows@graphics",
 		"serial:surface-capture@graphics:gbuffer@graphics",
+		"serial:foliage@graphics",
+		"serial:impostors@graphics",
+		"serial:terrain@graphics",
+		"serial:particle-meshes@graphics",
 		"serial:depth-linearise@graphics",
+		"serial:decals@graphics",
 		"serial:ssao@graphics",
 		"serial:ssao-upsample@graphics",
 		"serial:deferred-lighting@graphics",
+		"serial:bounced-light@graphics",
 		"serial:screen-space-reflections@graphics",
 		"serial:lighting-passes@graphics",
+		"serial:water-surface@graphics",
 		"serial:sky@graphics",
 		"serial:weather-integrate@compute",
 		"serial:weather-reconstruct@compute",
@@ -884,6 +920,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:mirror-overlay@graphics",
 		"serial:transparent@graphics",
 		"serial:highlights@graphics",
+		"serial:water-underwater@graphics",
 		"serial:transparent-passes@graphics",
 		"serial:wormholes@graphics",
 		"serial:shader-lenses@graphics",
@@ -903,15 +940,17 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:1-1:clouds-compute:weather-field",
 		"graphics:1-1:shadow:rain-exposure",
 		"compute:2-2:weather-summary:weather-shadow-map",
-		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
+		"graphics:2-6:surface-wetness:last-frame:water-simulate:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-15:local-shadows:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:"
-		"deferred-lighting:screen-space-reflections:lighting-passes:sky",
-		"compute:16-17:weather-integrate:weather-reconstruct",
-		"graphics:18-31:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"
-		"dof:"
+		"graphics:7-22:local-shadows:surface-capture:gbuffer:foliage:impostors:terrain:particle-meshes:depth-"
+		"linearise:decals:"
+		"ssao:ssao-upsample:deferred-lighting:bounced-light:screen-space-reflections:lighting-passes:"
+		"water-surface:sky",
+		"compute:23-24:weather-integrate:weather-reconstruct",
+		"graphics:25-39:fog:mirror-overlay:transparent:highlights:water-underwater:transparent-passes:"
+		"wormholes:shader-lenses:dof:"
 		"god-rays:bloom:tonemap:adornments:present:interface:overlay",
-		"transfer:32-32:output-image",
+		"transfer:40-40:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());
@@ -1106,6 +1145,9 @@ TEST_CASE("built-in capability fallbacks compile into the graph backend", "[rend
 			 std::pair{Name("Eye#1"), engine::graph::DefaultEyeDocument()},
 			 std::pair{Name("Tier B#1"), engine::graph::DefaultPbrTierBDocument()},
 			 std::pair{Name("Tier C#1"), engine::graph::DefaultForwardTierCDocument()},
+			 std::pair{Name("2D#1"), *engine::graph::BuiltinFrame(Name("Default2D"))},
+			 std::pair{Name("Orthographic#1"), *engine::graph::BuiltinFrame(Name("DefaultOrthographic"))},
+			 std::pair{Name("Pseudo 3D#1"), *engine::graph::BuiltinFrame(Name("DefaultPseudo3D"))},
 		 }) {
 		RenderGraph graph;
 		Name offender;
@@ -1632,6 +1674,7 @@ TEST_CASE("a renderer returns the complete lighting state it was given", "[rende
 	lighting.FogColor = {0.11f, 0.22f, 0.33f};
 	lighting.FogStart = 12.0f;
 	lighting.FogEnd = 48.0f;
+	lighting.HazeDistance = 7.0f;
 	lighting.BloomThreshold = 0.75f;
 	lighting.BloomIntensity = 1.5f;
 	lighting.BloomRadius = 11.0f;
@@ -1654,6 +1697,7 @@ TEST_CASE("a renderer returns the complete lighting state it was given", "[rende
 	CHECK(current.FogColor == lighting.FogColor);
 	CHECK(current.FogStart == 12.0f);
 	CHECK(current.FogEnd == 48.0f);
+	CHECK(current.HazeDistance == 7.0f);
 	CHECK(current.BloomThreshold == 0.75f);
 	CHECK(current.BloomIntensity == 1.5f);
 	CHECK(current.BloomRadius == 11.0f);

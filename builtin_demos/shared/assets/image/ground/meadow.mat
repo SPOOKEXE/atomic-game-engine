@@ -1,0 +1,10 @@
+# Short meadow grass, 3.4 m a tile.
+colour = meadow.imagegraph#colour
+normal = meadow.imagegraph#normal
+packed_pbr = meadow.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none
+# Blades and not one smooth sheet, so half the usual shine.
+specular = 0.5

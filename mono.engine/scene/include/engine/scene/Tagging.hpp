@@ -21,7 +21,7 @@
 // which is what lets `CollectionService` group models, folders and attachments.
 //
 // **A full table reclaims a name nothing uses.** `RegisterTag` frees the slot
-// of a tag no `Tags` row and no `SurfaceCamera` filter holds before refusing,
+// of a tag no `Tags` row and no camera filter holds before refusing,
 // so renaming and deleting tags in an editor does not exhaust the table. A bit
 // still set anywhere is never freed, which keeps the no-alias rule.
 //
@@ -324,5 +324,12 @@ namespace engine::scene {
 	// @return `true` when the filter is empty or the two share a bit.
 	constexpr bool MatchesTags(TagBits tags, TagBits filter) {
 		return filter == 0 || (tags & filter) != 0;
+	}
+
+	// Whether a camera draws an instance with these tags. A mirror has its own
+	// `SurfaceCamera.TagFilter`, so a tag hidden here still shows in one, and an
+	// instance no camera shows still casts its shadow.
+	constexpr bool CameraDraws(const Camera &camera, TagBits tags) {
+		return (tags & camera.HideTags) == 0 && MatchesTags(tags, camera.ShowTags);
 	}
 }

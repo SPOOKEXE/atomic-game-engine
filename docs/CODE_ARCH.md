@@ -61,28 +61,25 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 
 | Tool | What it is | In the graph |
 |---|---|---|
-| `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture`; `WriteModulePages.cmake` | script, not a target |
+| `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture` | script, not a target |
 | `sourcecheck` | the source-text architecture rules (§11) | yes, links nothing |
 | `testrunner` | the selective test runner, library and main | yes |
-| `benchrunner` | selective microbenchmarks over `testrunner`'s discovery, and version impact reports | no |
 | `assetc` | the asset compiler: bakes sources into a content store | yes |
 | `contentimport` | brings named content into the local store, repeatably | no, client-gated |
 | `loadtest` | many real replication clients in one process | yes |
 | `bindings` | generates the script binding manifest and `engine.d.luau` / `engine.d.ts` | no |
-| `scriptcheck` | the Luau type checker over the generated declarations; the only target linking `Luau.Analysis` | no |
+| `scriptcheck` | the Luau type checker over the generated declarations; the only target linking `Luau.Analysis` | yes |
 | `componentdoc` | the ECS component catalogue, from the registry | no |
 | `schemadump` | dumps the runtime API reference as TOML (`docs/schema.toml`) | no |
 | `shadercheck` | reads compiled SPIR-V against `SDL_CreateGPUShader`'s contract | yes, links nothing |
 | `shadercross` | SPIR-V to MSL at build time, through `Engine::msl` | no |
 | `docgen` | the documentation filter and the `docs` target | yes |
-| `docexport` | merges the HTML documentation into one file | no |
-| `docsearch` | an MCP server over stdio for full-text search of the built docs | no |
 | `mcpbridge` | the stdio end of the control protocol: a byte pump to the control socket | no |
 | `linecount` | line counts | yes |
 | `apidump` | the script API declarations as `api-dump.json`, written by `bindings` | yes |
 | `cachemiss` | the hashed input behind a ccache miss, for `just cachemiss` | yes, links nothing |
 | `deadcode` | functions no program reaches, from object-file relocations | yes, links nothing |
-| `buildoverlap` | sources compiled more than once, in one tree or across trees, from `ninja -t commands` | yes, links nothing |
+| `buildoverlap` | code compiled more than once, in one tree or across trees, from `ninja -t commands`; `--check` runs in every native Ninja build of `all` | yes, links `sourcecheck` |
 | `smellscan` | string-comparison chains and integer dispatch, for `just smellscan` | yes, links nothing |
 | `emdash` | fixtures for `just em-dash-check` | no target |
 
@@ -163,8 +160,8 @@ checks it.
 | 11 | `resources` `msl` | client | built-in GLSL, SPIR-V to MSL |
 | 11 | `scripthost` | shared | which VM to open |
 | 10 | `scriptluau` `scriptjs` | shared | one adapter each, and neither names the other |
-| 9 | `script` `graph` `bake` `bakegraph` `deform` `imagegraph` | shared | what a script may name, what is drawn, what bends, importing |
-| 8 | `assets` `audiocodec` `effects` `imagecodec` `physics` `videocodec` `weather` | shared | content addressing, codecs, simulation |
+| 9 | `script` `graph` `bake` `bakegraph` `deform` `imagegraph` `water` | shared | what a script may name, what is drawn, what bends, importing, water |
+| 8 | `assets` `audiocodec` `effects` `imagecodec` `inputactions` `physics` `vegetation` `videocodec` `weather` | shared | content addressing, codecs, simulation, named input, plants |
 | 7 | `scene` `gui` | shared | what a thing in a world is, what a 2D thing is |
 | 6 | `spatial` | shared | where things are |
 | 5 | `collision` | shared | hulls and triangle soups |
@@ -173,7 +170,7 @@ checks it.
 | 2 | `graphcore` `parallel` `wormhole` | shared | shared dependency compilation, jobs, threads, processes, ipc, wormhole lensing |
 | 1 | `core` | shared | platform and values |
 
-The current graph has 66 module entries: 47 layered entries and 19 entries in
+The current graph has 70 module entries: 50 layered entries and 20 entries in
 the program band.
 
 **`testing` is L3 and linked by no program.** It owns scenario observations
@@ -188,8 +185,9 @@ sit above both adapters. Nothing but the program band links either module, so
 the move cost two `layer` fields and no edge - which is what §4's "a layer is a
 ceiling, not a slot" is for.
 
-Above L13 are 13 **program-band entries**: `assetc`, `cdn`, `client`, `docgen`,
-`launcher`, `linecount`, `loadtest`, `server`, `shadercheck`, `sourcecheck`,
+Above L13 are 20 **program-band entries**: `apidump`, `assetc`, `buildoverlap`,
+`cachemiss`, `cdn`, `client`, `deadcode`, `docgen`, `installer`, `launcher`,
+`linecount`, `loadtest`, `scriptcheck`, `server`, `shadercheck`, `smellscan`, `sourcecheck`,
 `studio`, `testrunner`, and `unified_tests`. These have no layer,
 and that absence is itself checked: **nothing that has a layer may link
 something that has not.** A program-band entry is the thing that links modules
@@ -288,7 +286,7 @@ does not create it either. The trigger is a third one.
 ## 5 · Tiers
 
 Three tiers, checked at configure time by `mono_check_all_tiers` in
-`mono.build/MonoLibrary.cmake:893`, which fails the build with the offending edge
+`mono.build/MonoLibrary.cmake`, which fails the build with the offending edge
 named.
 
 | Tier | May link | Means |
@@ -320,16 +318,21 @@ tier check refuses, the design is saying something.
 An edge from a module at L*n* may go to any module at a layer strictly below
 *n*. An edge to a module at L*n* itself is a **lateral edge**, and lateral edges
 are allowed only where the module's `lateral` array in `expected_graph.json`
-names the target. Four exist:
+names the target. Nine exist:
 
 | Edge | Why |
 |---|---|
 | `bake` → `bakegraph` L9 | `bake` runs the pipeline `bakegraph` describes. The split is that `bakegraph` carries no decoders, so a game file's bake pipelines travel without them |
 | `bake` → `imagegraph` L9 | bounded pixel adapters: `bake` runs image graphs over decoded images |
+| `computegraph` → `ang` L3 | `ang` orders the passes and holds the payload budget |
+| `procedural` → `ang` L3 | `ang` runs the recipe graph |
+| `script` → `deform` L9 | `ClothLattice` methods read and nudge the particles `deform` simulates |
+| `script` → `imagegraph` L9 | `ImageGraph:SetGraphDocument` refuses a bad graph with the same reader, at the call |
+| `script` → `water` L9 | `script` binds water's methods, and `water` takes no script type |
 | `delivery` → `net` L11 | `delivery` frames its fetches with `net::Packet` rather than inventing a second framing |
 | `ui` → `render` L12 | `ui` implements `render::FrameOverlayHook`. Both are `client`, and `mono.engine/ui/CMakeLists.txt:24` argues the case at the edge |
 
-Adding a fifth means editing a checked-in file, which puts it in front of a
+Adding another means editing a checked-in file, which puts it in front of a
 reviewer. That is the entire mechanism.
 
 ### 6.2 · Three edges that are load-bearing and easy to break
@@ -337,8 +340,8 @@ reviewer. That is the entire mechanism.
 **`assets` must not depend on `scene`.** The natural way to write an asset layer
 is to let it hand back instances, which makes it depend on the object model,
 which drags the class registry and eventually the script VM into anything that
-reads a manifest. `assets` links `core`, `graphcore` and `procedural` and
-nothing that knows about instances (`mono.engine/assets/AGENTS.md`), which is why `mono.cdn` can serve content
+reads a manifest. `assets` links `core`, `parallel` and `procedural`, which
+brings `ang` and `graphcore`, and nothing that knows about instances (`mono.engine/assets/AGENTS.md`), which is why `mono.cdn` can serve content
 without linking the engine, and why the `cdn` preset configures on a machine
 with no Vulkan SDK.
 
@@ -387,9 +390,9 @@ that can no longer be changed.
 this table is stale.
 
 The `loadtest` column uses `modules.loadtest.links`; `tests` uses the
-`programs.unified_tests` closure. The checked-in closure sizes are 43 for
-client, 39 for server, 50 for studio, 28 for launcher, 27 for cdn, 31 for
-loadtest and 48 for tests.
+`programs.unified_tests` closure. The checked-in closure sizes are 45 for
+client, 41 for server, 52 for studio, 30 for launcher, 29 for cdn, 33 for
+loadtest and 50 for tests.
 
 | module | L | tier | client | server | studio | launcher | cdn | loadtest | tests |
 |---|---|---|---|---|---|---|---|---|---|
@@ -412,7 +415,9 @@ loadtest and 48 for tests.
 | `audiocodec` | 8 | shared | O | O | O | . | . | O | O |
 | `effects` | 8 | shared | O | O | O | O | O | O | O |
 | `imagecodec` | 8 | shared | O | O | O | O | O | O | O |
+| `inputactions` | 8 | shared | O | O | O | O | O | O | O |
 | `physics` | 8 | shared | O | O | O | O | O | O | O |
+| `vegetation` | 8 | shared | O | O | O | O | O | O | O |
 | `videocodec` | 8 | shared | O | . | O | . | . | . | O |
 | `weather` | 8 | shared | O | O | O | O | O | O | O |
 | `bake` | 9 | shared | . | . | O | . | . | . | . |
@@ -448,7 +453,7 @@ Three rows are worth reading twice.
 in one of those cells has made the server contain a graphics stack, and
 `just check-server-is-headless` is the recipe that notices.
 
-**The `cdn` column lists the content-origin closure.** It contains 27 modules,
+**The `cdn` column lists the content-origin closure.** It contains 29 modules,
 all with the `shared` tier, including `ecs`.
 
 **One module is absent from the `tests` column**: `bake`. It is covered only
@@ -494,13 +499,13 @@ a contributor who does not know it will put a type in the wrong one.
 
 ### 8.3 · The anti-corruption layers, and the one that matters most
 
-**`assets` refuses to know what an instance is.** It links `core` and nothing
-else. It handles GUIDs, content addressing, chunking, manifests and the virtual
+**`assets` refuses to know what an instance is.** It links none of the modules
+that do ([6.2](#62--three-edges-that-are-load-bearing-and-easy-to-break)). It handles GUIDs, content addressing, chunking, manifests and the virtual
 filesystem: bytes, and only bytes. `bake` is the layer that knows about bytes
 *and* the object model, and it is a separate module for exactly this reason.
 
 Without the split, the content origin links the whole engine. With it,
-`mono.cdn` links eight modules, every one of them `shared`, and the `cdn` preset
+`mono.cdn` links ten modules, every one of them `shared`, and the `cdn` preset
 configures on a machine with no Vulkan SDK. **That is a bounded context boundary
 paying for itself in a build configuration**, which is the most concrete form the
 argument ever takes.
@@ -678,7 +683,7 @@ This is the current honest accounting.
 
 | Rule | Checked by | When |
 |---|---|---|
-| Tier edges | `mono_check_all_tiers`, `mono.build/MonoLibrary.cmake:893` | configure |
+| Tier edges | `mono_check_all_tiers`, `mono.build/MonoLibrary.cmake` | configure |
 | Module set, tiers, exact link sets | `mono.tools/architecture/CheckTargetGraph.cmake` | `just test-architecture` |
 | **Layer edges: downward, or lateral by name** | the same file, `_check_layers` | `just test-architecture` |
 | **A layered module linking the program band** | the same | `just test-architecture` |
@@ -687,7 +692,12 @@ This is the current honest accounting.
 | **A pointer inside a type marked as crossing a world boundary** | the same, rule `world-pointer` | `just source-check` |
 | **A `core::Name` serialized as its `Id()`** | the same, rule `name-id` | `just source-check` |
 | **A public header nothing outside its module includes** | the same, rule `public-header`. **Reports; does not gate** | `just source-check` |
-| That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, thirteen fixtures | `just source-check` |
+| **A shader that writes a bare 0 or 1 for a stored depth** | the same, rule `depth-sense` | `just source-check` |
+| **A setting read with `getenv` instead of a declared flag** | the same, rule `environment-read` | `just source-check` |
+| **Bytes between memory and the device moved outside the counted wrapper** | the same, rule `gpu-transfer` | `just source-check` |
+| **A mark of the update profiler with a wrong name, or one count passed twice** | the same, rule `delta-name` | `just source-check` |
+| That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, one folder each | `just source-check` |
+| **No code compiles twice**: a source in two targets, an included `.cpp`, a flag that names the checkout, a build time macro | `buildoverlap --check`, which lists every occurrence | a build of `all` with native Ninja; `just build-overlap --check` |
 | The server stages no shaders | `just check-server-is-headless` | manual |
 | The cdn stays bare | `just check-cdn-is-bare` | manual |
 | Every object records its headers | `just deps-check` | manual |
@@ -718,6 +728,10 @@ over declarations, and each one's limit is written beside it in `Rules.hpp`.
 | `world-pointer` | a pointer, reference, `unique_ptr`, `shared_ptr`, `weak_ptr`, `span`, `string_view`, `function`, `reference_wrapper` or `any` anywhere in the transitive field closure of a record marked `// arch-crossing` | a type that crosses without the marker, and a field whose type resolves to nothing declared in this repository - which is one more reason `VENDOR_PUBLIC` is rationed |
 | `name-id` | `Id()` inside the arguments of a `Write*`, `Encode*`, `Serialise*`, `Emit*` or `Put*` call; a `sizeof(...Name...)` in one of those, which is the object-representation write `client::DrawList` had at v0.7; and `Name::FromId` fed from a reader | an id that reaches a writer through a variable, a field or another function. Making `Id()` return something a writer refused would catch those and would touch all 169 call sites, and all but a handful are the map keys and sorts the dense integer exists to make cheap |
 | `public-header` | a header under a module's `include/` that no file outside that module includes, and that the module's own `app/` does not include either | a header one other module includes once and should not, which is the other half of §3's judgement and is not mechanical |
+| `depth-sense` | in a GLSL file under a `shaders` directory, a bare 0 or 1 as the depth of a clip position that an inverse projection turns into a place, as the depth given to a function that does so, or beside a variable that is given to one | a stored depth that reaches no such function, and a number that goes through a variable of its own first. A depth in metres reaches none, so it is no false alarm. A number that is no plane, as the start of a line that is solved, takes a waiver |
+| `environment-read` | a call of `getenv` or one of its relatives in the C library, SDL and Windows, outside tests, benchmarks, fuzzers, `mono.tools` and `mono.build` | a walk over `environ`, or a read inside a vendored library. What the operating system says, such as a home folder, is no setting and takes a waiver |
+| `gpu-transfer` | one of the four SDL copy calls (`SDL_UploadToGPUBuffer`, `SDL_UploadToGPUTexture`, `SDL_DownloadFromGPUBuffer`, `SDL_DownloadFromGPUTexture`) anywhere but in `diagnostics/GpuTransfers.hpp`, outside tests, benchmarks and `mono.tools` | a raw wait for a fence, or a copy recorded through Vulkan |
+| `delta-name` | at `ENGINE_DELTA` and `ENGINE_DELTA_ROWS`: a name that is not one literal of lower case parts with dots, is over 96 bytes, or does not start with the module or program of the file; the same expression as visited and as changed. Also `DeltaProfile::Read` or `JudgeDelta` in `mono.engine` outside `core`, `control` and files named after a panel. Tests and benchmarks are left alone | two expressions that hold the same number, a name given to `DeltaProfile::Record`, or a mark that stands before the test that skips the work. Where every row is new by design, a waiver says why |
 
 **The compiler already owns half of the `name-id` rule.** `core::Name`'s only
 conversion operator is an `explicit operator bool`, so `WriteUInt32(name)` does

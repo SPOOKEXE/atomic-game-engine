@@ -12,7 +12,7 @@ COST
     fragmented heap holds more memory.
 
 WHEN IT STOPS APPLYING
-    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Pinned SDL commit: 4efb4a0d95e8187a77f2574d197e6843e483c5bf.
     Re-point the start of VULKAN_INTERNAL_DefragmentMemory. Remove this patch once
     the corruption is found. Applies with private queues on or off. Do not edit the
     SDL submodule.

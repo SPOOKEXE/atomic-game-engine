@@ -21,11 +21,16 @@ mono_add_library(server
 		# Factory scripts probe effect components after the component table is sealed.
 		# Register their stable names during server startup, before any world runs.
 		Engine::effects
+		Engine::inputactions
+		Engine::water
 		Engine::weather
+		Engine::vegetation
 
 		# L13, `shared`. The Model Context Protocol surface, opened only when
 		# `--mcp-port` asks for it.
 		Engine::control
+		# The profilers as a page in a browser, behind `--dashboard`.
+		Engine::dashboard
 
 		# L8, `shared`. The server is the authority, so the server is what
 		# simulates: a hosted game integrates its bodies and resolves its
@@ -130,6 +135,7 @@ mono_add_library(server
 )
 
 mono_add_program(server
+	STANDALONE
 	TIER server
 	SOURCE app/main.cpp
 	DEPS
@@ -139,5 +145,5 @@ mono_add_program(server
 
 # The product MCP contract suite speaks the loopback wire directly.
 if(TARGET test_server)
-	target_link_libraries(test_server PRIVATE Vendor::asio Vendor::json)
+	target_link_libraries(test_server PRIVATE Vendor::asio Vendor::json Vendor::mbedtls)
 endif()

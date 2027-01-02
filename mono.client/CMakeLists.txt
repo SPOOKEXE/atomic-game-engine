@@ -14,6 +14,8 @@ mono_add_library(client
 		# The loopback MCP transport and registry. It stays closed until
 		# `--mcp-port` is supplied; the hook manifest lives in ControlHooks.cpp.
 		Engine::control
+		# The profilers as a page in a browser, behind `--dashboard`.
+		Engine::dashboard
 		Engine::ecs
 		Engine::world
 		Engine::input
@@ -56,7 +58,10 @@ mono_add_library(client
 		# `render::ParticleBatch`es - see `client/Scene.hpp`, which explains why
 		# that conversion is here rather than in `effects`.
 		Engine::effects
+		Engine::inputactions
+		Engine::water
 		Engine::weather
+		Engine::vegetation
 
 		# L8, `shared`. Named because `client/src/Scene.cpp` includes
 		# `physics/Characters.hpp` and `physics/Query.hpp` and calls
@@ -140,6 +145,7 @@ mono_add_library(client
 )
 
 mono_add_program(client
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	DEPS

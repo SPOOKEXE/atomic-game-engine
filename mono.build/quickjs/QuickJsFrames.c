@@ -68,3 +68,42 @@ void mono_js_set_frame_mark(MonoJsFrame *frame, uint32_t mark) {
 }
 
 #endif
+
+int mono_js_safepoints_per_poll(void) {
+	return JS_INTERRUPT_COUNTER_INIT;
+}
+
+void mono_js_poll_soon(JSContext *context) {
+	context->interrupt_counter = 1;
+}
+
+static void *report_growth(MonoJsGrowth *growth, void *block, size_t bytes) {
+	if (block != NULL && bytes >= growth->Least) growth->Grew(growth, bytes);
+	return block;
+}
+
+static void *growth_calloc(void *growth, size_t count, size_t size) {
+	return report_growth(growth, js_def_calloc(NULL, count, size), count * size);
+}
+
+static void *growth_malloc(void *growth, size_t size) {
+	return report_growth(growth, js_def_malloc(NULL, size), size);
+}
+
+static void growth_free(void *growth, void *block) {
+	(void)growth;
+	js_def_free(NULL, block);
+}
+
+static void *growth_realloc(void *growth, void *block, size_t size) {
+	// The whole size: what the block held is the allocator's to round, and a
+	// budget counts the same on every machine.
+	return report_growth(growth, js_def_realloc(NULL, block, size), size);
+}
+
+JSRuntime *mono_js_new_runtime(MonoJsGrowth *growth) {
+	static const JSMallocFunctions functions = {
+		growth_calloc, growth_malloc, growth_free, growth_realloc, js__malloc_usable_size
+	};
+	return JS_NewRuntime2(&functions, growth);
+}

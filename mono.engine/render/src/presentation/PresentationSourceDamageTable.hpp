@@ -11,6 +11,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
+#include <algorithm>
 #include <tuple>
 
 namespace engine::render {
@@ -20,7 +21,10 @@ namespace engine::render {
 
 		enum class DamageClass {
 			Pose,
-			Full,
+			// The look of the written rows alone.
+			Rows,
+			// The look of everything below what was written.
+			Below,
 		};
 
 		enum class ChangePolicy {
@@ -53,43 +57,58 @@ namespace engine::render {
 				}
 
 				if (membership != seen.Membership) {
-					seen = DrawList::SourceRevision{writes, membership};
-					damage.Full = true;
-					return;
-				}
-				bool changed = false;
-
-				if constexpr (Policy == ChangePolicy::ChangedRows) {
-					if (writes == seen.Writes) {
+					seen.Membership = membership;
+					if constexpr (Class == DamageClass::Below) {
+						damage.Inherited = true;
+					} else if constexpr (Policy == ChangePolicy::ChangedRows) {
+						damage.Joined = true;
+					} else {
+						seen.Writes = writes;
+						damage.Full = true;
 						return;
 					}
-					// Cleared records can include visible writes even when today's
-					// changed set contains only irrelevant rows.
-					changed = store.ComponentClearedChangeVersion<Component>() > seen.Writes;
-					seen.Writes = writes;
-					if (!changed) {
-						// Read-only: a mutable visit would mark the column escaped every frame.
-						store.EachChanged<const Component>([&](Entity entity, const Component &) {
-							changed |= relevant(entity);
-						});
-					}
-				} else {
-					changed = writes != seen.Writes;
-					seen.Writes = writes;
 				}
-
-				if constexpr (Class == DamageClass::Pose) {
-					damage.Pose |= changed;
+				if constexpr (Class == DamageClass::Below) {
+					damage.Inherited |= writes != seen.Writes;
+					seen.Writes = writes;
+				} else if constexpr (Class == DamageClass::Rows) {
+					if (writes == seen.Writes) return;
+					damage.RowsWritten = true;
+					damage.RowsCleared |= store.ComponentClearedChangeVersion<Component>() > seen.Writes;
+					seen.Writes = writes;
+					store.EachChanged<const Component>([&](Entity entity, const Component &) {
+						if (relevant(entity)) damage.Rows.push_back(entity);
+					});
+					return;
 				} else {
-					damage.Full |= changed;
+					bool changed = false;
+
+					if constexpr (Policy == ChangePolicy::ChangedRows) {
+						if (writes == seen.Writes) {
+							return;
+						}
+						// Cleared records can include visible writes even when today's
+						// changed set contains only irrelevant rows.
+						changed = store.ComponentClearedChangeVersion<Component>() > seen.Writes;
+						seen.Writes = writes;
+						// One that is drawn is enough. A row that lost the component since
+						// changed its membership, which is told above.
+						changed =
+							changed || std::ranges::any_of(store.ChangedEntitiesOf<Component>(), relevant);
+					} else {
+						changed = writes != seen.Writes;
+						seen.Writes = writes;
+					}
+
+					damage.Pose |= changed;
 				}
 			}
 		};
 
 		// Component type, epoch slot, and damage class live together here. Adding
 		// a source cannot silently omit its invalidation check from the collector.
-		// The LOD and hider rows are revision-only because a `Model` or `Folder`
-		// holding one is not drawable itself, yet its rows reach every descendant.
+		// A `Model` or `Folder` holding a LOD or hider row is not drawable itself, yet its
+		// rows reach every descendant.
 		constexpr auto SOURCE_TABLE = std::tuple{
 			Source<
 				scene::Transform,
@@ -104,32 +123,42 @@ namespace engine::render {
 			Source<
 				scene::Bounds,
 				&DrawList::SourceRevisions::Bounds,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::Visual,
 				&DrawList::SourceRevisions::Visual,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::SurfaceAppearance,
 				&DrawList::SourceRevisions::SurfaceAppearance,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::Tags,
 				&DrawList::SourceRevisions::Tags,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LocalTransparency,
 				&DrawList::SourceRevisions::LocalTransparency,
-				DamageClass::Full,
+				DamageClass::Rows,
+				ChangePolicy::ChangedRows>{},
+			Source<
+				scene::LocalReveal,
+				&DrawList::SourceRevisions::LocalReveal,
+				DamageClass::Rows,
+				ChangePolicy::ChangedRows>{},
+			Source<
+				scene::PlacementCut,
+				&DrawList::SourceRevisions::PlacementCut,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::CharacterLimb,
 				&DrawList::SourceRevisions::CharacterLimb,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::Skeleton,
@@ -144,32 +173,37 @@ namespace engine::render {
 			Source<
 				scene::Rendered,
 				&DrawList::SourceRevisions::Rendered,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Rows,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODAuto,
 				&DrawList::SourceRevisions::LODAuto,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODCustom,
 				&DrawList::SourceRevisions::LODCustom,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODSettings,
 				&DrawList::SourceRevisions::LODSettings,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LODHider,
 				&DrawList::SourceRevisions::LODHider,
-				DamageClass::Full,
-				ChangePolicy::RevisionOnly>{},
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
+			Source<
+				scene::LODImpostor,
+				&DrawList::SourceRevisions::LODImpostor,
+				DamageClass::Below,
+				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::RenderEffects,
 				&DrawList::SourceRevisions::RenderEffects,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 		};
 	}

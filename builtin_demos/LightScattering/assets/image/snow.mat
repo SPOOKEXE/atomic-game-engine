@@ -1,0 +1,6 @@
+# Wind-packed snow, 3 m a tile. Light goes far into it, and its crystals flash.
+colour = snow.imagegraph#colour
+normal = snow.imagegraph#normal
+sparkle = 0.6
+sparkle_grains = 520
+scattering = 0.7

@@ -141,3 +141,27 @@ TEST_CASE(
 	)");
 	CHECK(answer == "true true");
 }
+
+TEST_CASE("SetGeometryFromFields keeps every field inside the vertex", "[scripting][codecs]") {
+	const std::string answer = Answer(R"(
+		local positions, indices, rows = buffer.create(36), buffer.create(12), buffer.create(12)
+		for i, v in { 0, 1, 2 } do buffer.writeu32(indices, (i - 1) * 4, v) end
+		local layout = { VertexCount = 3, Position = { Offset = 0, Stride = 12 } }
+		local function builds(change)
+			local field = { at = 0, type = "f32", components = 3, source = 1, stride = 12, from = "f32" }
+			for name, value in change do field[name] = value end
+			local mesh = Instance.new("EditableMesh")
+			local ok, made = pcall(mesh.SetGeometryFromFields, mesh, layout, { field }, indices, positions, rows)
+			return ok and made == true
+		end
+		local out = { tostring(builds({})) }
+		for _, change in {
+			{ at = 2 ^ 53 }, { at = -4 }, { at = 1e300 }, { offset = 2 ^ 53 }, { offset = -4 },
+			{ stride = 2 ^ 53 }, { components = 2 ^ 32 }, { source = 9 },
+		} do
+			table.insert(out, tostring(builds(change)))
+		end
+		workspace.Name = table.concat(out, " ")
+	)");
+	CHECK(answer == "true false false false false false false false false");
+}

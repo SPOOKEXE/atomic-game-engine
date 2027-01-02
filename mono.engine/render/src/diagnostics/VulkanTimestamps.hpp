@@ -6,13 +6,42 @@
 // SDL uses pinned backend prefixes for the graphics queue only. A submodule
 // update must revalidate that fallback. Failed probes disable GPU timing.
 
+#include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 
 struct SDL_GPUCommandBuffer;
 struct SDL_GPUDevice;
 struct AtomicGpuQueuesV1;
 
 namespace engine::render {
+
+	// Which frames the device times: one in `rate` of each view's own. Hosts draw
+	// their views in turn, so a count over all frames can fall on the same views for
+	// ever and never on the others.
+	class TimingTurns {
+	  public:
+		// The most views counted. One more starts every count again.
+		static constexpr size_t MAXIMUM_VIEWS = 256;
+
+		// Counts one frame of a view and says whether to time it. A view stays due
+		// until `Taken`, so a frame that found no free query pool is made up for.
+		bool Due(size_t view, uint32_t rate) {
+			if (rate == 0) return false;
+			if (Waited.size() >= MAXIMUM_VIEWS && !Waited.contains(view)) Waited.clear();
+			const auto [waited, fresh] = Waited.try_emplace(view, rate);
+			if (!fresh && waited->second < rate) waited->second++;
+			return waited->second >= rate;
+		}
+
+		void Taken(size_t view) {
+			if (const auto waited = Waited.find(view); waited != Waited.end()) waited->second = 0;
+		}
+
+	  private:
+		// Frames of each view since its last timed one.
+		std::unordered_map<size_t, uint32_t> Waited;
+	};
 
 	class VulkanTimestamps {
 	  public:
@@ -46,6 +75,15 @@ namespace engine::render {
 
 		bool Ready() const {
 			return Pools[0] != nullptr;
+		}
+
+		// Whether a `VkPhysicalDeviceType` is a processor that draws, and no card.
+		static bool IsProcessor(uint32_t deviceType);
+
+		// Whether the probed device said so of itself. False for a card, and for any
+		// device that could not be asked.
+		bool OnProcessor() const {
+			return Processor;
 		}
 
 		// Collects one completed slot without waiting and makes it reusable. Times
@@ -83,9 +121,13 @@ namespace engine::render {
 		uint32_t Capacities[SLOTS]{};
 		// Capacity the slot's pool is remade at on its next `Begin`.
 		uint32_t Wanted[SLOTS]{};
+		// The first tick `Collect` last read from the slot's pool. Until the device has
+		// run the next command's reset, the pool still answers with those.
+		uint64_t LastTicks[SLOTS]{};
 		double Period = 0.0;
 		uint64_t TimestampMask = ~uint64_t{0};
 		uint32_t Queue = 0;
+		bool Processor = false;
 		const AtomicGpuQueuesV1 *QueueApi = nullptr;
 		uint32_t Active = NO_SLOT;
 		uint32_t Used = 0;

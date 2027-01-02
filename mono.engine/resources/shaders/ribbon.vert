@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // One ribbon vertex, already placed in world space by `effects::BuildRibbons`.
 //
@@ -37,6 +38,8 @@ layout(location = 0) out vec2 outTexCoord;
 layout(location = 1) out vec4 outColour;
 layout(location = 2) out vec3 outWorldPosition;
 
+#include "nearer.glsl"
+
 void main() {
 	outTexCoord = inCoordinate;
 
@@ -51,7 +54,7 @@ void main() {
 	// The offset moves the ribbon towards the eye in world space, so it sorts in
 	// front of the geometry it is attached to without being moved where its
 	// endpoints are.
-	vec3 world = inPosition - frame.CameraForward.xyz * frame.Options.x;
+	vec3 world = NearerBy(frame.ViewProjection, frame.Options.yzw, frame.CameraForward.xyz, inPosition, frame.Options.x);
 	outWorldPosition = world;
 	// Scaling about the eye changes the depth and not the pixel.
 	vec3 drawn = world + (frame.Options.yzw - world) * frame.CameraForward.w;

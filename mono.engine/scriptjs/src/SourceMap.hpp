@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -66,8 +67,13 @@ namespace engine::script {
 	// Luau, and a chunk named after an instance rather than a path all fall
 	// through untouched.
 	//
-	// @param text The exception text, stack included.
+	// @param text   The exception text, stack included.
+	// @param fileOf Where the generated file a frame names is on disk, or an empty
+	//               path for a frame to leave alone. A script writes its own error
+	//               text, so a name in it is never opened as it stands.
 	// @return The text with mapped frames rewritten.
-	std::string MapStackFrames(std::string_view text);
+	std::string MapStackFrames(
+		std::string_view text, const std::function<std::filesystem::path(std::string_view)> &fileOf
+	);
 
 }

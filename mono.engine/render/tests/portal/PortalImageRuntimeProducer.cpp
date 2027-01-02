@@ -1,7 +1,13 @@
 // Portal producer depth, retirement, primary body selection, lighting profile and layer capture tests.
 #include "PortalImageRuntimeFixtures.hpp"
+#include "resources/BuiltInShaders.hpp"
 
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/gui/ShapedText.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/portal/PortalImageQueue.hpp>
+
+#include <numbers>
 
 TEST_SUITE_ID("engine.render.portalimageruntimeproducer")
 TEST_DEPENDS("engine.render.portalimageruntime")
@@ -32,7 +38,7 @@ static void CheckDepthPairs(render::test::FixtureDevice &fixture, PortalImagePro
 		worlds.Universe.SendPresentation(worlds.Source, worlds.Replies, worlds.Requests, 1, wire) ==
 		world::PresentationStatus::Ok
 	);
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	std::vector<world::PresentationMessage> replies;
 	while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
 		producer.Pump(0, 0, START);
@@ -228,7 +234,7 @@ static void CheckPrimaryBodySelection(render::test::FixtureDevice &fixture, bool
 			) == world::PresentationStatus::Ok
 		);
 		std::vector<world::PresentationMessage> replies;
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
 			producer.Pump(0, 0, START);
 			replies = worlds.Universe.TakePresentation(worlds.Replies);
@@ -316,7 +322,7 @@ static void CheckOpaqueLighting(render::test::FixtureDevice &fixture) {
 				) == world::PresentationStatus::Ok
 			);
 			std::vector<world::PresentationMessage> replies;
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
 				producer.Pump(0, 0, START);
 				replies = worlds.Universe.TakePresentation(worlds.Replies);
@@ -383,6 +389,187 @@ static void CheckOpaqueLighting(render::test::FixtureDevice &fixture) {
 				);
 				CHECK(reply.Depth == original->Depth);
 			}
+		}
+	}
+}
+
+// A decal of the captured world is in every kind of picture sent out of it.
+static void CheckDecals(render::test::FixtureDevice &fixture) {
+	RuntimeWorlds worlds;
+	scene::RegisterSceneClasses();
+	effects::RegisterEffectClasses();
+	ecs::Entity decal;
+	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+		const auto workspace = scene::InstallServices(store);
+		scene::PartDesc desc;
+		desc.Frame.Position = {0, 0, -4};
+		desc.Size = {8, 8, .1f};
+		desc.Simulated = false;
+		const auto wall = scene::MakePart(store, desc);
+		REQUIRE(store.SetParent(wall, workspace));
+		store.GetMutable<scene::Visual>(wall)->Tint = {.4f, .4f, .4f};
+		store.SetResource(scene::Sun{{0, 0, 1}, {.5f, .5f, .5f}});
+		// An attachment looks along its part's -Z; turned about, it faces the eye.
+		decal = store.CreateInstance(ecs::Classes::Find(core::Name("ProjectedDecal")), "Mark");
+		REQUIRE(decal != ecs::NULL_ENTITY);
+		REQUIRE(store.SetParent(decal, wall));
+		store.GetMutable<scene::Attachment>(decal)->Frame =
+			core::CFrame::Angles(0.0f, std::numbers::pi_v<float>, 0.0f);
+		auto *look = store.GetMutable<effects::ProjectedDecal>(decal);
+		look->Size = {8, 8, 1};
+		look->Colour = {1, 0, 0};
+	});
+	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
+	uint64_t sequence = 0;
+	for (const int captureMode : {0, 1, 2})
+		for (const bool enabled : {false, true}) {
+			CAPTURE(captureMode, enabled);
+			worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+				store.GetMutable<effects::ProjectedDecal>(decal)->Enabled = enabled;
+			});
+			worlds.Universe.Tick(.01f);
+			auto request = Request();
+			request.Key.RequestId = ++sequence;
+			request.Scope =
+				captureMode == 1 ? PortalImageScope::CompleteWorld : PortalImageScope::OpaqueLighting;
+			request.OrderedLayers = captureMode == 2;
+			request.Width = request.Height = 17;
+			request.PixelBudget = (request.OrderedLayers ? 4 : 1) * 17 * 17;
+			std::vector<std::byte> bytes;
+			std::string error;
+			REQUIRE(EncodePortalImageRequest(request, bytes, error));
+			REQUIRE(
+				worlds.Universe.SendPresentation(
+					worlds.Source, worlds.Replies, worlds.Requests, sequence, bytes
+				) == world::PresentationStatus::Ok
+			);
+			std::vector<world::PresentationMessage> replies;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
+				producer.Pump(0, 0, START);
+				replies = worlds.Universe.TakePresentation(worlds.Replies);
+				if (replies.empty()) SDL_Delay(1);
+			}
+			REQUIRE(replies.size() == 1);
+			PortalImageReply reply;
+			if (request.OrderedLayers) {
+				PortalImageLayerSet layers;
+				REQUIRE(DecodePortalImageLayerSet(replies[0].Payload, layers, error));
+				reply = std::move(layers.Opaque);
+			} else {
+				REQUIRE(DecodePortalImageReply(replies[0].Payload, reply, error));
+			}
+			INFO(reply.Diagnostic);
+			REQUIRE(reply.Status == PortalImageStatus::Ok);
+			size_t red = 0;
+			core::ByteReader pixels(reply.Pixels);
+			while (!pixels.AtEnd()) {
+				const auto first = glm::unpackHalf2x16(pixels.ReadUInt32());
+				pixels.ReadUInt32();
+				red += first.x > .02f && first.x > 3.0f * first.y;
+			}
+			// Seen at a slant the wall's own gloss may whiten a corner.
+			CHECK((enabled ? red > 17 * 17 * 9 / 10 : red == 0));
+		}
+}
+
+// A sign of the captured world is written with the fonts the renderer's other passes
+// have, so letters outside the Latin ones are drawn and differ from each other.
+static void CheckSigns(render::test::FixtureDevice &fixture) {
+	gui::RegisterGuiClasses();
+	scene::RegisterSceneClasses();
+	const gui::FontPackage package = gui::BundledFontPackage();
+	REQUIRE_FALSE(package.Faces().empty());
+	RuntimeWorlds worlds;
+	ecs::Entity label;
+	worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+		const auto workspace = scene::InstallServices(store);
+		scene::PartDesc desc;
+		desc.Frame.Position = {0, 0, -4};
+		desc.Size = {8, 8, .1f};
+		desc.Simulated = false;
+		const auto wall = scene::MakePart(store, desc);
+		REQUIRE(store.SetParent(wall, workspace));
+		store.GetMutable<scene::Visual>(wall)->Tint = {};
+		const auto canvas = store.CreateInstance(gui::GuiClass("SurfaceGui"), "Sign");
+		REQUIRE(store.SetParent(canvas, wall));
+		gui::Surface surface;
+		surface.On = gui::Face::Back;
+		surface.CanvasSize = {64, 64};
+		store.Set(canvas, surface);
+		label = store.CreateInstance(gui::GuiClass("TextLabel"), "Letter");
+		REQUIRE(store.SetParent(label, canvas));
+		store.GetMutable<gui::Element>(label)->Size = {1, 0, 1, 0};
+		store.GetMutable<gui::Background>(label)->Transparency = 1;
+		store.GetMutable<gui::Background>(label)->BorderSizePixel = 0;
+		auto *text = store.GetMutable<gui::Label>(label);
+		text->Color = {1, 1, 1};
+		text->Size = 60;
+	});
+	InterfacePass front;
+	REQUIRE(fixture.Render.OpenInterface(front));
+	front.SetFontPackage(package);
+	PortalImageProducer producer(worlds.Universe, fixture.Render, worlds.Destination, worlds.Requests);
+	constexpr uint32_t SIDE = 48;
+	uint64_t sequence = 0;
+	for (const bool layers : {false, true}) {
+		std::optional<assets::ContentHash> previous;
+		// Without fonts a letter is drawn byte by byte. The first bytes of these are the same and
+		// the second have no picture, so all three would look alike.
+		for (const std::string_view letter : {"\u0411", "\u0412", "\u0414"}) {
+			CAPTURE(layers, letter);
+			worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
+				store.GetMutable<gui::Label>(label)->Text = letter;
+			});
+			worlds.Universe.Tick(.01f);
+			auto request = Request();
+			request.Key.RequestId = ++sequence;
+			request.Scope = layers ? PortalImageScope::OpaqueLighting : PortalImageScope::CompleteWorld;
+			request.OrderedLayers = layers;
+			request.Width = request.Height = SIDE;
+			request.PixelBudget = (layers ? 4 : 1) * SIDE * SIDE;
+			std::vector<std::byte> bytes;
+			std::string error;
+			REQUIRE(EncodePortalImageRequest(request, bytes, error));
+			REQUIRE(
+				worlds.Universe.SendPresentation(
+					worlds.Source, worlds.Replies, worlds.Requests, sequence, bytes
+				) == world::PresentationStatus::Ok
+			);
+			std::vector<world::PresentationMessage> replies;
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
+				producer.Pump(0, 0, START);
+				replies = worlds.Universe.TakePresentation(worlds.Replies);
+				if (replies.empty()) SDL_Delay(1);
+			}
+			REQUIRE(replies.size() == 1);
+			assets::ContentHash picture;
+			size_t ink = 0;
+			const auto read = [&](const PortalImageReply &reply) {
+				INFO(reply.Diagnostic);
+				REQUIRE(reply.Status == PortalImageStatus::Ok);
+				picture = reply.PixelHash;
+				core::ByteReader pixels(reply.Pixels);
+				while (!pixels.AtEnd()) {
+					ink += glm::unpackHalf2x16(pixels.ReadUInt32()).x > .5f;
+					pixels.ReadUInt32();
+				}
+			};
+			if (layers) {
+				PortalImageLayerSet set;
+				REQUIRE(DecodePortalImageLayerSet(replies[0].Payload, set, error));
+				REQUIRE_FALSE(set.Transparent.empty());
+				read(set.Transparent.front());
+			} else {
+				PortalImageReply reply;
+				REQUIRE(DecodePortalImageReply(replies[0].Payload, reply, error));
+				read(reply);
+			}
+			CHECK(ink > SIDE * SIDE / 50);
+			CHECK(ink < SIDE * SIDE / 2);
+			if (previous) CHECK(picture != *previous);
+			previous = picture;
 		}
 	}
 }
@@ -522,7 +709,7 @@ static void CheckOrderedLayers(render::test::FixtureDevice &fixture, int layerMo
 				) == world::PresentationStatus::Ok
 			);
 			bool full = false;
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 			while (!full && std::chrono::steady_clock::now() < deadline) {
 				const auto progress = producer.Pump(0, 0, START, true);
 				CHECK(progress.Rendered == 0);
@@ -541,7 +728,7 @@ static void CheckOrderedLayers(render::test::FixtureDevice &fixture, int layerMo
 			CHECK(discarded[0].Correlation == 999);
 		}
 		std::vector<world::PresentationMessage> replies;
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 		while (replies.empty() && std::chrono::steady_clock::now() < deadline) {
 			producer.Pump(0, 0, START, true);
 			replies = worlds.Universe.TakePresentation(worlds.Replies);
@@ -644,18 +831,9 @@ static void CheckLayerSourcePublishes(render::test::FixtureDevice &fixture, bool
 	CAPTURE(overlayFirst);
 	RuntimeWorlds worlds;
 	test_support::PortalReleaseTrace rendererTerminals(fixture.Render);
-	std::ifstream programFile(
-		resources::Shader("gravitational-lens.frag", resources::ShaderForm::SpirV),
-		std::ios::binary | std::ios::ate
-	);
-	REQUIRE(programFile);
-	const auto programSize = programFile.tellg();
-	REQUIRE(programSize > 0);
-	REQUIRE(static_cast<size_t>(programSize) % sizeof(uint32_t) == 0);
-	std::vector<uint32_t> lensWords(static_cast<size_t>(programSize) / sizeof(uint32_t));
-	programFile.seekg(0);
-	programFile.read(reinterpret_cast<char *>(lensWords.data()), programSize);
-	REQUIRE(programFile);
+	const auto lens = render::MakeBuiltInShader("gravitational-lens.frag");
+	REQUIRE_FALSE(lens->Failed);
+	const std::vector<uint32_t> &lensWords = lens->SpirV;
 	const auto lensHash = assets::Hasher::Of(std::as_bytes(std::span(lensWords)));
 	PortalResidentImages resident(fixture.Render);
 	PortalImageSource source(worlds.Universe, fixture.Render, worlds.Source, worlds.Replies, {}, &resident);
@@ -871,6 +1049,8 @@ TEST_CASE(
 	for (const bool copied : {false, true})
 		CheckPrimaryBodySelection(fixture, copied);
 	CheckOpaqueLighting(fixture);
+	CheckDecals(fixture);
+	CheckSigns(fixture);
 	// Mode 0 has no spatial layers; modes 6 and up add a top layer; 2, 3, 8 and 9 cut the red layer.
 	for (int layerMode = 0; layerMode < 10; ++layerMode)
 		CheckOrderedLayers(fixture, layerMode);

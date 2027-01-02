@@ -51,6 +51,7 @@ namespace discord {
 		// own directory**, which is not where Discord's socket is - the parent
 		// is. Every other root is taken as it stands.
 		std::string RootDirectory(const char *variable, bool confined) {
+			// arch-waiver environment-read: the system says here where the socket is
 			const char *value = std::getenv(variable);
 			if (value == nullptr || *value == '\0') {
 				return {};
@@ -207,6 +208,7 @@ namespace discord {
 	}
 
 	std::vector<std::string> SocketCandidates() {
+		// arch-waiver environment-read: set by snapd, and it is no setting of ours
 		const bool confined = std::getenv("SNAP") != nullptr;
 
 		std::vector<std::string> candidates;

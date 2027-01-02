@@ -64,13 +64,17 @@ mono_add_library(core
 		GLM_FORCE_DEPTH_ZERO_TO_ONE   # Vulkan clip space, not OpenGL's -1..1
 		GLM_ENABLE_EXPERIMENTAL       # gtx/quaternion: quatLookAt, toMat4, slerp
 
-	# Their own translation units so the contraction flag below reaches only them.
+	# The `math` files are their own translation units so the contraction flag below
+	# reaches only them. `Chars.cpp` is one because `just apple-library-check` finds
+	# the one file that may call `std::from_chars` for decimals by its object.
 	NO_UNITY
+		src/Chars.cpp
 		src/math/Deform.cpp
 		src/math/Kinematics.cpp
 		src/math/Mesh.cpp
 		src/math/MeshBuffers.cpp
 		src/math/MeshView.cpp
+		src/math/Noise.cpp
 		src/math/Raster.cpp
 		src/math/Streams.cpp
 		src/math/TriangleTree.cpp
@@ -93,8 +97,17 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/Version.cpp"
 # `math/` promises the same bytes on every platform, and where a script keeps a
 # Luau fallback the same bytes as its loops. GCC fuses `a * x + y` into an FMA by
 # default on targets that have one, so contraction is off for the whole folder.
-set(math_sources Deform Kinematics Mesh MeshBuffers MeshView Raster Streams TriangleTree)
-list(TRANSFORM math_sources REPLACE "(.+)" "${CMAKE_CURRENT_SOURCE_DIR}/src/math/\\1.cpp")
+set(math_sources
+	src/math/Deform.cpp
+	src/math/Kinematics.cpp
+	src/math/Mesh.cpp
+	src/math/MeshBuffers.cpp
+	src/math/MeshView.cpp
+	src/math/Noise.cpp
+	src/math/Raster.cpp
+	src/math/Streams.cpp
+	src/math/TriangleTree.cpp
+)
 if(MSVC)
 	set_source_files_properties(${math_sources} PROPERTIES COMPILE_OPTIONS "/fp:precise")
 else()

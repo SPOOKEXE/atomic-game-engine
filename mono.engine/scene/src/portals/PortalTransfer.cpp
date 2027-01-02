@@ -30,9 +30,11 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -52,7 +54,7 @@ namespace engine::scene {
 		using core::Vector3;
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
-		constexpr uint32_t MAGIC = 0x32425450;
+		constexpr uint32_t PORTAL_TRANSFER_MAGIC = 0x32425450;
 		constexpr size_t MAXIMUM_COMPONENT_BYTES = 8192;
 		// Rows the copy carries in a form of its own rather than as the
 		// component's bytes: a tag mask means nothing without the world's table,
@@ -205,8 +207,8 @@ namespace engine::scene {
 				return Finite(value.MoveDirection) && Finite(value.FacingDirection) &&
 					   static_cast<uint8_t>(value.Kind) <= static_cast<uint8_t>(DriverKind::Replay);
 			else if constexpr (std::is_same_v<T, Humanoid>)
-				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.JumpSpeed) &&
-					   Finite(value.HipHeight) && Finite(value.CapsuleHipHeight) &&
+				return Finite(value.MoveDirection) && Finite(value.WalkSpeed) && Finite(value.SwimSpeed) &&
+					   Finite(value.JumpSpeed) && Finite(value.HipHeight) && Finite(value.CapsuleHipHeight) &&
 					   Finite(value.StoodHipHeight) && Finite(value.GroundSnapDistance) &&
 					   Finite(value.StepHeight) && Finite(value.MaxSlopeAngle) &&
 					   Finite(value.GroundNormal) && Finite(value.ExternalVelocity) && Finite(value.Health) &&
@@ -219,6 +221,7 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, MaterialRef>)
 				return Finite(value.SpecularFactor) && Finite(value.TransmissionFactor) &&
 					   Finite(value.IndexOfRefraction) && Finite(value.Thickness) &&
+					   Finite(value.Scattering) && Finite(value.Sparkle) && Finite(value.SparkleGrains) &&
 					   std::ranges::all_of(value.Parameters, [](float held) { return Finite(held); });
 			else if constexpr (std::is_same_v<T, MaterialLayer>)
 				return Finite(value.Opacity);
@@ -289,7 +292,8 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, Animator>)
 				return valid(offsetof(T, RootMotion)) && valid(offsetof(T, EvaluationThrottled));
 			else if constexpr (std::is_same_v<T, AnimationTrack>)
-				return valid(offsetof(T, Looped)) && valid(offsetof(T, Playing));
+				return valid(offsetof(T, Looped)) && valid(offsetof(T, Playing)) &&
+					   valid(offsetof(T, InPlace)) && valid(offsetof(T, Inertial));
 			else if constexpr (std::is_same_v<T, ServiceComponent>)
 				return valid(offsetof(T, Fixture));
 			return true;
@@ -480,6 +484,7 @@ namespace engine::scene {
 				   id == ecs::Components::Assigned<WorldMembershipMemo>() ||
 				   id == ecs::Components::Assigned<LocalTransparency>() ||
 				   id == ecs::Components::Assigned<PortalTransitSeen>() ||
+				   id == ecs::Components::Assigned<PlacementCut>() ||
 				   // Throat state crosses as `PortalBodyCopy::Wormhole`, never as rows.
 				   id == ecs::Components::Assigned<WormholeRider>() ||
 				   id == ecs::Components::Assigned<WormholeRiding>() ||
@@ -495,7 +500,9 @@ namespace engine::scene {
 				   // what arrives.
 				   id == ecs::Components::Assigned<CellMember>() ||
 				   id == ecs::Components::Assigned<CellCoverage>() ||
-				   id == ecs::Components::Assigned<Suspended>();
+				   id == ecs::Components::Assigned<Suspended>() ||
+				   id == ecs::Components::Assigned<AwaitsGround>() ||
+				   id == ecs::Components::Assigned<EditsAround>();
 		}
 
 		const PortalNodeCopy *Find(const PortalBodyCopy &body, std::string_view key) {
@@ -524,7 +531,7 @@ namespace engine::scene {
 		// A Material the body's parts are bound to and that no part of it holds.
 		// It is the one node with no parent beside the body's own roots.
 		bool SharedMaterial(const PortalNodeCopy &node) {
-			return node.Parent.empty() && node.Class == "Material";
+			return node.Parent.empty() && ecs::Classes::IsA(FindClass(node.Class), MaterialClass());
 		}
 
 		// Where a shared Material sits decides who is shown it, so these stay behind.
@@ -694,7 +701,7 @@ namespace engine::scene {
 		}
 
 		void EncodeBody(ByteWriter &writer, const PortalBodyCopy &body) {
-			writer.WriteUInt32(MAGIC);
+			writer.WriteUInt32(PORTAL_TRANSFER_MAGIC);
 			writer.WriteString(Describe(body.Kind));
 			writer.WriteString(body.Player);
 			writer.WriteString(body.Character);
@@ -862,7 +869,9 @@ namespace engine::scene {
 		Entity EqualMaterial(ecs::Store &store, Entity storage, const PortalNodeCopy &node) {
 			Entity found = NULL_ENTITY;
 			store.Each<const MaterialRef>([&](Entity entity, const MaterialRef &) {
-				if (found != NULL_ENTITY || store.InstanceNameOf(entity).Text() != node.Name) return;
+				if (found != NULL_ENTITY || store.InstanceNameOf(entity).Text() != node.Name ||
+					ecs::Classes::Describe(store.ClassOf(entity)).Name.Text() != node.Class)
+					return;
 				Entity at = store.ParentOf(entity);
 				for (; at != NULL_ENTITY && at != storage; at = store.ParentOf(at)) {
 					const auto *shown = store.Get<ecs::Replicate>(at);
@@ -990,7 +999,7 @@ namespace engine::scene {
 				body.Nodes.push_back(
 					{"material/" + std::to_string(index),
 					 "",
-					 "Material",
+					 std::string(ecs::Classes::Describe(store.ClassOf(binding->Material)).Name.Text()),
 					 std::string(store.InstanceNameOf(binding->Material).Text()),
 					 {}}
 				);
@@ -1164,7 +1173,7 @@ namespace engine::scene {
 		}
 		const auto bytes = reader.ReadRawView(size);
 		ByteReader input(bytes);
-		if (input.ReadUInt32() != MAGIC) {
+		if (input.ReadUInt32() != PORTAL_TRANSFER_MAGIC) {
 			reader.Fail();
 			return false;
 		}
@@ -1296,6 +1305,7 @@ namespace engine::scene {
 					} else if constexpr (std::is_same_v<T, Humanoid>) {
 						value.MoveDirection = through.Rotate(value.MoveDirection);
 						value.WalkSpeed *= through.Scale;
+						value.SwimSpeed *= through.Scale;
 						value.JumpSpeed *= through.Scale;
 						value.HipHeight *= through.Scale;
 						value.CapsuleHipHeight *= through.Scale;

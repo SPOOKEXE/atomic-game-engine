@@ -73,6 +73,17 @@ namespace engine::gui {
 			uint64_t SourcesIdentity = 0;
 			uint64_t SourcesLayout = 0;
 			uint64_t SourcesNames = 0;
+			uint64_t SourcesClasses = 0;
+			// The write epoch of every kind of component a node here has, and of all
+			// attributes, from a refresh that found nothing to copy. While these and the
+			// source walk repeat, so would that refresh.
+			struct KindVersion {
+				ecs::ComponentId Component;
+				uint64_t Version = 0;
+			};
+			std::vector<KindVersion> Kinds{};
+			uint64_t AttributesRevision = 0;
+			bool Settled = false;
 		};
 
 		// Only RefreshPlayerGuiProjection writes this private, unobserved cache.
@@ -299,12 +310,63 @@ namespace engine::gui {
 			PairCloned(store, collector.Source, collector.Copy, "", collector);
 		}
 
+		// Finds one entry after another in a list that mostly has them in the order they are
+		// asked for: each search starts past the last hit and goes round once.
+		template <class List, class Match> auto FindOnward(List &list, size_t &next, const Match &match) {
+			const auto start = list.begin() + static_cast<std::ptrdiff_t>(std::min(next, list.size()));
+			auto found = std::find_if(start, list.end(), match);
+			if (found == list.end()) {
+				found = std::find_if(list.begin(), start, match);
+				if (found == start) return list.end();
+			}
+			next = static_cast<size_t>(found - list.begin()) + 1;
+			return found;
+		}
+
+		// Moves with each write to any attribute of the world.
+		uint64_t AttributesRevision(const Store &store) {
+			const auto *table = store.Resource<ecs::AttributeTable>();
+			return table != nullptr ? table->NextRevision : 0;
+		}
+
+		// Notes what a refresh that changed nothing was made from.
+		void Settle(const Store &store, CollectorCopy &collector) {
+			collector.Kinds.clear();
+			for (const NodeCopy &node : collector.Nodes) {
+				if (!store.Alive(node.Source)) continue;
+				for (const auto component : store.ComponentsOf(node.Source)) {
+					if (!AuthoredComponent(component, ecs::Components::Describe(component)) ||
+						std::ranges::find(
+							collector.Kinds, component, &CollectorCopy::KindVersion::Component
+						) != collector.Kinds.end())
+						continue;
+					collector.Kinds.push_back({component, store.ComponentChangeVersion(component)});
+				}
+			}
+			collector.AttributesRevision = AttributesRevision(store);
+			collector.Settled = true;
+		}
+
 		void RebindCollector(Store &store, CollectorCopy &collector) {
 			const ecs::ComponentId names = ecs::Components::Of<ecs::InstanceName>();
+			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
 			const uint64_t nameVersion = store.ComponentMutationVersion(names);
-			if (store.ComponentMutationEscaped(names) || collector.SourcesRoot != collector.Source ||
-				collector.SourcesIdentity != store.Identity() ||
-				collector.SourcesLayout != store.LayoutRevision() || collector.SourcesNames != nameVersion) {
+			const uint64_t classVersion = store.ComponentMutationVersion(classes);
+			const bool walked =
+				!store.ComponentMutationEscaped(names) && collector.SourcesRoot == collector.Source &&
+				collector.SourcesIdentity == store.Identity() &&
+				collector.SourcesLayout == store.LayoutRevision() && collector.SourcesNames == nameVersion;
+			if (walked && collector.Settled && !store.ComponentMutationEscaped(classes) &&
+				collector.SourcesClasses == classVersion &&
+				collector.AttributesRevision == AttributesRevision(store) &&
+				std::ranges::all_of(collector.Kinds, [&](const auto &kind) {
+					return store.ComponentChangeVersion(kind.Component) == kind.Version;
+				}))
+				return;
+			collector.Settled = false;
+			collector.SourcesClasses = classVersion;
+			const uint64_t written = store.ChangeVersion();
+			if (!walked) {
 				collector.Sources.clear();
 				collector.Strays.clear();
 				SourceNodes(store, collector.Source, "", "", collector.Sources, collector.Strays);
@@ -314,11 +376,11 @@ namespace engine::gui {
 				collector.SourcesNames = nameVersion;
 			}
 			const std::vector<SourceNode> &sources = collector.Sources;
+			size_t next = 0;
 			for (const auto &source : sources) {
-				auto node =
-					std::find_if(collector.Nodes.begin(), collector.Nodes.end(), [&](const auto &held) {
-						return held.Source == source.Source;
-					});
+				auto node = FindOnward(collector.Nodes, next, [&](const NodeCopy &held) {
+					return held.Source == source.Source;
+				});
 				if (node == collector.Nodes.end())
 					node =
 						std::find_if(collector.Nodes.begin(), collector.Nodes.end(), [&](const auto &held) {
@@ -372,10 +434,11 @@ namespace engine::gui {
 						store.Set(node->Copy, PlayerGuiCopy{source.Source, true});
 				}
 			}
+			next = 0;
 			for (auto &node : collector.Nodes) {
-				const bool present = std::ranges::any_of(sources, [&](const auto &source) {
-					return source.Source == node.Source;
-				});
+				const bool present = FindOnward(sources, next, [&](const SourceNode &source) {
+										 return source.Source == node.Source;
+									 }) != sources.end();
 				if (!present && store.Alive(node.Copy)) store.DestroyInstance(node.Copy);
 				if (!present || !store.Alive(node.Copy)) continue;
 				const auto name = store.InstanceNameOf(node.Source);
@@ -414,6 +477,9 @@ namespace engine::gui {
 				unmark(stray.Child);
 				store.EachDescendant(stray.Child, unmark);
 			}
+			if (collector.Strays.empty() && store.ChangeVersion() == written &&
+				store.LayoutRevision() == collector.SourcesLayout)
+				Settle(store, collector);
 		}
 
 		void RemapChangedReferences(Store &store, CollectorCopy &collector) {
@@ -485,11 +551,6 @@ namespace engine::gui {
 		const auto *binding = store.Get<PlayerGuiSource>(source);
 		return binding != nullptr && binding->Active && store.Alive(binding->Copy) ? binding->Copy
 																				   : ecs::NULL_ENTITY;
-	}
-
-	Entity PlayerGuiSourceOf(const Store &store, Entity copy) {
-		const auto *binding = store.Get<PlayerGuiCopy>(copy);
-		return binding != nullptr && binding->Active ? binding->Source : ecs::NULL_ENTITY;
 	}
 
 	size_t RefreshPlayerGuiProjection(Store &store, Entity player, Entity character) {

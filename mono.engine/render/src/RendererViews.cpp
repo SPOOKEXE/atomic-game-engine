@@ -8,7 +8,9 @@
 #include "capture/SpatialDepth.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "interface/InterfaceKit.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
@@ -29,6 +31,7 @@
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/pipeline/GraphRunner.hpp>
 #include <engine/render/portal/PortalExchange.hpp>
 #include <engine/render/resources/MeshTable.hpp>
@@ -76,6 +79,11 @@
 #include <vector>
 
 namespace engine::render {
+	scene::Viewer View::SeenFrom() const {
+		return Projection ? scene::ViewerOf(VisibilityCameraFrame(), *Projection)
+						  : scene::ViewerOf(VisibilityCameraFrame(), Camera);
+	}
+
 	bool Renderer::Impl::ReadCapture(
 		SDL_GPUTransferBuffer *from,
 		uint32_t width,
@@ -364,7 +372,8 @@ namespace engine::render {
 				return nullptr;
 			}
 			const Impl::SceneSlot &history = State->SceneSlots[slot];
-			return history.HistoryReady ? history.History : nullptr;
+			// A graph that never reads it keeps none, and the picture is the scene's own.
+			return history.HistoryReady ? history.History : SceneTexture(slot);
 		}
 		if (role == Impl::ResourceRole::Scene) {
 			return SceneTexture(slot);
@@ -378,8 +387,9 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::LocalShadows) {
 			return State->LocalShadowAtlas.Texture;
 		}
-		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
-			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
+		if (const Impl::SurfaceBank *bank = State->FindSurfaces(slot);
+			role == Impl::ResourceRole::Surface && bank != nullptr) {
+			const Impl::SurfaceSlotState &surface = bank->Surfaces[0];
 			return surface.Ready ? surface.Texture : nullptr;
 		}
 		if (slot >= State->PbrSlots.size()) {
@@ -488,6 +498,7 @@ namespace engine::render {
 			return false;
 		}
 
+		SubmissionRange timing(State->Device, command, "gpu scene snapshot");
 		// **A blit rather than a copy pass, because the source region is a
 		// sub-rectangle.** `SDL_CopyGPUTextureToTexture` would work only if the
 		// two agreed on size, which they deliberately do not.
@@ -505,6 +516,7 @@ namespace engine::render {
 		blit.filter = SDL_GPU_FILTER_NEAREST;
 
 		SDL_BlitGPUTexture(command, &blit);
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 
 		// **Four bytes a texel, which is the honest figure for every format this
@@ -570,6 +582,7 @@ namespace engine::render {
 		const bool sampledSRGB = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB ||
 								 format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(State->Device);
+		SubmissionRange timing(State->Device, command, "gpu scene publication");
 		const bool recorded = command != nullptr && RecordImageGraphPublication(
 														command,
 														State->ImageGraphs.Publish[0],
@@ -597,7 +610,12 @@ namespace engine::render {
 				return false;
 			}
 			if (retired != nullptr) State->GraphResources.RetiredTextures.push_back(retired);
+			State->Textures.WatchReads(name, owner, CameraPictureMark(name));
+		} else {
+			++State->CameraPictureEpoch;
+			++State->CameraPictureEpochs[std::countr_zero(CameraPictureMark(name))];
 		}
+		timing.End();
 		SDL_SubmitGPUCommandBuffer(command);
 		++State->ResourceEpoch;
 		return true;
@@ -629,6 +647,70 @@ namespace engine::render {
 			frame.DrawnWidth,
 			frame.DrawnHeight,
 		};
+	}
+
+	bool ReleaseSceneImages(Renderer &renderer, size_t slot) {
+		auto &State = RendererAccess::State(renderer);
+		if (State == nullptr || State->Device == nullptr) return true;
+		RendererAccess::RequireOwningThread(renderer, "ReleaseSceneImages");
+		if (slot < State->SceneSlots.size()) {
+			RendererAccess::Impl::SceneSlot &scene = State->SceneSlots[slot];
+			for (const auto &frame : scene.Retained)
+				if (frame.Pending) return false;
+			// Retired, as the interface may have recorded a bind of them this frame.
+			std::vector<SDL_GPUTexture *> &retired = State->GraphResources.RetiredTextures;
+			const auto retire = [&](SDL_GPUTexture *texture) {
+				if (texture != nullptr) retired.push_back(texture);
+			};
+			for (auto &frame : scene.Retained) {
+				retire(frame.Texture);
+				frame = {};
+			}
+			scene.PublishedFrame = RendererAccess::Impl::SceneSlot::NO_RETAINED_FRAME;
+			scene.NextRetainedFrame = 0;
+			scene.RetainedTargetSequence = 0;
+			retire(scene.Texture);
+			retire(scene.Depth.Texture);
+			retire(scene.History);
+			scene.Texture = scene.History = nullptr;
+			scene.Depth = {};
+			scene.Width = scene.Height = scene.DrawnWidth = scene.DrawnHeight = 0;
+			scene.SettlingFrames = 0;
+			scene.HistoryWidth = scene.HistoryHeight = 0;
+			scene.HistoryReady = false;
+			// These name images of the graph's, which go below.
+			scene.ForwardedTextures.clear();
+			scene.ForwardWorking = {};
+			scene.ForwardPipeline = {};
+			scene.Activity = {};
+			// What the slot remembers of its rows, which its next view finds anew.
+			scene.InstanceIndices = {};
+			scene.InstanceSources = {};
+			scene.InstanceSourceOrder = {};
+			State->SceneOrderTarget = std::numeric_limits<size_t>::max();
+			scene.InstanceSourcesReady = false;
+			scene.InstanceCoverage = 0;
+			scene.Rows = {};
+			scene.Bounds = {};
+			scene.SourceOrdering = {};
+			scene.SkinOffsets = {};
+			scene.JointWords = {};
+			scene.SkinOffsetsReady = scene.JointWordsReady = false;
+			if (State->PackedMetadataTarget == slot)
+				State->PackedMetadataTarget = std::numeric_limits<size_t>::max();
+		}
+		const auto ofSlot = [slot](const auto &resource) {
+			return resource.Scope == graph::NodeScope::View && resource.Owner == slot;
+		};
+		std::erase_if(State->GraphResources.PendingHistoryWrites, ofSlot);
+		std::erase_if(State->GraphResources.Targets, [&](const auto &target) {
+			if (!ofSlot(target)) return false;
+			State->ForgetEnvironmentTexture(target.Texture);
+			if (target.Texture != nullptr) State->GraphResources.RetiredTextures.push_back(target.Texture);
+			return true;
+		});
+		if (slot < State->PbrSlots.size()) State->ReleasePbr(State->PbrSlots[slot]);
+		return true;
 	}
 
 	SceneExtent ResourceTextureExtent(const Renderer &renderer, core::Name resource, size_t slot) {
@@ -699,6 +781,26 @@ namespace engine::render {
 		return handles;
 	}
 
+	bool Renderer::OpenInterface(InterfacePass &pass, float pixelSize) {
+		RequireOwningThread("OpenInterface");
+		if (State->Device == nullptr) return false;
+		const SDL_GPUTextureFormat format = State->ColourFormat();
+		auto &kits = State->InterfaceKits;
+		auto found = std::ranges::find_if(kits, [&](const Impl::LentInterface &lent) {
+			return lent.Kit->Format == format && lent.PixelSize == pixelSize;
+		});
+		if (found == kits.end()) {
+			auto kit = InterfaceKit::Create(
+				State->Device, format, pixelSize, kits.empty() ? nullptr : kits.front().Kit->Fonts
+			);
+			if (kit == nullptr) return false;
+			// Of a scale or a window format that was left behind.
+			std::erase_if(kits, [](const Impl::LentInterface &lent) { return lent.Kit.use_count() == 1; });
+			found = kits.insert(kits.end(), {pixelSize, std::move(kit)});
+		}
+		return pass.Initialise(found->Kit);
+	}
+
 	FrameResult Renderer::Render(
 		std::span<const View> views,
 		OverlayImage &overlay,
@@ -708,6 +810,9 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("Renderer::Render views", core::ProfileCategory::Render);
 		RequireOwningThread("Render views");
+		State->LookAhead();
+		for (const Impl::LentInterface &lent : State->InterfaceKits)
+			++lent.Kit->Frame;
 		struct CompleteCapturesOnExit {
 			Impl &State;
 			~CompleteCapturesOnExit() {
@@ -718,17 +823,26 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ThrottleHeadlessFrames() {
+		ENGINE_PROFILE_CAT("wait for the device", core::ProfileCategory::Idle);
 		SDL_GPUCommandBuffer *marker = SDL_AcquireGPUCommandBuffer(Device);
 		if (marker == nullptr) return;
 		SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(marker);
 		if (fence == nullptr) return;
 		HeadlessFrames.push_back(fence);
-		while (HeadlessFrames.size() > AllowedFramesInFlight) {
-			SDL_GPUFence *oldest = HeadlessFrames.front();
-			HeadlessFrames.pop_front();
-			(void)gpu::WaitForFences(Device, true, &oldest, 1, "headless frames in flight");
-			SDL_ReleaseGPUFence(Device, oldest);
-		}
+		const auto waitFor = [this](size_t left) {
+			while (HeadlessFrames.size() > left) {
+				SDL_GPUFence *oldest = HeadlessFrames.front();
+				HeadlessFrames.pop_front();
+				(void)gpu::WaitForFences(Device, true, &oldest, 1, "headless frames in flight");
+				SDL_ReleaseGPUFence(Device, oldest);
+			}
+		};
+		const auto from = PresentationSchedule::Clock::now();
+		waitFor(AllowedFramesInFlight);
+		if (!Pace.Active()) return;
+		// A rest is one only when nothing is still on the device.
+		if (Pace.Long(PresentationSchedule::Clock::now() - from)) waitFor(0);
+		Pace.Rest(PresentationSchedule::Clock::now() - from);
 	}
 
 	void Renderer::Impl::ReleaseHeadlessFrames() {
@@ -779,10 +893,13 @@ namespace engine::render {
 		PresentationDamage damage = source.Damage;
 		damage.Scene = damage.Scene || (damage.GameInterface && gameInterfaceHook != nullptr &&
 										gameInterfaceHook->AffectsScene());
-		const ViewInput input{
+		ViewInput input{
 			.CameraFrame = cameraFrame,
 			.VisibilityCameraFrame = source.VisibilityCameraFrame(),
 			.Camera = camera,
+			.Viewer = source.Projection ? scene::ViewerOf(cameraFrame, *source.Projection)
+										: scene::ViewerOf(cameraFrame, camera),
+			.VisibilityViewer = source.SeenFrom(),
 			.Instances = instances,
 			.JointFrames = source.JointFrames,
 			.Overlay = &overlay,
@@ -811,7 +928,10 @@ namespace engine::render {
 			RecordedView(Renderer &owner, Impl &state, FrameResult &result, const ViewInput &input)
 				: Recording(owner, state, result, input, Prepared) {}
 		};
-		const auto view = std::make_unique<RecordedView>(*this, *State, result, input);
+		const auto view = [&] {
+			ENGINE_PROFILE_CAT("make view record", core::ProfileCategory::Render);
+			return std::make_unique<RecordedView>(*this, *State, result, input);
+		}();
 		ViewRecording &recording = view->Recording;
 		struct ReleaseViewBinding {
 			GpuQueueBatch &Queues;
@@ -828,7 +948,7 @@ namespace engine::render {
 			}
 		} releaseSceneRows{State->SceneInstances};
 
-		if (ViewPreparation(recording, view->Prepared).Begin() != ViewStart::Recording) {
+		if (ViewPreparation(recording, view->Prepared, input).Begin() != ViewStart::Recording) {
 			return result;
 		}
 		const ViewMutationIdentity captureIdentity{

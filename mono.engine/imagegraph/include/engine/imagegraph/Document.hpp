@@ -41,8 +41,11 @@ namespace engine::imagegraph {
 		// Largest pixel storage a cache keeps across evaluations.
 		static constexpr size_t MaximumRetainedBytes = size_t(1024) * 1024 * 1024;
 		// Largest pixel storage live at once in one evaluation, freeing each image after
-		// its last reader. Wide intermediates count eight bytes per pixel.
-		static constexpr size_t MaximumLiveBytes = size_t(8192) * 1024 * 1024;
+		// its last reader. Wide intermediates count eight bytes per pixel. More than a browser
+		// page can address, so it is 64 bits wide everywhere.
+		static constexpr uint64_t MaximumLiveBytes = uint64_t(8192) * 1024 * 1024;
+		// The same for a graph a game runs, whose author the player did not choose.
+		static constexpr size_t MaximumRuntimeLiveBytes = size_t(1024) * 1024 * 1024;
 		// Largest total pixel work for one selected output: 1024 passes over an
 		// 8192 x 8192 tile. GPU hosts spread it over frames.
 		static constexpr uint64_t MaximumPixelWork = uint64_t(64) * 1024 * 1024 * 1024;
@@ -50,6 +53,18 @@ namespace engine::imagegraph {
 		static constexpr uint64_t MaximumRasterWork = uint64_t(1024) * 1024 * 1024;
 		// Largest node input count (channel merge takes four).
 		static constexpr size_t MaximumInputs = 4;
+		// Largest number of grid cells along a side of one image.scatter node.
+		static constexpr uint32_t MaximumScatterCells = 256;
+		// Largest number of copies in one of those cells.
+		static constexpr uint32_t MaximumScatterCopies = 16;
+		// Largest side of a copy, in cells. The GPU looks this far round every pixel.
+		static constexpr double MaximumScatterSize = 2;
+		// Most halvings one image.reduce node makes: 4096 reads for each output pixel.
+		static constexpr uint32_t MaximumReduceLevels = 6;
+		// Largest number of curve points.
+		static constexpr size_t MaximumCurvePoints = 16;
+		// Largest number of rays one occlusion or visibility map casts.
+		static constexpr uint64_t MaximumMeshRays = uint64_t(64) * 1024 * 1024;
 		// Largest number of colour ramp stops.
 		static constexpr size_t MaximumRampStops = 16;
 		// Largest gaussian blur radius in pixels.
@@ -520,6 +535,226 @@ namespace engine::imagegraph {
 		double OffsetX = 0;
 		double OffsetY = 0;
 	};
+	// Surface quantity a mesh map writes.
+	enum class MeshMapKind : uint8_t {
+		// Object-space position, Minimum..Maximum on every axis as red, green and blue.
+		Position,
+		// Object-space normal as 0.5 + 0.5n.
+		Normal,
+		// Bend of the smoothed surface in inverse mesh units, positive where it bulges,
+		// as grey over Minimum..Maximum. A sphere of radius r reads 1 / r.
+		Curvature,
+		// Share of the hemisphere over the surface that meets no triangle within Distance.
+		Occlusion,
+		// One flat colour for each connected piece of the mesh.
+		Id,
+		// White where a straight line from the eye reaches the front of the surface.
+		Visible
+	};
+	// Bakes one quantity of a host mesh's surface into a UDIM tile, as inputs for masks,
+	// projections and wear. Uncovered pixels are transparent; Padding dilates seams.
+	struct MeshMap {
+		// Output pixel width.
+		uint32_t Width = 1024;
+		// Output pixel height.
+		uint32_t Height = 1024;
+		// Host mesh reference, such as `editable-mesh://42`.
+		std::string Mesh = "editable-mesh://1";
+		// Quantity written.
+		MeshMapKind Map = MeshMapKind::Position;
+		// UDIM tile column; UV u in [TileU, TileU + 1) maps to the tile.
+		int32_t TileU = 0;
+		// UDIM tile row.
+		int32_t TileV = 0;
+		// Position or curvature mapped to zero.
+		double Minimum = -1;
+		// Position or curvature mapped to one.
+		double Maximum = 1;
+		// Occlusion rays cast for each pixel.
+		uint32_t Samples = 32;
+		// Reach of an occlusion ray in mesh units; zero has no limit.
+		double Distance = 0;
+		// Eye of a visibility map, in object space.
+		double EyeX = 0;
+		double EyeY = 0;
+		double EyeZ = 0;
+		// Dilation in pixels.
+		uint32_t Padding = 4;
+	};
+	// How a projector lays its image over space.
+	enum class ProjectionShape : uint8_t {
+		// Along the projector's -Z axis, like a slide.
+		Planar,
+		// From all six sides, weighted by the normal (triplanar).
+		Box,
+		// Wrapped round the projector's Y axis.
+		Cylinder,
+		// Wrapped round the projector's centre, poles on its Y axis.
+		Sphere,
+		// Through a pinhole at the projector's centre, looking along -Z.
+		Camera
+	};
+	// Lays the first input over a surface whose positions the second input holds, as
+	// image.mesh_map writes them, and gives the result in that surface's UV layout. The
+	// optional third input is an object-space normal map of the same size, needed by the box
+	// shape and by Facing. The output takes the Position input's extent; pixels it leaves
+	// clear, pixels outside a transparent image and pixels behind a camera stay clear.
+	struct Project {
+		// How the image spreads over space.
+		ProjectionShape Shape = ProjectionShape::Planar;
+		// Position that zero in the Position input stands for.
+		double Minimum = -1;
+		// Position that one in the Position input stands for.
+		double Maximum = 1;
+		// Projector centre in object space; a camera's eye.
+		double CentreX = 0;
+		double CentreY = 0;
+		double CentreZ = 0;
+		// Projector rotation in degrees, applied about X, then Y, then Z.
+		double RotateX = 0;
+		double RotateY = 0;
+		double RotateZ = 0;
+		// What one image covers: mesh units, or turns round a cylinder or sphere, or the
+		// proportions of a camera's picture.
+		double SizeX = 1;
+		// What one image covers downwards: mesh units, or half turns from pole to pole of a
+		// sphere, or the proportions of a camera's picture.
+		double SizeY = 1;
+		// Vertical field of view of a camera in degrees.
+		double FieldOfView = 60;
+		// How sharply the sides of a box give way to each other.
+		double Sharpness = 4;
+		// Smallest cosine between the normal and the way back to the projector that takes the
+		// image: 0 keeps it off surfaces that face away, -1 lets it through.
+		double Facing = -1;
+		// Filter used between image pixels.
+		Sampling Filter = Sampling::Bilinear;
+		// Addressing outside the image.
+		LookupWrap Wrap = LookupWrap::Transparent;
+	};
+	// Passes the selected channels through one smooth curve that never overshoots its points
+	// (monotone cubic, Fritsch and Carlson 1980). Values past the end points hold them.
+	struct Curves {
+		// Two to MaximumCurvePoints rows of input and output, inputs ascending in [0, 1].
+		std::vector<std::array<double, 2>> Points{{0, 0}, {1, 1}};
+		// Channels changed; others pass through.
+		ChannelSet Channels = 7;
+	};
+	// Lays a detail normal map over a base normal map by turning the detail onto the base
+	// (reoriented normal mapping, Barre-Brisebois and Hill 2012). Without a detail input it
+	// gives the base back at unit length. Alpha is the base's.
+	struct NormalBlend {
+		// Slope multiplier of the detail; zero leaves the base.
+		double Strength = 1;
+	};
+	// What an image holds, which decides how image.reduce averages it.
+	enum class ReduceMap : uint8_t {
+		// sRGB colour, averaged as light and weighted by alpha.
+		Colour,
+		// Numbers, averaged as they are.
+		Data,
+		// A tangent-space normal map, averaged and brought back to unit length.
+		Normal,
+		// Roughness in Channels, averaged as squared GGX alpha and raised by the normals the
+		// Normal input loses on the same pixels. Other channels average as Data.
+		Roughness,
+		// Colour whose alpha is a cutout: the share of pixels at or above Threshold stays the
+		// same in every tile of 8 by 8 output pixels.
+		Cutout
+	};
+	// Halves an image Levels times in one step, as a mip level of a map of this kind should be.
+	struct Reduce {
+		// Halvings, from 1 to MaximumReduceLevels. No side goes below one pixel.
+		uint32_t Levels = 1;
+		// What the image holds.
+		ReduceMap Map = ReduceMap::Colour;
+		// Channels that hold roughness.
+		ChannelSet Channels = 7;
+		// Alpha at or above which a cutout draws.
+		double Threshold = 0.5;
+	};
+	// Lays many turned copies of a small stamp over a canvas that tiles, the highest on top: stones,
+	// leaves, blades. The canvas is a grid of Cells by Cells, and each cell holds Copies of them at
+	// random places. A copy lies up to one cell over its cell's edge.
+	//
+	// Stamp red is the height, green anything the copy should carry, and alpha of one half or more is
+	// the shape. The result has the height in red, the stamp's green, a random number of the copy in
+	// blue and one in alpha where a copy lies. It is clear elsewhere. The optional Density input's red,
+	// read at a copy's middle, is the chance that the copy is laid.
+	struct Scatter {
+		// Output pixel width.
+		uint32_t Width = 256;
+		// Output pixel height.
+		uint32_t Height = 256;
+		// Grid cells along each side.
+		uint32_t Cells = 8;
+		// Copies in each cell.
+		uint32_t Copies = 1;
+		// Width of the largest copy, in cells.
+		double SizeX = 1;
+		// Height of the largest copy, in cells.
+		double SizeY = 1;
+		// How much smaller a copy may be, on each side by itself: 0.5 is half to whole size.
+		double SizeRandom = 0.3;
+		// Turn of every copy, clockwise in degrees.
+		double Degrees = 0;
+		// Most a copy turns further, to either side.
+		double DegreesRandom = 180;
+		// Share of the height that says how high a copy lies. The rest is the stamp's own height.
+		double Depth = 0.5;
+		// Height a copy may gain from its middle to an edge, and lose to the other: how far it leans.
+		double Lean = 0;
+		// Selects an independent layout.
+		uint32_t Seed = 0;
+	};
+	// Ridges of one even width that wind, end and fork: brain coral, sand ripples, a finger's print,
+	// the stripes of a fish. Waves are scattered over cells as gabor noise scatters them, but only
+	// their phase is kept, so no ridge is fainter than the next (Tricard and others, Procedural Phasor
+	// Noise, 2019). In [0, 1], alpha one.
+	struct Phasor {
+		// Output pixel width.
+		uint32_t Width = 256;
+		// Output pixel height.
+		uint32_t Height = 256;
+		// Cells across one unit of position. A ridge turns or forks about once in a cell.
+		double Scale = 5;
+		// Ridges across one cell.
+		double Frequency = 3;
+		// How soon one wave fades over its reach of a cell. More makes shorter ridges and more forks.
+		double Bandwidth = 0.8;
+		// Waves in each cell.
+		uint32_t Impulses = 8;
+		// Direction the ridges follow one another in, in degrees.
+		double Degrees = 0;
+		// Most that direction turns from place to place, to either side: 0 is a ploughed field and
+		// 180 a maze.
+		double Turn = 180;
+		// Cells of the noise that turns it, across one unit of position.
+		double TurnScale = 3;
+		// Shape across one ridge.
+		WaveProfile Profile = WaveProfile::Sine;
+		// Selects an independent layout.
+		uint32_t Seed = 0;
+		// Tile across the image's edges: Scale and TurnScale are rounded to whole cells.
+		bool Seamless = false;
+	};
+	// Where a pixel lies round a point, for the Vector input of a generator: red is the share of a
+	// whole turn, green the distance. Noise laid on it runs in rays and rings, as in a sea fan, a
+	// flower or an eye. Alpha is one.
+	struct Polar {
+		// Output pixel width.
+		uint32_t Width = 256;
+		// Output pixel height.
+		uint32_t Height = 256;
+		// Normalized place of the point.
+		double CentreX = 0.5;
+		// Normalized place of the point.
+		double CentreY = 0.5;
+		// Direction where a turn begins and ends, clockwise in degrees from the right.
+		double Degrees = 0;
+		// Distance, in units of position, at which green is one.
+		double Radius = 0.5;
+	};
 	// Every operation understood by the document compiler and evaluator, in kind order.
 	using Operation = std::variant<
 		Source,
@@ -543,7 +778,15 @@ namespace engine::imagegraph {
 		Warp,
 		MeshAttribute,
 		Lookup,
-		MeshCapsules>;
+		MeshCapsules,
+		MeshMap,
+		Project,
+		Curves,
+		NormalBlend,
+		Reduce,
+		Scatter,
+		Phasor,
+		Polar>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {
@@ -677,12 +920,14 @@ namespace engine::imagegraph {
 		std::vector<std::array<float, 4>> Values;
 		// Per-vertex object-space positions.
 		std::vector<std::array<float, 3>> Positions;
+		// Per-vertex object-space normals; empty lets a node work them out from the triangles.
+		std::vector<std::array<float, 3>> Normals;
 		// Triangle list; nodes refuse an index past the streams they read.
 		std::vector<uint32_t> Indices;
 	};
 	// Copies the mesh and attribute channel a request names. A missing mesh returns false
 	// with a host diagnostic; an empty channel leaves Values empty for the node to judge.
-	// Mesh capsules nodes ask through MeshRequest.
+	// Mesh capsules and mesh map nodes ask through MeshRequest.
 	using MeshResolver = std::function<bool(const MeshAttribute &, MeshAttributeData &, std::string &)>;
 	// Host callbacks for evaluation. A graph without mesh attribute nodes needs no Meshes.
 	struct Resolvers {
@@ -704,11 +949,18 @@ namespace engine::imagegraph {
 	bool RasteriseMeshCapsules(
 		const MeshCapsules &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &
 	);
-	// Host mesh reference of a node that reads one (mesh attribute or mesh capsules), else null.
+	// Bakes one mesh map into RGBA float pixels in [0, 1], Width * Height * 4 values, alpha
+	// one where covered. Refusal preserves out.
+	bool RasteriseMeshMap(const MeshMap &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &);
+	// The resolver request for a mesh map node, which reads no attribute channel.
+	MeshAttribute MeshRequest(const MeshMap &);
+	// Whether a mesh-reading node takes values from the channel its request names.
+	bool MeshReadsValues(const Operation &);
+	// Host mesh reference of a node that reads one, else null.
 	const std::string *MeshReference(const Operation &);
 	// The resolver request a mesh-reading node makes; only valid when MeshReference is not null.
 	MeshAttribute MeshRequestFor(const Operation &);
-	// Rasterizes either mesh-reading node from its resolved data. Refusal preserves out.
+	// Rasterizes any mesh-reading node from its resolved data. Refusal preserves out.
 	bool RasteriseMesh(const Operation &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &);
 	// How a host can edit or bind one authored property.
 	enum class PropertyKind : uint8_t {
@@ -777,6 +1029,17 @@ namespace engine::imagegraph {
 	// Also gives the plan Compile would make of out, which ResolveInputs has already built.
 	bool
 	ResolveInputs(const Document &, std::span<const InputOverride>, Document &out, Plan &plan, Diagnostic &);
+	// Moves `resolved`, which ResolveInputs made of the same document, to other input values without
+	// compiling it again. `changed` gets the nodes whose operation is now a different one, in document
+	// order. The plan and every extent and budget worked out for `resolved` still hold. False when that
+	// cannot be promised, or a value is not acceptable; it then preserves both, and ResolveInputs
+	// decides and says why.
+	bool UpdateInputs(
+		const Document &authored,
+		std::span<const InputOverride>,
+		Document &resolved,
+		std::vector<size_t> &changed
+	);
 	// Property uses the same stable control keys as project JSON, including path/filter.
 	// Returns the InputValue variant index, or -1 for a property this node does not expose.
 	int PropertyType(const Operation &, std::string_view property) noexcept;
@@ -795,6 +1058,16 @@ namespace engine::imagegraph {
 	// sources and seeds always produce the same bytes. Refusal preserves out.
 	bool EvaluateWith(
 		const Document &, const Plan &, std::string_view output, const Resolvers &, Image &out, Diagnostic &
+	);
+	// Evaluates several outputs and runs a node they share only once. `out` has their images in the
+	// order of `outputs`, with the bytes EvaluateWith gives each. Refusal preserves out.
+	bool EvaluateOutputs(
+		const Document &,
+		const Plan &,
+		std::span<const std::string_view> outputs,
+		const Resolvers &,
+		std::vector<Image> &out,
+		Diagnostic &
 	);
 	// One node of a stepped evaluation, in run order.
 	struct StepNode {

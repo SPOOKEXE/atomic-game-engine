@@ -27,7 +27,7 @@ namespace engine::graph {
 		std::string &error
 	);
 
-	// The frames a set holds, and the built-in "Default PBR". Subgraphs are left
+	// The frames a set holds, and the built-in ones it does not replace. Subgraphs are left
 	// out, though `OpenPipelineGraph` opens one by name.
 	std::vector<std::string> PipelineGraphNames(const PipelineSet &set);
 

@@ -49,11 +49,13 @@ namespace engine::render {
 		glm::vec4 Window{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
-	// Where the far sun cascade sits in its atlas: the whole of it.
+	// Where one of the sun's wide maps sits in their atlas, which holds them side by side.
 	//
 	// @param resolution One cascade tile's side in texels.
+	// @param place      Which map, from the left.
+	// @param places     How many the atlas has room for.
 	// @return The quadrant, in texels and as a lookup window.
-	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution);
+	AtlasQuadrant SunCascadeQuadrant(uint32_t resolution, uint32_t place = 0, uint32_t places = 1);
 
 	// A flat quad in the world: one corner and the two edges leaving it.
 	//
@@ -99,6 +101,17 @@ namespace engine::render {
 	// @return `true` when the eye is in front of it. Exactly edge-on is behind,
 	//         because a canvas with no area on screen is not worth a draw.
 	bool CanvasFacesViewer(const core::Vector3 &normal, const core::Vector3 &toViewer);
+
+	// Whether any of a flat piece may be in the picture.
+	//
+	// @param corner Where one corner of it stands, with `across` and `down` to the ones next to it.
+	// @return `false` when all of it lies beyond one side of the picture, or behind the eye.
+	bool MayBeSeen(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &corner,
+		const core::Vector3 &across,
+		const core::Vector3 &down
+	);
 
 	// How many canvas pixels one stud subtends at a point.
 	//
@@ -150,4 +163,12 @@ namespace engine::render {
 		float pixelsPerStud,
 		const core::Vector3 &towardsDefault
 	);
+
+	// How much of a sign is drawn that a wormhole's ball shows smaller than it is, from none to all.
+	// Letters a pixel wide are other specks in each frame, so a sign goes as it gets too small to read.
+	//
+	// @param pixels       How tall it is on the screen.
+	// @param canvasHeight How tall it is laid out, in its own pixels.
+	// @return Its opacity, 1 for one that is large on the screen however much it shrank.
+	float ShrunkSignOpacity(float pixels, float canvasHeight);
 }

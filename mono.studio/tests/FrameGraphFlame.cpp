@@ -5,7 +5,10 @@
 #include "FrameGraphGeometry.hpp"
 #include "FrameGraphTable.hpp"
 
+#include <engine/assets/LocalStore.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/ui/FlameBars.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -209,9 +212,8 @@ namespace studio {
 		FlameBarCentre(engine::core::ProfileCategory category = engine::core::ProfileCategory::ECS) {
 			const auto *window = ImGui::FindWindowByName("CPU FrameGraph###Frame Graph");
 			REQUIRE(window != nullptr);
-			const auto colour = frame_graph_detail::FlameCategoryPalette(
-				engine::ui::AccentColour()
-			)[static_cast<size_t>(category)];
+			const auto colour =
+				engine::ui::SystemPalette(engine::ui::AccentColour())[static_cast<size_t>(category)];
 			const auto &vertices = window->DrawList->VtxBuffer;
 			// The widest, since the category switches carry the same colour.
 			float width = 0.0f;
@@ -316,7 +318,97 @@ namespace studio {
 			editor.FrameGraphState.Paused = false;
 			editor.FrameGraphState.Interval = 0;
 		}
+		static void StatisticStart(Editor &editor) {
+			FlameResume(editor);
+			editor.FrameGraphState.Mode = DiagnosticAggregation::Latest;
+		}
+		static void StatisticPause(Editor &editor) {
+			editor.FrameGraphState.Paused = true;
+		}
+		static DiagnosticAggregation StatisticMode(const Editor &editor) {
+			return editor.FrameGraphState.Mode;
+		}
+		static const FrameGraphDisplay &StatisticShown(const Editor &editor) {
+			return editor.FrameGraphState;
+		}
+		static void StatisticFocus(bool panel) {
+			ImGui::SetWindowFocus(panel ? "CPU FrameGraph###Frame Graph" : nullptr);
+		}
+		// One press, over the two frames ImGui needs to see it go down and up.
+		static void StatisticPress(Editor &editor, ImGuiKey key) {
+			ImGui::GetIO().AddKeyEvent(key, true);
+			FlameDraw(editor, 1000, 700, 0);
+			ImGui::GetIO().AddKeyEvent(key, false);
+			FlameDraw(editor, 1000, 700, 0);
+		}
 	};
+}
+
+TEST_CASE("Q, E and F1 work the frame graph panel that has the keyboard", "[studio][diagnostics][input]") {
+	using engine::core::FrameGraph;
+	using studio::DiagnosticAggregation;
+	using studio::ToolsProbe;
+	studio::Editor editor;
+	REQUIRE(ToolsProbe::FlameInitialise(editor));
+	ToolsProbe::StatisticStart(editor);
+
+	FrameGraph::SetEnabled(true);
+	const auto record = [](int frames) {
+		for (int frame = 0; frame < frames; frame++) {
+			FrameGraph::BeginFrame();
+			{
+				FrameGraph::Scope tick("tick", engine::core::ProfileCategory::Simulation);
+				FrameGraph::Report(
+					"worker", engine::core::ProfileCategory::Physics, static_cast<float>(frame + 1)
+				);
+			}
+			FrameGraph::EndFrame();
+		}
+	};
+	ToolsProbe::FlameDraw(editor, 1000, 700, 0);
+	record(10);
+	ToolsProbe::StatisticPause(editor);
+	ToolsProbe::FlameDraw(editor, 1000, 700, 0);
+
+	const auto worker = [&editor] {
+		for (const studio::DiagnosticSpan &span : ToolsProbe::StatisticShown(editor).Spans)
+			if (span.Name == "worker") return span.Milliseconds;
+		return -1.0f;
+	};
+	// Paused, so each press reads the frames already kept.
+	ToolsProbe::StatisticFocus(true);
+	const std::pair<ImGuiKey, float> presses[]{
+		{ImGuiKey_E, 5.0f},	 // q50
+		{ImGuiKey_E, 9.0f},	 // q90
+		{ImGuiKey_E, 10.0f}, // max
+		{ImGuiKey_E, 10.0f}, // the newest frame, which cost the most
+		{ImGuiKey_Q, 10.0f}, // max
+		{ImGuiKey_Q, 9.0f},	 // q90
+	};
+	for (const auto &[key, milliseconds] : presses) {
+		ToolsProbe::StatisticPress(editor, key);
+		CHECK(worker() == milliseconds);
+	}
+	CHECK(ToolsProbe::StatisticMode(editor) == DiagnosticAggregation::RecentNinetieth);
+
+	const std::filesystem::path folder = engine::assets::ProfileDirectory();
+	const auto reports = [&folder] {
+		std::error_code error;
+		return std::ranges::distance(std::filesystem::directory_iterator(folder, error));
+	};
+	const auto before = reports();
+	ToolsProbe::StatisticPress(editor, ImGuiKey_F1);
+	CHECK(reports() == before + 1);
+
+	// Somebody else's keyboard.
+	ToolsProbe::StatisticFocus(false);
+	ToolsProbe::StatisticPress(editor, ImGuiKey_E);
+	ToolsProbe::StatisticPress(editor, ImGuiKey_F1);
+	CHECK(ToolsProbe::StatisticMode(editor) == DiagnosticAggregation::RecentNinetieth);
+	CHECK(reports() == before + 1);
+
+	FrameGraph::SetSink({});
+	FrameGraph::SetEnabled(false);
 }
 
 TEST_CASE(
@@ -461,24 +553,54 @@ TEST_CASE(
 		parity(1200, 650, 0);
 	}
 
-	SECTION("the flame palette keeps exact category rounding and refreshes on accent changes") {
-		using engine::core::ProfileCategory;
-		for (const unsigned int accent :
-			 {IM_COL32(0, 0, 0, 255),
-			  IM_COL32(70, 120, 210, 255),
-			  IM_COL32(255, 255, 255, 255),
-			  IM_COL32(0, 0, 0, 255)}) {
-			const auto &palette = studio::frame_graph_detail::FlameCategoryPalette(accent);
-			for (size_t index = 0; index < palette.size(); index++) {
-				const auto category = static_cast<ProfileCategory>(index);
-				CHECK(palette[index] == studio::frame_graph_detail::UncachedFlameColour(category, accent));
-			}
-			CHECK(palette[static_cast<size_t>(ProfileCategory::Idle)] == IM_COL32(70, 74, 86, 190));
-			CHECK(
-				studio::frame_graph_detail::UncachedFlameColour(static_cast<ProfileCategory>(255), accent) ==
-				studio::frame_graph_detail::UncachedFlameColour(ProfileCategory::Engine, accent)
-			);
-		}
+	SECTION("a clicked bar stays described until it is dismissed") {
+		studio::Editor editor;
+		REQUIRE(studio::ToolsProbe::FlameInitialise(editor));
+		studio::ToolsProbe::FlameSeed(editor);
+		const auto draw = [&](size_t frames) {
+			for (size_t frame = 0; frame < frames; frame++)
+				studio::ToolsProbe::FlameDraw(editor, 1200, 650, 0);
+		};
+		const auto click = [&](int button) {
+			ImGui::GetIO().AddMouseButtonEvent(button, true);
+			draw(1);
+			ImGui::GetIO().AddMouseButtonEvent(button, false);
+			draw(1);
+		};
+		ImGui::GetIO().AddMousePosEvent(-100, -100);
+		draw(3);
+		// A leaf: the zoom leaves one row, which the pointer is no longer over.
+		const ImVec2 bar = studio::ToolsProbe::FlameBarCentre(engine::core::ProfileCategory::Render);
+		ImGui::GetIO().AddMousePosEvent(bar.x, bar.y);
+		draw(1);
+		click(ImGuiMouseButton_Left);
+		REQUIRE(studio::ToolsProbe::FlameFocused(editor));
+		const uint32_t chosen = studio::ToolsProbe::FlameFocusRoot(editor);
+		ImGui::GetIO().AddMousePosEvent(-100, -100);
+		draw(3);
+		// The four lines about it stand between the one bar left and the table.
+		const ImVec2 again = studio::ToolsProbe::FlameBarCentre(engine::core::ProfileCategory::Render);
+		const float table = studio::ToolsProbe::TableHeaderPosition(0).y;
+		CHECK(table - again.y > 60.0f);
+		draw(120);
+		CHECK(studio::ToolsProbe::TableHeaderPosition(0).y == table);
+		CHECK(studio::ToolsProbe::FlameFocusRoot(editor) == chosen);
+
+		// Once more on the bar takes it away again.
+		ImGui::GetIO().AddMousePosEvent(again.x, again.y);
+		draw(1);
+		click(ImGuiMouseButton_Left);
+		CHECK_FALSE(studio::ToolsProbe::FlameFocused(editor));
+
+		// Both halves of a double click are one choice.
+		ImGui::GetIO().AddMousePosEvent(-100, -100);
+		draw(60);
+		const ImVec2 twice = studio::ToolsProbe::FlameBarCentre(engine::core::ProfileCategory::ECS);
+		ImGui::GetIO().AddMousePosEvent(twice.x, twice.y);
+		draw(1);
+		click(ImGuiMouseButton_Left);
+		click(ImGuiMouseButton_Left);
+		CHECK(studio::ToolsProbe::FlameFocused(editor));
 	}
 
 	SECTION("retained flame indices rebase and command boundaries decline reuse") {
@@ -574,6 +696,12 @@ TEST_CASE(
 			studio::ToolsProbe::FlameDraw(editor, 1000, 600, 0);
 		}
 		CHECK(studio::ToolsProbe::TableOrder(editor) == std::vector<size_t>{0, 1, 2});
+		// Nobody has clicked a header, and the row that costs most is on top.
+		studio::ToolsProbe::TableChangeStageTime(editor, 9.0f);
+		studio::ToolsProbe::FlameDraw(editor, 1000, 600, 0);
+		CHECK(studio::ToolsProbe::TableOrder(editor) == std::vector<size_t>{1, 0, 2});
+		studio::ToolsProbe::TableChangeStageTime(editor, 3.0f);
+		studio::ToolsProbe::FlameDraw(editor, 1000, 600, 0);
 
 		studio::ToolsProbe::TableClick(editor, 0);
 		CHECK(studio::ToolsProbe::TableOrder(editor) == std::vector<size_t>{2, 1, 0});

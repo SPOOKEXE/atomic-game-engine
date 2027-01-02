@@ -14,9 +14,9 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Continuous.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -115,9 +115,10 @@ namespace engine::physics {
 		// sweep cannot use one that moves.
 		const collision::TriangleMesh *MeshOf(const SweepTables &tables, uint32_t slot) {
 			if (tables.Shapes[slot].Shape.Shape != scene::ShapeKind::Mesh) return nullptr;
-			const scene::CollisionShapes *baked = scene::CollisionShapesOf(tables.Store);
-			const auto *collider = tables.Store.Get<scene::Collider>(tables.Records[slot].Owner);
-			return baked == nullptr || collider == nullptr ? nullptr : baked->FindMesh(collider->Geometry);
+			const ecs::Entity owner = tables.Records[slot].Owner;
+			const auto *collider = tables.Store.Get<scene::Collider>(owner);
+			return collider == nullptr ? nullptr
+									   : scene::ColliderShapes(tables.Store).Of(owner, *collider).Mesh;
 		}
 
 		// The conservative sweep from `begin`, for a pair the impact search
@@ -538,9 +539,13 @@ namespace engine::physics {
 
 				// The impact happens at the speed the bodies have by now, so the
 				// gravity still to come is set aside and given back after it.
-				const Vector3 ahead = Tables.GravityLeft(now);
-				ImpactSide firstSide = SideOf(first, ahead);
-				ImpactSide secondSide = second != nullptr ? SideOf(*second, ahead) : ImpactSide{};
+				const auto left = [&](const Actor &actor) {
+					return Tables.GravityLeft(actor.Root, actor.Frame.Position, now);
+				};
+				const Vector3 firstAhead = left(first);
+				const Vector3 secondAhead = second != nullptr ? left(*second) : Vector3{};
+				ImpactSide firstSide = SideOf(first, firstAhead);
+				ImpactSide secondSide = second != nullptr ? SideOf(*second, secondAhead) : ImpactSide{};
 				const Vector3 point = Middle(contacts);
 				const Vector3 speed = secondSide.At(point) - firstSide.At(point);
 				const auto [pressed, rubbed] = SolveImpact(firstSide, secondSide, contacts, normal, response);
@@ -560,9 +565,9 @@ namespace engine::physics {
 				contact.MaterialB = (ordered ? secondSurface : firstSurface).Material;
 				Result.Contacts.push_back(contact);
 
-				const bool firstMoved = Deflect(first, firstSide, normal, ahead, now);
+				const bool firstMoved = Deflect(first, firstSide, normal, firstAhead, now);
 				const bool secondMoved =
-					second != nullptr && Deflect(*second, secondSide, normal, ahead, now);
+					second != nullptr && Deflect(*second, secondSide, normal, secondAhead, now);
 				if (firstMoved && !Search(firstIndex, now, NO_ACTOR)) return false;
 				return !secondMoved || Search(secondIndex, now, firstMoved ? firstIndex : NO_ACTOR);
 			}

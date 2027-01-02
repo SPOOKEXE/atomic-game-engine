@@ -93,12 +93,6 @@ namespace engine::net {
 		Unreachable,
 	};
 
-	// Returns a stable, human-readable name for a transport status.
-	//
-	// @param status The status to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(TransportStatus status);
-
 	// One end of a datagram network.
 	//
 	// Abstract so the loopback and the socket are interchangeable at the call
@@ -115,6 +109,25 @@ namespace engine::net {
 		// from those rather than restated, so the transport cannot drift from
 		// the framing it carries.
 		static constexpr size_t MAXIMUM_DATAGRAM_BYTES = Packet::HEADER_BYTES + Packet::MAXIMUM_PAYLOAD_BYTES;
+
+		// The largest datagram that carries another one inside.
+		//
+		// A web page's WebTransport session wraps each datagram in a packet of its
+		// own, about thirty bytes more. This is what leaves IPv6's smallest path,
+		// 1280 bytes, whole over IPv4, and it is what browsers open with. Only a
+		// socket that serves pages is given it.
+		//
+		// @since v0.30
+		static constexpr size_t MAXIMUM_WRAPPED_BYTES = 1252;
+
+		// How many datagrams one poll takes off a socket before the tick goes on.
+		//
+		// **A drain that runs until the socket is empty is ended by whoever is
+		// sending.** A flood that arrives faster than it is refused would hold
+		// the tick for as long as it lasts, which turns lost packets into a
+		// stopped server. More than a receive queue holds, so an ordinary poll
+		// never reaches it.
+		static constexpr size_t MAXIMUM_DATAGRAMS_PER_POLL = 4096;
 
 		virtual ~Transport() = default;
 
@@ -141,6 +154,39 @@ namespace engine::net {
 		//        arrives as an empty one.
 		// @return `Ok`, `Full`, `TooLarge`, `Unreachable`, or `Closed`.
 		virtual TransportStatus Send(const Endpoint &to, std::span<const std::byte> datagram) = 0;
+
+		// How far `SendAll` got.
+		//
+		// @since v0.28
+		struct Handed {
+			// How many datagrams went, counted from the first.
+			size_t Count = 0;
+
+			// `Ok` when all of them did, or why the next one did not.
+			TransportStatus Status = TransportStatus::Ok;
+		};
+
+		// Sends several datagrams to one destination, in order, up to the first
+		// that is refused.
+		//
+		// The same as calling `Send` for each, and that is what it does here. A
+		// socket that can take many in one system call overrides it: a tick
+		// sends a client a handful of packets, and the call costs more than the
+		// copy.
+		//
+		// @param to        The destination.
+		// @param datagrams The datagrams, each whole.
+		// @return How many went, and what stopped the rest.
+		// @since v0.28
+		virtual Handed SendAll(const Endpoint &to, std::span<const std::span<const std::byte>> datagrams) {
+			Handed handed;
+			for (const std::span<const std::byte> datagram : datagrams) {
+				handed.Status = Send(to, datagram);
+				if (handed.Status != TransportStatus::Ok) break;
+				handed.Count++;
+			}
+			return handed;
+		}
 
 		// Takes the next datagram, if one is waiting.
 		//
@@ -178,11 +224,12 @@ namespace engine::net {
 	//
 	// @since v0.3
 	struct TransportSettings {
-		// The largest datagram, clamped to `Transport::MAXIMUM_DATAGRAM_BYTES`.
+		// The largest datagram, clamped to `Transport::MAXIMUM_WRAPPED_BYTES`.
 		//
-		// Lower it to test a small MTU. It cannot be raised: past that figure a
-		// datagram fragments, and the loss rate stops being the one every budget
-		// here was chosen against.
+		// Lower it to test a small MTU. Raise it to that bound only below a page
+		// transport that answers WebTransport. Nothing goes past it: a datagram
+		// there fragments, and the loss rate stops being the one every budget here
+		// was chosen against.
 		size_t MaximumDatagram = Transport::MAXIMUM_DATAGRAM_BYTES;
 
 		// Bytes that may wait to be received before a send is refused.

@@ -44,8 +44,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/gui/DrawList.hpp>
 
-// `Screen`, which `GuiInset` takes, and `STARTER_GUI`/`PLAYER_GUI`, which
-// `ResetPlayerGui` reads.
+// `STARTER_GUI` and `PLAYER_GUI`, which `ResetPlayerGui` reads.
 //
 // **Added when this header stopped being included after `Layout.hpp` by
 // accident.** Every caller happened to include that one first, so the missing
@@ -101,27 +100,6 @@ namespace engine::gui {
 	// @param store The world.
 	// @return The service instance.
 	ecs::Entity GuiServiceOf(const ecs::Store &store);
-
-	// The strip at each edge a `ScreenGui` keeps clear unless it says not to.
-	//
-	// Roblox's `GuiService:GetGuiInset()` answers two corners; this answers the
-	// top-left one from the same merged safe and transient insets layout reads.
-	//
-	// **Read from the `Screen` the caller laid out against**, rather than
-	// stored: the inset is a property of the surface being drawn to, and a
-	// service holding its own copy would be a second answer that drifts the
-	// first time a panel resizes.
-	//
-	// **There is deliberately no script binding for this, and the reason is the
-	// argument above.** A script reaches `GuiService` through
-	// `game:GetService("GuiService")` and its three settings are ordinary
-	// declared properties, so what a game *decides* is reachable; what it cannot
-	// reach is this, because the answer is a fact about the surface being drawn
-	// and the scripting layer at L9 cannot name a `Screen`.
-	//
-	// @param screen The screen the world was laid out against.
-	// @return The reserved offset from the top-left, in pixels.
-	core::Vector2 GuiInset(const Screen &screen);
 
 	// Points the selection at one element, or clears it.
 	//

@@ -92,7 +92,7 @@ namespace {
 
 	engine::graph::PipelineDocument LoadPipeline(std::string_view name) {
 		const std::filesystem::path path =
-			engine::core::Paths::Assets() / "examples" / "pipelines" / std::string(name);
+			engine::core::Paths::Assets() / "examples" / "RenderFeaturesDemo" / name;
 		std::ifstream input(path, std::ios::binary);
 		REQUIRE(input);
 		const std::string text(std::istreambuf_iterator<char>(input), {});
@@ -265,14 +265,13 @@ TEST_CASE("the render features scene authors policies attachments and LOD fallba
 	const auto *camera = store.Get<engine::scene::Camera>(active->Entity);
 	REQUIRE(camera != nullptr);
 	const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+	// The world refuses reflections and compute effects. The camera and the block ask for them back.
+	const uint32_t reflections = engine::scene::FeatureBit(engine::scene::RenderFeature::Reflections);
 	CHECK(
-		(lighting.RenderFeatures.Enable & engine::scene::FeatureBit(engine::scene::RenderFeature::Shadows)) !=
-		0
+		lighting.RenderFeatures.Disable ==
+		(reflections | engine::scene::FeatureBit(engine::scene::RenderFeature::ComputeEffects))
 	);
-	CHECK(
-		(camera->RenderFeatures.Disable &
-		 engine::scene::FeatureBit(engine::scene::RenderFeature::Reflections)) != 0
-	);
+	CHECK(camera->RenderFeatures.Enable == reflections);
 
 	// The courtyard's sky, and a camera that frames the LOD block.
 	CHECK(lighting.EnvironmentState.Skybox == engine::scene::SkyboxSource::Compute);

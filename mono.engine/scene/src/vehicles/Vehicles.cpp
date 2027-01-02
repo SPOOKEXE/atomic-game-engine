@@ -120,10 +120,10 @@ namespace engine::scene {
 			} else {
 				property.Writes = property.Reads;
 				property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-					Row *row = store.GetMutable<Row>(instance);
-					if (row == nullptr) return false;
-					Write(*row, *static_cast<const Value *>(value));
-					return true;
+					return ecs::EditComponent<Row>(store, instance, [&](Row &row) {
+						Write(row, *static_cast<const Value *>(value));
+						return true;
+					});
 				};
 			}
 			return property;
@@ -190,7 +190,7 @@ namespace engine::scene {
 	AcquireVehicleDriver(ecs::Store &store, ecs::Entity controller, DriverKind kind, ecs::Entity holder) {
 		if (kind == DriverKind::None || kind == DriverKind::Player) return 0;
 		VehicleIntent *intent = WritableIntent(store, controller);
-		if (intent == nullptr || !LeaseOpen(*intent, kind, holder)) return 0;
+		if (intent == nullptr || !LeaseOpen(store, *intent, kind, holder)) return 0;
 		WriteCommand(*intent, {});
 		return MoveLease(store, *intent, kind, holder);
 	}

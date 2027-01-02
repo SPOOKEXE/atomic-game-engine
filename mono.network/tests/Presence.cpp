@@ -13,10 +13,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <memory>
 #include <network/Presence.hpp>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 TEST_SUITE_ID("network.presence")
@@ -216,4 +218,50 @@ TEST_CASE("a rendezvous registration does not depend on announcing", "[network][
 	const engine::net::Transport::Inbound inbound = point->Receive(datagram);
 	REQUIRE(inbound.Status == engine::net::TransportStatus::Ok);
 	CHECK(network::IsRendezvousMessage(datagram));
+}
+
+TEST_CASE("an announcer on this machine is found by a discoverer over a real socket", "[network][presence]") {
+	// The one end-to-end check the composition suites do not make: a datagram
+	// a host actually broadcasts lands in a browser's directory. The beacon
+	// tests use a fake transport, and the directory tests feed it by hand,
+	// so without this the wire between them is only asserted, not run.
+	const Advert advert = Sample();
+
+	PresenceSettings announcing;
+	announcing.Announce = true;
+	announcing.Discover = false;
+	announcing.DiscoveryPort = QUIET_PORT;
+	const std::unique_ptr<Presence> host = Presence::Open(announcing, advert);
+	REQUIRE(host != nullptr);
+	REQUIRE(host->Announcing());
+
+	PresenceSettings browsing;
+	browsing.Announce = false;
+	browsing.Discover = true;
+	browsing.DiscoveryPort = QUIET_PORT;
+	const std::unique_ptr<Presence> browser = Presence::Open(browsing);
+	REQUIRE(browser != nullptr);
+	REQUIRE(browser->Discovering());
+
+	// The first pump announces at once: a host that waited a full interval
+	// to say it exists is a host nobody can find for that interval.
+	host->Pump(0.0);
+
+	// UDP has no delivery promise, so give the broadcast a moment to land
+	// rather than asserting on the first receive.
+	bool found = false;
+	for (int attempt = 0; attempt < 200 && !found; attempt++) {
+		browser->Pump(static_cast<double>(attempt) * 0.01);
+		found = !browser->Seen().Listings().empty();
+		if (!found) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+	}
+	REQUIRE(found);
+
+	const network::Listing &listing = browser->Seen().Listings().front();
+	CHECK(listing.Session.Session == advert.Session);
+	CHECK(listing.Session.Name == advert.Name);
+	CHECK(listing.Joinable());
+	CHECK(listing.Dial().IsValid());
 }

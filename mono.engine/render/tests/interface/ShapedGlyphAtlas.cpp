@@ -6,8 +6,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.shapedglyphatlas")
 
@@ -71,6 +73,49 @@ TEST_CASE("shaped glyph atlas resolves shape identities and drops coverage on cl
 	REQUIRE(atlas.Resolve(package, shaped.Glyphs, 3).front().Present);
 	CHECK(atlas.PageCount() == 1);
 	CHECK(atlas.Revision(0) > revision);
+}
+
+TEST_CASE("an atlas page tells which rows were written since it was last sent", "[render][text]") {
+	const StagedAssets assets;
+	auto package = Package();
+	using engine::render::ShapedGlyphAtlas;
+	constexpr size_t EXTENT = ShapedGlyphAtlas::PAGE_EXTENT;
+	ShapedGlyphAtlas atlas(48.0f, 1);
+	// What a device holds that takes only the rows it is told of.
+	std::vector<uint8_t> device(EXTENT * EXTENT, 0xAB);
+	uint64_t sent = 0;
+	size_t rows = 0;
+	const auto send = [&] {
+		const auto [first, end] = atlas.WrittenSince(0, sent);
+		const std::vector<uint8_t> &coverage = atlas.Coverage(0);
+		std::copy(
+			coverage.begin() + first * EXTENT,
+			coverage.begin() + end * EXTENT,
+			device.begin() + first * EXTENT
+		);
+		sent = atlas.Revision(0);
+		rows = size_t(end) - first;
+		return device == coverage;
+	};
+	size_t most = 0;
+	uint64_t tenancy = 0;
+	// Sizes enough to fill the page and have it emptied for others, some sent together.
+	for (int size = 40; size < 240; size++) {
+		const auto shaped = engine::gui::ShapeText(package, {.Text = "Stgw", .PixelSize = float(size)});
+		(void)atlas.Resolve(package, shaped.Glyphs, uint64_t(size), float(size));
+		if (size % 3 == 0) continue;
+		REQUIRE(send());
+		if (atlas.Tenancy(0) != tenancy)
+			CHECK(rows == EXTENT);
+		else
+			most = std::max(most, rows);
+		tenancy = atlas.Tenancy(0);
+		CHECK(atlas.WrittenSince(0, sent) == ShapedGlyphAtlas::Rows{});
+	}
+	CHECK(tenancy > 1);
+	CHECK(most > 0);
+	CHECK(most < EXTENT / 2);
+	CHECK(atlas.WrittenSince(1, 0) == ShapedGlyphAtlas::Rows{});
 }
 
 TEST_CASE("text on a dense screen is rasterised at the screen's own pixels", "[render][text]") {

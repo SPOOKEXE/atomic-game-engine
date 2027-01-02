@@ -1,0 +1,8 @@
+# Dust of a moon, 4.2 m a tile.
+colour = regolith.imagegraph#colour
+normal = regolith.imagegraph#normal
+packed_pbr = regolith.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

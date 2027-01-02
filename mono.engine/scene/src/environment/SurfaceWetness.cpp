@@ -2,6 +2,7 @@
 
 #include "../PropertyTags.hpp"
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Property.hpp>
@@ -9,8 +10,10 @@
 #include <engine/scene/environment/SurfaceWetness.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace engine::scene {
@@ -66,6 +69,36 @@ namespace engine::scene {
 			result.Soak =
 				start.Soak * soak + rates.Absorb * (steady * (1.0f - soak) / rates.Soak + offset * shared);
 			return result;
+		}
+
+		// Starts a row that ends with its fluid. The first word of an older row is a
+		// `Resolution`, and none is this far below zero.
+		constexpr uint32_t FLUID_ROW_MARK = 0x80000001u;
+		// Bytes of a row before that, which are the whole of an older one.
+		constexpr size_t WATER_ROW_BYTES = offsetof(SurfaceWetness, Color);
+
+		void WriteWetness(core::ByteWriter &writer, const void *source, size_t count) {
+			for (const SurfaceWetness &row : std::span(static_cast<const SurfaceWetness *>(source), count)) {
+				writer.WriteUInt32(FLUID_ROW_MARK);
+				writer.WriteRaw(&row, sizeof(row));
+			}
+		}
+
+		void ReadWetness(core::ByteReader &reader, void *destination, size_t count) {
+			for (SurfaceWetness &row : std::span(static_cast<SurfaceWetness *>(destination), count)) {
+				std::array<std::byte, sizeof(SurfaceWetness)> bytes{};
+				const SurfaceWetness unset;
+				std::memcpy(bytes.data(), &unset, sizeof(unset));
+				uint32_t first = reader.ReadUInt32();
+				const size_t held = first == FLUID_ROW_MARK ? sizeof(SurfaceWetness) : WATER_ROW_BYTES;
+				if (first == FLUID_ROW_MARK) first = reader.ReadUInt32();
+				std::memcpy(bytes.data(), &first, sizeof(first));
+				(void)reader.ReadRaw(bytes.data() + sizeof(first), held - sizeof(first));
+				// Of an unknown row only the switch could be a value its type does not have.
+				auto &enabled = bytes[offsetof(SurfaceWetness, Enabled)];
+				enabled = enabled != std::byte{} ? std::byte{1} : std::byte{};
+				std::memcpy(&row, bytes.data(), sizeof(row));
+			}
 		}
 
 		ecs::PropertyDescriptor RainExposureExtentProperty() {
@@ -141,21 +174,41 @@ namespace engine::scene {
 		return Saturate((roughness - 0.1f) / 0.7f);
 	}
 
-	WetSurface
-	ApplyWetness(WetSurface surface, float wet, float soaked, float porosity, core::Vector3 geometric) {
+	WetnessFluid WetnessFluidAt(const SurfaceWetness &wetness, float clock) {
+		const float age = wetness.AgeTime > 0.0f ? Saturate(clock / wetness.AgeTime) : 0.0f;
+		return {
+			{Mix(wetness.Color.R, wetness.AgedColor.R, age),
+			 Mix(wetness.Color.G, wetness.AgedColor.G, age),
+			 Mix(wetness.Color.B, wetness.AgedColor.B, age)},
+			Mix(wetness.Gloss, wetness.AgedGloss, age)
+		};
+	}
+
+	WetSurface ApplyWetness(
+		WetSurface surface,
+		float wet,
+		float soaked,
+		float porosity,
+		core::Vector3 geometric,
+		const WetnessFluid &fluid
+	) {
 		wet = Saturate(wet);
 		soaked = Saturate(soaked);
 		porosity = porosity < 0.0f ? PorosityFromRoughness(surface.Roughness) : Saturate(porosity);
 		// Lagarde, water drop 3b: porous dielectrics darken toward 0.2; metal does not.
 		const float factor = Mix(1.0f, 0.2f, porosity * (1.0f - Saturate(surface.Metalness)));
-		const float darkening = Mix(1.0f, factor, std::max(wet, soaked));
+		const float covered = std::max(wet, soaked);
+		const float darkening = Mix(1.0f, factor, covered);
 		surface.Albedo = {
-			surface.Albedo.R * darkening, surface.Albedo.G * darkening, surface.Albedo.B * darkening
+			surface.Albedo.R * darkening * Mix(1.0f, fluid.Color.R, covered),
+			surface.Albedo.G * darkening * Mix(1.0f, fluid.Color.G, covered),
+			surface.Albedo.B * darkening * Mix(1.0f, fluid.Color.B, covered)
 		};
-		const float gloss = Mix(1.0f, 1.0f - surface.Roughness, Mix(1.0f, factor, 0.5f * wet));
+		const float smooth = Saturate(fluid.Gloss);
+		const float gloss = Mix(1.0f, 1.0f - surface.Roughness, Mix(1.0f, factor, 0.5f * wet * smooth));
 		surface.Roughness = 1.0f - gloss;
 		const float film = Smoothstep(WET_FILM_THRESHOLD, 1.0f, wet);
-		surface.Roughness = Mix(surface.Roughness, 0.05f, film);
+		surface.Roughness = Mix(surface.Roughness, 0.05f + 0.85f * (1.0f - smooth), film);
 		const core::Vector3 flattened = surface.Normal + (geometric - surface.Normal) * film;
 		const float length = flattened.Magnitude();
 		if (length > 1e-6f) surface.Normal = flattened / length;
@@ -269,8 +322,8 @@ namespace engine::scene {
 	}
 
 	void RegisterSurfaceWetnessComponents() {
-		// Authored rows: saved and sent as they are; the padding is explicit.
-		ecs::Components::Register<SurfaceWetness>("scene.SurfaceWetness");
+		// Authored rows: saved and sent as they lie in memory; the padding is explicit.
+		ecs::Components::Register<SurfaceWetness>("scene.SurfaceWetness", WriteWetness, ReadWetness);
 		ecs::Components::Register<RainSettings>("scene.RainSettings");
 		// Requests and the reading are this machine's own: nothing is written,
 		// and a restored row starts empty.
@@ -319,6 +372,13 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&SurfaceWetness::DryTime, 0.1f, 86400.0f>(wetness, "DryTime");
 		ecs::Classes::ClampedProperty<&SurfaceWetness::SoakTime, 0.1f, 86400.0f>(wetness, "SoakTime");
 		ecs::Classes::Property<&SurfaceWetness::Enabled>(wetness, "Enabled");
+		ecs::Classes::Property<&SurfaceWetness::Color>(wetness, "Color");
+		ecs::Classes::ClampedProperty<&SurfaceWetness::Gloss, 0.0f, 1.0f>(wetness, "Gloss");
+		ecs::Classes::Property<&SurfaceWetness::AgedColor>(wetness, "AgedColor");
+		ecs::Classes::ClampedProperty<&SurfaceWetness::AgedGloss, 0.0f, 1.0f>(wetness, "AgedGloss");
+		ecs::Classes::ClampedProperty<&SurfaceWetness::AgeTime, 0.0f, MAX_WETNESS_AGE_SECONDS>(
+			wetness, "AgeTime"
+		);
 		TagDeclaredProperties(wetness, core::Name("Rendering"));
 
 		constexpr ecs::PropertyDoc WETNESS_PROPERTY_DOCS[] = {
@@ -331,6 +391,12 @@ namespace engine::scene {
 			{"DryTime", "Seconds a full surface film takes to dry to 5%."},
 			{"SoakTime", "Seconds soaked-in water takes to dry to 5%."},
 			{"Enabled", "Whether the renderer keeps and steps a wetness image for the parent part."},
+			{"Color", "The surface's colour is multiplied by this under a full film of fresh fluid."},
+			{"Gloss", "How smooth a full film of fresh fluid is, 0 matt to 1 like water."},
+			{"AgedColor", "What Color becomes once the fluid is AgeTime old."},
+			{"AgedGloss", "What Gloss becomes once the fluid is AgeTime old."},
+			{"AgeTime",
+			 "Seconds from fresh to aged since fluid last arrived at a place, up to 3600; 0 never ages."},
 		};
 		ecs::Classes::Document(wetness, WETNESS_PROPERTY_DOCS);
 	}

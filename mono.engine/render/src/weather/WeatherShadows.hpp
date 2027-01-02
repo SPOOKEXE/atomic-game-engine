@@ -15,6 +15,8 @@
 
 #include <array>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace engine::render {
 
@@ -49,6 +51,17 @@ namespace engine::render {
 		bool Enabled = false;
 	};
 
+	// What one view's lighting asks of its world's maps. `Settings` folds the choices
+	// that do not move by themselves and is zero for a view without cloud shadows.
+	struct CloudShadowRequest {
+		size_t Slot = 0;
+		uint64_t Settings = 0;
+		core::Vector3 Sun{};
+		float Density = 0;
+		// What a map of its own takes, in bytes.
+		uint64_t Bytes = 0;
+	};
+
 	struct WeatherShadowCache {
 		SDL_GPUTexture *Texture = nullptr;
 		GraphHistoryGeneration Contents;
@@ -58,11 +71,21 @@ namespace engine::render {
 		// See `RecordNodeWeatherShadowMap`.
 		bool Deferred = false;
 		uint64_t DeferredFrame = 0;
+		// What the view that owns the map last asked for. A view that is lit alike uses
+		// it without becoming its owner. See `ShowCloudShadowMap`.
+		CloudShadowRequest Asked;
+		// The last frame a view used it on.
+		uint64_t UsedFrame = 0;
 		// The sun and density of the last staged plan. See `HoldsCloudShadowLighting`.
 		core::Vector3 HeldSun{};
 		float HeldDensity = 0;
 		bool Held = false;
 
+		// Drops what the map holds and keeps whose it is, and the storage.
+		void Forget() {
+			Contents = {};
+			Deferred = Held = false;
+		}
 		const WeatherShadowLightingUniforms *LightingFor(const void *command) const {
 			if (Contents.Pending && Contents.PendingCommand == GpuCommandIdentity(command))
 				return &PendingLighting;
@@ -122,6 +145,47 @@ namespace engine::render {
 	// changes both a little on every frame.
 	[[nodiscard]] bool
 	HoldsCloudShadowLighting(core::Vector3 heldSun, float heldDensity, core::Vector3 sun, float density);
+	[[nodiscard]] CloudShadowRequest
+	CloudShadowRequestOf(const scene::Environment &environment, core::Vector3 sun, size_t slot);
+	// Whether a map that is out of date for `next` may light it for one frame, given
+	// what was asked of it before. Time passing may do that. Views of one world with
+	// different lighting may not, or each would show the other's shadows.
+	[[nodiscard]] bool
+	MayShareStaleShadow(const CloudShadowRequest &previous, const CloudShadowRequest &next);
+
+	// The most maps one world keeps and the most bytes they take together, which is one
+	// map at the highest settings. A map nobody used for `IDLE` frames is dropped, or for
+	// `UNUSED` frames when another view needs the room.
+	//@{
+	inline constexpr size_t MAXIMUM_CLOUD_SHADOW_MAPS = 4;
+	inline constexpr uint64_t MAXIMUM_CLOUD_SHADOW_BYTES = 128ull << 20;
+	inline constexpr uint64_t IDLE_CLOUD_SHADOW_FRAMES = 120;
+	inline constexpr uint64_t UNUSED_CLOUD_SHADOW_FRAMES = 8;
+	//@}
+	struct ShownCloudShadow {
+		// Whether the map may light the view for one frame though it is out of date.
+		bool MayBeStale = false;
+		// Whether there was no room for a map of the view's own. The view then reads the
+		// one lit most like it as it is, and does not fill it.
+		bool Borrowed = false;
+		// Maps that were dropped to make room or for want of use. The caller frees them.
+		std::vector<SDL_GPUTexture *> Dropped;
+	};
+	// Makes `shown` the map for a view of this world, with the other maps of the world
+	// in `others`. Views that are lit alike share one. A view that is lit another way
+	// has its own and keeps it while its sun and settings change, so two views that ask
+	// for different maps each fill theirs once rather than one map in turns. `next` has
+	// `Settings`: a view that reads no map goes to `LeaveCloudShadowMaps`.
+	[[nodiscard]] ShownCloudShadow ShowCloudShadowMap(
+		WeatherShadowCache &shown,
+		std::vector<WeatherShadowCache> &others,
+		const CloudShadowRequest &next,
+		uint64_t frame
+	);
+	// A view that stopped reading maps owns none, so what it left is not taken for a map
+	// that is one frame late when it starts again. Its room is free at once, unless a view
+	// that is lit alike goes on using the map.
+	void LeaveCloudShadowMaps(WeatherShadowCache &shown, std::span<WeatherShadowCache> others, size_t slot);
 	// Contributes offscreen casters to the same world page union used by visible rays.
 	[[nodiscard]] size_t AppendWeatherShadowDemand(
 		std::span<WeatherResidencyView> views, size_t count, const WeatherShadowPlan &plan, uint64_t layerKey

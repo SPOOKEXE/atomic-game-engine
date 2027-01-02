@@ -28,8 +28,6 @@ TEST_DEPENDS("engine.imagecodec.image")
 
 using engine::assets::TextureData;
 using engine::assets::TextureFormat;
-using engine::bake::ImageFormat;
-using engine::bake::ImageFormatOfBytes;
 using engine::bake::ReadImage;
 using engine::core::Random;
 
@@ -311,34 +309,6 @@ namespace {
 	}
 }
 
-TEST_CASE("the format is sniffed from the bytes", "[bake][image]") {
-	CHECK(ImageFormatOfBytes(Bytes(PNG_RGB)) == ImageFormat::Png);
-	CHECK(ImageFormatOfBytes(Bytes(BMP_TOP_DOWN)) == ImageFormat::Bmp);
-
-	CHECK(ImageFormatOfBytes(Bytes(JPEG_444)) == ImageFormat::Jpeg);
-	CHECK(ImageFormatOfBytes(Bytes(JPEG_GREY)) == ImageFormat::Jpeg);
-
-	CHECK(ImageFormatOfBytes(TinyGif()) == ImageFormat::Gif);
-	CHECK(engine::bake::Describe(ImageFormat::Gif) == "gif");
-	// GIF87a too - the version changes nothing this decoder does.
-	std::vector<std::byte> older = TinyGif();
-	older[4] = static_cast<std::byte>('7');
-	CHECK(ImageFormatOfBytes(older) == ImageFormat::Gif);
-
-	// A file called `.png` that is a BMP is an ordinary art-pipeline accident,
-	// and the signature is what makes it a non-event.
-	//
-	// **This example used to be `GIF8`**, back when a GIF was something this did
-	// not read. v0.10 added one, so the stand-in for "not an image" moved to a
-	// format that is still genuinely unsupported - WebP's `RIFF....WEBP`. That is
-	// the ordinary way this assertion ages: every format added takes one candidate
-	// off the list, and the test says so rather than being quietly weakened to
-	// checking nothing.
-	constexpr std::array<uint8_t, 4> notAnImage{'R', 'I', 'F', 'F'};
-	CHECK(ImageFormatOfBytes(Bytes(notAnImage)) == ImageFormat::Unknown);
-	CHECK(ImageFormatOfBytes({}) == ImageFormat::Unknown);
-}
-
 TEST_CASE("an eight-bit RGB png decodes to RGBA", "[bake][image]") {
 	const TextureData image = Decoded(PNG_RGB);
 
@@ -548,6 +518,45 @@ TEST_CASE("an oversized GIF canvas is refused before it is allocated", "[bake][i
 	CHECK(image.Pixels.empty());
 }
 
+TEST_CASE("a bitmap's claimed area is refused before it is allocated", "[bake][image]") {
+	// Each side is inside the container limit and the product is not: a gigabyte
+	// of pixels asked for by a header.
+	std::vector<uint8_t> bytes(BMP_BOTTOM_UP.begin(), BMP_BOTTOM_UP.end());
+	for (const size_t field : {size_t{18}, size_t{22}}) {
+		bytes[field] = 0x00;
+		bytes[field + 1] = 0x40;
+	}
+	TextureData image;
+	std::string failure;
+	CHECK_FALSE(ReadImage(Bytes(std::span(bytes)), image, failure));
+	CHECK(failure == "bmp: dimensions past the ceiling");
+	CHECK(image.Pixels.empty());
+}
+
+TEST_CASE("a mutated image is refused or decodes whole", "[bake][image]") {
+	// Real files with two bytes changed get past the signatures the random
+	// buffers above stop at. A fixed seed, so a failure replays.
+	const std::vector<std::byte> gif = TinyGif();
+	const std::span<const std::byte> fixtures[] = {Bytes(PNG_RGB), Bytes(BMP_BOTTOM_UP), gif};
+	for (uint32_t fixture = 0; fixture < std::size(fixtures); fixture++) {
+		size_t broken = 0;
+		for (uint32_t round = 0; round < 3000; round++) {
+			std::vector<std::byte> bytes(fixtures[fixture].begin(), fixtures[fixture].end());
+			for (uint32_t change = 0; change < 2; change++) {
+				const uint32_t bits = Random::Bits(round, fixture * 4 + change * 2);
+				bytes[bits % bytes.size()] =
+					static_cast<std::byte>(Random::Bits(round, fixture * 4 + change * 2 + 1));
+			}
+			TextureData image;
+			std::string failure;
+			const bool sound =
+				ReadImage(bytes, image, failure) ? image.IsValid() : image.Pixels.empty() && !failure.empty();
+			broken += sound ? 0 : 1;
+		}
+		CHECK(broken == 0);
+	}
+}
+
 // --- flipbook layout and frame rate, added at v0.10 ---------------------------
 //
 // **The three fields that turn a sheet of pixels into an animation.** A 4x4
@@ -659,25 +668,10 @@ namespace {
 	}
 }
 
-TEST_CASE("an svg is identified by its name, because it has no signature", "[bake][image]") {
-	constexpr std::string_view DRAWING = R"(<svg width="4" height="4"/>)";
-
-	// **The one format here the bytes cannot identify.** A `<svg` prefix is a
-	// claim over text rather than a signature, and the byte sniff deliberately
-	// does not make it - a text sniff would take whatever XML-shaped format this
-	// module reads next.
-	CHECK(engine::bake::ImageFormatOfBytes(Markup(DRAWING)) == ImageFormat::Unknown);
-	CHECK(engine::bake::ImageFormatOfName("icons/close.svg") == ImageFormat::Svg);
-	CHECK(engine::bake::ImageFormatOfName("icons/CLOSE.SVG") == ImageFormat::Svg);
-	CHECK(engine::bake::ImageFormatOfName("icons/close.png") == ImageFormat::Png);
-	CHECK(engine::bake::ImageFormatOfName("svg/close") == ImageFormat::Unknown);
-	CHECK(engine::bake::Describe(ImageFormat::Svg) == "svg");
-
-	// And `ReadImage` refuses it rather than inventing a size, which is the
-	// whole reason there is a second entry point.
+TEST_CASE("reading an svg as an image is refused, because it states no size", "[bake][image]") {
 	TextureData image;
 	std::string failure;
-	CHECK_FALSE(ReadImage(Markup(DRAWING), image, failure));
+	CHECK_FALSE(ReadImage(Markup(R"(<svg width="4" height="4"/>)"), image, failure));
 	CHECK_FALSE(failure.empty());
 }
 

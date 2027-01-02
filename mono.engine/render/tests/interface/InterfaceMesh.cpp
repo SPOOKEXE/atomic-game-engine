@@ -7,6 +7,7 @@
 // at a screen.
 
 #include <engine/core/Paths.hpp>
+#include <engine/gui/ShapeGeometry.hpp>
 #include <engine/gui/ShapedText.hpp>
 #include <engine/render/interface/InterfaceMesh.hpp>
 #include <engine/render/interface/ShapedGlyphAtlas.hpp>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -111,11 +113,13 @@ TEST_CASE("filled shapes become quads with alpha, rotation and rounded corners",
 		opaque.Transparency = 0.0f;
 		auto invisible = opaque;
 		invisible.Transparency = 1.0f;
-		list.Commands = {opaque, invisible};
+		auto faint = opaque;
+		faint.Transparency = 0.8f;
+		list.Commands = {opaque, invisible, faint};
 		mesh.Build(list, atlas);
 		REQUIRE(mesh.Vertices().size() == 8);
 		CHECK(mesh.Vertices()[0].A == 255);
-		CHECK(mesh.Vertices()[4].A == 0);
+		CHECK(mesh.Vertices()[4].A == 51);
 	}
 	{
 		// A 100 x 20 rectangle centred at (50, 20), turned a quarter turn about its own centre:
@@ -437,6 +441,88 @@ TEST_CASE(
 	CHECK(mesh.Vertices()[2].V == Approx(0.5f));
 }
 
+TEST_CASE("what cannot be seen makes no triangles, and all else stays", "[render][interfacemesh]") {
+	GlyphAtlas atlas;
+	InterfaceMesh mesh;
+	using Kind = engine::gui::DrawOperationKind;
+	const auto ranged = [](std::vector<engine::gui::DrawCommand> commands) {
+		engine::gui::DrawList list;
+		list.Commands = std::move(commands);
+		list.CollectorRanges = {{.Collector = {}, .First = 0, .Count = list.Commands.size()}};
+		return list;
+	};
+	const auto quads = [&](const engine::gui::DrawList &list, float density = 1.0f) {
+		mesh.Build(list, atlas, {}, {}, nullptr, nullptr, 0, density);
+		return mesh.Indices().size() / 6;
+	};
+	const auto small = Rectangle(20.0f, 20.0f, 60.0f, 60.0f);
+	const auto wide = Rectangle(10.0f, 10.0f, 100.0f, 100.0f);
+	const auto changed = [&](const auto &change) {
+		auto command = wide;
+		change(command);
+		return command;
+	};
+
+	// One behind a plain rectangle goes, one before it or beside its edge stays.
+	CHECK(quads(ranged({small, wide})) == 1);
+	CHECK(mesh.Vertices()[0].X == Approx(10.0f));
+	CHECK(quads(ranged({wide, small})) == 2);
+	CHECK(quads(ranged({Rectangle(5.0f, 20.0f, 60.0f, 60.0f), wide})) == 2);
+	// The same edge is the same pixel, but only where edges are on whole pixels.
+	CHECK(quads(ranged({wide, wide})) == 1);
+	CHECK(quads(ranged({wide, wide}), 1.5f) == 2);
+	CHECK(quads(ranged({small, wide}), 1.5f) == 1);
+	// What reaches past its own bounds does so when it is hidden too.
+	auto turned = Rectangle(12.0f, 12.0f, 96.0f, 96.0f);
+	turned.Rotation = 45.0f;
+	CHECK(quads(ranged({turned, wide})) == 2);
+
+	// What lets something through, or not the whole of it is drawn, covers nothing.
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Transparency = 0.1f; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Gradient = 0; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Rotation = 10.0f; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Shader = engine::core::Name("toon"); })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Clip.Max.X = 70.0f; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.Spatial = true; })})) == 2);
+	CHECK(quads(ranged({small, changed([](auto &c) { c.CornerRadius = 20.0f; })})) > 2);
+
+	// Clipped away, or see-through with nothing that could change that.
+	CHECK(quads(ranged({changed([](auto &c) {
+			  c.Clip = Rect{Vector2{200.0f, 0.0f}, Vector2{300.0f, 90.0f}};
+		  })})) == 0);
+	CHECK(quads(ranged({changed([](auto &c) { c.Transparency = 1.0f; })})) == 0);
+	CHECK(mesh.Batches().empty());
+
+	// A range keeps its picture while another changes, so it is not covered from outside.
+	auto split = ranged({small, wide});
+	split.CollectorRanges = {
+		{.Collector = {}, .First = 0, .Count = 1}, {.Collector = {}, .First = 1, .Count = 1}
+	};
+	CHECK(quads(split) == 2);
+
+	// Nor does a cover reach past where a group or a mask opens or closes.
+	const auto within = [&](Kind open, Kind close, float transparency) {
+		auto list = ranged({small, wide, small});
+		list.Operations.resize(2);
+		list.Operations[0].Kind = open;
+		list.Operations[0].Command = 1;
+		list.Operations[0].Bounds = wide.Bounds;
+		list.Operations[0].Clip = wide.Clip;
+		list.Operations[0].Transparency = transparency;
+		list.Operations[1].Kind = close;
+		list.Operations[1].Command = 2;
+		return list;
+	};
+	CHECK(quads(within(Kind::BeginMask, Kind::EndMask, 0.0f)) == 3);
+	CHECK(quads(within(Kind::BeginGroup, Kind::EndGroup, 0.5f)) == 3);
+	REQUIRE(mesh.Batches().size() == 3);
+	// A group that shows nothing takes all in it along, and what is round it still splits there.
+	CHECK(quads(within(Kind::BeginGroup, Kind::EndGroup, 1.0f)) == 2);
+	REQUIRE(mesh.Batches().size() == 2);
+	CHECK(mesh.Batches()[0].FirstCommand == 0);
+	CHECK(mesh.Batches()[1].FirstCommand == 2);
+}
+
 TEST_CASE("text with an atlas lays out glyph quads", "[render][interfacemesh]") {
 	const StagedAssets assets;
 	if (!std::filesystem::exists(engine::core::Paths::Assets() / "fonts" / "Inter.ttf")) {
@@ -453,7 +539,7 @@ TEST_CASE("text with an atlas lays out glyph quads", "[render][interfacemesh]") 
 		engine::gui::DrawList list;
 		list.Commands.push_back(Rectangle(0.0f, 0.0f, 10.0f, 10.0f));
 		mesh.Build(list, atlas);
-		const Vector2 white = InterfaceMesh::WhiteUV(atlas);
+		const Vector2 white = atlas.WhiteTexel();
 		REQUIRE(mesh.Vertices().size() == 4);
 		for (const auto &vertex : mesh.Vertices()) {
 			CHECK(vertex.U == Approx(white.X));
@@ -714,4 +800,128 @@ TEST_CASE(
 	const InterfaceScissor unsized = ScissorFor(small, Vector2{800.0f, 450.0f}, Vector2{0.0f, 0.0f});
 	CHECK(unsized.Width == 40);
 	CHECK(unsized.Height == 30);
+}
+
+TEST_CASE("an emitter's particles are a batch of their own, made into quads", "[render][interfacemesh]") {
+	using namespace engine;
+	gui::DrawCommand box;
+	box.Kind = gui::DrawKind::Rectangle;
+	box.Bounds = box.Clip = {{0, 0}, {100, 100}};
+	gui::DrawCommand layer = box;
+	layer.Kind = gui::DrawKind::Particles;
+	layer.Source = ecs::Entity(7);
+	layer.Tint = {1, .5f, 0};
+	layer.Transparency = .5f;
+	gui::DrawList list;
+	list.Commands = {box, layer, box};
+	render::GlyphAtlas atlas;
+	render::InterfaceMesh mesh;
+	mesh.Build(list, atlas, {});
+	REQUIRE(mesh.Batches().size() == 3);
+	const render::InterfaceBatch &batch = mesh.Batches()[1];
+	CHECK(batch.Particles == layer.Source);
+	CHECK(batch.IndexCount == 0);
+	CHECK(batch.Opacity == .5f);
+	CHECK(mesh.Batches()[0].Particles == ecs::NULL_ENTITY);
+
+	std::vector<effects::InterfaceParticle> particles(4);
+	particles[0] = {.Position = {50, 50}, .Size = {20, 10}, .Colour = 0xFF808080u, .Cell = 6};
+	particles[1] = particles[0];
+	particles[1].Turn = 1.57079633f;
+	particles[2] = particles[0];
+	particles[2].Position = {130, 50}; // Outside the clip.
+	particles[3] = particles[0];
+	particles[3].Colour = 0x00FFFFFFu; // Not to be seen.
+	std::vector<render::InterfaceVertex> made;
+	render::AppendParticleQuads(particles, 4, {}, {1, 1}, false, batch, made);
+	REQUIRE(made.size() == 8);
+	CHECK(made[0].X == 40);
+	CHECK(made[0].Y == 45);
+	CHECK(made[2].X == 60);
+	CHECK(made[2].Y == 55);
+	// The seventh cell of a four by four sheet.
+	CHECK(made[0].U == .5f);
+	CHECK(made[0].V == .25f);
+	CHECK(made[2].U == .75f);
+	CHECK(made[2].V == .5f);
+	CHECK(made[0].R == 128);
+	CHECK(made[0].G == 64);
+	CHECK(made[0].B == 0);
+	CHECK(made[0].A == 128);
+	CHECK(made[0].ClipMaxX == 100);
+	// A quarter turn clockwise takes the top left corner to the top right.
+	CHECK(std::abs(made[4].X - 55) < .001f);
+	CHECK(std::abs(made[4].Y - 40) < .001f);
+
+	// Without a sheet the picture's own cell, and a square has its edges inside it.
+	made.clear();
+	const render::FlipbookCell cell{.Scale = .5f, .OffsetU = .5f, .OffsetV = 0};
+	render::AppendParticleQuads(std::span(particles).first(1), 1, cell, {.5f, 1}, false, batch, made);
+	CHECK(made[0].U == .25f);
+	CHECK(made[2].U == .5f);
+	CHECK(made[2].V == .5f);
+	made.clear();
+	render::AppendParticleQuads(std::span(particles).first(1), 1, {}, {1, 1}, true, batch, made);
+	CHECK(made[0].X == 39);
+	CHECK(made[0].Y == 44);
+	CHECK(std::abs(made[0].U + 1.0f / 20) < .0001f);
+	CHECK(std::abs(made[2].V - 1.1f) < .0001f);
+}
+
+TEST_CASE("one command of many marks draws what a square for each did", "[render][interfacemesh]") {
+	GlyphAtlas atlas;
+	engine::gui::DrawCommand marks = Rectangle(3.5f, 7.25f, 0.0f, 0.0f);
+	marks.Kind = engine::gui::DrawKind::Marks;
+	marks.Tint = {0.25f, 0.5f, 0.75f};
+	marks.Transparency = 0.4f;
+	marks.Thickness = 1.8f;
+	marks.Tile = {16.0f, 25.6f};
+	marks.Bounds.Max = marks.Bounds.Min + Vector2{16.0f * 6 + 1.8f, 25.6f * 4 + 1.8f};
+	const engine::gui::MarkCount count = engine::gui::MarksOf(marks);
+	REQUIRE(count.Columns == 7);
+	REQUIRE(count.Rows == 5);
+
+	engine::gui::DrawList one, each;
+	one.Commands.push_back(marks);
+	for (uint32_t column = 0; column < count.Columns; ++column) {
+		for (uint32_t row = 0; row < count.Rows; ++row) {
+			engine::gui::DrawCommand square = marks;
+			square.Kind = engine::gui::DrawKind::Rectangle;
+			square.Bounds = engine::gui::MarkAt(marks, column, row);
+			each.Commands.push_back(square);
+		}
+	}
+	InterfaceMesh together, apart;
+	together.Build(one, atlas);
+	apart.Build(each, atlas);
+	REQUIRE(together.Batches().size() == 1);
+	CHECK(together.Batches()[0].IndexCount == 7 * 5 * 6);
+	CHECK(together.Indices() == apart.Indices());
+	REQUIRE(together.Vertices().size() == apart.Vertices().size());
+	const auto fields = [](const engine::render::InterfaceVertex &vertex) {
+		return std::tuple{
+			vertex.X,
+			vertex.Y,
+			vertex.U,
+			vertex.V,
+			vertex.R,
+			vertex.G,
+			vertex.B,
+			vertex.A,
+			vertex.Inside,
+			vertex.ClipMinX,
+			vertex.ClipMaxY
+		};
+	};
+	bool same = true;
+	for (size_t index = 0; index < together.Vertices().size(); ++index)
+		same &= fields(together.Vertices()[index]) == fields(apart.Vertices()[index]);
+	CHECK(same);
+
+	// A malformed or endless one draws nothing.
+	for (const Vector2 step : {Vector2{0.0f, 1.0f}, Vector2{1.0e-6f, 1.0f}, Vector2{NAN, 1.0f}}) {
+		one.Commands[0].Tile = step;
+		together.Build(one, atlas);
+		CHECK(together.Indices().empty());
+	}
 }

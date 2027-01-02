@@ -16,12 +16,14 @@
 # `shared`, for `script`'s reason: a server-tier host runs game scripts and so
 # does a client-tier one.
 #
-# Everything below `script` arrives transitively; the three named edges are the
-# whole of what this module knows.
+# Everything below `script` arrives transitively; the four named edges are the
+# whole of what this module knows: both VMs, and `vegetation` for the component
+# names it registers before either starts.
 mono_add_library(scripthost
 	TIER shared
 	DEPS
 		Engine::script
 		Engine::scriptjs
 		Engine::scriptluau
+		Engine::vegetation
 )

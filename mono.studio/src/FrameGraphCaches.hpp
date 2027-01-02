@@ -63,6 +63,7 @@ namespace studio::frame_graph_detail {
 		PassFlag{"GridActive", &engine::render::PassActivity::Grid},
 		PassFlag{"ParticlesActive", &engine::render::PassActivity::Particles},
 		PassFlag{"RibbonsActive", &engine::render::PassActivity::Ribbons},
+		PassFlag{"DecalsActive", &engine::render::PassActivity::Decals},
 	};
 
 	inline bool HostCache(engine::render::PresentationCacheLayer layer) {

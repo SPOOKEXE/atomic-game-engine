@@ -1,0 +1,6 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// `ray-accumulate.comp` for the sun's shadow, whose images are half the size.
+#define RAY_SHADOW
+#include "ray-accumulate.glsl"

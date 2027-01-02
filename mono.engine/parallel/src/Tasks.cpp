@@ -4,10 +4,12 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/SystemScope.hpp>
 #include <engine/parallel/Tasks.hpp>
 
 #include <algorithm>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -15,9 +17,9 @@
 namespace engine::parallel {
 
 	namespace detail {
-		struct Link {
-			TaskNode *Previous = nullptr;
-			TaskNode *Next = nullptr;
+		template <class Node> struct Link {
+			Node *Previous = nullptr;
+			Node *Next = nullptr;
 		};
 
 		enum class TaskState : uint8_t { Ready, Running, Waiting, Paused };
@@ -25,6 +27,8 @@ namespace engine::parallel {
 		// What the coroutine asked for when it last stopped. `Finish` is what is
 		// left when it asked for nothing, which is only at its end.
 		enum class TaskRequest : uint8_t { Finish, Continue, Slot, Queue, Pause };
+
+		struct Turns;
 
 		struct TaskNode {
 			ScopeState *Scope = nullptr;
@@ -47,38 +51,45 @@ namespace engine::parallel {
 			// Time on threads other than the scope owner's, for the frame graph.
 			uint64_t ElsewhereNanoseconds = 0;
 
-			Link InLane;
-			Link InScope;
-			Link InAll;
-			Link InWait;
+			Link<TaskNode> InTurns;
+			Link<TaskNode> InScope;
+			Link<TaskNode> InAll;
+			Link<TaskNode> InWait;
 		};
 
 		// An intrusive list through one of the node's links.
-		template <Link TaskNode::*Through> struct TaskList {
-			TaskNode *First = nullptr;
-			TaskNode *Last = nullptr;
+		template <class Node, Link<Node> Node::*Through> struct List {
+			Node *First = nullptr;
+			Node *Last = nullptr;
 
-			void PushBack(TaskNode &node) {
+			void PushBack(Node &node) {
 				Append(First, Last, node);
 			}
-			void Remove(TaskNode &node) {
+			void Remove(Node &node) {
 				Detach(First, Last, node);
 			}
 
-			static void Append(TaskNode *&first, TaskNode *&last, TaskNode &node) {
+			static void Append(Node *&first, Node *&last, Node &node) {
 				(node.*Through) = {last, nullptr};
 				(last != nullptr ? (last->*Through).Next : first) = &node;
 				last = &node;
 			}
-			static void Detach(TaskNode *&first, TaskNode *&last, TaskNode &node) {
-				const Link link = node.*Through;
+			static void Detach(Node *&first, Node *&last, Node &node) {
+				const Link<Node> link = node.*Through;
 				(link.Previous != nullptr ? (link.Previous->*Through).Next : first) = link.Next;
 				(link.Next != nullptr ? (link.Next->*Through).Previous : last) = link.Previous;
 				(node.*Through) = {};
 			}
 		};
 
-		using WaitList = TaskList<&TaskNode::InWait>;
+		using WaitList = List<TaskNode, &TaskNode::InWait>;
+
+		// The ready tasks of all scopes of one lane that have the same name. A system may start a
+		// scope every tick, and is still one system.
+		struct Turns {
+			List<TaskNode, &TaskNode::InTurns> Ready;
+			Link<Turns> InLane;
+		};
 
 		// Time one task name spent on other threads, until the owner reports it.
 		struct TaskSpan {
@@ -89,13 +100,14 @@ namespace engine::parallel {
 		struct ScopeState {
 			std::string Name;
 			TaskLane Lane = TaskLane::Frame;
+			Turns *Shared = nullptr;
 			core::ProfileCategory Category = core::ProfileCategory::Engine;
 			std::atomic<bool> Cancelled{false};
 			std::atomic<size_t> Outstanding{0};
 
 			// Everything below is guarded by `Core::Guard`.
-			TaskList<&TaskNode::InAll> All;
-			TaskList<&TaskNode::InScope> Ready;
+			List<TaskNode, &TaskNode::InAll> All;
+			List<TaskNode, &TaskNode::InScope> Ready;
 			size_t Running = 0;
 			uint64_t NextOrder = 0;
 			std::exception_ptr Failure;
@@ -121,7 +133,11 @@ namespace engine::parallel {
 		// a hold is a few pointer writes.
 		struct Core {
 			std::mutex Guard;
-			detail::TaskList<&TaskNode::InLane> Ready[2];
+			// Those of each lane that have a ready task, a task each in turn, so that a
+			// system with thousands queued never holds up another's few.
+			detail::List<detail::Turns, &detail::Turns::InLane> Ready[2];
+			// By the name of the scopes. Names are few, so none is ever taken out.
+			std::map<std::string, detail::Turns, std::less<>> Named[2];
 			// Paused tasks in no order. There are few, and each is looked at once
 			// per wake.
 			detail::WaitList Paused;
@@ -180,7 +196,10 @@ namespace engine::parallel {
 		// Under the guard. The caller wakes a worker once it has let go.
 		void MakeReady(Core &core, TaskNode &node) {
 			SetState(core, node, TaskState::Ready);
-			core.Ready[static_cast<size_t>(node.Scope->Lane)].PushBack(node);
+			detail::Turns &turns = *node.Scope->Shared;
+			if (turns.Ready.First == nullptr)
+				core.Ready[static_cast<size_t>(node.Scope->Lane)].PushBack(turns);
+			turns.Ready.PushBack(node);
 			node.Scope->Ready.PushBack(node);
 			ReadyCount(node.Scope->Lane).fetch_add(1, std::memory_order_seq_cst);
 			Signal(*node.Scope);
@@ -196,8 +215,12 @@ namespace engine::parallel {
 		}
 
 		void TakeReady(Core &core, TaskNode &node) {
-			core.Ready[static_cast<size_t>(node.Scope->Lane)].Remove(node);
+			auto &lane = core.Ready[static_cast<size_t>(node.Scope->Lane)];
+			detail::Turns &turns = *node.Scope->Shared;
+			lane.Remove(turns);
+			turns.Ready.Remove(node);
 			node.Scope->Ready.Remove(node);
+			if (turns.Ready.First != nullptr) lane.PushBack(turns);
 			ReadyCount(node.Scope->Lane).fetch_sub(1, std::memory_order_seq_cst);
 			SetState(core, node, TaskState::Running);
 		}
@@ -280,6 +303,11 @@ namespace engine::parallel {
 			}
 			node.LastThread = thread;
 
+			// A producer scope has no category, so what the task makes is given to its system here.
+			const auto fileMemory = [&node] {
+				if (core::NamesSystem(node.Scope->Category))
+					core::FileHeapTag(node.Name, node.Scope->Category);
+			};
 			uint64_t elsewhere = 0;
 			if (core::FrameGraph::RecordsOnThisThread()) {
 				ENGINE_PROFILE_DYNAMIC("task", std::string_view(node.Name), node.Scope->Category);
@@ -287,10 +315,12 @@ namespace engine::parallel {
 			} else if (core::FrameGraph::IsEnabled()) {
 				const uint64_t started = core::Clock::Nanoseconds();
 				ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("task", std::string_view(node.Name));
+				fileMemory();
 				ResumeSlice(node);
 				elsewhere = core::Clock::Nanoseconds() - started;
 			} else {
 				ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE("task", std::string_view(node.Name));
+				fileMemory();
 				ResumeSlice(node);
 			}
 
@@ -431,9 +461,10 @@ namespace engine::parallel {
 			Core &core = Tasks();
 			std::unique_lock lock(core.Guard);
 			for (;;) {
-				TaskNode *node = core.Ready[0].First;
-				if (node == nullptr && background) node = core.Ready[1].First;
-				if (node != nullptr) {
+				detail::Turns *turn = core.Ready[0].First;
+				if (turn == nullptr && background) turn = core.Ready[1].First;
+				if (turn != nullptr) {
+					TaskNode *node = turn->Ready.First;
 					TakeReady(core, *node);
 					lock.unlock();
 					RunSlice(core, *node);
@@ -454,7 +485,8 @@ namespace engine::parallel {
 
 				// This worker is about to run a task, so another takes the watch.
 				if (core.Ready[0].First != nullptr || core.Ready[1].First != nullptr) {
-					if (core.PausedCount != 0 || core.Ready[1].First != core.Ready[1].Last) {
+					if (core.PausedCount != 0 ||
+						pool::Side().Background.load(std::memory_order_relaxed) > 1) {
 						lock.unlock();
 						WakeForBackgroundTask();
 						lock.lock();
@@ -606,6 +638,9 @@ namespace engine::parallel {
 		State->Name = name;
 		State->Lane = lane;
 		State->Category = category;
+		Core &core = Tasks();
+		std::lock_guard lock(core.Guard);
+		State->Shared = &core.Named[static_cast<size_t>(lane)].try_emplace(State->Name).first->second;
 	}
 
 	TaskScope::~TaskScope() {

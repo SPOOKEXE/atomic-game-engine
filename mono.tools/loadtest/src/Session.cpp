@@ -13,6 +13,7 @@
 #include <cmath>
 #include <loadtest/Session.hpp>
 #include <numbers>
+#include <utility>
 
 namespace loadtest {
 
@@ -37,22 +38,6 @@ namespace loadtest {
 		constexpr float TURN = static_cast<float>(2.0 * std::numbers::pi);
 		constexpr float SCALE = 1.0f / static_cast<float>(1u << 24u);
 		return static_cast<float>(value >> 40u) * SCALE * TURN;
-	}
-
-	const char *Describe(Stage stage) {
-		switch (stage) {
-		case Stage::Dialling:
-			return "dialling";
-		case Stage::Streaming:
-			return "streaming";
-		case Stage::Playing:
-			return "playing";
-		case Stage::Refused:
-			return "gave up";
-		case Stage::TimedOut:
-			return "timed out";
-		}
-		return "?";
 	}
 
 	bool Terminal(Stage stage) {
@@ -109,13 +94,21 @@ namespace loadtest {
 		// tells its clients apart by address. Two hundred sessions sharing one
 		// socket would be one client to the server, which is the shape this
 		// harness exists not to measure.
-		Wire = engine::net::MakeUdpTransport(0);
-		if (Wire == nullptr) {
+		auto socket = Settings.MakeTransport ? Settings.MakeTransport() : engine::net::MakeUdpTransport(0);
+		if (socket == nullptr) {
 			Stage_ = Stage::Refused;
 			return;
 		}
+		engine::net::LossSettings conditions =
+			engine::net::SettingsFor(Settings.Network, engine::net::LinkEnd::Client, Settings.NetworkSeed);
+		conditions.Now = Settings.Now;
+		Wire = std::make_unique<engine::net::LossyTransport>(std::move(socket), conditions);
 
-		Link = std::make_unique<engine::replication::Connector>(*Wire, Settings.Server, nowSeconds);
+		engine::replication::ConnectorSettings joining;
+		// A caller with a clock of its own wants the run to repeat, and the
+		// transport's draws are part of it. Zero would draw them afresh.
+		if (Settings.Now) joining.Quic.Connection.ScheduleSeed = Settings.NetworkSeed | 1u;
+		Link = std::make_unique<engine::replication::Connector>(*Wire, Settings.Server, nowSeconds, joining);
 
 		// What `client::Client` does with the same message. The player is the one
 		// fact a replica cannot derive, and the resource is what the input path
@@ -247,6 +240,7 @@ namespace loadtest {
 		SessionReport report;
 		report.Final = Stage_;
 		report.PlayerId = Mine.Id;
+		report.Network = Settings.Network.Name;
 		report.CharacterMovement = CharacterMovement;
 		report.InputsSent = InputsSent;
 		report.InputsRefused = InputsRefused;
@@ -267,9 +261,12 @@ namespace loadtest {
 			report.PacketsSent = stats.PacketsSent;
 			report.PacketsReceived = stats.PacketsReceived;
 			report.PacketsLost = stats.PacketsLost;
+			report.SendsLost = stats.SendsLost;
+			report.RoundTripMilliseconds = stats.RoundTripMilliseconds;
 
 			report.Applied = Link->Applied();
 			report.Deltas = Link->ReplicaStats().Deltas;
+			report.Rows = Link->ReplicaStats().Rows;
 			report.Incomplete = Link->ReplicaStats().Incomplete;
 			report.Refusals = Link->Stats().Refused;
 		}

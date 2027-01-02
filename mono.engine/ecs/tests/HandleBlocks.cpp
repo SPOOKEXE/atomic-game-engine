@@ -178,3 +178,44 @@ TEST_CASE("a split store comes back from a snapshot and goes on minting the same
 		CHECK_FALSE(other.Load(truncated));
 	}
 }
+
+TEST_CASE("a peer may name the last handle of a block and not of every block", "[ecs][hostile]") {
+	const auto handle = [](uint32_t index) { return Entity{(uint64_t{1} << 32) | index}; };
+	const auto first = [&](uint32_t block) { return handle(block * SparseSet::BLOCK_INDICES); };
+	const auto last = [&](uint32_t block) { return handle((block + 1) * SparseSet::BLOCK_INDICES - 1); };
+	const auto takes = [](const Store &store, const std::vector<Entity> &entities) {
+		return store.CanCreateAt(entities);
+	};
+
+	// Asking allocates no page, so every end can be tried.
+	Store whole("whole");
+	CHECK(takes(whole, {last(0)}));
+	CHECK_FALSE(takes(whole, {first(1)}));
+	CHECK_FALSE(takes(whole, {last(SparseSet::BLOCKS - 1)}));
+
+	Store split("split");
+	REQUIRE(split.SplitHandles(0));
+	std::vector<Entity> firsts;
+	std::vector<Entity> lasts;
+	for (uint32_t block = 0; block < SparseSet::BLOCKS; block++) {
+		CHECK(takes(split, {last(block)}));
+		firsts.push_back(first(block));
+		lasts.push_back(last(block));
+	}
+	CHECK(takes(split, firsts));
+	CHECK_FALSE(takes(split, lasts));
+	CHECK_FALSE(takes(split, {handle(SparseSet::PREDICTED_BASE)}));
+
+	// Two shards at the end of their blocks, beside one handle of every shard.
+	firsts.push_back(last(5));
+	firsts.push_back(last(SparseSet::BLOCKS - 1));
+	CHECK(takes(split, firsts));
+	firsts.push_back(last(6));
+	firsts.push_back(last(7));
+	CHECK_FALSE(takes(split, firsts));
+
+	// What is held already counts, so the ends cannot come one at a time.
+	split.CreateAt(first(3));
+	CHECK(takes(split, {last(4), last(5)}));
+	CHECK_FALSE(takes(split, {last(4), last(5), last(6)}));
+}

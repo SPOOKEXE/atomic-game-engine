@@ -1,8 +1,9 @@
 #pragma once
 
 // The F9 debug panel: a small Dear ImGui window over the running client with
-// five tabs: CPU FrameGraph, GPU FrameGraph, Network Diagnostics, CPU Heap and
-// GPU Heap. A frame graph tab records only while it is the tab on show.
+// eight tabs: CPU FrameGraph, GPU FrameGraph, CPU Memory Graph, GPU Memory Graph,
+// Updates, Network Diagnostics, CPU Heap and GPU Heap. The graphs and Updates record
+// only while on show.
 //
 // It is the host overlay of `Renderer::Render`, so it is drawn by the pipeline it
 // reports on. The F3, F4 and F5 overlays stay as they are because they still
@@ -12,14 +13,17 @@
 // `DrawTrafficBreakdown` is shared with Studio's Network panel so both programs
 // show replication traffic the same way.
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
 #include <engine/replication/Protocol.hpp>
+#include <engine/ui/MemoryGraphPanel.hpp>
 
 #include <array>
+#include <client/NetworkPanel.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -85,6 +89,9 @@ namespace client {
 		float FrameMilliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		std::vector<DebugSpan> Spans;
+		// The same frame with one bar to a system. Both, so that a held frame can be
+		// looked at either way.
+		std::vector<DebugSpan> SystemSpans;
 
 		// GPU FrameGraph tab: the newest device frame, one row per range.
 		// `GpuFresh` false means nothing resolved this frame; the panel keeps
@@ -94,11 +101,15 @@ namespace client {
 		size_t GpuDropped = 0;
 		std::vector<DebugSpan> GpuSpans;
 
+		// Updates tab: every place that updated something since the tab came up.
+		std::vector<engine::core::DeltaNode> Updates;
+		uint64_t UpdateFrames = 0;
+
 		// Network Diagnostics tab. `Connected` false shows a single line.
 		bool Connected = false;
 		engine::render::NetworkStatistics Link;
-		engine::replication::TrafficBreakdown Received;
-		engine::replication::TrafficBreakdown Sent;
+		NetworkPanelSample Network;
+		std::vector<engine::net::NetworkProfile> Profiles;
 
 		// CPU Heap tab. `ResidentBytes` needs no allocator hooks; `Heap` does.
 		uint64_t ResidentBytes = 0;
@@ -110,6 +121,21 @@ namespace client {
 		engine::render::GpuMemoryStatistics Gpu;
 		std::vector<engine::render::GpuMemoryTag> GpuTags;
 	};
+
+	// What the two memory graphs say of their figures, here and in Studio.
+	//
+	// @since v0.28
+	//@{
+	inline constexpr engine::ui::MemoryGraphText CPU_MEMORY_TEXT{
+		.Meaning = "The memory of this process that is in RAM now, by the system that asked for it.",
+		.Uncounted = "In RAM and in no figure here: code, stacks, the graphics driver, and what the\n"
+					 "allocator keeps for later. Outside a dev build, also all that has no size of its own.",
+	};
+	inline constexpr engine::ui::MemoryGraphText GPU_MEMORY_TEXT{
+		.Meaning = "Buffers and textures as they were asked for, by the system that asked.\n"
+				   "The driver sets some more aside, which it does not tell.",
+	};
+	//@}
 
 	// The panel and its ImGui context. The context is made on first open, so a
 	// client that never presses F9 pays nothing.
@@ -141,18 +167,34 @@ namespace client {
 		bool RecordsCpu() const {
 			return Open && CpuTabShown && !Paused;
 		}
+		// Whether the Updates tab is on show. Pausing holds the picture and counts on,
+		// because the profiler forgets everything when it is switched off.
+		bool RecordsUpdates() const {
+			return Open && UpdatesTabShown;
+		}
 		// Whether the GPU Heap tab wants per-tag rows.
 		bool GpuHeapPrecise() const {
 			return Open && GpuHeapTabShown && GpuHeapPreciseRows;
 		}
+
+		// The memory graph tabs. The client takes a reading when one says `Due`.
+		//@{
+		engine::ui::MemoryGraphPanel CpuMemory{CPU_MEMORY_TEXT};
+		engine::ui::MemoryGraphPanel GpuMemory{GPU_MEMORY_TEXT};
+		//@}
 
 		// Hands an SDL event to ImGui while open.
 		//
 		// @return `true` when ImGui wants it and the game should not see it.
 		bool ProcessEvent(const SDL_Event &event);
 
+		// Whether somebody is writing in one of its filters.
+		bool IsTypedIn() const;
+
 		// Builds this frame's window. Call once per frame before `Render`.
-		void Draw(const DebugPanelSample &sample);
+		//
+		// @return What was asked of the simulated network this frame.
+		NetworkPanelChoice Draw(const DebugPanelSample &sample);
 
 		// The host overlay to pass to `Renderer::Render`, or null while closed.
 		engine::render::FrameOverlayHook *Hook();
@@ -161,6 +203,9 @@ namespace client {
 		void Shutdown();
 
 	  private:
+		void DrawUpdates(const DebugPanelSample &shown);
+		void DrawMemoryGraph(engine::ui::MemoryGraphPanel &panel);
+
 		bool Open = false;
 		std::unique_ptr<engine::ui::Interface> Ui;
 
@@ -168,6 +213,7 @@ namespace client {
 		std::array<char, 64> SpanFilter{};
 		float MinimumMilliseconds = 0.0f;
 		int DepthLimit = 6;
+		bool CpuPreciseBreakdown = true;
 		bool Paused = false;
 		DebugPanelSample Held;
 		uint64_t LastDrawNanoseconds = 0;
@@ -176,6 +222,7 @@ namespace client {
 		bool CpuTabShown = false;
 		bool GpuTabShown = false;
 		bool GpuHeapTabShown = false;
+		bool UpdatesTabShown = false;
 
 		// GPU FrameGraph tab switches.
 		bool GpuEnabled = true;
@@ -183,6 +230,10 @@ namespace client {
 
 		// GPU Heap tab switch.
 		bool GpuHeapPreciseRows = false;
+
+		// Updates tab controls.
+		std::array<char, 64> UpdateFilter{};
+		bool OnlySuspectUpdates = false;
 
 		// CPU Heap tab control.
 		std::array<char, 64> ComponentFilter{};

@@ -30,16 +30,4 @@ namespace network {
 		}
 		return "?";
 	}
-
-	const char *Describe(Purpose purpose) {
-		switch (purpose) {
-		case Purpose::Game:
-			return "game";
-		case Purpose::Studio:
-			return "studio";
-		case Purpose::Content:
-			return "content";
-		}
-		return "?";
-	}
 }

@@ -50,6 +50,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace cdn {
@@ -93,6 +94,15 @@ namespace cdn {
 		const engine::assets::ContentHash &DictionaryHash() const {
 			return CodebookHash;
 		}
+
+		// What to call a group to a person: its first asset, and how many more it
+		// holds. A group is compressed as one stream, so no part of its cost
+		// belongs to one of them.
+		//
+		// @param bundle The group's root.
+		// @return `meshes/rock.amesh +31`, or the root in hex for an unknown one.
+		// @since v0.28
+		std::string NameOf(const engine::assets::ContentHash &bundle) const;
 
 	  private:
 		ContentRoot Directory;
@@ -139,12 +149,6 @@ namespace cdn {
 		// admitted against.
 		Refused,
 	};
-
-	// Returns a stable, human-readable name for a request state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(RequestState state);
 
 	// Where a bundle's uncompressed bytes come from.
 	//
@@ -326,6 +330,16 @@ namespace cdn {
 		// @param id The request to abandon.
 		// @return False for an unknown request or one already finished.
 		bool Cancel(RequestId id);
+
+		// Drops a request whatever its state, result included.
+		//
+		// `Take` ends a request that was served and nothing else ends one that
+		// was not. A caller that answers a refusal has to call this, or every
+		// bundle hash an unauthenticated peer makes up stays in the table.
+		//
+		// @param id The request to drop. An unknown one is ignored.
+		// @since v0.28
+		void Forget(RequestId id);
 
 		// Prepares outstanding requests, up to `PreparePerPump`.
 		//

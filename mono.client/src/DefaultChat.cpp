@@ -55,7 +55,46 @@ window.Name = 'Window'
 window.BackgroundColor3 = Color3.new(0, 0, 0)
 window.BackgroundTransparency = 1
 window.BorderSizePixel = 0
+window.Visible = false
 window.Parent = screen
+
+-- Shows and hides the window, in the top bar's strip. Its picture is a speech bubble
+-- made of frames, so it needs no image and no font.
+local toggle = Instance.new('TextButton')
+toggle.Name = 'Toggle'
+toggle.Position = UDim2.new(0, 12, 0, 12)
+toggle.Size = UDim2.new(0, 36, 0, 36)
+toggle.BackgroundColor3 = Color3.new(0, 0, 0)
+toggle.BorderSizePixel = 0
+toggle.Text = ''
+toggle.Parent = screen
+
+local function shape(name, color, x, y, width, height, radius, parent)
+	local made = Instance.new('Frame')
+	made.Name = name
+	made.Position = UDim2.new(0, x, 0, y)
+	made.Size = UDim2.new(0, width, 0, height)
+	made.BackgroundColor3 = color
+	made.BorderSizePixel = 0
+	if radius > 0 then
+		local corner = Instance.new('UICorner')
+		corner.CornerRadius = UDim.new(0, radius)
+		corner.Parent = made
+	end
+	made.Parent = parent
+	return made
+end
+local round = Instance.new('UICorner')
+round.CornerRadius = UDim.new(0, 4)
+round.Parent = toggle
+shape('Tail', Color3.new(1, 1, 1), 12, 19, 7, 7, 0, toggle).Rotation = 45
+local bubble = shape('Bubble', Color3.new(1, 1, 1), 8, 9, 20, 14, 4, toggle)
+for index = 0, 2 do
+	shape('Dot' .. index + 1, Color3.new(0, 0, 0), 4 + index * 5, 6, 2, 2, 0, bubble)
+end
+-- Shown while the window is hidden and holds a message that came since.
+local unread = shape('Unread', Color3.new(1, 0.25, 0.25), 24, 5, 8, 8, 4, toggle)
+unread.Visible = false
 
 local tabs = Instance.new('Frame')
 tabs.Name = 'Channels'
@@ -239,11 +278,25 @@ local function rebuildTabs()
 	end
 end
 
+toggle.Activated:Connect(function() window.Visible = not window.Visible end)
+
+-- Tab and "/" show and hide the window too, so the button follows the window.
+local function followWindow()
+	toggle.BackgroundTransparency = if window.Visible then 0.3 else 0.7
+	if window.Visible then unread.Visible = false end
+	-- A hidden entry must not keep the keyboard.
+	if typing and not window.Visible then entry:ReleaseFocus() end
+end
+window:GetPropertyChangedSignal('Visible'):Connect(followWindow)
+followWindow()
+
 local function menuOpen() return GuiService ~= nil and GuiService.MenuIsOpen end
 
 -- `processed` is true for a key some other text box took.
 UserInputService.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.Slash and not processed and not typing and not menuOpen() then
+		-- Hidden until the player asks for it.
+		window.Visible = true
 		entry:CaptureFocus()
 	end
 end)
@@ -285,6 +338,7 @@ if GuiService then
 end
 
 ChatService.MessageReceived:Connect(function(message)
+	if not window.Visible then unread.Visible = true end
 	if message.Status == 'Success' then
 		push(message.Channel, message.SenderName .. ': ' .. message.Text, false)
 	else
@@ -339,7 +393,46 @@ window.Name = 'Window';
 window.BackgroundColor3 = Color3.new(0, 0, 0);
 window.BackgroundTransparency = 1;
 window.BorderSizePixel = 0;
+window.Visible = false;
 window.Parent = screen;
+
+// Shows and hides the window, in the top bar's strip. Its picture is a speech bubble
+// made of frames, so it needs no image and no font.
+const toggle = Instance.new('TextButton');
+toggle.Name = 'Toggle';
+toggle.Position = UDim2.new(0, 12, 0, 12);
+toggle.Size = UDim2.new(0, 36, 0, 36);
+toggle.BackgroundColor3 = Color3.new(0, 0, 0);
+toggle.BorderSizePixel = 0;
+toggle.Text = '';
+toggle.Parent = screen;
+
+function shape(name, color, x, y, width, height, radius, parent) {
+	const made = Instance.new('Frame');
+	made.Name = name;
+	made.Position = UDim2.new(0, x, 0, y);
+	made.Size = UDim2.new(0, width, 0, height);
+	made.BackgroundColor3 = color;
+	made.BorderSizePixel = 0;
+	if (radius > 0) {
+		const corner = Instance.new('UICorner');
+		corner.CornerRadius = UDim.new(0, radius);
+		corner.Parent = made;
+	}
+	made.Parent = parent;
+	return made;
+}
+const round = Instance.new('UICorner');
+round.CornerRadius = UDim.new(0, 4);
+round.Parent = toggle;
+shape('Tail', Color3.new(1, 1, 1), 12, 19, 7, 7, 0, toggle).Rotation = 45;
+const bubble = shape('Bubble', Color3.new(1, 1, 1), 8, 9, 20, 14, 4, toggle);
+for (let index = 0; index < 3; index++) {
+	shape('Dot' + (index + 1), Color3.new(0, 0, 0), 4 + index * 5, 6, 2, 2, 0, bubble);
+}
+// Shown while the window is hidden and holds a message that came since.
+const unread = shape('Unread', Color3.new(1, 0.25, 0.25), 24, 5, 8, 8, 4, toggle);
+unread.Visible = false;
 
 const tabs = Instance.new('Frame');
 tabs.Name = 'Channels';
@@ -509,11 +602,27 @@ function rebuildTabs() {
 	});
 }
 
+toggle.Activated.Connect(() => { window.Visible = !window.Visible; });
+
+// Tab and "/" show and hide the window too, so the button follows the window.
+function followWindow() {
+	toggle.BackgroundTransparency = window.Visible ? 0.3 : 0.7;
+	if (window.Visible) unread.Visible = false;
+	// A hidden entry must not keep the keyboard.
+	if (typing && !window.Visible) entry.ReleaseFocus();
+}
+window.GetPropertyChangedSignal('Visible').Connect(followWindow);
+followWindow();
+
 function menuOpen() { return GuiService !== null && GuiService.MenuIsOpen; }
 
 // `processed` is true for a key some other text box took.
 UserInputService.InputBegan.Connect((input, processed) => {
-	if (input.KeyCode.Name === 'Slash' && !processed && !typing && !menuOpen()) entry.CaptureFocus();
+	if (input.KeyCode.Name === 'Slash' && !processed && !typing && !menuOpen()) {
+		// Hidden until the player asks for it.
+		window.Visible = true;
+		entry.CaptureFocus();
+	}
 });
 
 entry.Focused.Connect(() => {
@@ -556,7 +665,10 @@ function lineOf(message) {
 		: 'Not sent (' + message.Status + '): ' + message.Text;
 }
 
-ChatService.MessageReceived.Connect((message) => push(message.Channel, lineOf(message), message.Status !== 'Success'));
+ChatService.MessageReceived.Connect((message) => {
+	if (!window.Visible) unread.Visible = true;
+	push(message.Channel, lineOf(message), message.Status !== 'Success');
+});
 ChatService.DescendantAdded.Connect(rebuildTabs);
 ChatService.DescendantRemoving.Connect(() => task.defer(rebuildTabs));
 

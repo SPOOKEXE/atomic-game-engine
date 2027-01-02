@@ -3,14 +3,17 @@
 #include "RayScene.hpp"
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -99,6 +102,7 @@ namespace engine::render {
 		if (held.RayPipeline == nullptr)
 			held.RayPipeline = state.LoadComputePipeline("geometry-rays.comp", 1, 7, 0, 1, GROUP, 1);
 		if (held.RayPipeline == nullptr || held.Sampler == nullptr) return {};
+		ENGINE_DELTA("render.raytrace.rays.queue");
 		RayScene &scene = Prepare(state, view, options);
 
 		RayBatch batch;
@@ -138,6 +142,7 @@ namespace engine::render {
 		}
 		// What the scene sends is recorded before it can refuse, so this command
 		// buffer is submitted either way.
+		SubmissionRange timing(state.Device, command, "gpu geometry rays");
 		const bool ready = command != nullptr && scene.Upload(state, command);
 		if (ready) {
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
@@ -165,6 +170,7 @@ namespace engine::render {
 			gpu::DownloadBuffer(copy, &source, &into, "geometry rays");
 			SDL_EndGPUCopyPass(copy);
 		}
+		timing.End();
 		if (command != nullptr) batch.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (sent != nullptr) gpu::ReleaseTransferBuffer(state.Device, sent);
 		if (!ready || batch.Fence == nullptr) {
@@ -172,7 +178,7 @@ namespace engine::render {
 			ReleaseBatch(state.Device, batch);
 			return {};
 		}
-		batch.Complete = scene.Complete();
+		batch.Complete = scene.Placed();
 		batch.Rows = scene.Identities();
 		batch.Ticket = ++held.LastTicket;
 		held.Batches.push_back(std::move(batch));
@@ -198,6 +204,8 @@ namespace engine::render {
 			batch.Results.assign(held->Count, {});
 			for (uint32_t index = 0; index < held->Count; ++index) {
 				const Answer &answer = answers[index];
+				const uint32_t steps = std::bit_cast<uint32_t>(answer.At.w);
+				batch.Results[index].Steps = steps;
 				if (answer.Where.x == 0 || answer.Where.y >= held->Rows->size()) continue;
 				batch.Results[index] = Describe(
 					held->Asked[index],
@@ -208,6 +216,7 @@ namespace engine::render {
 					{answer.At.y, answer.At.z},
 					glm::vec3(answer.Normal)
 				);
+				batch.Results[index].Steps = steps;
 			}
 			SDL_UnmapGPUTransferBuffer(State->Device, held->Readback);
 		}
@@ -238,7 +247,7 @@ namespace engine::render {
 		RayScene &scene = Prepare(state, view, options);
 		scene.ReadCutouts(state);
 		const auto rows = scene.Identities();
-		batch.Complete = scene.Complete();
+		batch.Complete = scene.Placed();
 		batch.Results.resize(rays.size());
 		for (size_t index = 0; index < rays.size(); ++index) {
 			const GeometryHit hit = scene.Geometry.Closest(rays[index], MaskOf(options));

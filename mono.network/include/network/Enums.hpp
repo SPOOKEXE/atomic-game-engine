@@ -119,10 +119,4 @@ namespace network {
 	// @param access The policy to name.
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(Access access);
-
-	// Returns a stable, human-readable name for a purpose.
-	//
-	// @param purpose The purpose to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(Purpose purpose);
 }

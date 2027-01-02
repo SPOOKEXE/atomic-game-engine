@@ -18,7 +18,6 @@
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/Replicated.hpp>
-#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -54,30 +53,14 @@ namespace client {
 				{"delivered_textures", ContentTextures},
 				{"camera", pose(view.CameraFrame)},
 				{"field_of_view", view.Camera.FieldOfViewRadians},
+				{"projection", engine::scene::Describe(view.Camera.Projection)},
+				{"orthographic_size", view.Camera.OrthographicSize},
 				{"near", view.Camera.NearPlane},
 				{"far", view.Camera.FarPlane},
 				{"eye_image", view.EyeImage != 0},
 				{"eye_rig", view.EyeRig},
 				{"instances", view.Instances.size()},
 			};
-			if (std::getenv("PORTAL_BODY_ROWS_DIAGNOSTIC") != nullptr) {
-				frame["eye_hidden_rows"] =
-					std::vector<uint32_t>(view.EyeHiddenRows.begin(), view.EyeHiddenRows.end());
-				json rows = json::array();
-				for (const auto &row : view.Instances)
-					rows.push_back({
-						{"source_world", std::string(row.SourceWorld.Text())},
-						{"mesh", std::string(row.Mesh.Text())},
-						{"content_owner", std::string(view.ContentOwnerOf(row.SourceWorld).Text())},
-						{"source", row.Source},
-						{"rig", row.Rig},
-						{"body_key", json::array({row.BodyKeyHigh, row.BodyKeyLow, row.BodyGeneration})},
-						{"variant", row.Variant},
-						{"position", vector(row.Frame.Position)},
-						{"tint", json::array({row.Tint.R, row.Tint.G, row.Tint.B})},
-					});
-				frame["draw_rows"] = std::move(rows);
-			}
 			const double portalCaptureNow = core::Clock::Seconds();
 			PortalCaptureCandidate approachCapture;
 			const PortalCopy *nearestCopy = NearestPortalCopy();
@@ -173,14 +156,18 @@ namespace client {
 				};
 			}
 			const auto pending = [](const std::unique_ptr<ContentSession> &content) {
-				return content ? content->Pending.size() + content->Issued.size() : size_t{0};
+				return content ? content->Pending.size() + content->Issued.size() +
+									 content->Decoding.Waiting() + content->Collision.Waiting()
+							   : size_t{0};
 			};
 			frame["pending_content"] =
 				pending(ContentState) + (PortalPrevious ? pending(PortalPrevious->Content) : 0) +
 				(PortalNext ? pending(PortalNext->Content) : 0) +
-				std::accumulate(PortalCopies.begin(), PortalCopies.end(), 0, [&](auto sum, const auto &copy) {
-					return sum + pending(copy->Content);
-				});
+				std::accumulate(
+					PortalCopies.begin(), PortalCopies.end(), size_t{0}, [&](auto sum, const auto &copy) {
+						return sum + pending(copy->Content);
+					}
+				);
 			if (PortalPrevious)
 				frame["retained_world"] = std::string(Universe_->NameOf(PortalPrevious->World).Text());
 			// Whether every world behind a wormhole mouth of the input world has been

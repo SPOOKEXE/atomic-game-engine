@@ -9,11 +9,11 @@
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -234,9 +234,9 @@ namespace engine::deform::detail {
 				break;
 			default:
 				// A hull, mesh or compound meets particles as its box.
-				// `physics::ClosestPointOn` on a 6 point hull took 2.3 us a call
-				// on `dev` (cloth-remake.md U6), over the 0.2 us a particle's
-				// substep can spend on one shape.
+				// `physics::ClosestPointOn` on a 6 point hull took 2.3 us a call on
+				// `dev`, over the 0.2 us a particle's substep can spend on one
+				// shape.
 				shape.Shape = ColliderShape::Box;
 				shape.Size = collider->Extent;
 				break;
@@ -252,7 +252,8 @@ namespace engine::deform::detail {
 						*collider,
 						*body,
 						store.Get<scene::PhysicsProperties>(entity),
-						scene::CollisionShapesOf(store)
+						scene::ColliderShapes(store),
+						entity
 					),
 					1e-6f
 				);

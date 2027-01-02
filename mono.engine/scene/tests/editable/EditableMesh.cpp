@@ -10,6 +10,7 @@
 
 #include <engine/core/Base64.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
@@ -434,6 +435,53 @@ TEST_CASE("a run-time mesh's collision follows what its colliders ask for", "[sc
 	CHECK(engine::scene::RefreshEditableMeshCollision(store) == 0);
 }
 
+TEST_CASE("worlds with one mesh hold its collision once until one edits it", "[scene][editablemesh]") {
+	engine::scene::RegisterSceneComponents();
+
+	Store server("editablemesh.collision.server"), client("editablemesh.collision.client");
+	(void)client.Create();
+	const auto shapeOf = [](Store &store, Entity mesh) {
+		return engine::scene::CollisionShapesOf(store)->FindMesh(EditableMeshContentName(store, mesh));
+	};
+	const Entity first = MakeQuad(server), second = MakeQuad(client), third = MakeQuad(client);
+	DemandMeshCollision(server, first, engine::scene::ShapeKind::Hull);
+	DemandMeshCollision(client, second, engine::scene::ShapeKind::Hull);
+	DemandMeshCollision(client, third);
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(server) == 1);
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(client) == 2);
+
+	const auto *shared = shapeOf(server, first);
+	REQUIRE(shared != nullptr);
+	CHECK(shapeOf(client, second) == shared);
+	CHECK(shapeOf(client, third) == shared);
+	const auto hullOf = [](Store &store, Entity mesh) {
+		return engine::scene::CollisionShapesOf(store)->FindHull(EditableMeshContentName(store, mesh));
+	};
+	REQUIRE(hullOf(server, first) != nullptr);
+	CHECK(hullOf(client, second) == hullOf(server, first));
+	CHECK(hullOf(client, third) == nullptr);
+
+	// The shared shape is the one a build of the arrays gives.
+	const EditableMesh *source = server.Get<EditableMesh>(first);
+	const auto alone = engine::collision::BuildTriangleMesh(source->Positions, source->Indices);
+	CHECK(shared->Vertices == alone.Vertices);
+	CHECK(shared->Indices == alone.Indices);
+	CHECK(shared->HierarchyTriangles == alone.HierarchyTriangles);
+
+	// An edit is of one world only, and the next one is made in the same place.
+	REQUIRE(SetVertexPosition(client, second, 0, Vector3{-9.0f, 0.0f, -9.0f}));
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(client) == 1);
+	const auto *own = shapeOf(client, second);
+	CHECK(own != shared);
+	CHECK(own->Vertices[0].X == -9.0f);
+	CHECK(shapeOf(server, first) == shared);
+	CHECK(shared->Vertices[0].X != -9.0f);
+	CHECK(shapeOf(client, third) == shared);
+	REQUIRE(SetVertexPosition(client, second, 0, Vector3{-8.0f, 0.0f, -8.0f}));
+	REQUIRE(engine::scene::RefreshEditableMeshCollision(client) == 1);
+	CHECK(shapeOf(client, second) == own);
+}
+
 TEST_CASE("a contact-only mesh collider is baked once a moving body comes near", "[scene][editablemesh]") {
 	engine::scene::RegisterSceneComponents();
 
@@ -628,6 +676,187 @@ TEST_CASE("saved geometry keeps alpha as transparency, opaque by default", "[sce
 	const Entity hiddenCopy = MakeEditableMesh(store);
 	REQUIRE(store.SetProperty(hiddenCopy, Name("Geometry"), &saved, sizeof(saved)));
 	CHECK(store.Get<EditableMesh>(hiddenCopy)->Alphas == std::vector<float>(3, 1.0f));
+}
+
+TEST_CASE("a mesh row is the words of its arrays, whatever it is written in", "[scene][editablemesh]") {
+	Store store("editablemesh.row");
+	const Entity made = MakeEditableMesh(store);
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<EditableMesh>());
+
+	// More vertices than one block holds, and not a whole number of blocks.
+	constexpr uint32_t VERTICES = 700;
+	EditableMesh mesh = *store.Get<EditableMesh>(made);
+	for (uint32_t vertex = 0; vertex < VERTICES; vertex++) {
+		const float at = static_cast<float>(vertex);
+		mesh.Positions.push_back({at, at + 0.25f, -at});
+		mesh.Normals.push_back({0.0f, at, 1.0f});
+		mesh.UVs.push_back({at * 0.5f, 1.0f - at});
+		mesh.Colours.push_back({at, 0.5f, 0.125f * at});
+		mesh.Alphas.push_back(1.0f / (1.0f + at));
+		mesh.Joints.push_back({1, 2, static_cast<uint16_t>(vertex), 4});
+		mesh.Weights.push_back({0.5f, at, 0.25f, 0.0f});
+		mesh.Attributes[1].push_back({at, 2.0f, 3.0f, -at});
+		mesh.Welds.push_back(VERTICES - 1 - vertex);
+		mesh.Indices.push_back((vertex * 7) % VERTICES);
+	}
+	mesh.Revision = 9;
+
+	// The format, a word at a time.
+	const auto words = [](const EditableMesh &from) {
+		engine::core::ByteWriter out;
+		const auto vertices = static_cast<uint32_t>(from.Positions.size());
+		const bool whole = !from.Normals.empty();
+		out.WriteUInt32(vertices);
+		for (uint32_t vertex = 0; vertex < vertices; vertex++) {
+			const Vector3 normal = whole ? from.Normals[vertex] : Vector3{0.0f, 1.0f, 0.0f};
+			const Vector2 uv = whole ? from.UVs[vertex] : Vector2{};
+			const Color3 colour = whole ? from.Colours[vertex] : Color3{1.0f, 1.0f, 1.0f};
+			for (const float word :
+				 {from.Positions[vertex].X,
+				  from.Positions[vertex].Y,
+				  from.Positions[vertex].Z,
+				  normal.X,
+				  normal.Y,
+				  normal.Z,
+				  uv.X,
+				  uv.Y,
+				  colour.R,
+				  colour.G,
+				  colour.B,
+				  whole ? from.Alphas[vertex] : 0.0f})
+				out.WriteFloat(word);
+		}
+		out.WriteUInt32(static_cast<uint32_t>(from.Indices.size()));
+		for (const uint32_t index : from.Indices)
+			out.WriteUInt32(index);
+		out.WriteString(engine::scene::EditablePackingFormatName(from.Packing.Format));
+		out.WriteUInt8(from.Packing.Attributes);
+		out.WriteFloat(from.Packing.Minimum);
+		out.WriteFloat(from.Packing.Maximum);
+		out.WriteUInt32(from.Packing.Revision);
+		out.WriteUInt32(from.Revision);
+		out.WriteUInt32(static_cast<uint32_t>(from.Joints.size()));
+		for (size_t vertex = 0; vertex < from.Joints.size(); vertex++) {
+			for (const uint16_t joint : from.Joints[vertex])
+				out.WriteUInt16(joint);
+			for (const float weight : from.Weights[vertex])
+				out.WriteFloat(weight);
+		}
+		for (const auto &channel : from.Attributes) {
+			out.WriteUInt32(static_cast<uint32_t>(channel.size()));
+			for (const auto &value : channel)
+				for (const float component : value)
+					out.WriteFloat(component);
+		}
+		out.WriteUInt32(static_cast<uint32_t>(from.Welds.size()));
+		for (const uint32_t weld : from.Welds)
+			out.WriteUInt32(weld);
+		return out.TakeBytes();
+	};
+
+	engine::core::ByteWriter row;
+	type.Write(row, &mesh, 1);
+	const std::vector<std::byte> written = row.TakeBytes();
+	REQUIRE(std::ranges::equal(written, words(mesh)));
+
+	EditableMesh back;
+	engine::core::ByteReader reader(written);
+	type.Read(reader, &back, 1);
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	CHECK(words(back) == written);
+
+	// A collision cell's mesh holds positions alone.
+	EditableMesh bare;
+	bare.Positions.assign(300, Vector3{1.0f, 2.0f, 3.0f});
+	bare.Indices = {0, 299, 7};
+	type.Write(row, &bare, 1);
+	CHECK(std::ranges::equal(row.Bytes(), words(bare)));
+
+	// An index or a weld past the last vertex is a corrupt row.
+	for (const bool weld : {false, true}) {
+		EditableMesh wrong = mesh;
+		(weld ? wrong.Welds : wrong.Indices).Edit().back() = VERTICES;
+		engine::core::ByteWriter bytes;
+		type.Write(bytes, &wrong, 1);
+		engine::core::ByteReader hostile(bytes.Bytes());
+		type.Read(hostile, &back, 1);
+		CHECK(hostile.Failed());
+	}
+}
+
+TEST_CASE("worlds that commit one prepared mesh hold it once, each its own row", "[scene][editablemesh]") {
+	Store first("editablemesh.shared-first"), second("editablemesh.shared-second");
+	const Entity one = MakeEditableMesh(first), other = MakeEditableMesh(second);
+	const engine::scene::PreparedEditableMesh prepared = PrepareEditableMesh(BatchTriangle(2.0f));
+	REQUIRE(engine::scene::CommitEditableMesh(first, one, prepared, 0) == EditableMeshCommit::Applied);
+	REQUIRE(engine::scene::CommitEditableMesh(second, other, prepared, 0) == EditableMeshCommit::Applied);
+	const EditableMesh &left = *first.Get<EditableMesh>(one), &right = *second.Get<EditableMesh>(other);
+	CHECK(left.Positions.SharesWith(right.Positions));
+	CHECK(left.Colours.SharesWith(right.Colours));
+	CHECK(left.Indices.SharesWith(right.Indices));
+
+	// Every way to edit a mesh in place leaves the other world's as it was.
+	const EditableMesh before = right;
+	const std::array<float, 9> stream{9, 8, 7, 6, 5, 4, 3, 2, 1};
+	REQUIRE(SetVertexPosition(first, one, 0, {5.0f, 6.0f, 7.0f}));
+	REQUIRE(SetVertexNormal(first, one, 1, {1.0f, 0.0f, 0.0f}));
+	REQUIRE(SetVertexUV(first, one, 2, {0.25f, 0.75f}));
+	REQUIRE(SetVertexColor(first, one, 0, {0.5f, 0.5f, 0.5f}, 0.5f));
+	REQUIRE(
+		engine::scene::SetEditableVertexStream(
+			first, one, engine::scene::EditableVertexStream::Position, std::as_bytes(std::span(stream)), 0, {}
+		)
+	);
+	REQUIRE(AddVertex(first, one, {}, {}, {}).has_value());
+	REQUIRE(AddTriangle(first, one, 0, 1, 3).has_value());
+	REQUIRE(RemoveTriangle(first, one, 0));
+	CHECK(left.Positions[0] == Vector3{9.0f, 8.0f, 7.0f});
+	CHECK(left.Positions.size() == 4);
+	CHECK(left.Indices == std::vector<uint32_t>{0, 1, 3});
+	CHECK(right.Positions == before.Positions);
+	CHECK(right.Normals == before.Normals);
+	CHECK(right.UVs == before.UVs);
+	CHECK(right.Colours == before.Colours);
+	CHECK(right.Alphas == before.Alphas);
+	CHECK(right.Indices == before.Indices);
+	CHECK(right.Positions.SharesWith(prepared.Geometry.Positions));
+	REQUIRE(ClearEditableMesh(second, other));
+	CHECK(right.Positions.empty());
+	CHECK(prepared.Geometry.Positions == before.Positions);
+}
+
+TEST_CASE("a mesh row makes no room for more than it holds", "[scene][editablemesh][hostile]") {
+	Store store("editablemesh.hostile-row");
+	const Entity mesh = MakeEditableMesh(store);
+	REQUIRE(ReplaceEditableMesh(store, mesh, BatchTriangle(2.0f)) == EditableMeshCommit::Applied);
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<EditableMesh>());
+	engine::core::ByteWriter writer;
+	type.Write(writer, store.Get<EditableMesh>(mesh), 1);
+
+	const auto read = [&](std::vector<std::byte> row, EditableMesh &out) {
+		engine::core::ByteReader reader(row);
+		type.Read(reader, &out, 1);
+		return !reader.Failed();
+	};
+	const std::vector<std::byte> sent = writer.TakeBytes();
+	EditableMesh whole;
+	REQUIRE(read(sent, whole));
+	CHECK(whole.Positions == store.Get<EditableMesh>(mesh)->Positions);
+	CHECK(whole.Indices == store.Get<EditableMesh>(mesh)->Indices);
+
+	// Three vertices of twelve numbers stand between the two counts.
+	constexpr size_t INDEX_COUNT_AT = 4 + 3 * 48;
+	for (const size_t at : {size_t{0}, INDEX_COUNT_AT}) {
+		std::vector<std::byte> row = sent;
+		engine::core::ByteWriter count;
+		count.WriteUInt32(1u << 20);
+		std::ranges::copy(count.Bytes(), row.begin() + static_cast<std::ptrdiff_t>(at));
+		EditableMesh out;
+		CHECK_FALSE(read(row, out));
+		CHECK(out.Positions.Read().capacity() <= 3);
+		CHECK(out.Indices.Read().capacity() <= 3);
+	}
 }
 
 namespace {

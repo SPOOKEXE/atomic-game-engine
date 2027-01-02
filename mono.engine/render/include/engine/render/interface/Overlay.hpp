@@ -39,8 +39,32 @@ namespace engine::render {
 		// @param height Height in pixels.
 		void Resize(int width, int height);
 
+		// A rectangle of the image, in pixels from the top-left.
+		struct Region {
+			// Left edge.
+			int X = 0;
+
+			// Top edge.
+			int Y = 0;
+
+			// Width. Zero for an empty region, which is what an image nobody has
+			// drawn on reports.
+			int Width = 0;
+
+			// Height. Zero for an empty region.
+			int Height = 0;
+		};
+
 		// Zeros every channel without changing the dimensions and marks the image clean.
-		void Clear();
+		//
+		// @param kept Left as it is. **The caller has to `Fill` all of it before the next
+		//             upload**, or what was there before stays on screen.
+		void Clear(Region kept);
+
+		// As above, for the whole image.
+		void Clear() {
+			Clear(Region{});
+		}
 
 		// Alpha-blends a filled rectangle. Clipped to the image, so a caller
 		// may draw off the edge without checking.
@@ -196,22 +220,6 @@ namespace engine::render {
 			DirtyLeft = DirtyRight = DirtyTop = DirtyBottom = 0;
 			ClearedSinceUpload = false;
 		}
-
-		// A rectangle of the image, in pixels from the top-left.
-		struct Region {
-			// Left edge.
-			int X = 0;
-
-			// Top edge.
-			int Y = 0;
-
-			// Width. Zero for an empty region, which is what an image nobody has
-			// drawn on reports.
-			int Width = 0;
-
-			// Height. Zero for an empty region.
-			int Height = 0;
-		};
 
 		// The part of the image the renderer has to send to the GPU.
 		//

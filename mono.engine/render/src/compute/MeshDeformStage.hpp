@@ -52,6 +52,8 @@ namespace engine::render {
 		// milliseconds of its latest timed solve.
 		uint32_t ClothParticles = 0;
 		double ClothDeviceMilliseconds = -1.0;
+		// Copies gathered before this frame that still wait for a frame with a part to draw.
+		uint32_t WaitingUploads = 0;
 	};
 
 	class MeshDeformStage {
@@ -75,6 +77,8 @@ namespace engine::render {
 
 		// The frame's deformed draw buffer, or null before any part was deformed.
 		SDL_GPUBuffer *DrawBuffer() const;
+		// How much of it the frame's parts fill.
+		uint32_t DrawBytes() const;
 
 		// Writes completed readbacks of `world` into its parts' `DeformReadback`
 		// and SkinContacts' `SkinContactState`.

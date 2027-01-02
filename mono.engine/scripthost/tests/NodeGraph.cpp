@@ -833,7 +833,7 @@ TEST_CASE(
 local NG = NodeGraph
 -- Catalogue: every kind, with its properties.
 local kinds = NG.ImageKinds()
-assert(#kinds == 22, `kinds {#kinds}`)
+assert(#kinds == 30, `kinds {#kinds}`)
 local blur
 for _, kind in kinds do
 	if kind.Id == "image.blur" then blur = kind end
@@ -943,6 +943,72 @@ assert(buffer.tostring((chained:ReadImage("image"))) == buffer.tostring(flippedP
 	}
 }
 
+TEST_CASE(
+	"a script projects a decal onto a mesh and draws it into an editable image",
+	"[scripthost][nodegraph][imagegraph]"
+) {
+	engine::scene::RegisterSceneClasses();
+	Store store("nodegraph_projection");
+	const auto runtime = Make(store, Language::Luau);
+	MustRun(*runtime, R"(
+-- A two unit panel facing +Z whose UVs cover the whole picture.
+local mesh = Instance.new("EditableMesh")
+mesh.Parent = workspace
+local corners = { { -1, 1, 0, 0 }, { -1, -1, 0, 1 }, { 1, -1, 1, 1 }, { 1, 1, 1, 0 } }
+local ids = {}
+for index, corner in corners do
+	ids[index] = mesh:AddVertex(Vector3.new(corner[1], corner[2], 0))
+	mesh:SetVertexNormal(ids[index], Vector3.new(0, 0, 1))
+	mesh:SetVertexUV(ids[index], Vector2.new(corner[3], corner[4]))
+end
+mesh:AddTriangle(ids[1], ids[2], ids[3])
+mesh:AddTriangle(ids[1], ids[3], ids[4])
+
+-- The decal: white, one unit wide, laid on the middle of the panel.
+local graph = NodeGraph.Graph.newImage()
+graph:SetPrecision("wide")
+local position = graph:AddNode("image.mesh_map", {
+	mesh = mesh.ContentId, map = "position", width = 64, height = 64, minimum = -2, maximum = 2,
+})
+local normal = graph:AddNode("image.mesh_map", { mesh = mesh.ContentId, map = "normal", width = 64, height = 64 })
+local base = graph:AddNode("image.solid", { width = 64, height = 64, colour = { X = 1, Y = 0, Z = 0, W = 1 } })
+local decal = graph:AddNode("image.solid", { width = 16, height = 16 })
+local laid = graph:AddNode("image.project", {
+	shape = "planar", minimum = -2, maximum = 2, size_x = 1, size_y = 1, facing = 0.3,
+})
+graph:Link(decal, "Image", laid, "Image")
+graph:Link(position, "Image", laid, "Position")
+graph:Link(normal, "Image", laid, "Normal")
+local painted = graph:AddNode("image.blend")
+graph:Link(base, "Image", painted, "Background")
+graph:Link(laid, "Image", painted, "Foreground")
+graph:SetOutput("ColorMap", painted)
+
+local pixels, width, height = graph:ReadImage("ColorMap")
+local image = Instance.new("EditableImage")
+image.Parent = workspace
+assert(image:Resize(width, height) and image:FromBuffer(pixels), "the picture is accepted")
+local material = Instance.new("Material")
+material.ColorMap = image.ContentId
+material.Parent = workspace
+assert(string.find(material.ColorMap, "editable-image://", 1, true) == 1, material.ColorMap)
+
+local back = image:ToBuffer()
+local function green(x: number, y: number): number
+	return buffer.readu8(back, (y * width + x) * 4 + 1)
+end
+assert(green(32, 32) == 255 and green(18, 32) == 255 and green(32, 45) == 255, "the decal covers the middle")
+assert(green(12, 32) == 0 and green(32, 52) == 0 and green(1, 1) == 0, "and stops at its edge")
+
+-- The same document runs on the GPU when an ImageGraph holds it.
+local live = Instance.new("ImageGraph")
+live.InstanceKey = "decal"
+live.Parent = workspace
+graph:CommitTo(live)
+assert(buffer.tostring(live:ReadImage("ColorMap")) == buffer.tostring(pixels))
+)");
+}
+
 TEST_CASE("JavaScript builds and steps an image graph like Luau", "[scripthost][nodegraph][imagegraph]") {
 	engine::scene::RegisterSceneClasses();
 	Store store("nodegraph_image_js");
@@ -954,7 +1020,7 @@ const invert = g.AddNode("image.invert");
 g.Link(noise, "Image", invert, "Image");
 g.SetOutput("image", invert);
 g.Bind(noise, "seed", "seed");
-if (NodeGraph.ImageKinds().length !== 22) throw new Error("kinds");
+if (NodeGraph.ImageKinds().length !== 30) throw new Error("kinds");
 const run = g.BeginImage("image");
 let progress = run.Step(1);
 if (progress.Done !== 1 || progress.Finished) throw new Error("one step");
@@ -970,5 +1036,48 @@ g.ClearCache();
 let gone = false;
 try { run.Progress(); } catch (error) { gone = true; }
 if (!gone) throw new Error("ClearCache drops runs");
+)");
+}
+
+TEST_CASE("a graph of graphs is counted and not only measured deep", "[scripthost][nodegraph][imagegraph]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("nodegraph_image_nested");
+	const auto runtime = Make(store, Language::Luau);
+	// Every level reads the next one four times over, so each multiplies the work.
+	MustRun(*runtime, R"(
+local NG = NodeGraph
+local function level(key, below)
+	local g = NG.Graph.newImage()
+	local out
+	if below then
+		out = g:AddNode("image.source", { path = `imagegraph-instance://{below}#out` })
+		for _ = 2, 4 do
+			local again = g:AddNode("image.source", { path = `imagegraph-instance://{below}#out` })
+			local blend = g:AddNode("image.blend")
+			local ports = {}
+			for _, kind in NG.ImageKinds() do
+				if kind.Id == "image.blend" then ports = kind.Inputs end
+			end
+			g:Link(out, "Image", blend, ports[1].Name)
+			g:Link(again, "Image", blend, ports[2].Name)
+			out = blend
+		end
+	else
+		out = g:AddNode("image.solid", { width = 2, height = 2 })
+	end
+	g:SetOutput("out", out)
+	local image = Instance.new("ImageGraph")
+	image.InstanceKey = key
+	image:SetGraphDocument(g:ToImageDocument())
+	image.Parent = workspace
+	return image
+end
+level("a")
+level("b", "a")
+level("c", "b")
+local three = level("d", "c")
+local four = level("e", "d")
+assert(buffer.len(three:ReadImage("out")) == 16, "84 graphs")
+assert(four:ReadImage("out") == nil, "340 graphs")
 )");
 }

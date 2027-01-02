@@ -1,4 +1,4 @@
-// The particle demo's fox stage ships its atlas with the examples rather than
+// The particle demo's fox stage ships its sheets with the engine rather than
 // relying on a developer-local content store. Exercise that normal client path
 // on a device and inspect the captured sprite colours in every playback bay:
 // the four bays each fill a quarter of the demo camera's width, and nothing else
@@ -49,7 +49,7 @@ namespace {
 }
 
 TEST_CASE(
-	"the packaged particle flipbook renders nonrectangular fox sprites without a content source",
+	"the shipped particle flipbooks render nonrectangular fox sprites without a content source",
 	"[client][gpu][particles][flipbook][.]"
 ) {
 	const std::filesystem::path root = core::Paths::Base() / "particle-flipbook-render";
@@ -58,9 +58,8 @@ TEST_CASE(
 
 	// The demo as shipped, with the chat bar off: the capture shows the screen
 	// interface, and the bar would cover the sprites.
-	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/scripts";
-	const auto camera = std::filesystem::path("client/DemoCameras/Particles.client.luau");
-	std::filesystem::create_directories((root / camera).parent_path());
+	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/Particles";
+	const auto camera = std::filesystem::path("Particles.client.luau");
 	std::filesystem::copy_file(scripts / "Particles.luau", root / "Particles.luau");
 	std::filesystem::copy_file(scripts / camera, root / camera);
 	std::ofstream(root / camera, std::ios::app) << R"(
@@ -79,8 +78,8 @@ end)
 	options.Uncapped = true;
 	options.ScriptPath = (root / "Particles.luau").string();
 	options.CaptureSequence = root;
-	// The atlas must resolve from the staged example tree. No local or remote
-	// content source participates in this capture.
+	// The sheets must resolve from the files beside the program. No local or
+	// remote content source participates in this capture.
 	options.ContentSources.clear();
 	client::Client client;
 	REQUIRE(client.Initialise(options));

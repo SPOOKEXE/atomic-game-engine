@@ -5,10 +5,13 @@
 
 #include <engine/control/DataScriptPackage.hpp>
 #include <engine/control/features/DataScene.hpp>
+#include <engine/control/features/Network.hpp>
 #include <engine/control/features/PhysicsObservation.hpp>
 #include <engine/control/features/ReplicationObservation.hpp>
 #include <engine/control/features/Script.hpp>
 #include <engine/control/features/Universe.hpp>
+#include <engine/control/features/UpdateCounts.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
 #include <engine/scripthost/Runtime.hpp>
 
@@ -75,7 +78,7 @@ namespace server {
 	}
 
 	void Server::ConfigureControlHooks() {
-		BuiltinControlHooks.resize(8);
+		BuiltinControlHooks.resize(9);
 		std::vector<ControlHookManifestEntry> manifest;
 		manifest.reserve(16);
 		const auto builtin =
@@ -106,6 +109,12 @@ namespace server {
 		});
 		builtin(7, "discovery", [this](engine::control::HookRegistration &) {
 			ControlSurface.AddDiscoveryTools();
+		});
+		// The loop switches the profiler on after this tick, when it sees the flag.
+		builtin(8, "updates", [this](engine::control::HookRegistration &) {
+			ControlSurface.Add(engine::control::UpdateCountsTool({.Unit = "tick", .Collect = [this] {
+																	  UpdatesAsked = true;
+																  }}));
 		});
 
 		const ServerProductControlHookContext productContext{.Host = *this, .Surface = ControlSurface};
@@ -145,6 +154,43 @@ namespace server {
 					 );
 				 },
 				 &ReplicationObservationControlHook}
+			);
+		}
+
+		if (Replication != nullptr) {
+			manifest.push_back(
+				{{.Id = "server.network",
+				  .Revision = "v1",
+				  .Purpose = "Connections of the listening server, and the network it simulates.",
+				  .Dependencies = {},
+				  .Limits = {{"samples", engine::replication::LinkHistory::MAXIMUM_SAMPLES}}},
+				 [this](engine::control::HookRegistration &) {
+					 const auto conditions = [this] { return engine::net::ConditionsOf(Socket.get()); };
+					 engine::control::AddNetworkTools(
+						 ControlSurface,
+						 {.History = [this] { return &LinkRecord; },
+						  .Clients =
+							  [this] {
+								  return Replication == nullptr
+											 ? std::vector<engine::replication::Listener::ClientLink>{}
+											 : Replication->Links();
+							  },
+						  .Network = [this]() -> const engine::net::NetworkSetup & {
+							  return Settings.Network;
+						  },
+						  .Change =
+							  [this, conditions](const engine::net::NetworkProfile &to) {
+								  Settings.Network.Profile = to;
+								  if (auto *link = conditions())
+									  link->SetProfile(to, engine::net::LinkEnd::Server);
+							  },
+						  .Interrupt =
+							  [conditions](double seconds) {
+								  if (auto *link = conditions()) link->Interrupt(seconds);
+							  }}
+					 );
+				 },
+				 &NetworkControlHook}
 			);
 		}
 
@@ -275,6 +321,7 @@ namespace server {
 			FactorySceneControlHook.Close();
 			FactoryLifecycleControlHook.Close();
 			ReplicationObservationControlHook.Close();
+			NetworkControlHook.Close();
 			ProductControlHook.Close();
 			for (auto hook = BuiltinControlHooks.rbegin(); hook != BuiltinControlHooks.rend(); ++hook)
 				hook->Close();

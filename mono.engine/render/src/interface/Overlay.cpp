@@ -2,7 +2,7 @@
 #include <engine/render/interface/Overlay.hpp>
 
 #include <algorithm>
-#include <cctype>
+#include <array>
 #include <cstring>
 
 namespace engine::render {
@@ -27,7 +27,7 @@ namespace engine::render {
 		ClearedSinceUpload = false;
 	}
 
-	void OverlayImage::Clear() {
+	void OverlayImage::Clear(Region kept) {
 		// Clearing a clean image is nothing - the buffer is already zero - and
 		// it must stay nothing, because the region below is what still has to
 		// reach the GPU.
@@ -84,14 +84,24 @@ namespace engine::render {
 			}
 		}
 
-		const size_t stride = static_cast<size_t>(Width) * BYTES_PER_PIXEL;
-		const size_t run = static_cast<size_t>(right - left) * BYTES_PER_PIXEL;
+		// The kept part of a row, inside what is cleared.
+		const int keptLeft = std::clamp(kept.X, left, right);
+		const int keptRight = std::clamp(kept.X + kept.Width, keptLeft, right);
 
 		ENGINE_PROFILE_CAT("overlay clear pixels", core::ProfileCategory::Render);
+		const auto zero = [this](int row, int from, int to) {
+			uint8_t *const first = Pixels.data() + (static_cast<size_t>(row) * static_cast<size_t>(Width) +
+													static_cast<size_t>(from)) *
+													   BYTES_PER_PIXEL;
+			std::memset(first, 0, static_cast<size_t>(to - from) * BYTES_PER_PIXEL);
+		};
 		for (int row = top; row < bottom; row++) {
-			uint8_t *start = Pixels.data() + static_cast<size_t>(row) * stride +
-							 static_cast<size_t>(left) * BYTES_PER_PIXEL;
-			std::fill(start, start + run, static_cast<uint8_t>(0));
+			if (row < kept.Y || row >= kept.Y + kept.Height) {
+				zero(row, left, right);
+				continue;
+			}
+			zero(row, left, keptLeft);
+			zero(row, keptRight, right);
 		}
 
 		// The uploaded region is left exactly as it was. It records what the GPU
@@ -262,37 +272,38 @@ namespace engine::render {
 		}
 
 		ENGINE_PROFILE_CAT("overlay blend alpha", core::ProfileCategory::Render);
+
+		// Source-over into premultiplied storage. The source channels are straight, so
+		// multiplying them here converts them, and the alpha is blended like a channel of 255.
+		// **All four round the same way**, or one could land above the alpha that carries it,
+		// which the device's `ONE / ONE_MINUS_SRC_ALPHA` reads as more colour than coverage.
+		//
+		// `(sum + sum / 256) / 256`, with 128 in the sum, is the nearest whole number to a
+		// 255th of it for every sum there is, up to 255 * 255. It fits in 16 bits and divides by
+		// nothing, so a compiler does many at once: the stripes and tracks behind a panel's
+		// rows are most of a million pixels.
+		constexpr size_t LANES = 16;
+		static_assert(LANES % BYTES_PER_PIXEL == 0);
+		std::array<uint16_t, LANES> added{};
+		const std::array<uint32_t, BYTES_PER_PIXEL> straight{red, green, blue, 255};
+		for (size_t lane = 0; lane < LANES; lane++)
+			added[lane] = static_cast<uint16_t>(straight[lane % BYTES_PER_PIXEL] * source + 128);
+		const auto over = [&added, inverse](uint8_t under, size_t lane) {
+			const auto sum = static_cast<uint16_t>(added[lane] + under * inverse);
+			return static_cast<uint8_t>((sum + (sum >> 8)) >> 8);
+		};
+
+		const size_t bytes = static_cast<size_t>(right - left) * BYTES_PER_PIXEL;
 		for (int row = top; row < bottom; row++) {
-			uint8_t *pixel = Pixels.data() + (static_cast<size_t>(row) * static_cast<size_t>(Width) +
-											  static_cast<size_t>(left)) *
-												 BYTES_PER_PIXEL;
-
-			for (int column = left; column < right; column++) {
-				// Source-over into premultiplied storage. The source channels are
-				// straight; multiplying them here converts them while blending. The
-				// +127 rounds rather than truncates;
-				// without it, text drawn at low alpha drifts darker every time
-				// something is layered on top of it.
-				pixel[0] = static_cast<uint8_t>((red * source + pixel[0] * inverse + 127) / 255);
-				pixel[1] = static_cast<uint8_t>((green * source + pixel[1] * inverse + 127) / 255);
-				pixel[2] = static_cast<uint8_t>((blue * source + pixel[2] * inverse + 127) / 255);
-
-				// **The same rounding as the three above, and that is the whole
-				// point of writing it in this shape.** Alpha used to be
-				// `source + pixel[3] * inverse / 255`, which truncates where the
-				// colours round - so the two could land a step apart and produce
-				// a channel larger than the alpha carrying it. Premultiplied
-				// storage has no such pixel: `(R=100, A=100)` under red at alpha
-				// 128 came out `R=178, A=177`, which the GPU's
-				// `ONE / ONE_MINUS_SRC_ALPHA` blend reads as slightly more red
-				// than the coverage allows.
-				//
-				// A source alpha of 255 is the store above, so the largest value
-				// reachable here is `(254*255 + 255*1 + 127) / 255`, which is
-				// 255. There is nothing left for a clamp to catch.
-				pixel[3] = static_cast<uint8_t>((source * 255u + pixel[3] * inverse + 127) / 255);
-				pixel += BYTES_PER_PIXEL;
-			}
+			uint8_t *const pixels = Pixels.data() + (static_cast<size_t>(row) * static_cast<size_t>(Width) +
+													 static_cast<size_t>(left)) *
+														BYTES_PER_PIXEL;
+			size_t at = 0;
+			for (; at + LANES <= bytes; at += LANES)
+				for (size_t lane = 0; lane < LANES; lane++)
+					pixels[at + lane] = over(pixels[at + lane], lane);
+			for (size_t lane = 0; at < bytes; at++, lane++)
+				pixels[at] = over(pixels[at], lane);
 		}
 	}
 }

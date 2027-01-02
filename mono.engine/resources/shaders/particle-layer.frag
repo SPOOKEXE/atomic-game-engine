@@ -33,6 +33,7 @@ layout(set = 3, binding = 0) uniform Material {
 #include "medium-lighting.glsl"
 #include "surface-effect.glsl"
 #include "content-hook.glsl"
+#include "fog.glsl"
 
 layout(location = 0) out vec4 outColour;
 
@@ -47,13 +48,17 @@ void main() {
 		float radius = length(inTexCoord - vec2(0.5)) * 2.0;
 		result.a *= 1.0 - smoothstep(0.42, 1.0, radius);
 	}
-	result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
+#ifndef CONTENT_HOOK
+	// Most of a soft picture is empty, and lamps are dear. What follows adds no coverage.
+	if (result.a < 0.001) discard;
+#endif
+	if (material.Flags.z > 0.0)
+		result.rgb *= mix(vec3(1.0), material.Illumination.rgb + MediumLocalLight(inWorldPosition), material.Flags.z);
 	result = ApplyContentHook(
 		result, inTexCoord, inWorldPosition, normalize(inWorldPosition - material.Eye.xyz), material.Fog.w
 	);
 
-	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
-	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);
+	float fog = FogShare(material.Fog.xy, distance(inWorldPosition, material.Eye.xyz));
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
 	result.rgb = ContentGrade(result.rgb, gl_FragCoord.xy, material.Fog.z, material.Fog.w);
 

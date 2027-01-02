@@ -5,6 +5,7 @@
 
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/NodeCanvas.hpp>
+#include <engine/gui/ShapeGeometry.hpp>
 #include <engine/gui/ShapedText.hpp>
 
 #include <algorithm>
@@ -383,7 +384,6 @@ namespace engine::gui::detail {
 				if (const NodeCanvasNode *node = store.Get<NodeCanvasNode>(child)) {
 					if (node->Id.IsValid() && !Nodes.contains(node->Id)) {
 						NodeEntry &entry = Nodes[node->Id];
-						entry.Node = child;
 						store.EachChild(child, [&](Entity grandchild) {
 							if (const NodeCanvasPort *port = store.Get<NodeCanvasPort>(grandchild)) {
 								entry.Ports.push_back({port->Id, port->Direction, grandchild});
@@ -397,11 +397,6 @@ namespace engine::gui::detail {
 				}
 			});
 		}
-	}
-
-	Entity NodeCanvasIndex::Node(core::Name id) const {
-		const auto found = Nodes.find(id);
-		return found != Nodes.end() ? found->second.Node : ecs::NULL_ENTITY;
 	}
 
 	Entity NodeCanvasIndex::Port(core::Name node, core::Name port, NodePortDirection direction) const {
@@ -469,29 +464,61 @@ namespace engine::gui::detail {
 		};
 
 		if (dots) {
-			for (float column = first(true);; column += 1.0f) {
-				const float x = at(true, column);
-				if (x > view.Clip.Max.X || out.Commands.size() >= limit) {
-					break;
+			// The indices along one axis that are on screen and `offset` past a multiple of `every`.
+			struct Span {
+				float First = 0.0f;
+				float Count = 0.0f;
+			};
+			const auto span = [&](bool vertical, float every, float offset) {
+				const float from = first(vertical);
+				const float clipMax = vertical ? view.Clip.Max.X : view.Clip.Max.Y;
+				const float start = from + std::fmod(std::fmod(offset - from, every) + every, every);
+				const float room = (clipMax - at(vertical, start)) / (minor * every);
+				return Span{start, room >= 0.0f ? std::floor(room) + 1.0f : 0.0f};
+			};
+			const auto marks = [&](float radius,
+								   float transparency,
+								   float columnEvery,
+								   float columnOffset,
+								   float rowEvery,
+								   float rowOffset) {
+				const Span columns = span(true, columnEvery, columnOffset);
+				const Span rows = span(false, rowEvery, rowOffset);
+				if (!(columns.Count > 0.0f) || !(rows.Count > 0.0f)) {
+					return;
 				}
-				for (float row = first(false);; row += 1.0f) {
-					const float y = at(false, row);
-					if (y > view.Clip.Max.Y || out.Commands.size() >= limit) {
-						break;
-					}
-					const bool major = isMajor(column) && isMajor(row);
-					if (!major && !showMinor) {
-						continue;
-					}
-					// Square, not rounded: at two pixels nobody sees the corners,
-					// and a square is four vertices of the interface mesh's
-					// 16-bit budget where a rounded one is dozens.
-					const float radius = major ? 1.3f : 0.9f;
-					mark.Bounds = Rect{Vector2{x - radius, y - radius}, Vector2{x + radius, y + radius}};
-					mark.Transparency = major ? majorClear : clear;
-					out.Commands.push_back(mark);
-				}
+				mark.Kind = DrawKind::Marks;
+				mark.Transparency = transparency;
+				// Square, not rounded: at two pixels nobody sees the corners.
+				mark.Thickness = radius * 2.0f;
+				mark.Tile = Vector2{minor * columnEvery, minor * rowEvery};
+				const Vector2 corner{at(true, columns.First) - radius, at(false, rows.First) - radius};
+				mark.Bounds = Rect{
+					corner,
+					corner + Vector2{
+								 mark.Tile.X * (columns.Count - 1.0f) + mark.Thickness,
+								 mark.Tile.Y * (rows.Count - 1.0f) + mark.Thickness,
+							 },
+				};
+				out.Commands.push_back(mark);
+			};
+			// Minor marks go too when there are more than a painter takes, so a
+			// very large canvas has a coarser grid and never half of one.
+			const float seen = span(true, 1.0f, 0.0f).Count * span(false, 1.0f, 0.0f).Count;
+			if (showMinor && seen <= static_cast<float>(MAXIMUM_MARKS)) {
+				// Every mark but the majors, in sets that have no mark in common.
+				constexpr float MINOR_RADIUS = 0.9f;
+				marks(MINOR_RADIUS, clear, 1.0f, 0.0f, 2.0f, 1.0f);
+				marks(MINOR_RADIUS, clear, 1.0f, 0.0f, 4.0f, 2.0f);
+				marks(MINOR_RADIUS, clear, 2.0f, 1.0f, 4.0f, 0.0f);
+				marks(MINOR_RADIUS, clear, 4.0f, 2.0f, 4.0f, 0.0f);
 			}
+			float every = MAJOR_EVERY;
+			while (span(true, every, 0.0f).Count * span(false, every, 0.0f).Count >
+				   static_cast<float>(MAXIMUM_MARKS)) {
+				every *= 2.0f;
+			}
+			marks(1.3f, majorClear, every, 0.0f, every, 0.0f);
 			return;
 		}
 
@@ -785,11 +812,11 @@ namespace engine::gui::detail {
 				for (const Vector2 &waypoint : waypointsAt) {
 					float nearest = std::numeric_limits<float>::max();
 					float at = 0.0f;
-					for (size_t index = 0; index < points.size(); index++) {
-						const float gap = Length(points[index] - waypoint);
+					for (size_t point = 0; point < points.size(); point++) {
+						const float gap = Length(points[point] - waypoint);
 						if (gap < nearest) {
 							nearest = gap;
-							at = lengths[index];
+							at = lengths[point];
 						}
 					}
 					stops.push_back(at);
@@ -798,10 +825,10 @@ namespace engine::gui::detail {
 				std::sort(stops.begin(), stops.end());
 				float middle = total * 0.5f;
 				float longest = -1.0f;
-				for (size_t index = 1; index < stops.size(); index++) {
-					if (stops[index] - stops[index - 1] > longest) {
-						longest = stops[index] - stops[index - 1];
-						middle = (stops[index] + stops[index - 1]) * 0.5f;
+				for (size_t stop = 1; stop < stops.size(); stop++) {
+					if (stops[stop] - stops[stop - 1] > longest) {
+						longest = stops[stop] - stops[stop - 1];
+						middle = (stops[stop] + stops[stop - 1]) * 0.5f;
 					}
 				}
 				InsertButton(

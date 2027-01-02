@@ -33,3 +33,11 @@
 **Avoid integer selectors:** `case 0:`, `case 1:` and `magic == 2` say nothing about what the value means, and a reordered table breaks them without a compiler error. Use an `enum class` for the values. Switch on the enum with every enumerator listed and no `default:`, so `-Wswitch` finds a missing case. Where an API wants an `int` (QuickJS `magic`, a C callback), pass `static_cast<int>(Enum::Name)`. Wire formats, file formats and hardware codes keep their numbers, but each number gets a named constant.
 
 **Finding them:** `just smellscan` (`mono.tools/smellscan`) reports string-comparison chains (`compare-chain`), integer `case` labels (`magic-switch`) and integer QuickJS magic rows (`magic-def`). It reads text, so treat each finding as a place to look. Parsers of external formats and tests are often correct as they are.
+
+## 5. Work Without a Change
+
+**Avoid doing again what nothing changed:** Code that runs in every frame or tick has to ask first whether its input is new. Keep the revision the result was built from and compare it. Walk the rows that changed (`EachChanged<const T>`, `TakeMembership`) instead of testing every row to find them. Do one batch over all worlds instead of one small job for each.
+
+**Avoid writing the same value again:** A write moves the component's version, so every reader does its work again. Compare first, then write through `GetMutableImmediate<T>`. A walk with a mutable `T &` counts as a write to every row, and readers such as replication compare all rows from then on.
+
+**Finding them:** `just updates ID` runs a demo and lists what it updated for nothing. `just updates-audit` reads the source for the same shapes, so treat each finding as a place to look. [`PROFILING.md`](PROFILING.md#what-is-updated-in-a-frame) has the marks, the verdicts and the ways out.

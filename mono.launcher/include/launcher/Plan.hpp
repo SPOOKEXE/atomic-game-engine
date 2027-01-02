@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <launcher/Catalogue.hpp>
 #include <launcher/Description.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -62,9 +63,6 @@ namespace launcher {
 
 	// A mode's form, as it currently stands.
 	struct Form {
-		// The mode this belongs to.
-		std::string ModeId;
-
 		// One row per declared option, in the order `Ordering` puts them, plus
 		// any extra rows added for a repeated option.
 		std::vector<FieldState> Options;
@@ -254,6 +252,29 @@ namespace launcher {
 	// @param row  The row to remove. Out of range does nothing.
 	// @return `true` when a row was actually removed.
 	bool RemoveRow(Form &form, size_t row);
+
+	// Turns the form's `game` row on and points it at a file.
+	//
+	// What opening the launcher on a game file does: the Play form arrives
+	// with the game already chosen, so a game folder needs nothing but a
+	// launcher and the file beside it.
+	//
+	// @param form The form to change.
+	// @param game The `.agame` or `.aworld` to play.
+	// @return `true` when the form declares a `game` option.
+	bool ApplyGame(Form &form, const std::filesystem::path &game);
+
+	// Resolves what a person opened the launcher on to one game file.
+	//
+	// A file is itself when it is an `.agame` or an `.aworld`. A folder is
+	// itself when it holds exactly one of those at its top level - the shape
+	// a shared game takes, world file and assets side by side. Anything
+	// else, including a folder with two games in it, resolves to nothing:
+	// guessing between two games is worse than asking.
+	//
+	// @param path The file or folder that was opened.
+	// @return The game file, or nothing.
+	std::optional<std::filesystem::path> ResolveGamePath(const std::filesystem::path &path);
 
 	// Puts several values into one option, adding rows for the extras.
 	//

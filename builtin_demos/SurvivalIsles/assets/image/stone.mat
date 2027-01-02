@@ -1,0 +1,8 @@
+# The face of one stone after another.
+colour = stone.imagegraph#colour
+normal = stone.imagegraph#normal
+packed_pbr = stone.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

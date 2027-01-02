@@ -762,11 +762,12 @@ namespace studio {
 		});
 
 		for (const Command &command : commands) {
-			// Procedural authority, rendering profile, attribute and physics table history are
+			// Procedural authority, rendering profile, attribute, physics table, plant and ground history are
 			// edits local to this editor and not part of the peer protocol.
 			if (command.Kind == CommandKind::ProceduralAuthority ||
 				command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute ||
-				command.Kind == CommandKind::WorldPhysics) {
+				command.Kind == CommandKind::WorldPhysics || command.Kind == CommandKind::Foliage ||
+				command.Kind == CommandKind::Terrain) {
 				continue;
 			}
 			if (!command.World.IsValid()) {
@@ -1046,7 +1047,7 @@ namespace studio {
 
 				if (record.Kind == CommandKind::Create) {
 					// Nothing to resolve: the subject does not exist here yet.
-					// A fresh id, which `ApplyForeign` binds to whatever the
+					// A fresh id, which applying binds to whatever the
 					// rebuild produces - so a later record naming the same
 					// instance resolves it by path and tracks the same entity.
 					command.Subject = log.Mint();

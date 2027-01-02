@@ -16,6 +16,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/render/View.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -67,6 +68,12 @@ namespace engine::render {
 		uint32_t Height = 0;
 		// The scene slot the eye's own view draws into.
 		size_t EyeSlot = 0;
+		// What the eye's frame allows doorways (`Renderer::RecursionOf`). A depth
+		// of one is the doors on screen, two those seen through them.
+		graph::RecursionSettings Recursion;
+		// The graph pictures draw with (`Renderer::InnerPipeline`), or invalid for
+		// the engine's.
+		core::Name Pipeline;
 	};
 
 	// One doorway as an eye looks into it.
@@ -89,6 +96,9 @@ namespace engine::render {
 		int32_t Top = 0;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
+		// The size the picture is drawn at, which is `Width` by `Height` at full scale.
+		uint32_t DrawnWidth = 0;
+		uint32_t DrawnHeight = 0;
 		// The doorway's own pixels in the eye's image.
 		uint64_t Pixels = 0;
 		// The far mouth's plane, which cuts the picture (`View::DoorwayPlane`).
@@ -104,6 +114,10 @@ namespace engine::render {
 	// through them, each doorway once, at its shallowest and then its largest.
 	// `held` gives the size a doorway's picture has now, or zeros, so a picture
 	// does not change size with every step.
+	//
+	// `DoorwayFrame::Recursion` bounds the list. Pictures are paid for in the
+	// order listed, so deeper ones go without first: one that does not fit the
+	// budget is drawn at half the size, up to three times, before it is left out.
 	//
 	// @return How many leading entries of `out` were written.
 	size_t PlanDoorways(
@@ -149,6 +163,8 @@ namespace engine::render {
 			uint64_t Image = 0;
 			uint32_t Width = 0;
 			uint32_t Height = 0;
+			uint32_t DrawnWidth = 0;
+			uint32_t DrawnHeight = 0;
 			// Zero until drawn.
 			uint64_t Revision = 0;
 			uint64_t DrawnFrame = 0;

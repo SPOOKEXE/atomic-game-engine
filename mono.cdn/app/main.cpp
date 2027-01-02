@@ -27,6 +27,7 @@
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/assets/Grant.hpp>
 #include <engine/assets/Signature.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Arguments.hpp>
@@ -36,6 +37,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/delivery/Source.hpp>
+#include <engine/net/Endpoint.hpp>
 
 #include <array>
 #include <cdn/Dashboard.hpp>
@@ -184,6 +186,11 @@ int main(int argc, char **argv) {
 	arguments.Value("inbox", "DIR", "Where uploads land (default: the store's raw/ beside --store)");
 	arguments.Flag(
 		"list-contents", "Answer GET /catalogue for whoever holds --ingest-key. Off unless asked for"
+	);
+	arguments.Flag(
+		"share-work",
+		"Answer GET /work, what processing each asset cost, for whoever holds --ingest-key. Off unless "
+		"asked for"
 	);
 	arguments.Value("upstream", "NAME=HOST:PORT", "An origin to forward a miss to. Repeatable");
 	arguments.Flag("allow-upstream", "Forward a miss to an upstream. Off unless asked for");
@@ -454,6 +461,14 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 
+	if (arguments.Has("share-work")) {
+		service.ShareWork = true;
+	}
+	if (service.ShareWork && service.Ingest.Key.empty()) {
+		ENGINE_ERROR("cdn: sharing what work cost needs an ingest key, because it names assets");
+		return 2;
+	}
+
 	// Read before the store is handed over, and read once: counting chunks
 	// walks every fan-out directory in the tree, which is a start-up cost and
 	// would be a per-redraw one.
@@ -518,6 +533,23 @@ int main(int argc, char **argv) {
 		settings.LocalFirst ? "on" : "off",
 		settings.AllowUpstream ? "on" : "off"
 	);
+
+	// What this origin is serving and where, once the socket is bound: the
+	// bound port is the one that was chosen, which may be an ephemeral one,
+	// and every local address is listed beside it so a client or a server
+	// has something to type. The grant key is the operator's own secret,
+	// printed to their terminal so it can be checked against the server's.
+	{
+		const engine::net::Endpoint bound = serving->Local();
+		ENGINE_INFO("cdn: serving {} on {}", storePath.string(), bound.Text());
+		for (const engine::net::Endpoint &address : engine::net::Endpoint::LocalAddresses()) {
+			engine::net::Endpoint reachable = address;
+			reachable.Port = bound.Port;
+			ENGINE_INFO("  connect: {}", reachable.Text());
+		}
+		ENGINE_INFO("  grant key: {}", grantText);
+		ENGINE_INFO("  ingest: {}", service.Ingest.Key.empty() ? "off" : "on");
+	}
 
 	// --- the distribution stream, when one was asked for ---------------------
 
@@ -609,7 +641,7 @@ int main(int argc, char **argv) {
 		// request, and a second thread would buy nothing but a place for two
 		// clocks to disagree.
 		if (presence) {
-			presence->Pump(serving->Local().Port, serving->Counters(), NowSeconds());
+			presence->Pump(serving->Local().Port, serving->Counters(), static_cast<double>(NowSeconds()));
 		}
 
 		// Beside the content pump rather than on a thread of its own: an
@@ -617,7 +649,7 @@ int main(int argc, char **argv) {
 		// table lookup, and a second thread would buy nothing but a place for
 		// two clocks to disagree.
 		if (stream) {
-			stream->Pump(NowSeconds());
+			stream->Pump(static_cast<double>(NowSeconds()));
 		}
 
 		if (dashboard) {
@@ -652,6 +684,9 @@ int main(int argc, char **argv) {
 
 			if (nowMilliseconds - drawnAtMilliseconds >= REDRAW_MILLISECONDS) {
 				drawnAtMilliseconds = nowMilliseconds;
+				engine::assets::WorkLog &work = engine::assets::WorkLog::Process();
+				work.ReadMemory();
+				dashboard->SampleWork(work.ReadLast(cdn::Dashboard::WORK_WINDOW_NANOSECONDS));
 				screen->Present(cdn::RenderFrame(*dashboard, view, size));
 			}
 		}

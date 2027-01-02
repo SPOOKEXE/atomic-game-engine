@@ -3,7 +3,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/parallel/Process.hpp>
 
-#define WIN32_LEAN_AND_MEAN
 #include <cstring>
 #include <cwchar>
 #include <string>
@@ -579,6 +578,13 @@ namespace engine::parallel {
 		if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) return 0;
 		return counters.WorkingSetSize;
 	}
+
+	ResidentKinds ReadResidentKinds() {
+		return {};
+	}
+
+	// The system does so by itself as blocks are freed.
+	void ReturnFreeMemory() {}
 
 	namespace {
 		// A handle to the parent `WatchParent` was given, or null.

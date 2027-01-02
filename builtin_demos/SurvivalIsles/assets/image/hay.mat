@@ -1,0 +1,8 @@
+# Dry stalks that lie every way but mostly down.
+colour = hay.imagegraph#colour
+normal = hay.imagegraph#normal
+packed_pbr = hay.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

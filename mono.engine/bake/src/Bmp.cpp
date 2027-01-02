@@ -1,5 +1,6 @@
 #include "Decoders.hpp"
 
+#include <engine/core/ImageLimits.hpp>
 #include <engine/core/Log.hpp>
 
 #include <cstdint>
@@ -79,7 +80,8 @@ namespace engine::bake {
 		const uint32_t height = topDown ? static_cast<uint32_t>(-static_cast<int64_t>(signedHeight))
 										: static_cast<uint32_t>(signedHeight);
 
-		if (width > assets::Texture::MAXIMUM_DIMENSION || height > assets::Texture::MAXIMUM_DIMENSION) {
+		if (width > assets::Texture::MAXIMUM_DIMENSION || height > assets::Texture::MAXIMUM_DIMENSION ||
+			static_cast<uint64_t>(width) * height > core::MAXIMUM_DECODED_IMAGE_PIXELS) {
 			failure = "bmp: dimensions past the ceiling";
 			return false;
 		}

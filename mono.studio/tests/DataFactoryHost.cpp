@@ -160,7 +160,7 @@ TEST_CASE("Studio factory tools omit unavailable render work", "[studio][data-fa
 	};
 	REQUIRE(host.Start(worlds, std::move(callbacks), detail));
 	engine::control::Surface surface("studio-test", "test");
-	host.InstallTools({.Surface = surface, .RendererReady = true});
+	host.InstallTools({.Surface = surface});
 
 	const auto has = [&surface](std::string_view name) {
 		return std::ranges::any_of(surface.Registered(), [name](const engine::control::Tool &tool) {
@@ -276,7 +276,7 @@ TEST_CASE(
 		CHECK(host.Session()->Inspect("episode").WorldVersion == created.WorldVersion);
 	}
 
-	SECTION("Studio factory runner advances only a resumed lifecycle world") {
+	SECTION("a universe tick advances only a resumed lifecycle world") {
 		engine::world::Universe worlds;
 		studio::DataFactoryHost host;
 		std::string detail;
@@ -284,11 +284,12 @@ TEST_CASE(
 
 		const auto created = host.Session()->CreateWorld(Request("episode", "create"));
 		REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
-		CHECK_FALSE(host.Tick(1.0F / 60.0F));
+		worlds.Tick(1.0F / 60.0F);
+		CHECK(host.Session()->Inspect("episode").Clock.Tick == created.Clock.Tick);
 
 		const auto resumed = host.Session()->Resume("episode", created.Clock.Tick);
 		REQUIRE(resumed.Status == engine::world::DataFactoryStatus::Ok);
-		CHECK(host.Tick(1.0F / 60.0F));
+		worlds.Tick(1.0F / 60.0F);
 		const auto live = host.Session()->Inspect("episode");
 		REQUIRE(live.Status == engine::world::DataFactoryStatus::Ok);
 		CHECK(live.Clock.Tick == created.Clock.Tick + 1);
@@ -297,7 +298,7 @@ TEST_CASE(
 			"episode", engine::world::DataFactoryPauseScope::AllSystems, live.Clock.Tick
 		);
 		REQUIRE(paused.Status == engine::world::DataFactoryStatus::Ok);
-		CHECK_FALSE(host.Tick(1.0F / 60.0F));
+		worlds.Tick(1.0F / 60.0F);
 		CHECK(host.Session()->Inspect("episode").Clock.Tick == live.Clock.Tick);
 	}
 
@@ -369,7 +370,7 @@ TEST_CASE(
 			studio::DataFactoryHost host;
 			std::string detail;
 			REQUIRE(host.Start(worlds, Callbacks(), detail));
-			host.InstallTools({.Surface = surface, .RendererReady = true});
+			host.InstallTools({.Surface = surface});
 			CHECK_FALSE(surface.Hooks().Active().empty());
 		}
 		CHECK(surface.Hooks().Active().empty());
@@ -439,7 +440,7 @@ TEST_CASE("Studio factory exposes fenced authored-affordance reads", "[studio][d
 	REQUIRE(host.Start(worlds, Callbacks(), detail));
 	engine::control::Surface surface("studio-test", "test");
 	engine::control::test::Install(surface, std::array{engine::control::test::Discovery()});
-	host.InstallTools({.Surface = surface, .RendererReady = true});
+	host.InstallTools({.Surface = surface});
 
 	const auto created = host.Session()->CreateWorld(Request("affordances", "create"));
 	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
@@ -577,7 +578,7 @@ TEST_CASE(
 	const auto created = host.Session()->CreateWorld(Request("studio-package", "create"));
 	REQUIRE(created.Status == engine::world::DataFactoryStatus::Ok);
 	engine::control::Surface surface("studio-test", "test");
-	host.InstallTools({.Surface = surface, .RendererReady = true});
+	host.InstallTools({.Surface = surface});
 
 	std::string failure;
 	const nlohmann::json busy = PackageTool(surface).Call(PackageRequest(created, "package-busy"), failure);

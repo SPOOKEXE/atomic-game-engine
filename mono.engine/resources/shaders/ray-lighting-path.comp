@@ -1,0 +1,8 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// `ray-lighting.glsl` for a whole path tracer's light.
+#define RAY_JOB JOB_PATH
+#define RAY_SPLIT
+#define RAY_CACHED
+#include "ray-lighting.glsl"

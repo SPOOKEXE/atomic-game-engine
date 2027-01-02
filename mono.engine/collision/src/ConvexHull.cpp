@@ -1,14 +1,17 @@
+#include "ExactHull.hpp"
+
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::collision {
@@ -36,9 +39,8 @@ namespace engine::collision {
 			core::Vector3 Normal;
 			float Offset = 0.0f;
 
-			// Whether this facet is still part of the hull. Facets are retired
-			// rather than erased, because every other facet is referred to by
-			// index and compacting the array would invalidate all of them.
+			// Whether the point that is being added leaves this facet in the hull. The
+			// others go before the next point, which is tested against every facet.
 			bool Live = true;
 		};
 
@@ -47,20 +49,9 @@ namespace engine::collision {
 			return facet.Normal.Dot(point) - facet.Offset;
 		}
 
-		// Builds a facet from three vertex indices, wound so that `interior`
-		// lies behind it.
-		//
-		// **The interior point is what fixes the winding, and it has to be a
-		// point strictly inside the seed tetrahedron.** Deriving the outward
-		// direction from the winding instead needs the winding to already be
-		// right, which is the thing being decided.
-		Facet MakeFacet(
-			std::span<const core::Vector3> points,
-			uint32_t first,
-			uint32_t second,
-			uint32_t third,
-			const core::Vector3 &interior
-		) {
+		// Builds a facet from three vertex indices, facing the way they wind.
+		Facet
+		MakeFacet(std::span<const core::Vector3> points, uint32_t first, uint32_t second, uint32_t third) {
 			Facet facet;
 			facet.Vertex[0] = first;
 			facet.Vertex[1] = second;
@@ -71,7 +62,24 @@ namespace engine::collision {
 			const core::Vector3 &c = points[third];
 			facet.Normal = (b - a).Cross(c - a).Unit();
 			facet.Offset = facet.Normal.Dot(a);
+			return facet;
+		}
 
+		// Builds a facet of the seed, wound so that `interior` lies behind it.
+		//
+		// **For the seed alone.** Its corners come in no winding, so a point
+		// strictly inside it has to fix one. A later facet gets its winding from the
+		// edge it hangs on, and turning that round would tear it off its neighbours:
+		// no edge would find its opposite again, and every later corner would add
+		// more facets than it removes.
+		Facet MakeSeedFacet(
+			std::span<const core::Vector3> points,
+			uint32_t first,
+			uint32_t second,
+			uint32_t third,
+			const core::Vector3 &interior
+		) {
+			Facet facet = MakeFacet(points, first, second, third);
 			if (facet.Normal.Dot(interior) > facet.Offset) {
 				facet.Normal = facet.Normal * -1.0f;
 				facet.Offset = -facet.Offset;
@@ -80,17 +88,32 @@ namespace engine::collision {
 			return facet;
 		}
 
+		// Whether directed edges follow each other round once, through all of them.
+		bool IsOneLoop(std::span<const std::pair<uint32_t, uint32_t>> edges) {
+			uint32_t at = edges.front().second;
+			for (size_t step = 1; step < edges.size(); step++) {
+				const auto next = std::find_if(edges.begin(), edges.end(), [at](const auto &edge) {
+					return edge.first == at;
+				});
+				if (next == edges.begin() || next == edges.end()) {
+					return false;
+				}
+				at = next->second;
+			}
+			return at == edges.front().first;
+		}
+
 		// Which cell of the weld grid a coordinate falls in.
 		//
 		// **Clamped rather than trusted to fit.** The input is finite, which is
 		// not the same as small: a coordinate of 1e38 divided by a weld of 1e-4
 		// is 1e42, and converting that to an integer is undefined behaviour
-		// rather than a large number. The clamp is monotone, so two coordinates
-		// that were within one cell of each other still are - which is the only
+		// rather than a large number. The clamp is monotone, so a coordinate
+		// between two others is in a cell between theirs - which is the only
 		// property the neighbour search needs.
-		int64_t CellOf(float value, double inverse) {
+		int64_t CellOf(double value, double inverse) {
 			constexpr double LIMIT = 4.0e18;
-			const double scaled = std::floor(static_cast<double>(value) * inverse);
+			const double scaled = std::floor(value * inverse);
 			return static_cast<int64_t>(std::clamp(scaled, -LIMIT, LIMIT));
 		}
 
@@ -104,17 +127,58 @@ namespace engine::collision {
 			}
 		};
 
-		struct CellHash {
-			size_t operator()(const Cell &cell) const noexcept {
-				// Three odd multipliers and a fold, which is enough separation
-				// for coordinates that are almost always small integers near
-				// each other - the case a plain xor collides hardest on.
-				const uint64_t mixed = static_cast<uint64_t>(cell.X) * 0x9E3779B97F4A7C15ull ^
-									   static_cast<uint64_t>(cell.Y) * 0xC2B2AE3D27D4EB4Full ^
-									   static_cast<uint64_t>(cell.Z) * 0x165667B19E3779F9ull;
-				return static_cast<size_t>(mixed ^ (mixed >> 29));
+		// Kept points by the cell they are in, chained through two flat arrays.
+		//
+		// Cells that share a bucket share its chain, and nobody asks which is which:
+		// a point within the weld distance is a duplicate whatever cell it is in.
+		class WeldGrid {
+		  public:
+			explicit WeldGrid(size_t points)
+				: Heads(std::bit_ceil(std::max<size_t>(points, 2)), NOBODY),
+				  Shift(64 - std::countr_zero(Heads.size())) {
+				Next.reserve(points);
 			}
+
+			// Whether a point of this cell, or of its bucket, is within the weld distance.
+			bool Holds(
+				const Cell &cell,
+				std::span<const core::Vector3> kept,
+				const core::Vector3 &point,
+				float squared
+			) const {
+				for (uint32_t at = Heads[BucketOf(cell)]; at != NOBODY; at = Next[at])
+					if ((kept[at] - point).MagnitudeSquared() <= squared) return true;
+				return false;
+			}
+
+			// Adds the point that is kept next.
+			void Add(const Cell &cell) {
+				uint32_t &head = Heads[BucketOf(cell)];
+				Next.push_back(std::exchange(head, static_cast<uint32_t>(Next.size())));
+			}
+
+		  private:
+			static constexpr uint32_t NOBODY = std::numeric_limits<uint32_t>::max();
+
+			// The high bits of a second product: a model on a grid of its own has cells
+			// that are all multiples of some power of two, whose low bits say nothing.
+			size_t BucketOf(const Cell &cell) const {
+				uint64_t mixed = static_cast<uint64_t>(cell.X) * 0x9E3779B97F4A7C15ull ^
+								 static_cast<uint64_t>(cell.Y) * 0xC2B2AE3D27D4EB4Full ^
+								 static_cast<uint64_t>(cell.Z) * 0x165667B19E3779F9ull;
+				mixed ^= mixed >> 32;
+				return static_cast<size_t>((mixed * 0x9E3779B97F4A7C15ull) >> Shift);
+			}
+
+			std::vector<uint32_t> Heads;
+			std::vector<uint32_t> Next;
+			int Shift;
 		};
+
+		// How many weld distances a cell of the weld grid is across. Wide enough that
+		// half the points along an axis look in one cell, and narrow enough that a model
+		// a few welds in size does not put all its points in one.
+		constexpr double WELD_CELL = 4.0;
 
 		// The input with non-finite points dropped and coincident ones welded.
 		//
@@ -131,9 +195,9 @@ namespace engine::collision {
 		// applies to the finished hull, not to the welded set - so a thirty
 		// thousand vertex character was four hundred and fifty million distance
 		// tests, measured at 111 ms in `release` inside the frame the mesh
-		// arrived in. Cells are exactly one weld across, so every point within
-		// the weld distance is in this point's cell or one of its twenty-six
-		// neighbours, and the answer is identical to the scan's: the test is an
+		// arrived in. Cells are `WELD_CELL` welds across, so what is within the weld
+		// distance is in this point's cell, or in the next one along an axis when the
+		// point is that close to its side. The answer is the scan's: the test is an
 		// existence test, so which candidate matches first cannot change it.
 		std::vector<core::Vector3> Distinct(std::span<const core::Vector3> points, float weld) {
 			ENGINE_PROFILE("collision hull weld");
@@ -176,14 +240,10 @@ namespace engine::collision {
 				return kept;
 			}
 
-			const double inverse = 1.0 / static_cast<double>(weld);
-			constexpr size_t noPoint = std::numeric_limits<size_t>::max();
-			std::unordered_map<Cell, size_t, CellHash> grid;
-			grid.reserve(points.size());
-			// Cell chains share one temporary buffer; matching is an existence
-			// test, so reversing members preserves the first kept representative.
-			std::vector<size_t> next;
-			next.reserve(points.size());
+			const double inverse = 1.0 / (WELD_CELL * static_cast<double>(weld));
+			// A little more than the weld, because the distance test rounds.
+			const double reach = 1.001 * static_cast<double>(weld);
+			WeldGrid grid(points.size());
 
 			for (const core::Vector3 &point : points) {
 				if (!Finite(point)) {
@@ -191,30 +251,30 @@ namespace engine::collision {
 					continue;
 				}
 
+				// Its own cell first, where the copies of a split vertex are.
 				const Cell home{CellOf(point.X, inverse), CellOf(point.Y, inverse), CellOf(point.Z, inverse)};
-
-				bool duplicate = false;
-				for (int64_t x = -1; x <= 1 && !duplicate; x++) {
-					for (int64_t y = -1; y <= 1 && !duplicate; y++) {
-						for (int64_t z = -1; z <= 1 && !duplicate; z++) {
-							const auto found = grid.find(Cell{home.X + x, home.Y + y, home.Z + z});
-							if (found == grid.end()) {
-								continue;
+				bool duplicate = grid.Holds(home, kept, point, squared);
+				if (!duplicate) {
+					const Cell low{
+						CellOf(point.X - reach, inverse),
+						CellOf(point.Y - reach, inverse),
+						CellOf(point.Z - reach, inverse),
+					};
+					const Cell high{
+						CellOf(point.X + reach, inverse),
+						CellOf(point.Y + reach, inverse),
+						CellOf(point.Z + reach, inverse),
+					};
+					for (int64_t x = low.X; x <= high.X && !duplicate; x++)
+						for (int64_t y = low.Y; y <= high.Y && !duplicate; y++)
+							for (int64_t z = low.Z; z <= high.Z && !duplicate; z++) {
+								const Cell cell{x, y, z};
+								duplicate = cell != home && grid.Holds(cell, kept, point, squared);
 							}
-							for (size_t index = found->second; index != noPoint; index = next[index]) {
-								if ((kept[index] - point).MagnitudeSquared() <= squared) {
-									duplicate = true;
-									break;
-								}
-							}
-						}
-					}
 				}
 
 				if (!duplicate) {
-					const auto cell = grid.try_emplace(home, noPoint).first;
-					next.push_back(cell->second);
-					cell->second = kept.size();
+					grid.Add(home);
 					kept.push_back(point);
 				}
 			}
@@ -344,7 +404,200 @@ namespace engine::collision {
 			return true;
 		}
 
-		// Turns the live facets into faces, merging ones that share a plane.
+		// How far a point may end outside a hull that took it in, in weld distances
+		// and as a share of the cloud's extent, whichever is more. Rounding stays
+		// far below both.
+		constexpr float LEAK_TOLERANCES = 10.0f;
+		constexpr float LEAK_SHARE = 0.001f;
+
+		// Whether every point up to `reached`, and every seed corner, is still behind
+		// every facet.
+		//
+		// A sliver can tilt without facing the inside. The hull it cuts off is closed
+		// and looks right, and only the points themselves tell.
+		bool HoldsPoints(
+			std::span<const core::Vector3> distinct,
+			size_t reached,
+			const uint32_t (&seed)[4],
+			float limit,
+			std::span<const Facet> facets
+		) {
+			ENGINE_PROFILE("collision hull check");
+			for (const Facet &facet : facets) {
+				for (const core::Vector3 &point : distinct.first(reached)) {
+					if (Above(facet, point) > limit) {
+						return false;
+					}
+				}
+				for (const uint32_t corner : seed) {
+					if (Above(facet, distinct[corner]) > limit) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		// Grows the seed tetrahedron by every point outside it, in input order.
+		//
+		// **Every facet hangs on a horizon edge and takes its winding from it**, so
+		// the hull stays closed and has two facets less than twice its corners. A
+		// plane that then faces the inside belongs to a sliver too thin for its
+		// normal to mean anything, and a horizon that is not one loop is what such a
+		// plane does to the test above it. Either one ends the build, and so does a
+		// finished hull that lost a point (`HoldsPoints`).
+		//
+		// @return How many corners were accepted, or 0 when a sliver ended it.
+		size_t ExpandInOrder(
+			std::span<const core::Vector3> distinct,
+			const uint32_t (&seed)[4],
+			float epsilon,
+			std::vector<Facet> &facets
+		) {
+			ENGINE_PROFILE("collision hull expand");
+			// The centroid of the seed is strictly inside it, and so inside every
+			// hull that grows from it.
+			const core::Vector3 interior =
+				(distinct[seed[0]] + distinct[seed[1]] + distinct[seed[2]] + distinct[seed[3]]) * 0.25f;
+
+			facets.push_back(MakeSeedFacet(distinct, seed[0], seed[1], seed[2], interior));
+			facets.push_back(MakeSeedFacet(distinct, seed[0], seed[1], seed[3], interior));
+			facets.push_back(MakeSeedFacet(distinct, seed[0], seed[2], seed[3], interior));
+			facets.push_back(MakeSeedFacet(distinct, seed[1], seed[2], seed[3], interior));
+
+			std::vector<bool> inside(distinct.size(), false);
+			for (uint32_t corner : seed) {
+				inside[corner] = true;
+			}
+
+			size_t corners = 4;
+			size_t reached = 0;
+			std::vector<uint32_t> visible;
+			std::vector<std::pair<uint32_t, uint32_t>> horizon;
+
+			// **Input order, so the hull is a function of the cloud.** Quickhull is
+			// usually written to take the furthest outside point next, which
+			// converges in fewer rounds and makes the result depend on a
+			// floating-point maximum - two builds of one cloud on two machines could
+			// then differ, which is the thing `just determinism` exists to prevent.
+			for (size_t index = 0; index < distinct.size(); index++) {
+				if (corners >= MAXIMUM_HULL_POINTS) {
+					break;
+				}
+				reached = index + 1;
+				if (inside[index]) {
+					continue;
+				}
+
+				const core::Vector3 &point = distinct[index];
+
+				visible.clear();
+				for (size_t facet = 0; facet < facets.size(); facet++) {
+					if (Above(facets[facet], point) > epsilon) {
+						visible.push_back(static_cast<uint32_t>(facet));
+					}
+				}
+				if (visible.empty()) {
+					continue;
+				}
+
+				// The horizon is the boundary of the visible region: the directed
+				// edges of visible facets whose opposite belongs to a facet that is
+				// not visible.
+				horizon.clear();
+				for (uint32_t facet : visible) {
+					for (int corner = 0; corner < 3; corner++) {
+						const uint32_t from = facets[facet].Vertex[corner];
+						const uint32_t to = facets[facet].Vertex[(corner + 1) % 3];
+
+						bool shared = false;
+						for (uint32_t other : visible) {
+							if (other == facet) {
+								continue;
+							}
+							for (int edge = 0; edge < 3; edge++) {
+								if (facets[other].Vertex[edge] == to &&
+									facets[other].Vertex[(edge + 1) % 3] == from) {
+									shared = true;
+									break;
+								}
+							}
+							if (shared) {
+								break;
+							}
+						}
+						if (!shared) {
+							horizon.emplace_back(from, to);
+						}
+					}
+				}
+
+				if (horizon.empty()) {
+					// Every facet saw the point, which means the point is not
+					// outside a closed hull at all - a plane test that disagreed
+					// with itself. Skipping it keeps the hull closed, which is the
+					// invariant everything below depends on.
+					ENGINE_WARN_EVERY(
+						1.0,
+						"point {} is outside all {} live facets at once; the plane test disagreed with "
+						"itself",
+						index,
+						visible.size()
+					);
+					continue;
+				}
+
+				if (!IsOneLoop(horizon)) {
+					return 0;
+				}
+				for (uint32_t facet : visible) {
+					facets[facet].Live = false;
+				}
+				for (const auto &edge : horizon) {
+					facets.push_back(
+						MakeFacet(distinct, edge.first, edge.second, static_cast<uint32_t>(index))
+					);
+					const Facet &made = facets.back();
+					if (made.Normal.Dot(interior) > made.Offset) {
+						return 0;
+					}
+				}
+				// In place, so the rest keep their order and the hull its bytes.
+				std::erase_if(facets, [](const Facet &facet) { return !facet.Live; });
+
+				inside[index] = true;
+				corners++;
+			}
+
+			const float extent = (distinct[seed[1]] - distinct[seed[0]]).Magnitude();
+			const float limit = std::max(epsilon * LEAK_TOLERANCES, extent * LEAK_SHARE);
+			return HoldsPoints(distinct, reached, seed, limit, facets) ? corners : 0;
+		}
+
+		// The facets of a cloud that made a sliver, built again from the start.
+		//
+		// **Not repaired in place.** Refusing the points that a sliver's plane spoils
+		// keeps the hull closed and can lose nearly all of the cloud, because such a
+		// plane sees every later point.
+		std::vector<Facet> ExactFacets(std::span<const core::Vector3> distinct, float epsilon) {
+			core::Metrics::Count("collision.hull.exact", 1);
+			std::vector<Facet> facets;
+			float furthest = 0.0f;
+			for (const ExactFacet &exact : BuildExactHull(distinct, epsilon, MAXIMUM_HULL_POINTS, furthest)) {
+				Facet &facet = facets.emplace_back();
+				std::copy(exact.Vertex.begin(), exact.Vertex.end(), facet.Vertex);
+				facet.Normal = exact.Normal;
+				facet.Offset = exact.Offset;
+			}
+			ENGINE_DEBUG(
+				"{} distinct points made a sliver; the exact hull leaves points up to {} outside",
+				distinct.size(),
+				furthest
+			);
+			return facets;
+		}
+
+		// Turns the facets into faces, merging ones that share a plane.
 		//
 		// **Merged by walking each face's boundary rather than by re-triangulating
 		// a point set.** A merged group's outline is the edges that appear once
@@ -376,7 +629,7 @@ namespace engine::collision {
 			};
 
 			for (size_t index = 0; index < facets.size(); index++) {
-				if (!facets[index].Live || taken[index]) {
+				if (taken[index]) {
 					continue;
 				}
 
@@ -388,7 +641,7 @@ namespace engine::collision {
 				taken[index] = true;
 
 				for (size_t other = index + 1; other < facets.size(); other++) {
-					if (!facets[other].Live || taken[other]) {
+					if (taken[other]) {
 						continue;
 					}
 					if (facets[other].Normal.Dot(facets[index].Normal) < 1.0f - tolerance) {
@@ -521,8 +774,16 @@ namespace engine::collision {
 			return hull;
 		}
 
+		std::vector<Facet> facets;
+		size_t corners = 0;
 		uint32_t seed[4] = {0, 0, 0, 0};
-		if (!SeedTetrahedron(distinct, epsilon, seed)) {
+		if (SeedTetrahedron(distinct, epsilon, seed)) {
+			corners = ExpandInOrder(distinct, seed, epsilon, facets);
+			if (corners == 0) {
+				facets = ExactFacets(distinct, epsilon);
+			}
+		}
+		if (facets.empty()) {
 			// Flat, straight or a single place. Every point is a corner, there
 			// are no faces, and every support query is still exact - which is
 			// the contract the header states rather than an excuse.
@@ -544,111 +805,7 @@ namespace engine::collision {
 			return hull;
 		}
 
-		// The seed tetrahedron. Its centroid is strictly inside it, which is
-		// what every facet's winding is fixed against.
-		const core::Vector3 interior =
-			(distinct[seed[0]] + distinct[seed[1]] + distinct[seed[2]] + distinct[seed[3]]) * 0.25f;
-
-		std::vector<Facet> facets;
-		facets.push_back(MakeFacet(distinct, seed[0], seed[1], seed[2], interior));
-		facets.push_back(MakeFacet(distinct, seed[0], seed[1], seed[3], interior));
-		facets.push_back(MakeFacet(distinct, seed[0], seed[2], seed[3], interior));
-		facets.push_back(MakeFacet(distinct, seed[1], seed[2], seed[3], interior));
-
-		std::vector<bool> inside(distinct.size(), false);
-		for (uint32_t corner : seed) {
-			inside[corner] = true;
-		}
-
-		size_t corners = 4;
-		std::vector<uint32_t> visible;
-		std::vector<std::pair<uint32_t, uint32_t>> horizon;
-
-		{
-			ENGINE_PROFILE("collision hull expand");
-			// **Input order, so the hull is a function of the cloud.** Quickhull is
-			// usually written to take the furthest outside point next, which
-			// converges in fewer rounds and makes the result depend on a
-			// floating-point maximum - two builds of one cloud on two machines could
-			// then differ, which is the thing `just determinism` exists to prevent.
-			for (size_t index = 0; index < distinct.size(); index++) {
-				if (inside[index] || corners >= MAXIMUM_HULL_POINTS) {
-					continue;
-				}
-
-				const core::Vector3 &point = distinct[index];
-
-				visible.clear();
-				for (size_t facet = 0; facet < facets.size(); facet++) {
-					if (facets[facet].Live && Above(facets[facet], point) > epsilon) {
-						visible.push_back(static_cast<uint32_t>(facet));
-					}
-				}
-				if (visible.empty()) {
-					continue;
-				}
-
-				// The horizon is the boundary of the visible region: the directed
-				// edges of visible facets whose opposite belongs to a facet that is
-				// not visible.
-				horizon.clear();
-				for (uint32_t facet : visible) {
-					for (int corner = 0; corner < 3; corner++) {
-						const uint32_t from = facets[facet].Vertex[corner];
-						const uint32_t to = facets[facet].Vertex[(corner + 1) % 3];
-
-						bool shared = false;
-						for (uint32_t other : visible) {
-							if (other == facet) {
-								continue;
-							}
-							for (int edge = 0; edge < 3; edge++) {
-								if (facets[other].Vertex[edge] == to &&
-									facets[other].Vertex[(edge + 1) % 3] == from) {
-									shared = true;
-									break;
-								}
-							}
-							if (shared) {
-								break;
-							}
-						}
-						if (!shared) {
-							horizon.emplace_back(from, to);
-						}
-					}
-				}
-
-				if (horizon.empty()) {
-					// Every facet saw the point, which means the point is not
-					// outside a closed hull at all - a plane test that disagreed
-					// with itself. Skipping it keeps the hull closed, which is the
-					// invariant everything below depends on.
-					ENGINE_WARN_EVERY(
-						1.0,
-						"point {} is outside all {} live facets at once; the plane test disagreed with "
-						"itself",
-						index,
-						visible.size()
-					);
-					continue;
-				}
-
-				for (uint32_t facet : visible) {
-					facets[facet].Live = false;
-				}
-				for (const auto &edge : horizon) {
-					facets.push_back(
-						MakeFacet(distinct, edge.first, edge.second, static_cast<uint32_t>(index), interior)
-					);
-				}
-
-				inside[index] = true;
-				corners++;
-			}
-		}
-
-		// The hull's points are the ones its live facets name, in first-use
+		// The hull's points are the ones its facets name, in first-use
 		// order - so the array is compact and the indices below refer to it
 		// rather than to the welded cloud.
 		std::vector<uint32_t> slotOf;
@@ -656,9 +813,6 @@ namespace engine::collision {
 			ENGINE_PROFILE("collision hull remap");
 			slotOf = std::vector<uint32_t>(distinct.size(), UINT32_MAX);
 			for (Facet &facet : facets) {
-				if (!facet.Live) {
-					continue;
-				}
 				for (uint32_t &corner : facet.Vertex) {
 					if (slotOf[corner] == UINT32_MAX) {
 						slotOf[corner] = static_cast<uint32_t>(hull.Points.size());
@@ -691,5 +845,35 @@ namespace engine::collision {
 			distinct.size()
 		);
 		return hull;
+	}
+
+	ConvexHull RefitHull(const ConvexHull &hull, const core::Vector3 &centre, const core::Vector3 &stretch) {
+		ConvexHull fitted = hull;
+		for (core::Vector3 &point : fitted.Points)
+			point = (point - centre) * stretch;
+		fitted.Bounds = core::AABB{
+			(hull.Bounds.Minimum - centre) * stretch,
+			(hull.Bounds.Maximum - centre) * stretch,
+		};
+		for (HullFace &face : fitted.Faces) {
+			// A normal is divided where a point is multiplied. In double, because a
+			// flat part divides by next to nothing.
+			const double x = double(face.Normal.X) / stretch.X;
+			const double y = double(face.Normal.Y) / stretch.Y;
+			const double z = double(face.Normal.Z) / stretch.Z;
+			const double length = std::sqrt(x * x + y * y + z * z);
+			if (length > 0.0 && std::isfinite(length))
+				face.Normal = core::Vector3{
+					static_cast<float>(x / length),
+					static_cast<float>(y / length),
+					static_cast<float>(z / length),
+				};
+			// The corner furthest out, so rounding leaves none of them outside.
+			face.Offset = -std::numeric_limits<float>::infinity();
+			for (uint32_t at = 0; at < face.IndexCount; at++)
+				face.Offset =
+					std::max(face.Offset, face.Normal.Dot(fitted.Points[fitted.Loops[face.FirstIndex + at]]));
+		}
+		return fitted;
 	}
 }

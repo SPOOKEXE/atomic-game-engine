@@ -31,6 +31,7 @@
 #include <engine/world/Bus.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -133,7 +134,22 @@ namespace engine::world {
 		// then a client runs only `ReplicatedFirst` scripts. Set by
 		// `replication::Replica`; runtime state, not saved.
 		bool Joined = false;
+
+		// The instances whose arrival is not over, ascending by id: some of their
+		// rows or their parent is still on the way. Written by
+		// `replication::Replica`; runtime state, not saved. Ask `IsArriving`.
+		//
+		// @since v0.28
+		std::vector<uint64_t> Arriving{};
 	};
+
+	// Whether `instance`, or something it is inside, is still arriving in this
+	// replica. Until it is there, a script that reads a reference to it reads nil:
+	// it would find an instance with no parent, or with no class.
+	//
+	// @return `false` in a world that is no replica.
+	// @since v0.28
+	bool IsArriving(const ecs::Store &store, ecs::Entity instance);
 
 	// A system's view of its world's mailbox.
 	//

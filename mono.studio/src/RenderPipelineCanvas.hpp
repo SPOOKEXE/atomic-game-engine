@@ -7,6 +7,7 @@
 
 #include <engine/ang/Graph.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 
 #include <string>
@@ -28,6 +29,13 @@ namespace studio::render_pipeline {
 	inline constexpr const char *NAMED_READ = "__render.read.";
 	// Prefix followed by a setting the node type does not declare.
 	inline constexpr const char *UNKNOWN_PARAMETER = "__render.parameter.";
+
+	// On an effect: its `at` line, as `PlaceText` writes it. Its picture ports have no
+	// wire, since the layer binds them.
+	inline constexpr const char *LAYER_PLACE = "__render.layer";
+	std::string PlaceText(const engine::graph::EffectPlace &place);
+	// Whether a node has one, and where it says.
+	bool ReadPlace(const engine::ang::NodeInstance &node, engine::graph::EffectPlace &place);
 
 	// On a node that replaces others of its document: the place in the document's
 	// order it takes, counted in nodes.

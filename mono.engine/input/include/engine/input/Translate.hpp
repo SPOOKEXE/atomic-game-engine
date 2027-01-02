@@ -19,6 +19,7 @@
 //
 // @tier L12 · client
 
+#include <engine/input/Devices.hpp>
 #include <engine/scene/characters/Input.hpp>
 
 #include <SDL3/SDL_events.h>
@@ -284,6 +285,18 @@ namespace engine::input {
 		// finish delivering what was typed into it.
 		void ReleaseAll();
 
+		// The same events as devices and typed controls, for
+		// `inputactions::FeedInputActions`. Everything above reads as it did
+		// without them.
+		const DeviceAdapter &Devices() const {
+			return Adapter;
+		}
+
+		// See `DeviceAdapter::SetSalt`. Before the first event.
+		void SaltDevices(uint64_t salt) {
+			Adapter.SetSalt(salt);
+		}
+
 	  private:
 		// arch-waiver ecs-copy: this is where the frame's input is *built*, before
 		// any world has one. `Translate.hpp`'s whole job is turning SDL events into
@@ -370,6 +383,10 @@ namespace engine::input {
 		void QueuePrimarySample(PrimaryPointerSample sample);
 		void QueueEdit(PresentationEditEvent event);
 		bool HandleEventFrom(const SDL_Event &event, bool synthetic);
+		bool Translate(const SDL_Event &event, bool synthetic);
+		// The controller slot of a pad event, or `MAX_CONTROLLERS`.
+		size_t PadOf(const SDL_Event &event) const;
+		DeviceAdapter Adapter;
 		uint32_t ControllerIds[scene::MAX_CONTROLLERS] = {};
 
 		// This frame's text, accumulated across however many

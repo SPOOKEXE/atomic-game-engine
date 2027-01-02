@@ -182,4 +182,17 @@ namespace engine::scene {
 		// answer rather than the finest.
 		return static_cast<uint8_t>(depth - 1);
 	}
+
+	float ImpostorPixels(uint32_t triangles, float quadArea) {
+		return std::clamp(std::sqrt(float(triangles) * std::max(quadArea, 0.0f)), 1.0f, IMPOSTOR_PIXELS);
+	}
+
+	float ImpostorDistance(float radius, float pixels, float focal) {
+		return 2.0f * radius * focal / (pixels * (1.0f - IMPOSTOR_FADE));
+	}
+
+	float ImpostorShare(float distance, float gone) {
+		if (!(gone > 0.0f)) return 1.0f;
+		return std::clamp((distance / gone - (1.0f - IMPOSTOR_FADE)) / IMPOSTOR_FADE, 0.0f, 1.0f);
+	}
 }

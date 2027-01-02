@@ -16,7 +16,10 @@
 // toward its place on the Mesh as the Mesh stands now (ShapeRetention), so the
 // body is carried with its part and wobbles behind it; SoftBodyLayer spheres
 // loosen that pull (Softness) or the crease links (Crease) where they reach.
-// Parts with a `Collider` push it out, like cloth.
+// Parts with a `Collider` push it out, like cloth. A body that something holds
+// back while its part goes on keeps about its size and slips off: no edge
+// grows by more than a fifth of the body's reach, and no particle stays more
+// than two reaches from its place, three quarters of one where it is torn.
 //
 // Built per world beside the cloth runtime, and rebuilt when the SoftBody, its
 // layers or the Mesh's vertex count change. `present` as for cloth: only a

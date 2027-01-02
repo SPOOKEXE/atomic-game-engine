@@ -38,7 +38,9 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace engine::replication {
@@ -114,13 +116,16 @@ namespace engine::replication {
 		// @param datagram   The client's first datagram, whole.
 		// @param nowSeconds The current time.
 		// @param settings   How to configure it. Needs an identity seed.
+		// @param retried    What `net::quic::AnswersRetry` said, when the client
+		//        was sent a Retry first.
 		// @return The session, or nothing when the datagram does not open one.
 		static std::unique_ptr<QuicSession> Accept(
 			net::Transport &transport,
 			const net::Endpoint &peer,
 			std::span<const std::byte> datagram,
 			double nowSeconds,
-			const QuicSessionSettings &settings
+			const QuicSessionSettings &settings,
+			const std::optional<net::quic::RetryAnswer> &retried = std::nullopt
 		);
 
 		~QuicSession() override;
@@ -128,6 +133,9 @@ namespace engine::replication {
 		const net::Endpoint &Peer() const override;
 		bool Send(std::span<const std::byte> message, double nowSeconds) override;
 		size_t Flush(double nowSeconds) override;
+		void Write(double nowSeconds) override;
+		size_t SendWritten(double nowSeconds) override;
+		size_t DroppedAtFlush() const override;
 		bool Receive(std::span<const std::byte> datagram, double nowSeconds) override;
 		void ClearInbound() override;
 		void Advance(double nowSeconds) override;
@@ -135,6 +143,7 @@ namespace engine::replication {
 		bool Live() const override;
 		void Disconnect(double nowSeconds) override;
 		float RoundTripMilliseconds() const override;
+		net::ConnectionStats LinkStats() const override;
 		size_t SendAllowanceBytes() const override;
 
 		// What the path has room for, without the operator's ceiling: see
@@ -180,10 +189,20 @@ namespace engine::replication {
 		// @since v0.19
 		bool Refused() const;
 
+		// Whether the far end speaks another `PROTOCOL_VERSION`.
+		//
+		// @since v0.28
+		bool OtherVersion() const;
+
+		// Which one, as text, or empty when it did not say.
+		//
+		// @since v0.28
+		std::string_view PeerVersion() const;
+
 	  private:
 		QuicSession(std::unique_ptr<net::quic::Connection> connection, const QuicSessionSettings &settings);
 
-		void Take(double nowSeconds);
+		void Take();
 
 		std::unique_ptr<net::quic::Connection> Connection_;
 		QuicSessionSettings Settings;
@@ -207,5 +226,11 @@ namespace engine::replication {
 		};
 
 		std::deque<Delayed> Waiting;
+
+		// Puts the newest acknowledgement on its stream when nothing waits there.
+		void StateApplied(double nowSeconds);
+
+		// The newest acknowledgement not yet on its stream.
+		std::vector<std::byte> LatestApplied;
 	};
 }

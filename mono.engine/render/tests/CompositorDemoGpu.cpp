@@ -635,7 +635,8 @@ TEST_CASE(
 		fixture.Render.SetLighting(lighting);
 		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
 		REQUIRE(frame.Submitted);
-		CHECK(frame.DrawCalls == disabled.DrawCalls + (enabled ? 3 : 0));
+		// Four passes of bloom, one of depth of field and one of god rays.
+		CHECK(frame.DrawCalls == disabled.DrawCalls + (enabled ? 6 : 0));
 		if (!enabled) {
 			const auto repeated = CaptureResource(
 				fixture.Render, core::Name("tonemapped"), view.Slot, 41, 31, ImageFormat::Rgba8Unorm
@@ -679,7 +680,8 @@ TEST_CASE("bloom spreads HDR highlights before tone mapping on Vulkan", "[render
 	lighting.BloomIntensity = 1.5f;
 	fixture.Render.SetLighting(lighting);
 	const auto enabled = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	CHECK(enabled.DrawCalls == disabled.DrawCalls + 1);
+	// Gathered at half the size, blurred both ways and enlarged.
+	CHECK(enabled.DrawCalls == disabled.DrawCalls + 4);
 	const auto withBloom =
 		CaptureResource(fixture.Render, core::Name("tonemapped"), view.Slot, 41, 31, ImageFormat::Bgra8Unorm);
 
@@ -1238,6 +1240,81 @@ TEST_CASE("god rays stop at linear-depth occluders on Vulkan", "[render][gpu][go
 	const auto blocked =
 		Capture16(blockedFixture.Render, core::Name("effect-result"), blockedView.Slot, 41, 31);
 	CHECK(Diff16(unobscured, blocked, 41, 31) > 1.0);
+}
+
+TEST_CASE(
+	"god rays thin out evenly, keep the sky's hue and outlast the sun's exit", "[render][gpu][god-rays]"
+) {
+	constexpr uint32_t SIDE = 256;
+	// Sky over the upper nine tenths of the picture and ground below them, further from the sun than
+	// the shafts reach.
+	const std::string sky = R"(#version 450
+layout(location=0) in vec2 inUv; layout(location=0) out vec4 outColour;
+layout(set=3,binding=0,std140) uniform Pass { mat4 a; mat4 b; vec4 c; vec4 d; uvec4 e; } pass;
+void main(){ outColour=vec4(inUv.y<0.9?vec3(2.0,1.5,1.0):vec3(0.0),1.0); })";
+	const std::string ground = R"(#version 450
+layout(location=0) in vec2 inUv; layout(location=0) out vec4 outColour;
+layout(set=3,binding=0,std140) uniform Pass { mat4 a; mat4 b; vec4 c; vec4 d; uvec4 e; } pass;
+void main(){ outColour=vec4(inUv.y<0.9?0.0:1.0); })";
+	FixtureDevice fixture;
+	fixture.Initialise();
+	InstallEffect(fixture.Render, "god-rays-shape-gpu", "god-rays", sky, ground);
+	SceneTarget target{SIDE, SIDE};
+	View view;
+	view.World = 1;
+	view.Pipeline = core::Name("god-rays-shape-gpu");
+	view.Target = &target;
+	OverlayImage overlay;
+	scene::WorldLighting lighting;
+	lighting.GodRayIntensity = 1.0f;
+	lighting.GodRayThreshold = 1.0f;
+	lighting.GodRayRadius = 96.0f;
+	// The picture with the sun `degrees` to the left of its middle.
+	const auto turned = [&](float degrees) {
+		lighting.Direction = {std::sin(glm::radians(degrees)), 0.0f, std::cos(glm::radians(degrees))};
+		fixture.Render.SetLighting(lighting);
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		return Capture16(fixture.Render, core::Name("effect-result"), view.Slot, SIDE, SIDE);
+	};
+	const auto texel = [](std::span<const std::byte> image, uint32_t x, uint32_t y) {
+		const size_t row = (size_t(SIDE) * 8 + 255) / 256 * 256;
+		std::array<uint16_t, 3> half{};
+		std::memcpy(half.data(), image.data() + y * row + x * 8, sizeof(half));
+		return glm::vec3(
+			glm::unpackHalf1x16(half[0]), glm::unpackHalf1x16(half[1]), glm::unpackHalf1x16(half[2])
+		);
+	};
+
+	const auto ahead = turned(0.0f);
+	const uint32_t first = SIDE * 9 / 10 + 1;
+	const glm::vec3 brightest = texel(ahead, SIDE / 2, first);
+	REQUIRE(brightest.r > 0.1f);
+	CHECK(std::abs(brightest.g / brightest.r - 0.75f) < 0.02f);
+	CHECK(std::abs(brightest.b / brightest.r - 0.5f) < 0.02f);
+	// Going away from the sky no row stands out from the one before it.
+	float largest = 0.0f;
+	for (uint32_t y = first; y + 1 < SIDE; ++y)
+		largest = std::max(largest, texel(ahead, SIDE / 2, y).r - texel(ahead, SIDE / 2, y + 1).r);
+	CHECK(largest < 0.1f * brightest.r);
+
+	// The light on the ground while the eye turns away, until none is left.
+	const auto lightAt = [&](float degrees) {
+		const auto image = turned(degrees);
+		double sum = 0.0;
+		for (uint32_t y = first; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x)
+				sum += texel(image, x, y).r;
+		return sum;
+	};
+	const double most = lightAt(0.0f);
+	double before = most, jump = 0.0;
+	for (float degrees = 1.0f; degrees <= 60.0f; degrees += 1.0f) {
+		const double now = lightAt(degrees);
+		jump = std::max(jump, std::abs(now - before));
+		before = now;
+	}
+	CHECK(before == 0.0);
+	CHECK(jump < 0.2 * most);
 }
 
 TEST_CASE(

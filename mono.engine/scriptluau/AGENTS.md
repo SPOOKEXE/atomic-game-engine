@@ -25,6 +25,11 @@ does this outside `LuauRuntime`.
 - **Never reset the count.** A `pcall` around a runaway loop would then get a new
   budget on each trip, and `Costs()` subtracts two readings of it.
 
+- **Native work spends it too.** The interrupt sees calls and loops, not what one
+  library call walks. `LuauBulk.cpp` charges the functions that walk a whole table,
+  buffer or string, and the allocator charges large blocks. A new binding that
+  loops over a length a script chose calls `SpendLuauSteps` or has a cap.
+
 It counts steps and not time, for the reason in
 [`script/AGENTS.md`](../script/AGENTS.md).
 
@@ -45,8 +50,24 @@ reads. A second name there needs its own argument.
   `SetHost` is the exception and unfreezes them for one assignment.
 - A C function is guaranteed only `LUA_MINSTACK` slots. Grow the stack before a
   recursive table walk, or a nested table ends in an illegal instruction.
-- `LuauTraceback.cpp` alone includes the VM's private headers. It keeps a frame's
-  mark in the high bits of `CallInfo::flags`, so check them when you bump Luau.
+- **A host entry pushes values outside any protected call**, and a push throws when
+  a script has filled the heap. A new entry runs its body under `Guarded`.
+- **A script holds every thread it queued.** It can close or resume one first, so
+  measure `lua_gettop` before a resume that counts on arguments left there.
+- `LuauTraceback.cpp`, `LuauBreakpoints.cpp`, `LuauDirect.cpp` and `LuauFrames.hpp`
+  alone include the VM's private headers. Check two things when you bump Luau, and
+  that `mono.vendor/patches/luau` still finds every opcode that calls a C function. A traceback keeps a
+  frame's mark in the high bits of `CallInfo::flags`. A breakpoint writes `LOP_BREAK`
+  into `Proto::code` and keeps the true opcode in `Proto::debuginsn`.
+- A breakpoint goes into every loaded copy of a line's function, and comes out of all
+  of them. Native code cannot carry one, so a chunk with a breakpoint is not compiled
+  to native code and does not enter the shared chunk cache.
+- `--!optimize`, `--!native` and `@native` set the compiler's level over the one in
+  `lua_CompileOptions`, and level 2 inlines. `CompileToBreak` takes them out of a
+  chunk that is debugged or profiled.
+- Runtimes share byte code (`LuauCode.cpp`), keyed by the text and a settings byte.
+  Whatever else `ChunkOptions` or `CompileToBreak` comes to read must enter that
+  byte in `CodeOf`, or one runtime loads code made for another.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 
@@ -67,14 +88,35 @@ exactly what the metamethod would, and nothing in the build checks that.
   `number / Vector3` is answered per component. Read one with `CheckVector3`
   or `lua_isvector`, never by userdata tag. Game chunks compile with
   `Vector3.new` as the vector builtin (`ChunkOptions`).
-- **`Color3` and `CFrame` number fields** (`Color3.R`, `CFrame.X` and the
-  lower-case spellings) are registered with
-  `lua_registeruserdatadirectfieldget` and are read before `__index`. A field
-  added to an `__index` with the same name as one of these never runs.
-- **Value-type methods** go through `__namecall` by atom. Their metamethods
-  are pushed with `PushUnprofiledFunction`, so they have no binding span.
+- **Number and `Vector3` fields of a value type** (`Vector2.X`, `CFrame.Position`,
+  `NumberRange.Min`) are given to `InstallDirectAccess` and are read before
+  `__index`. A field added to an `__index` with the same name as one of these
+  never runs.
+- **Direct forms** (`LuauDirect.cpp`) run a value type's methods, fields, operators
+  and constructors on the caller's stack slots, as the VM runs `vector.dot`:
+  `a:Dot(b)` costs less than half of a binding call. The VM asks the direct form first, and
+  the binding when it answers -1. A form must answer what its binding answers to the
+  last bit, so both call the same `core` function, and it declines every argument
+  list and error that is not the plain case. Add both when you add a member, and a
+  row in `engine.scripthost.directcalls`, which compares them. A direct call has no
+  binding span. It is not a step of the budget in bytecode, and is one in native code.
+- **Native code answers what bytecode answers, to the last bit.** A server and its
+  clients build one world and may differ in which they run.
+  `mono.vendor/patches/luau/native-code.patch` keeps that true, and
+  `engine.scripthost.nativescripts` compares the two: add a row for a new builtin.
+  `MayRunNative` leaves out a client that joined a server, since a stranger wrote
+  what it runs.
+- `LuauNativeVector.cpp` computes the hot members of an annotated `Vector3` in place. When
+  `core::Vector3` changes its arithmetic there, change both, or native code answers other bits.
+- **Value-type methods** go through `__namecall` by atom. They are listed in
+  `DatatypeMethods`, `SplineMethods` and `DateTimeMethods`, and `__index` ends
+  with `PushValueMethod`. **Do not push a C function from an `__index`**: it makes
+  a closure and looks up a profiler record on every call, some 100 ns for work of
+  10. These methods and metamethods have no binding span.
+- **Push a value type with `NewTypedUserdata`**, which has the metatable at hand.
+  `luaL_getmetatable` hashes the name each time.
 - **Instance members** are routed by atom and class (`RouteOf`): a method from
-  the shared table, or a property. `__index`, `__newindex` and `__namecall`
+  the shared table, one only the Workspace has, or a property. `__index`, `__newindex` and `__namecall`
   are also the VM's direct entries for the `Instance` tag. A new branch above
   the property or method lookup in `InstanceIndex` or `InstanceNewIndex` (a
   signal, a name with its own meaning) must also be claimed in `NameIsSpecial`,

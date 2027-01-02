@@ -1,6 +1,6 @@
-// Same-world wormhole traversal: the Traversal table of
-// `docs/system-plans/wormholes.md` minus its network rows, plus cameras and
-// script-moved parts, which the same rule carries.
+// Same-world wormhole traversal: everything `docs/engine/WORMHOLES.md` says
+// goes through a mouth inside one world, plus cameras and script-moved parts,
+// which the same rule carries.
 //
 // Every case runs at 30, 60, 144 and 240 ticks a second, with tick counts
 // given in seconds, so a test that holds at 60 and breaks at 30 or 240 shows
@@ -34,6 +34,7 @@
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
@@ -322,6 +323,24 @@ TEST_CASE("A body that bounces back out of a mouth inside one step still went in
 	}
 }
 
+TEST_CASE("A body let go or shoved into the middle of a mouth is not kept there", "[physics][wormhole]") {
+	const int rate = FrameRate();
+	const float way = GENERATE(-1.0f, 1.0f);
+	CAPTURE(rate, way);
+	for (const Shaped &shape : SHAPES) {
+		INFO(shape.Name);
+		Throat throat(shape, rate);
+		throat.Tick();
+		const Entity ball = throat.Ball({shape.AimX, 0.0f, 0.004f}, {0.0f, 0.0f, 4.0f * way});
+		throat.Run(1.5);
+		CHECK_FALSE(throat.World.Has<WormholeRider>(ball));
+		CHECK(std::abs(throat.At(ball).Z) > 0.5f);
+		const auto *motion = throat.World.Get<engine::scene::Motion>(ball);
+		REQUIRE(motion != nullptr);
+		CHECK(std::abs(motion->Linear.Magnitude() - 4.0f) < 1e-3f);
+	}
+}
+
 TEST_CASE("A body that hits a doorway's frame bounces and never rides", "[physics][wormhole]") {
 	const int rate = FrameRate();
 	CAPTURE(rate);
@@ -387,6 +406,27 @@ TEST_CASE("A character stopped at w = 0 turns round, and walks through after", "
 	throat.Run(2.0);
 	CHECK(throat.At(body).X > 50.0f);
 	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
+}
+
+TEST_CASE("Only parts that may enter a mouth are watched for one", "[physics][wormhole]") {
+	Throat throat(SHAPES[2], 60);
+	for (int index = 0; index < 20; ++index)
+		(void)throat.Ball({0.0f, 20.0f + float(index), 0.0f}, {});
+	engine::scene::PartDesc desc;
+	desc.Frame = CFrame{Vector3{0.0f, 0.0f, -20.0f}};
+	desc.Size = Vector3{0.1f, 0.1f, 0.1f};
+	const Entity part = engine::scene::MakePart(throat.World, desc);
+	throat.Tick(2);
+	// The balls and the pieces of the mouths' own frames are no parts an owner moves.
+	const auto far = engine::testing::CountWork([&] { throat.Tick(); });
+	CHECK(far["physics.wormholes.watch"].Visited == 1);
+	CHECK(far["physics.wormholes.watch"].Changed == 0);
+	CHECK_FALSE(throat.World.Has<engine::scene::WormholeTraveller>(part));
+
+	throat.World.Set(part, engine::scene::Transform{CFrame{Vector3{0.0f, 0.0f, -0.4f}}});
+	const auto near = engine::testing::CountWork([&] { throat.Tick(); });
+	CHECK(near["physics.wormholes.watch"].Changed == 1);
+	CHECK(throat.World.Has<engine::scene::WormholeTraveller>(part));
 }
 
 TEST_CASE("A part a script moves passes through and keeps moving smoothly", "[physics][wormhole]") {

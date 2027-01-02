@@ -50,7 +50,11 @@ TEST_CASE("every component this program registers obeys the serialisation rules"
 	engine::replication::RegisterReplicationComponents();
 	engine::world::RegisterMailboxTypes();
 	client::RegisterClientComponents();
-	CHECK(engine::ecs::Components::Find(engine::core::Name("client.PortalInputHistory")).IsValid());
+	// What a world from a script needs once it runs: the table is closed by then.
+	for (const char *needed : {"client.PortalInputHistory", "game.WaterSpray", "game.WaterSprayEmitter"}) {
+		INFO(needed);
+		CHECK(engine::ecs::Components::Find(engine::core::Name(needed)).IsValid());
+	}
 
 	// **Scene classes as well as scene components**, because declaring a class
 	// is what first reaches for several of the types this asks about, and a

@@ -63,7 +63,6 @@ namespace engine::ecs {
 			std::shared_mutex Guard;
 			std::deque<Entry> Entries;
 			std::unordered_map<uint32_t, ClassId> ByName;
-			bool Closed = false;
 
 			// Bumped whenever any class declares a property, so a merged list
 			// built before that knows it is stale. One counter for the whole
@@ -135,6 +134,24 @@ namespace engine::ecs {
 		// See `Classes::Revision`. Mirrors every `Table::Revision` bump, plus
 		// viewer-only flag changes, so readers need no lock.
 		std::atomic<uint64_t> publishedRevision{0};
+
+		// What a thread has asked `Find` and `IsA` before. A name keeps its class
+		// and a class its ancestry for the life of the process, so an answer
+		// stays true and needs no lock to be given again.
+		struct AskedClasses {
+			static constexpr size_t SLOTS = 512;
+
+			struct Named {
+				uint32_t Name = 0;
+				ClassId Id;
+			};
+
+			Named Names[SLOTS]{};
+			// Both ids above one bit that says a pair stands here and one with the answer.
+			uint64_t Pairs[SLOTS]{};
+		};
+
+		thread_local AskedClasses asked;
 	}
 
 	ClassId
@@ -155,15 +172,6 @@ namespace engine::ecs {
 		const auto found = table.ByName.find(key.Id());
 		if (found != table.ByName.end()) {
 			return found->second;
-		}
-
-		if (table.Closed) {
-			ENGINE_ERROR(
-				"class '{}' was registered after the table was sealed. Classes are "
-				"declared during startup, because their ids decide archetype order.",
-				key.Text()
-			);
-			std::abort();
 		}
 
 		if (parent.IsValid() && parent.Index >= table.Entries.size()) {
@@ -435,11 +443,17 @@ namespace engine::ecs {
 	}
 
 	ClassId Classes::Find(core::Name name) {
+		AskedClasses::Named &before = asked.Names[name.Id() % AskedClasses::SLOTS];
+		if (before.Name == name.Id() && before.Id.IsValid()) return before.Id;
+
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
 
+		// A name without a class is not remembered, because it may get one.
 		const auto found = table.ByName.find(name.Id());
-		return found == table.ByName.end() ? ClassId{} : found->second;
+		if (found == table.ByName.end()) return {};
+		before = {name.Id(), found->second};
+		return found->second;
 	}
 
 	void Classes::SetCreatable(ClassId id, bool creatable) {
@@ -493,10 +507,24 @@ namespace engine::ecs {
 		table.Entries[id.Index].Info.StudioVisible = visible;
 	}
 
+	void Classes::Retire(ClassId id, std::string_view note) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+		if (!id.IsValid() || id.Index >= table.Entries.size()) {
+			return;
+		}
+		table.Entries[id.Index].Info.StudioVisible = false;
+		table.Entries[id.Index].Info.Retired = note;
+	}
+
 	bool Classes::IsA(ClassId derived, ClassId base) {
 		if (!derived.IsValid() || !base.IsValid()) {
 			return false;
 		}
+
+		const uint64_t pair = (uint64_t{derived.Index} << 32 | base.Index) << 1 | 1;
+		uint64_t &before = asked.Pairs[(derived.Index * 31 + base.Index) % AskedClasses::SLOTS];
+		if (before >> 1 == pair) return (before & 1) != 0;
 
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
@@ -506,28 +534,9 @@ namespace engine::ecs {
 		}
 
 		const std::vector<ClassId> &ancestry = table.Entries[derived.Index].Ancestry;
-		return std::find(ancestry.begin(), ancestry.end(), base) != ancestry.end();
-	}
-
-	const void *Classes::DefaultOf(ClassId id, ComponentId component) {
-		auto &table = Get();
-		std::shared_lock lock(table.Guard);
-
-		if (!id.IsValid() || id.Index >= table.Entries.size()) {
-			return nullptr;
-		}
-
-		// Walked up the ancestry rather than copied down at registration, so a
-		// default declared on a base after a derived class was registered still
-		// reaches it. Nearest wins, which is what lets a subclass override one.
-		for (const ClassId step : table.Entries[id.Index].Ancestry) {
-			const Entry &level = table.Entries[step.Index];
-			const auto found = level.Defaults.find(component.Index);
-			if (found != level.Defaults.end()) {
-				return found->second.At(0);
-			}
-		}
-		return nullptr;
+		const bool is = std::find(ancestry.begin(), ancestry.end(), base) != ancestry.end();
+		before = pair << 1 | (is ? 1 : 0);
+		return is;
 	}
 
 	void Classes::ResolveDefaults(ClassId id, std::vector<std::pair<ComponentId, const void *>> &out) {
@@ -539,6 +548,10 @@ namespace engine::ecs {
 		}
 		const Entry &entry = table.Entries[id.Index];
 		for (const ComponentId component : entry.Info.Set->Ids()) {
+			// Walked up the ancestry rather than copied down at registration, so
+			// a default declared on a base after a derived class was registered
+			// still reaches it. Nearest wins, which is what lets a subclass
+			// override one.
 			for (const ClassId step : entry.Ancestry) {
 				const Entry &level = table.Entries[step.Index];
 				const auto found = level.Defaults.find(component.Index);
@@ -558,24 +571,6 @@ namespace engine::ecs {
 		auto &table = Get();
 		std::shared_lock lock(table.Guard);
 		return table.Entries.size();
-	}
-
-	void Classes::Seal() {
-		auto &table = Get();
-		std::lock_guard lock(table.Guard);
-		table.Closed = true;
-	}
-
-	void Classes::Unseal() {
-		auto &table = Get();
-		std::lock_guard lock(table.Guard);
-		table.Closed = false;
-	}
-
-	bool Classes::Sealed() {
-		auto &table = Get();
-		std::shared_lock lock(table.Guard);
-		return table.Closed;
 	}
 
 	const char *Describe(PropertyType type) {

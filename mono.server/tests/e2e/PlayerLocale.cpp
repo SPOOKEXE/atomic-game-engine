@@ -70,10 +70,10 @@ TEST_CASE("the server speaks each player's language and tells nobody else", "[se
 
 	Remote first;
 	REQUIRE(first.Start(0, WriteLocaleScene().string()));
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	const auto heard = [&](Entity player, std::string_view expected) {
 		return first.Wait(
 			[&] {

@@ -42,6 +42,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -288,6 +289,24 @@ namespace engine::world {
 		// @param status   Set to why, when the handle comes back invalid.
 		// @return The world's handle, or an invalid handle.
 		WorldId Create(const WorldSettings &settings, WorldStatus *status = nullptr);
+
+		// Takes over a world that was built outside any universe.
+		//
+		// **For content too large to build on the driver thread.** A worker
+		// constructs a `World` of its own, fills its storage, and hands it over
+		// whole, so the driver neither waits for the build nor copies the
+		// result. The worker must be finished with it. The world gets the
+		// handle and the name given here, whatever it was built with.
+		//
+		// Refused while a tick is in flight: unlike `Create`, there is an
+		// answer the caller needs, and it can try again after the barrier.
+		//
+		// @param world  Moved from on success only.
+		// @param name   What the universe calls it.
+		// @param status Set to why, when the handle comes back invalid.
+		// @return The world's handle, or an invalid handle.
+		// @since v0.28
+		WorldId Install(std::unique_ptr<World> &&world, core::Name name, WorldStatus *status = nullptr);
 
 		// Registers a world held by a supervised host.
 		//
@@ -1019,7 +1038,7 @@ namespace engine::world {
 		// Simulation. Empty local rounds are legal when another host owes more.
 		bool HasTickExchangeEndpoints() const;
 		// Opens a joined exchange frame and returns local catch-up rounds.
-		int BeginTickExchangeFrame(float frameSeconds);
+		int BeginTickExchangeFrame(float frameSeconds, std::optional<double> clockSeconds = std::nullopt);
 		// Begins the input phase for the next joined exchange round.
 		bool BeginTickExchangeRound();
 		// Collects locally produced requests for the open exchange round.
@@ -1067,9 +1086,6 @@ namespace engine::world {
 		};
 		bool ExchangeUsesWorkers(ExchangeWork work) const;
 		void DispatchExchangeWorlds(ExchangeWork work, const std::function<void(size_t)> &body);
-		// Puts what each active world recorded on its worker into this frame's graph,
-		// under one bar named `batch`. Call after the join.
-		void SpliceWorkerTraces(std::string_view batch, std::span<const float> milliseconds);
 		// A costly simulation stage must not send cheap exchange bookkeeping to
 		// the pool. Retain joined body cost separately for each dispatch stage.
 		std::array<float, static_cast<size_t>(ExchangeWork::Count)> ExchangeWorkMilliseconds{};
@@ -1121,8 +1137,15 @@ namespace engine::world {
 		// saves more than the per-lane floor costs. Lanes finish no sooner than
 		// `heaviest`, the most expensive single world, or an even share.
 		bool LanesPay(std::span<const unsigned> lanes, float total, float heaviest) const;
-		WorldId Adopt(const WorldSettings &settings, core::Name host = {});
-		WorldId AdoptAt(const WorldSettings &settings, core::Name host, size_t index);
+		// `built` is the world to hold, or null to make an empty one.
+		WorldId
+		Adopt(const WorldSettings &settings, core::Name host = {}, std::unique_ptr<World> built = nullptr);
+		WorldId AdoptAt(
+			const WorldSettings &settings,
+			core::Name host,
+			size_t index,
+			std::unique_ptr<World> built = nullptr
+		);
 		// One world as a snapshot carries it.
 		struct SavedWorld;
 		static bool WriteWorld(
@@ -1198,8 +1221,6 @@ namespace engine::world {
 		// list is walked every frame and most frames it is nearly the same.
 		std::vector<World *> ActiveList;
 		std::vector<int> OwedList;
-		// Each active world's last tick, for its worker bar.
-		std::vector<float> WorkerMilliseconds;
 		std::vector<unsigned> ActiveLanes;
 		std::vector<unsigned> DispatchLanes;
 

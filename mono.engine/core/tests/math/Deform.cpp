@@ -65,3 +65,16 @@ TEST_CASE("links, clusters and bones", "[math][deform]") {
 		deform::DualQuaternionSkin(Span(out), Span(vertex), Span(bones), 2, Span(spans), influence, 1, 1.0)
 	);
 }
+
+TEST_CASE("a buffer that is its own index list stays in bounds", "[math][deform]") {
+	// The first link moves particle 1, whose x is where the second link's ends are.
+	std::vector<double> shared(16, 0.0);
+	const uint32_t ends[2] = {0, 1};
+	const double far = 1e300;
+	std::vector<double> weights(5, 1.0);
+	for (size_t link = 0; link < 2; ++link)
+		std::memcpy(shared.data() + link * 4, ends, 8);
+	shared[5] = far;
+	CHECK(deform::SolveLinks(Span(shared), Span(weights), Span(shared), 2, 2));
+	CHECK_FALSE(deform::SolveLinks(Span(shared), Span(weights), {}, 0, UINT32_MAX));
+}

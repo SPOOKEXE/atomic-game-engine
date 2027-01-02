@@ -1,5 +1,6 @@
 #include "weather/WeatherCapture.hpp"
 
+#include "EnvironmentModes.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
@@ -81,9 +82,20 @@ namespace engine::render {
 
 	bool ViewRecording::CaptureWeatherVisible(const scene::WorldLighting &lighting) {
 		const auto &environment = lighting.EnvironmentState;
+		if (EnvironmentModesOf(environment).PlanetClouds) return true;
 		return VisibleWeatherMedium(environment) && scene::ValidWeatherCompute(environment.Weather) &&
 			   !(environment.Weather.Mode == scene::WeatherMode::Procedural &&
 				 environment.Weather.Coverage == 0);
+	}
+
+	bool ViewRecording::CaptureSkyFallback(const scene::WorldLighting &lighting) const {
+		const graph::Node *capture = GraphNode(core::Name("surface-capture"));
+		if (capture == nullptr ||
+			std::find(capture->ReadPorts.begin(), capture->ReadPorts.end(), core::Name("environment")) !=
+				capture->ReadPorts.end())
+			return false;
+		const auto modes = EnvironmentModesOf(lighting.EnvironmentState);
+		return modes.Skybox != 0 || modes.Atmosphere != 0;
 	}
 
 	bool ViewRecording::RecordCaptureWeather(
@@ -99,7 +111,12 @@ namespace engine::render {
 		uint32_t backingHeight
 	) {
 		const auto &environment = lighting.EnvironmentState;
-		if (!CaptureWeatherVisible(lighting)) return true;
+		const bool planet = State->Caps.HasCompute && State->WeatherTemporalCompute &&
+							State->WeatherReconstructCompute &&
+							CloudedPlanet(environment, camera.Position) != nullptr;
+		const bool weather = !EnvironmentModesOf(environment).PlanetClouds && CaptureWeatherVisible(lighting);
+		const bool sky = CaptureSkyFallback(lighting);
+		if (!weather && !sky && !planet) return true;
 		if (!colour || !depth || !width || !height) return false;
 		const bool cropped =
 			(backingWidth && backingWidth != width) || (backingHeight && backingHeight != height);
@@ -126,9 +143,11 @@ namespace engine::render {
 				inputs = &*canonical;
 			}
 		}
-		const bool compute = State->Caps.HasCompute && State->WeatherRaysCompute &&
+		const bool compute = weather && State->Caps.HasCompute && State->WeatherRaysCompute &&
 							 State->WeatherTemporalCompute && State->WeatherReconstructCompute && inputs;
-		if (!EnsureScratch(State->Device, scratch, width, height, compute, State->DepthFormat, cropped))
+		if (!EnsureScratch(
+				State->Device, scratch, width, height, compute || planet, State->DepthFormat, cropped
+			))
 			return false;
 		if (cropped) {
 			// Legacy portal targets may be larger than their rendered viewport. The
@@ -140,6 +159,73 @@ namespace engine::render {
 			SDL_CopyGPUTextureToTexture(copy, &from, &to, width, height, 1, true);
 			SDL_EndGPUCopyPass(copy);
 			depth = scratch.HardwareDepth;
+		}
+		const auto present = [&] {
+			if (Prepared.Bank->Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
+				auto *copy = SDL_BeginGPUCopyPass(Live.Command);
+				if (!copy) return false;
+				const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
+				const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
+				SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
+				SDL_EndGPUCopyPass(copy);
+			} else {
+				// A copy needs equal formats, so a capture of another width is drawn.
+				SDL_GPUBlitInfo blit{};
+				blit.source = {scratch.Composite, 0, 0, 0, 0, width, height};
+				blit.destination = {colour, 0, 0, 0, 0, width, height};
+				blit.load_op = SDL_GPU_LOADOP_LOAD;
+				blit.filter = SDL_GPU_FILTER_NEAREST;
+				SDL_BlitGPUTexture(Live.Command, &blit);
+			}
+			return true;
+		};
+		if (planet && !sky) {
+			// No picture of the weather yet is a clear sky.
+			if (RecordPlanetCaptureClouds(
+					lighting, camera.Position, viewProjection, colour, depth, width, height
+				) &&
+				!present())
+				return false;
+			Count(RenderCounter::WeatherCaptureViews, 1);
+			StageHistoryWrites(context, Live.Command);
+			return true;
+		}
+		if (sky || !compute) {
+			const glm::vec4 eye{camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			SkyUniforms capture = SkyUniformsOf(
+				Prepared.Uniforms,
+				PassUnclip::OfScene(viewProjection, glm::vec3(eye)),
+				scene::StarsEffect{.Enabled = false},
+				scene::AuroraEffect{.Enabled = false},
+				0
+			);
+			capture.Eye = eye;
+			capture.Target = {
+				float(width),
+				float(height),
+				backingWidth ? float(width) / float(backingWidth) : 1,
+				backingHeight ? float(height) / float(backingHeight) : 1
+			};
+			const auto forward = camera.LookVector();
+			capture.CameraDepth = {forward.X, forward.Y, forward.Z, -forward.Dot(camera.Position)};
+			if (!RecordWeatherFallback(
+					context,
+					{colour, width, height, Prepared.Bank->Format},
+					{depth, width, height, State->DepthFormat},
+					{scratch.Composite, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+					{},
+					sky,
+					weather && !compute,
+					false,
+					&capture,
+					&lighting
+				))
+				return false;
+			if ((compute || planet) && !present()) return false;
+			if (planet && !RecordPlanetCaptureClouds(
+							  lighting, camera.Position, viewProjection, colour, depth, width, height
+						  ))
+				return true;
 		}
 		if (compute) {
 			auto *cells = resident ? found->Cells : scratch.Bindings;
@@ -155,7 +241,7 @@ namespace engine::render {
 			}
 			const auto &controls = environment.Weather;
 			const auto &appearance = environment.CloudLayer;
-			const auto light = WeatherLightingOf(lighting);
+			const auto light = WeatherLightingOf(LightingHere(lighting, State->Place));
 			WeatherRayUniforms rays;
 			// z selects the preset's presentation profile in weather-clouds.comp.
 			const glm::uvec2 marched = WeatherRayExtent((width + 1) / 2, (height + 1) / 2);
@@ -166,7 +252,7 @@ namespace engine::render {
 				marched.x | (marched.y << 16)
 			};
 			rays.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
-			rays.ClipToEye = ClipToEye(viewProjection, glm::vec3(rays.Eye));
+			rays.ClipToEye = PassUnclip::OfScene(viewProjection, glm::vec3(rays.Eye));
 			const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(rays.Eye));
 			rays.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 			rays.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};
@@ -201,10 +287,10 @@ namespace engine::render {
 			// seen through a portal matches the same cloud seen directly. Each
 			// march bakes just before it runs, so views can share one texture.
 			WeatherBake &bake = resident ? found->Bake : State->WeatherFallbackBake;
-			if (!EnsureWeatherBake(State->Device, bake)) return false;
 			PlanWeatherBake(rays);
+			if (!EnsureWeatherBake(State->Device, bake, rays)) return false;
 			// The canonical fallback's scratch bindings name no field contents.
-			Result.ComputeDispatches += PrepareWeatherBake(
+			Result.ComputeDispatches += static_cast<uint32_t>(PrepareWeatherBake(
 				Live.Command,
 				State->WeatherBakeCompute,
 				State->WeatherDetailCompute,
@@ -223,7 +309,7 @@ namespace engine::render {
 							   Live.Command
 						   )
 						 : 0
-			);
+			));
 			if (!RecordWeatherRays(
 					Live.Command,
 					State->WeatherRaysCompute,
@@ -269,53 +355,8 @@ namespace engine::render {
 				))
 				return false;
 			Result.ComputeDispatches += 3;
-		} else {
-			const glm::vec4 eye{camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
-			SkyUniforms capture = SkyUniformsOf(
-				Prepared.Uniforms,
-				ClipToEye(viewProjection, glm::vec3(eye)),
-				scene::StarsEffect{.Enabled = false},
-				0
-			);
-			capture.Eye = eye;
-			capture.Target = {
-				float(width),
-				float(height),
-				backingWidth ? float(width) / float(backingWidth) : 1,
-				backingHeight ? float(height) / float(backingHeight) : 1
-			};
-			const auto forward = camera.LookVector();
-			capture.CameraDepth = {forward.X, forward.Y, forward.Z, -forward.Dot(camera.Position)};
-			if (!RecordWeatherFallback(
-					context,
-					{colour, width, height, Prepared.Bank->Format},
-					{depth, width, height, State->DepthFormat},
-					{scratch.Composite, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
-					{},
-					false,
-					true,
-					false,
-					&capture,
-					&lighting
-				))
-				return false;
 		}
-		if (Prepared.Bank->Format == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
-			auto *copy = SDL_BeginGPUCopyPass(Live.Command);
-			if (!copy) return false;
-			const SDL_GPUTextureLocation source{scratch.Composite, 0, 0, 0, 0, 0};
-			const SDL_GPUTextureLocation destination{colour, 0, 0, 0, 0, 0};
-			SDL_CopyGPUTextureToTexture(copy, &source, &destination, width, height, 1, false);
-			SDL_EndGPUCopyPass(copy);
-		} else {
-			// A copy needs equal formats, so a capture of another width is drawn.
-			SDL_GPUBlitInfo blit{};
-			blit.source = {scratch.Composite, 0, 0, 0, 0, width, height};
-			blit.destination = {colour, 0, 0, 0, 0, width, height};
-			blit.load_op = SDL_GPU_LOADOP_LOAD;
-			blit.filter = SDL_GPU_FILTER_NEAREST;
-			SDL_BlitGPUTexture(Live.Command, &blit);
-		}
+		if (!present()) return false;
 		Count(RenderCounter::WeatherCaptureViews, 1);
 		StageHistoryWrites(context, Live.Command);
 		return true;

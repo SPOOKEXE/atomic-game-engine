@@ -1,0 +1,15 @@
+{"version":3,"precision":"wide","nodes":[
+{"id":"voronoi1","kind":"image.voronoi","inputs":[],"position":[0,0],"properties":{"width":512,"height":512,"scale":13,"randomness":0.72,"feature":"f1","seed":4,"seamless":true}},
+{"id":"voronoi2","kind":"image.voronoi","inputs":[],"position":[0,150],"properties":{"width":512,"height":512,"scale":13,"randomness":0.72,"feature":"edge","seed":4,"seamless":true}},
+{"id":"curves1","kind":"image.curves","inputs":["voronoi1"],"position":[220,0],"properties":{"channels":"rgb","points":[[0,0.08],[0.12,0.16],[0.24,0.86],[0.34,1],[0.52,0.62],[0.75,0.2],[1,0.1]]}},
+{"id":"levels1","kind":"image.levels","inputs":["voronoi2"],"position":[220,150],"properties":{"input_minimum":0.0,"input_maximum":0.12,"output_minimum":0.35,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"math1","kind":"image.math","inputs":["curves1","levels1"],"position":[440,0],"properties":{"operation":"multiply","value":[1,1,1,1],"channels":"rgb"}},
+{"id":"noise1","kind":"image.noise","inputs":[],"position":[440,150],"properties":{"width":512,"height":512,"type":"gradient","scale":70,"octaves":3,"lacunarity":2,"gain":0.5,"seed":6,"seamless":true}},
+{"id":"blend1","kind":"image.blend","inputs":["math1","noise1"],"position":[660,0],"properties":{"opacity":0.2,"mode":"overlay"}},
+{"id":"blur1","kind":"image.blur","inputs":["blend1"],"position":[880,0],"properties":{"radius":1.2,"seamless":true}},
+{"id":"levels2","kind":"image.levels","inputs":["voronoi1"],"position":[1100,0],"properties":{"input_minimum":0.27,"input_maximum":0.1,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"normal1","kind":"image.normal","inputs":["blur1"],"position":[1100,150],"properties":{"strength":10,"height":"red","flip_y":false,"seamless":true}},
+{"id":"relief","kind":"image.channels","inputs":["normal1","blur1","levels2"],"position":[1320,0],"properties":{"picks":["0.r","0.g","1.r","2.r"]}}
+],"outputs":[
+{"name":"relief","node":"relief","space":"linear","format":"rgba8"}
+],"parameters":[],"bindings":[]}

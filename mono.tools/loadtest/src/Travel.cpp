@@ -1,7 +1,9 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/Random.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/ViewerLocale.hpp>
+#include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Components.hpp>
@@ -52,15 +54,59 @@ namespace loadtest {
 		// A body is first seen on the far side some ticks after it came through,
 		// at 16 studs a second. Further than this and it came out elsewhere.
 		constexpr float NEAR_THE_DOOR = 16.0f;
+		constexpr float WALK_SPEED = 16.0f;
+
+		bool Simulated(const std::vector<net::NetworkProfile> &networks) {
+			return std::ranges::any_of(networks, [](const auto &network) { return network.Active(); });
+		}
+
+		// How long a body is walked on without being seen. Clear of the door on any
+		// network, and well short of the far edge of a plaza.
+		constexpr double UNSEEN_SECONDS = 1.5;
+
+		// This far below where it last stood, a body is not coming back.
+		constexpr float FALLEN_STUDS = 60.0f;
 
 		// The source keeps a crossed body only until its next publication.
 		constexpr double GHOST_SECONDS = 5.0;
+
+		// How long after the last of them stopped everybody has to see everybody,
+		// and how long a client on a simulated network has for it.
+		constexpr double SETTLE_SECONDS = 2.0;
+		constexpr double SETTLE_SECONDS_SIMULATED = 15.0;
+
+		// What the end of a run keeps for that, and before it for a handover under
+		// way on a bad network and the walk clear of the door.
+		constexpr double STOP_SECONDS = 40.0;
 
 		core::Vector3 Level(core::Vector3 of) {
 			of.Y = 0.0f;
 			const float length = of.Magnitude();
 			return length > 1e-4f ? of * (1.0f / length) : core::Vector3{};
 		}
+	}
+
+	float FurthestFromDoor(double secondsSince, bool simulated) {
+		return NEAR_THE_DOOR + (simulated ? WALK_SPEED * static_cast<float>(secondsSince) : 0.0f);
+	}
+
+	double SecondsThrough(double now, double heardAt, double shownAt) {
+		return now - std::min(heardAt, shownAt);
+	}
+
+	bool WalksOnUnseen(double secondsUnseen) {
+		return secondsUnseen < UNSEEN_SECONDS;
+	}
+
+	bool TimeToStop(double elapsedSeconds, double runSeconds) {
+		return elapsedSeconds >= runSeconds - std::min(STOP_SECONDS, runSeconds / 4.0);
+	}
+
+	std::string WhyUnfinished(const TravelReport &report, uint32_t crossings) {
+		if (!report.State.empty()) return report.State;
+		if (report.Crossings.size() < crossings)
+			return "not through " + std::to_string(crossings) + " doors in time";
+		return report.Finished ? "" : "still walking at the end";
 	}
 
 	std::optional<size_t> NextDoor(
@@ -139,6 +185,31 @@ namespace loadtest {
 		return level.Magnitude() > 0.5f ? level : straight;
 	}
 
+	core::Vector3
+	WalkedOn(const core::Vector3 &at, std::span<const core::Vector3> moves, double stepSeconds) {
+		core::Vector3 ahead = at;
+		for (const core::Vector3 &move : moves)
+			ahead = ahead + move * (WALK_SPEED * static_cast<float>(stepSeconds));
+		return ahead;
+	}
+
+	core::Vector3 SteerToDoor(
+		const core::Vector3 &at,
+		const core::Vector3 &ahead,
+		const core::Vector3 &mouth,
+		const core::Vector3 &normal,
+		std::span<const Obstacle> obstacles
+	) {
+		const core::Vector3 out = Level(normal);
+		const float from = (at - mouth).Dot(out), to = (ahead - mouth).Dot(out);
+		if (from * to < 0.0f) {
+			core::Vector3 aside = at + (ahead - at) * (from / (from - to)) - mouth;
+			aside.Y = 0.0f;
+			if (aside.Magnitude() <= 2.0f * KEEP_RIGHT) return from < 0.0f ? out : -out;
+		}
+		return RoundObstacles(ahead, DoorPoint(ahead, mouth, normal), obstacles);
+	}
+
 	// One connection to one world, and the replica behind it.
 	struct Traveller::Leg {
 		std::unique_ptr<net::Transport> Socket;
@@ -174,12 +245,21 @@ namespace loadtest {
 		bool Say(const game::PortalSessionMessage &message, double now) {
 			return Link->SendUser(game::EncodePortalSession(message), now);
 		}
-		void Submit(const core::Vector3 &direction, double now) {
+		// Where the body will be when every move sent to this server has been played.
+		core::Vector3 Ahead(double stepSeconds) const {
+			std::vector<core::Vector3> moves;
+			for (const replication::Input &input : Link->Unconfirmed())
+				if (game::MoveInput move; game::DecodeMoveInput(input.Bytes, move))
+					moves.push_back(move.Direction);
+			return WalkedOn(Body()->Frame.Position, moves, stepSeconds);
+		}
+		void Submit(uint64_t number, const core::Vector3 &direction, double stepSeconds, double now) {
 			if (Rig() == nullptr && LeftAt == 0.0) return;
 			game::MoveInput move;
 			move.Direction = direction;
 			move.PossessionRevision = scene::PossessionRevisionOf(World, Player);
-			(void)Link->Submit(Link->Applied(), game::EncodeMoveInput(move), now);
+			move.StepSeconds = stepSeconds;
+			(void)Link->Submit(number, game::EncodeMoveInput(move), now);
 		}
 	};
 
@@ -217,6 +297,16 @@ namespace loadtest {
 		auto leg = std::make_unique<Leg>();
 		leg->Socket = net::MakeUdpTransport(0);
 		if (leg->Socket == nullptr) return nullptr;
+		if (!Options.Networks.empty()) {
+			leg->Socket = std::make_unique<net::LossyTransport>(
+				std::move(leg->Socket),
+				net::SettingsFor(
+					Options.Networks[Ordinal % Options.Networks.size()],
+					net::LinkEnd::Client,
+					core::Random::Bits(Ordinal * 256 + Dialled++, Options.NetworkSeed)
+				)
+			);
+		}
 		replication::ConnectorSettings settings;
 		settings.ClientIdentity = &*Identity;
 		settings.ServerIdentity = pinned;
@@ -277,6 +367,11 @@ namespace loadtest {
 
 		Here->Link->Poll(Here->World, nowSeconds);
 		if (Next != nullptr) Next->Link->Poll(Next->World, nowSeconds);
+		if (Here->Link->Applied() != ShownTick && Here->Body() != nullptr) {
+			ShownTick = Here->Link->Applied();
+			if (ShownAt > 0.0) LongestUnseen = std::max(LongestUnseen, nowSeconds - ShownAt);
+			ShownAt = nowSeconds;
+		}
 
 		if (!Here->Spoke && Here->Link->Admitted()) {
 			game::PortalSessionMessage fresh;
@@ -461,16 +556,26 @@ namespace loadtest {
 			if (Next->World.Has<scene::WormholeRiding>(Next->Rig()->Root))
 				crossing.ArrivalDistance =
 					std::min(crossing.ArrivalDistance, (position - EntryMouth).Magnitude());
-			if (crossing.ArrivalDistance > NEAR_THE_DOOR)
+			crossing.ArrivalSeconds = SecondsThrough(nowSeconds, CrossedAt, ShownAt);
+			const float allowed = FurthestFromDoor(crossing.ArrivalSeconds, Simulated(Options.Networks));
+			if (crossing.ArrivalDistance > allowed)
 				Result.Faults.push_back(
-					between + "came out " + std::to_string(crossing.ArrivalDistance) + " studs from the door"
+					between + "was " + std::to_string(crossing.ArrivalDistance) +
+					" studs from the door, and " + std::to_string(allowed) +
+					" are allowed: the source last showed it " + std::to_string(nowSeconds - ShownAt) +
+					" s before, and word that it went through came " +
+					std::to_string(nowSeconds - CrossedAt) + " s before"
 				);
-			ExitMouth.reset();
 		}
 		Free.reset();
+		Stood.reset();
+		LongestUnseen = 0.0;
 		Aimed = false;
 		Leaving = Beyond;
-		ArrivedAt = position;
+		// Not where it is first seen: on a slow link that can be nearer the next door.
+		ArrivedAt = ExitMouth.value_or(position);
+		ExitMouth.reset();
+		ShownTick = 0;
 		ProgressFrom = position;
 		ProgressAt = nowSeconds;
 		DetourUntil = 0.0;
@@ -511,10 +616,40 @@ namespace loadtest {
 		Beyond = route.StandInFrame.VectorToWorldSpace(route.MouthFrame.VectorToObjectSpace(Through));
 	}
 
+	// Whether the body dropped out of the world, which ends this client. It says where
+	// the ground ended, because a body that fell for minutes tells nobody.
+	bool Traveller::Fell(const core::Vector3 &at, double nowSeconds) {
+		// Only a new place says anything. The same one again is a silent link.
+		if (ShownAt != nowSeconds) return false;
+		if (!Stood || at.Y >= SeenHeight - 0.05f) {
+			Stood = at;
+			StoodAt = nowSeconds;
+		}
+		SeenHeight = at.Y;
+		if (at.Y > Stood->Y - FALLEN_STUDS) return false;
+		Fail(
+			"fell out of '" + Here->Name + "' at " + std::to_string(Stood->X) + ", " +
+			std::to_string(Stood->Y) + ", " + std::to_string(Stood->Z) + ", " +
+			std::to_string(StoodAt - LastProgress) + " s after it came, unseen for up to " +
+			std::to_string(LongestUnseen) + " s"
+		);
+		return true;
+	}
+
+	// Says which way to walk, or to stand still when the body has not been seen for too
+	// long. The source steers a crossed body with what it is still sent.
+	void Traveller::Go(const core::Vector3 &way, double nowSeconds) {
+		const bool gone = Offer && CrossedAt > 0.0;
+		const double unseen = SecondsThrough(nowSeconds, gone ? CrossedAt : nowSeconds, ShownAt);
+		Here->Submit(
+			++Moves, WalksOnUnseen(unseen) ? way : core::Vector3{}, 1.0 / Options.TickRate, nowSeconds
+		);
+	}
+
 	void Traveller::Walk(double nowSeconds) {
 		const auto *body = Here->Body();
-		if (body == nullptr && Offer) return Here->Submit(Through, nowSeconds);
-		if (body == nullptr || Result.Finished) return;
+		if (body == nullptr && Offer) return Go(Through, nowSeconds);
+		if (body == nullptr) return;
 		const core::Vector3 at = body->Frame.Position;
 
 		// A door is steered through in the directions of the side it was entered
@@ -537,20 +672,27 @@ namespace loadtest {
 				Free.reset();
 				break;
 			}
+			// It walked on into this door before word to stop got there, so it has to
+			// come out and stop again.
+			Result.Finished = false;
 			Heading = Through;
-			return Here->Submit(Heading, nowSeconds);
+			// In a door it can be drawn at the far end, which is no fall.
+			Stood.reset();
+			return Go(Heading, nowSeconds);
 		}
-		// The source steers the crossed body with what it is still sent.
-		if (Offer) return Here->Submit(Through, nowSeconds);
+		if (Fell(at, nowSeconds)) return;
+		if (Offer) return Go(Through, nowSeconds);
 		Free = at;
 		Heading = Leaving;
 
 		if (Halted) {
 			// Clear of the door it came by, or never in one.
 			const float on = WALK_ON + WALK_ON_SPREAD * float(Ordinal % WALK_ON_ROWS);
-			if (!ArrivedAt || (at - *ArrivedAt).Magnitude() >= on || HaltedDetours >= DETOURS_A_DOOR) {
+			if (Result.Finished || !ArrivedAt || (at - *ArrivedAt).Magnitude() >= on ||
+				HaltedDetours >= DETOURS_A_DOOR) {
+				// Said every tick, because the server walks it on with the last it heard.
 				Result.Finished = true;
-				return Here->Submit({}, nowSeconds);
+				return Go({}, nowSeconds);
 			}
 		} else {
 			// On through another door, not back through the one it came out of.
@@ -568,8 +710,9 @@ namespace loadtest {
 			Toward = doors[*door];
 			Take(routes[*door], at);
 			const auto &mouth = routes[*door].MouthFrame;
-			const core::Vector3 to = DoorPoint(at, mouth.Position, mouth.LookVector());
-			Heading = RoundObstacles(at, to, ObstaclesNear(Here->World, at));
+			const core::Vector3 ahead = Here->Ahead(1.0 / Options.TickRate);
+			Heading =
+				SteerToDoor(at, ahead, mouth.Position, mouth.LookVector(), ObstaclesNear(Here->World, ahead));
 		}
 
 		// Something is in the way: a landmark, a gate post or somebody else. Go
@@ -593,7 +736,7 @@ namespace loadtest {
 			const float back = Halted ? 0.0f : 0.3f + 0.4f * float(Detours / 2 % 4);
 			going = Level(core::Vector3{-Heading.Z, 0.0f, Heading.X} * side - Heading * back);
 		}
-		Here->Submit(going, nowSeconds);
+		Go(going, nowSeconds);
 	}
 
 	TravelReport Traveller::Report() const {
@@ -609,6 +752,34 @@ namespace loadtest {
 		return report;
 	}
 
+	namespace {
+		std::vector<TravelReport> ReportsOf(const std::vector<std::unique_ptr<Traveller>> &travellers) {
+			std::vector<TravelReport> reports;
+			for (const auto &traveller : travellers)
+				reports.push_back(traveller->Report());
+			return reports;
+		}
+
+		std::map<std::string, size_t> PopulationOf(const std::vector<TravelReport> &reports) {
+			std::map<std::string, size_t> population;
+			for (const TravelReport &report : reports)
+				population[report.World]++;
+			return population;
+		}
+
+		// The clients that see more or fewer people than are where they are.
+		std::vector<size_t> Miscounted(const std::vector<TravelReport> &reports) {
+			const auto population = PopulationOf(reports);
+			std::vector<size_t> out;
+			for (size_t index = 0; index < reports.size(); index++) {
+				const size_t with = population.at(reports[index].World);
+				if (reports[index].PlayersSeen != with || reports[index].BodiesSeen != with)
+					out.push_back(index);
+			}
+			return out;
+		}
+	}
+
 	bool RunTravel(const TravelOptions &options) {
 		RegisterReplicaTypes();
 		const auto clock = [] { return static_cast<double>(core::Clock::Nanoseconds()) / 1e9; };
@@ -617,6 +788,7 @@ namespace loadtest {
 
 		std::vector<std::unique_ptr<Traveller>> travellers;
 		double settledAt = 0.0;
+		const double lastWord = Simulated(options.Networks) ? SETTLE_SECONDS_SIMULATED : SETTLE_SECONDS;
 		double nextTick = started;
 		double busy = 0.0;
 		uint64_t ticks = 0;
@@ -635,7 +807,8 @@ namespace loadtest {
 			// Everybody keeps going until everybody has been through enough doors.
 			// One that stopped early would stand in the way of the rest.
 			if (travellers.size() == options.Clients &&
-				std::ranges::all_of(travellers, [](const auto &one) { return one->Enough(); }))
+				(TimeToStop(now - started, options.Seconds) ||
+				 std::ranges::all_of(travellers, [](const auto &one) { return one->Enough(); })))
 				for (const auto &traveller : travellers)
 					traveller->Halt();
 
@@ -647,35 +820,39 @@ namespace loadtest {
 				settledAt = 0.0;
 			else if (settledAt == 0.0)
 				settledAt = now;
-			// Two seconds for the last of them to reach everybody else's replica.
-			if ((settled && now - settledAt > 2.0) || now - started > options.Seconds) break;
+			// Time for the last of them to reach everybody else's replica. A bad
+			// network gets longer, and has to use it for that and nothing else.
+			const double waited = now - settledAt;
+			if (settled && waited > SETTLE_SECONDS &&
+				(waited > lastWord || Miscounted(ReportsOf(travellers)).empty()))
+				break;
+			if (now - started > options.Seconds) break;
 
 			nextTick = std::max(nextTick + step, now);
 			const double wait = nextTick - clock();
 			if (wait > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
 		}
 
-		std::vector<TravelReport> reports;
-		std::map<std::string, size_t> population;
-		for (const auto &traveller : travellers) {
-			reports.push_back(traveller->Report());
-			population[reports.back().World]++;
-		}
+		const std::vector<TravelReport> reports = ReportsOf(travellers);
+		const auto population = PopulationOf(reports);
+		const std::vector<size_t> miscounted = Miscounted(reports);
 
-		size_t finished = 0, crossings = 0, ghosts = 0, faults = 0, miscounted = 0;
-		std::vector<double> crossed, held, arrivals;
+		size_t finished = 0, crossings = 0, ghosts = 0, faults = 0;
+		std::vector<double> crossed, held;
+		std::pair<float, double> furthest{};
 		std::map<std::string, size_t> doors;
 		std::map<std::string, uint32_t> refusals;
 		for (size_t index = 0; index < reports.size(); index++) {
 			const TravelReport &report = reports[index];
-			finished += report.Finished ? 1 : 0;
+			const std::string unfinished = WhyUnfinished(report, options.Crossings);
+			finished += unfinished.empty() ? 1 : 0;
 			ghosts += report.Ghosts;
 			crossings += report.Crossings.size();
 			for (const Crossing &crossing : report.Crossings) {
 				doors[crossing.From + " " + crossing.Door + " -> " + crossing.To]++;
 				crossed.push_back(crossing.CrossedSeconds);
 				held.push_back(crossing.HeldSeconds);
-				arrivals.push_back(crossing.ArrivalDistance);
+				furthest = std::max(furthest, {crossing.ArrivalDistance, crossing.ArrivalSeconds});
 			}
 			for (const auto &[why, count] : report.Refusals)
 				refusals[why] += count;
@@ -683,26 +860,23 @@ namespace loadtest {
 				faults++;
 				std::printf("FAULT client %zu: %s\n", index, fault.c_str());
 			}
-			if (!report.Finished)
+			if (!unfinished.empty())
 				std::printf(
 					"UNFINISHED client %zu after %zu crossing(s): %s\n",
 					index,
 					report.Crossings.size(),
-					report.State.empty() ? "out of time" : report.State.c_str()
+					unfinished.c_str()
 				);
-			const size_t with = population[report.World];
-			if (report.PlayersSeen != with || report.BodiesSeen != with) {
-				miscounted++;
-				std::printf(
-					"MISCOUNT client %zu in '%s' sees %zu player(s) and %zu bodies, and %zu are there\n",
-					index,
-					report.World.c_str(),
-					report.PlayersSeen,
-					report.BodiesSeen,
-					with
-				);
-			}
 		}
+		for (const size_t index : miscounted)
+			std::printf(
+				"MISCOUNT client %zu in '%s' sees %zu player(s) and %zu bodies, and %zu are there\n",
+				index,
+				reports[index].World.c_str(),
+				reports[index].PlayersSeen,
+				reports[index].BodiesSeen,
+				population.at(reports[index].World)
+			);
 
 		std::printf(
 			"travel: %u client(s), %zu finished, %zu crossing(s) in %.1f s\n",
@@ -725,14 +899,16 @@ namespace loadtest {
 			Percentile(held, 0.95),
 			Percentile(held, 1.0)
 		);
-		std::printf("  furthest first seen from a door  %.1f studs\n", Percentile(arrivals, 1.0));
+		std::printf(
+			"  furthest first seen from a door  %.1f studs, %.2f s after\n", furthest.first, furthest.second
+		);
 		std::printf("  harness tick  %.2f ms of %.2f\n", 1000.0 * busy / double(ticks), 1000.0 * step);
 		for (const auto &[world, count] : population)
 			std::printf("  ended in '%s'  %zu\n", world.c_str(), count);
 		for (const auto &[why, count] : refusals)
 			std::printf("  refused %u time(s): %s\n", count, why.c_str());
-		std::printf("  ghosts %zu, faults %zu, miscounts %zu\n", ghosts, faults, miscounted);
+		std::printf("  ghosts %zu, faults %zu, miscounts %zu\n", ghosts, faults, miscounted.size());
 
-		return finished == options.Clients && ghosts == 0 && faults == 0 && miscounted == 0;
+		return finished == options.Clients && ghosts == 0 && faults == 0 && miscounted.empty();
 	}
 }

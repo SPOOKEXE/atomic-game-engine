@@ -17,6 +17,7 @@
 #include <engine/scene/ContactReporting.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/script/ShardCopies.hpp>
 
 #include <array>
 #include <cmath>
@@ -170,6 +171,7 @@ namespace engine::script {
 		template <class Change> bool ChangeTable(ScriptCall &call, Change &&change) {
 			ecs::Store &store = call.World();
 			if (store.AdoptOnly()) call.Raise("surfaces and contact rules are set by the server");
+			RaiseUnlessHome(call, "surfaces and contact rules are");
 			scene::SurfaceTable table = TableOf(store);
 			if (!change(table)) return false;
 			if (table != TableOf(store)) store.SetResource(std::move(table));
@@ -427,6 +429,7 @@ namespace engine::script {
 			read("GroupLinks", limits.GroupLinks, Limits::MAXIMUM_GROUP_LINKS);
 			record.Finish();
 			if (call.World().AdoptOnly()) call.Raise("destruction limits are set by the server");
+			RaiseUnlessHome(call, "destruction limits are");
 			call.World().SetResource(limits);
 		}
 

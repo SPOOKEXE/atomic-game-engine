@@ -3,6 +3,8 @@
 // Temporal storage belongs to one view. It contains cloud-only radiance so
 // reconstructing a frame never accumulates the scene or applies opacity twice.
 
+#include "SceneDepth.hpp"
+
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
@@ -30,6 +32,12 @@ namespace engine::render {
 		WeatherTemporalKey Key;
 		glm::mat4 ViewProjection{1.0f};
 		glm::vec3 Eye{};
+		// For the clouds of a planet, whose `ViewProjection` is for ways out of the eye: the eye from the
+		// planet's middle, and `Environment::CloudTime`.
+		//@{
+		glm::dvec3 FromPlanet{0.0};
+		double CloudTime = 0.0;
+		//@}
 	};
 
 	struct WeatherTemporalHistory {
@@ -54,7 +62,7 @@ namespace engine::render {
 
 	// Both compute stages consume this exact private std140 layout.
 	struct WeatherReconstructionUniforms {
-		glm::mat4 ClipToEye{1.0f};
+		PassUnclip ClipToEye;
 		glm::mat4 PreviousViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 PreviousEye{};
@@ -70,8 +78,6 @@ namespace engine::render {
 	WeatherTemporalCompatible(const WeatherTemporalFrame &previous, const WeatherTemporalFrame &current);
 	[[nodiscard]] glm::vec3
 	WeatherCloudDisplacement(const WeatherTemporalKey &previous, const WeatherTemporalKey &current);
-	[[nodiscard]] bool WeatherDepthCompatible(float firstDistance, float secondDistance);
-	[[nodiscard]] glm::vec4 WeatherCloudComposite(const glm::vec4 &scene, const glm::vec4 &cloud);
 	[[nodiscard]] bool EnsureWeatherTemporalHistory(
 		SDL_GPUDevice *device, WeatherTemporalHistory &history, uint32_t width, uint32_t height
 	);

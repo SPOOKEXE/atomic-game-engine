@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -125,6 +126,14 @@ namespace studio {
 	// Maps Roblox class names to selected engine class names.
 	using RobloxClassMappings = std::map<std::string, std::string, std::less<>>;
 
+	// Told how far an analysis or an import has come, from 0 to 1 and never
+	// backwards. It is called on the thread that does the work, every few
+	// hundredths of a second of it. Returning `false` asks the work to stop.
+	using RobloxProgress = std::function<bool(float)>;
+
+	// The error of an import whose `RobloxProgress` asked it to stop.
+	inline constexpr std::string_view ROBLOX_IMPORT_CANCELLED = "the import was cancelled";
+
 	// Options that control how decoded Roblox content enters an edit world.
 	struct RobloxImportOptions {
 		// Roblox scripts are useful source material, but running them before their
@@ -150,6 +159,10 @@ namespace studio {
 		// shared EditableImages in `ImportedTextures`, drawn by every Material
 		// map, Decal and Texture naming them.
 		std::filesystem::path RobloxAssets;
+		// Told how far the import has come. A stop makes `ImportRobloxPlace`
+		// return `false` with `ROBLOX_IMPORT_CANCELLED`, and leaves the
+		// destination half built.
+		RobloxProgress Progress;
 	};
 
 	// Counts and diagnostics produced while building an edit world.
@@ -272,9 +285,13 @@ namespace studio {
 	};
 
 	// Compares every decoded instance and property with the current ECS class
-	// table. Callers must have registered the normal engine class tree first.
+	// table. Registers the engine classes it needs, and may run inside a
+	// background task. When `progress` asks it to stop, what it returns covers
+	// only part of the place, so the caller throws it away.
 	RobloxImportAnalysis AnalyzeRobloxImport(
-		const engine::bake::RobloxModel &model, const RobloxClassMappings &classMappings = {}
+		const engine::bake::RobloxModel &model,
+		const RobloxClassMappings &classMappings = {},
+		const RobloxProgress &progress = {}
 	);
 
 	// Groups repeated references by their stable Roblox id or URI and applies
@@ -282,14 +299,31 @@ namespace studio {
 	std::vector<RobloxAssetChoice>
 	RobloxAssetChoices(const engine::bake::RobloxModel &model, const RobloxAssetMappings &mappings);
 
-	// Classifies recovered scripts before any files are written. A simple subject
-	// is under a service root through folders or standard script containers.
-	// Complex instance trees, ambiguous names and paths Rojo would reinterpret
-	// are reported as invalid instead of being flattened into a different game.
+	// Says which recovered scripts a Rojo project can hold, before any file is
+	// written. A script is ready anywhere under a service, inside any instance,
+	// another script included.
+	//
+	// One is refused, with every script inside it, when Rojo could not find it
+	// again: it or something above it shares name and class with a sibling, two
+	// described siblings need one name on disk, a name cannot be a file name
+	// everywhere, or the source is not UTF-8.
 	std::vector<RobloxRojoSubject> RobloxRojoSubjects(const engine::bake::RobloxModel &model);
 
-	// Creates a new Rojo project containing every valid recovered script. The
-	// destination must not exist, so setup can never overwrite an author's work.
+	// Creates a new Rojo project containing every valid recovered script.
+	//
+	// What holds a script becomes a node of the project document with its
+	// `$className`, down to the outermost script, whose node has a `$path`. A
+	// script that holds scripts is a folder with an `init` file, and what is
+	// inside it is folders on disk, whose class an `init.meta.json` keeps.
+	// `Disabled` and a `RunContext` other than `Legacy` go into the script's
+	// `.meta.json`. No other property, attribute or tag is written.
+	//
+	// The project describes scripts and their containers only, and tells Rojo
+	// so: a live `rojo serve` into the place deletes nothing else. `rojo build`
+	// alone makes a place of just the scripts and bare containers. Rojo reads
+	// every line end as LF.
+	//
+	// The destination must not exist, so setup can never overwrite an author's work.
 	// Files are staged beside it and renamed into place only after every write
 	// succeeds.
 	bool SetupRobloxRojoProject(
@@ -305,6 +339,7 @@ namespace studio {
 	// fallback, script source is staged in the world's source cache, and selected
 	// asset URIs are rewritten before values cross into ECS storage. The result
 	// groups every fallback class and skipped property by its source spelling.
+	// The calling thread must own `store`; it need not be the main one.
 	bool ImportRobloxPlace(
 		engine::ecs::Store &store,
 		const engine::bake::RobloxModel &model,

@@ -10,8 +10,8 @@
 // **Nothing here waits on the device.** Producers call `Report` from whatever
 // thread collected a resolved query pool; the span goes into a buffer that grows
 // as it needs to. The panel calls `Drain` once per CPU frame and gets every span
-// reported since the last drain. A span is reported exactly once, so totals over
-// a run are exact even though per-frame attribution lags.
+// reported since the last drain. A renderer times one frame in a few, and a frame
+// holds the work of itself alone, so figures are per frame and not sums over a run.
 //
 // Two switches, both read by producers:
 //
@@ -77,13 +77,19 @@ namespace engine::core {
 		// @param milliseconds        Device duration.
 		// @param startMilliseconds   Offset from the start of its device frame,
 		//                            or negative when the producer has none; the
-		//                            span is then placed after the one before it.
+		//                            span is then placed after every range of the
+		//                            frame that has one.
 		static void Report(std::string_view name, float milliseconds, float startMilliseconds = -1.0f);
 
 		// Closes one device frame: the ranges reported since the last call
 		// belong to one submission. Lets `Drain` turn several resolved frames
 		// into a per-frame figure.
 		static void EndDeviceFrame();
+
+		// Passes over one device frame that was not timed. Producers with command
+		// buffers of their own report on every frame, and what they reported for
+		// this one would else pile up on the next timed frame.
+		static void SkipDeviceFrame();
 
 		// Adds to the dropped-range count shown beside the next sample.
 		static void ReportDropped(size_t count);

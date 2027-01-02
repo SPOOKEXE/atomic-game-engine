@@ -13,10 +13,11 @@ namespace client {
 		engine::render::View &view,
 		engine::render::WorldViewFrame &frame,
 		engine::render::WorldCameraFrame &camera,
-		Abort &&abort
+		Abort &&abort,
+		const engine::gui::FontPackage *fonts = nullptr
 	) {
 		engine::render::CollectWorldView(store, view.WorldName, frame);
-		engine::render::CollectWorldCamera(store, view, extent, camera, true);
+		engine::render::CollectWorldCamera(store, view, extent, camera, true, fonts);
 		if (engine::render::BindWorldView(frame, camera, binding, view)) return true;
 		abort();
 		return false;
@@ -34,7 +35,14 @@ namespace client {
 		Abort &&abort
 	) {
 		if (!BindNamedCaptureWorldView(
-				store, binding, extent, view, frame, camera, std::forward<Abort>(abort)
+				store,
+				binding,
+				extent,
+				view,
+				frame,
+				camera,
+				std::forward<Abort>(abort),
+				interface.FontPackageForCompile()
 			))
 			return false;
 		interface.Submit(camera, extent, extent);

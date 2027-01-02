@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -28,6 +29,7 @@ namespace client {
 			uint32_t Instances = 0;
 			uint32_t Joints = 0;
 			uint64_t Rows = 0;
+			engine::render::WrittenRows Written{};
 		};
 
 		// The rows and joints sit right after the prefix, aligned, so a
@@ -144,21 +146,26 @@ namespace client {
 		uint64_t tick,
 		float alpha,
 		std::span<const engine::core::CFrame> joints,
-		uint64_t rows
+		uint64_t rows,
+		const engine::render::WrittenRows *written
 	) {
 		ENGINE_PROFILE_CAT("Compositor::Publish", engine::core::ProfileCategory::Render);
 		Slot *slot = Find(id);
 		if (slot == nullptr) {
 			return false;
 		}
+		if (!HeldRows(id, rows, list.size(), joints.size()).empty())
+			return RepeatRows(id, frame, camera, tick, alpha);
 
 		const size_t bytes = Fit(*slot, list.size(), joints.size());
+		ENGINE_DELTA("client.worlds.rows.publish");
 		Prefix prefix;
 		prefix.Frame = frame;
 		prefix.Camera = camera;
 		prefix.Instances = static_cast<uint32_t>(list.size());
 		prefix.Joints = static_cast<uint32_t>(joints.size());
 		prefix.Rows = rows;
+		if (written != nullptr) prefix.Written = *written;
 
 		engine::world::ViewHeader header;
 		header.World = slot->State.World;
@@ -174,6 +181,10 @@ namespace client {
 		// slot without copying it again.
 		const engine::core::Name world = slot->State.World;
 		return slot->Channel->PublishInPlace(header, bytes, [&](std::span<std::byte> out) {
+			Keep(*slot, out, rows, list.size(), joints.size());
+			// Nothing says which of the slots this is, so none is known any more.
+			for (Slot::Standing &standing : slot->Stand)
+				standing.Missed.From = 0;
 			std::memcpy(out.data(), &prefix, sizeof(Prefix));
 			auto *rowsOut = reinterpret_cast<engine::scene::DrawInstance *>(out.data() + sizeof(Prefix));
 			engine::parallel::Jobs::For(list.size(), PUBLISH_GRAIN, [&](size_t begin, size_t end) {
@@ -209,7 +220,21 @@ namespace client {
 		if (slot->Opened.empty()) return {};
 		slot->OpenedRows = rows;
 		slot->OpenedJoints = joints;
+		// Whoever opened the slot may write to it and never close it.
+		Slot::Standing &standing = slot->Stand[slot->Channel->OpenedSlot()];
+		slot->OpenedMissed = standing.Missed;
+		slot->OpenedMissed.Had = static_cast<uint32_t>(standing.Rows);
+		if (standing.Joints != joints) slot->OpenedMissed.From = 0;
+		standing.Missed.From = 0;
 		return {reinterpret_cast<engine::scene::DrawInstance *>(slot->Opened.data() + sizeof(Prefix)), rows};
+	}
+
+	const engine::render::WrittenRows *Compositor::MissedRows(engine::world::WorldId id) const {
+		const auto found = std::find_if(Slots.begin(), Slots.end(), [id](const Slot &slot) {
+			return slot.State.Id.Index == id.Index;
+		});
+		if (found == Slots.end() || found->Opened.empty() || found->OpenedMissed.From == 0) return nullptr;
+		return &found->OpenedMissed;
 	}
 
 	bool Compositor::CloseRows(
@@ -219,12 +244,26 @@ namespace client {
 		uint64_t tick,
 		float alpha,
 		std::span<const engine::core::CFrame> joints,
-		uint64_t rows
+		uint64_t rows,
+		const engine::render::WrittenRows *written
 	) {
 		ENGINE_PROFILE_CAT("Compositor::CloseRows", engine::core::ProfileCategory::Render);
 		Slot *slot = Find(id);
 		if (slot == nullptr || slot->Opened.empty()) return false;
 		const std::span<std::byte> out = std::exchange(slot->Opened, {});
+		const uint32_t closed = slot->Channel->OpenedSlot();
+		if (written != nullptr && !written->TellsPlaces(rows)) written = nullptr;
+		for (uint32_t index = 0; index < slot->Stand.size(); index++) {
+			Slot::Standing &standing = slot->Stand[index];
+			if (index != closed) {
+				if (standing.Missed.From != 0) standing.Missed.Follow(written);
+				continue;
+			}
+			standing.Missed = {};
+			standing.Missed.From = standing.Missed.To = rows;
+			standing.Rows = slot->OpenedRows;
+			standing.Joints = slot->OpenedJoints;
+		}
 		// The slot has room for the joints `OpenRows` was told of and no more.
 		joints = joints.first(std::min(joints.size(), slot->OpenedJoints));
 
@@ -234,7 +273,9 @@ namespace client {
 		prefix.Instances = static_cast<uint32_t>(slot->OpenedRows);
 		prefix.Joints = static_cast<uint32_t>(joints.size());
 		prefix.Rows = rows;
+		if (written != nullptr) prefix.Written = *written;
 		std::memcpy(out.data(), &prefix, sizeof(Prefix));
+		Keep(*slot, out, rows, slot->OpenedRows, joints.size());
 		if (!joints.empty()) {
 			std::memcpy(
 				out.data() + sizeof(Prefix) + slot->OpenedRows * sizeof(engine::scene::DrawInstance),
@@ -249,6 +290,36 @@ namespace client {
 		header.Alpha = alpha;
 		header.Camera = frame;
 		return slot->Channel->Close(header);
+	}
+
+	void
+	Compositor::Keep(Slot &slot, std::span<std::byte> payload, uint64_t rows, size_t count, size_t joints) {
+		slot.Last = {reinterpret_cast<engine::scene::DrawInstance *>(payload.data() + sizeof(Prefix)), count};
+		slot.LastRevision = rows;
+		slot.LastJoints = joints;
+		slot.Again.reset();
+	}
+
+	std::span<engine::scene::DrawInstance>
+	Compositor::HeldRows(engine::world::WorldId id, uint64_t rows, size_t count, size_t joints) {
+		const Slot *slot = Find(id);
+		if (slot == nullptr || rows == 0 || slot->LastRevision != rows || slot->Last.size() != count ||
+			slot->LastJoints != joints)
+			return {};
+		return slot->Last;
+	}
+
+	bool Compositor::RepeatRows(
+		engine::world::WorldId id,
+		const engine::core::CFrame &frame,
+		const engine::scene::Camera &camera,
+		uint64_t tick,
+		float alpha
+	) {
+		Slot *slot = Find(id);
+		if (slot == nullptr || slot->Last.data() == nullptr) return false;
+		slot->Again = Slot::Repeat{.Frame = frame, .Camera = camera, .Tick = tick, .Alpha = alpha};
+		return true;
 	}
 
 	engine::core::Name Compositor::WorldOf(engine::world::WorldId id) const {
@@ -266,6 +337,9 @@ namespace client {
 		uint64_t revision = engine::scene::MixSignature(1, selected.Index);
 		revision = engine::scene::MixSignature(revision, std::bit_cast<uint32_t>(spacing));
 		bool revised = true;
+		// The same number for the list as it was before the last view's rows were written.
+		uint64_t earlier = revision;
+		DrawnWritten = {};
 		if (selected.IsValid()) {
 			spacing = 0;
 			ViewFrame = {};
@@ -284,6 +358,9 @@ namespace client {
 				slot.State.Header = header;
 				slot.State.Fresh = true;
 				slot.State.Stale = 0;
+			} else if (slot.Again && !slot.Again->Told) {
+				slot.State.Fresh = true;
+				slot.State.Stale = 0;
 			} else {
 				// The last frame is kept and redrawn. A world flickering out of
 				// existence for one frame is worse than a world one frame
@@ -291,6 +368,12 @@ namespace client {
 				// the normal case rather than a fault.
 				slot.State.Fresh = false;
 				slot.State.Stale++;
+			}
+			if (slot.Again) {
+				slot.Again->Told = true;
+				slot.State.Header.SourceTick = slot.Again->Tick;
+				slot.State.Header.Alpha = slot.Again->Alpha;
+				slot.State.Header.Camera = slot.Again->Frame;
 			}
 
 			if (slot.Payload.size() < sizeof(Prefix)) {
@@ -300,6 +383,10 @@ namespace client {
 
 			Prefix prefix;
 			std::memcpy(&prefix, slot.Payload.data(), sizeof(Prefix));
+			if (slot.Again) {
+				prefix.Frame = slot.Again->Frame;
+				prefix.Camera = slot.Again->Camera;
+			}
 
 			// Trusted only as far as the buffer goes. The producer is this
 			// process, but a count read back out of a buffer is still a count
@@ -320,11 +407,20 @@ namespace client {
 			}
 
 			revised = revised && prefix.Rows != 0;
-			revision = engine::scene::MixSignature(revision, prefix.Rows);
-			revision = engine::scene::MixSignature(revision, index);
-			revision = engine::scene::MixSignature(revision, slot.State.World.Id());
-			revision = engine::scene::MixSignature(revision, count);
-			revision = engine::scene::MixSignature(revision, jointCount);
+			const auto folded = [&](uint64_t before, uint64_t published, size_t rowCount) {
+				for (const uint64_t part :
+					 {published,
+					  uint64_t(index),
+					  uint64_t(slot.State.World.Id()),
+					  uint64_t(rowCount),
+					  uint64_t(jointCount)})
+					before = engine::scene::MixSignature(before, part);
+				return before;
+			};
+			// Only a view that is drawn alone keeps its rows' places.
+			if (Parts.empty() && prefix.Written.TellsPlaces(prefix.Rows)) DrawnWritten = prefix.Written;
+			earlier = folded(revision, prefix.Written.From, prefix.Written.RowsBefore(count));
+			revision = folded(revision, prefix.Rows, count);
 
 			// `Publish` already stamped each row's source world and dropped
 			// skin ranges past its joints, so the slot's rows are drawable as
@@ -349,6 +445,7 @@ namespace client {
 		} else {
 			// Sized once, so a steady list neither reallocates nor
 			// value-initialises rows it is about to overwrite.
+			ENGINE_DELTA("client.worlds.rows.combine");
 			Combined.resize(totalInstances);
 			CombinedJoints.resize(totalJoints);
 			size_t before = 0;
@@ -394,6 +491,11 @@ namespace client {
 			States[index] = Slots[index].State;
 		}
 		CombinedRevision = revised ? (revision | 1) : 0;
+		if (DrawnWritten.From != 0 && Parts.size() == 1 && CombinedRevision != 0) {
+			DrawnWritten.From = earlier | 1;
+			DrawnWritten.To = CombinedRevision;
+		} else
+			DrawnWritten = {};
 	}
 
 	uint64_t Compositor::Dropped() const {

@@ -18,12 +18,16 @@
 // `BeginRun` calls `SpawnPlayer` for the clients Play asks for, so there is one
 // path that admits somebody and one place that can be wrong about it.
 
+#include "EditorState.hpp"
 #include "PlayedInput.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
@@ -32,6 +36,8 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/world/Universe.hpp>
+
+#include <SDL3/SDL_timer.h>
 
 #include <algorithm>
 #include <client/Scene.hpp>
@@ -59,16 +65,12 @@ namespace studio {
 		// destroyed for it.
 		constexpr int LOST_FRAMES = 60;
 
-		// Whether this world has somebody in it to drive.
-		//
-		// A replica that has been told which player it is *and* has received
-		// that player's character. Both halves, because the two arrive on
-		// different ticks: the identity is written when the link starts and the
-		// body comes over the wire, so a viewport that took the keyboard on the
-		// first alone would swallow WASD for a frame with nothing to walk.
-		bool HasBody(Store &store) {
+		// Whether this world is somebody's to play. A character is not asked for:
+		// a game with `CharacterAutoLoads` off, such as one that is a car, reads
+		// its keys in its own scripts.
+		bool HasPlayer(Store &store) {
 			const auto *local = store.Resource<engine::scene::LocalPlayer>();
-			return local != nullptr && engine::scene::CharacterOf(store, local->Instance) != NULL_ENTITY;
+			return local != nullptr && store.Alive(local->Instance);
 		}
 	}
 
@@ -185,7 +187,7 @@ namespace studio {
 			}
 
 			auto *input = store.ResourceMutable<InputState>();
-			if (input == nullptr || !HasBody(store)) {
+			if (input == nullptr || !HasPlayer(store)) {
 				return;
 			}
 
@@ -239,10 +241,23 @@ namespace studio {
 			// character controller reads.
 			const engine::scene::InputState &translated = PlayedInput->Translator.State();
 			input->Down = translated.Down;
+			// A script's keys are pressed beside the person's.
+			const engine::scene::InputState &scripted = PlayedInput->Scripted.State();
+			const bool automated = world == PlayedInput->AutomatedWorld;
+			for (size_t word = 0; automated && word < std::size(input->Down.Words); word++)
+				input->Down.Words[word] |= scripted.Down.Words[word];
 			// A key pressed and released within this frame is held for it, so
 			// a quick tap still reaches the world once.
-			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
-				input->Down.Set(key, true);
+			engine::inputactions::HardwareInput hardware;
+			const auto press = [&](const engine::input::Translator &from) {
+				for (const KeyCode key : from.PendingPresentation().KeyPresses) {
+					if (input->Down.Has(key)) continue;
+					hardware.Tapped.Set(key, true);
+					input->Down.Set(key, true);
+				}
+			};
+			press(PlayedInput->Translator);
+			if (automated) press(PlayedInput->Scripted);
 			// While a TextBox has the keyboard, keys are typing: nobody moves,
 			// and `InputBegan` reports them as taken, as in the client.
 			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY)
@@ -282,6 +297,14 @@ namespace studio {
 			forward(ImGuiMouseButton_Left, MouseButton::Left, engine::scene::InputSource::MouseButton1);
 
 			input->WheelDelta = mouse && ownsPointer ? io.MouseWheel : 0.0f;
+			if (automated && mouse) {
+				input->Buttons |= scripted.Buttons;
+				input->MouseDelta = input->MouseDelta + scripted.MouseDelta;
+				input->WheelDelta += scripted.WheelDelta;
+				if (scripted.LastSource != engine::scene::InputSource::Keyboard &&
+					(scripted.Buttons != 0 || scripted.MouseDelta != engine::core::Vector2{}))
+					input->LastSource = scripted.LastSource;
+			}
 			if (input->WheelDelta != 0.0f) {
 				input->LastSource = engine::scene::InputSource::MouseWheel;
 			}
@@ -310,12 +333,27 @@ namespace studio {
 					input->LastSource = PlayedInput->Translator.State().LastSource;
 				}
 
+				const auto firstFree = [&] {
+					size_t free = 0;
+					while (free < engine::scene::MAX_CONTROLLERS && controllers->Slots[free].Connected)
+						free++;
+					return free;
+				};
+				const engine::scene::ControllerState &scriptedPads = PlayedInput->Scripted.Controllers();
+				if (automated && scriptedPads.Slots[0].Connected) {
+					if (const size_t at = firstFree(); at < engine::scene::MAX_CONTROLLERS) {
+						controllers->Slots[at] = scriptedPads.Slots[0];
+						if (scriptedPads.HasFrameEvents())
+							input->LastSource = static_cast<engine::scene::InputSource>(
+								static_cast<uint8_t>(engine::scene::InputSource::Gamepad1) + at
+							);
+					}
+				}
+
 				// A device with a pad gets the keyboard's in the first slot no
 				// real pad holds, so a pad that is plugged in but idle does not
 				// take the keyboard away, and plugging one in mid-play just works.
-				size_t free = 0;
-				while (free < engine::scene::MAX_CONTROLLERS && controllers->Slots[free].Connected)
-					free++;
+				const size_t free = firstFree();
 				if (pad && free < engine::scene::MAX_CONTROLLERS) {
 					EmulateGamepad(typed, look, device->Pad);
 					controllers->Slots[free] = device->Pad;
@@ -336,10 +374,45 @@ namespace studio {
 				}
 				controllers->LatchPresses();
 			}
+			hardware.Sources[0].Devices = &PlayedInput->Translator.Devices().Devices();
+			hardware.Sources[0].Events = PlayedInput->Translator.Devices().Events();
+			hardware.Keyboard = keyboard;
+			hardware.Pointer = mouse && ownsPointer;
+			if (automated) {
+				hardware.Sources[1].Devices = &PlayedInput->Scripted.Devices().Devices();
+				hardware.Sources[1].Events = PlayedInput->Scripted.Devices().Events();
+				// The script's pointer is this panel's wherever the person's is, and then
+				// the person's clicks on another panel are not for this world.
+				if (mouse && !ownsPointer) {
+					hardware.Pointer = true;
+					hardware.Sources[0].Events = PlayedInput->EventsWithoutPointer();
+				}
+			}
+			hardware.Nanoseconds = SDL_GetTicksNS();
+			engine::inputactions::FeedInputActions(store, hardware);
+			if (auto *actions = engine::inputactions::ActionsOf(store);
+				actions != nullptr && State->InputProfiles != nullptr)
+				State->InputProfiles->Follow(store.Identity(), *actions, engine::core::Clock::Seconds());
 			drove = true;
 		});
 
 		return drove;
+	}
+
+	void Editor::DriveRumble() {
+		// The panel being played. Every other world lost its focus, which ended its
+		// effects.
+		const size_t panel = PlayedInput->FingerViewport;
+		const WorldId world = panel <= Extras.size() ? ViewportWorld(panel) : WorldId{};
+		engine::inputactions::RumbleOrder order;
+		if (world.IsValid()) {
+			Universe->Enter(world, [&](engine::ecs::Store &store) {
+				if (const auto *actions = engine::inputactions::ActionsOf(std::as_const(store));
+					actions != nullptr)
+					order = actions->Rumble();
+			});
+		}
+		PlayedInput->Rumble.Drive(PlayedInput->Translator.Devices(), order, SDL_GetTicksNS());
 	}
 
 	void Editor::ReleaseViewportInput() {
@@ -381,8 +454,11 @@ namespace studio {
 			Say("nothing is running here - press Play or Run first", engine::core::LogLevel::Warning);
 			return false;
 		}
+		ENGINE_PROFILE_CAT("spawn player", engine::core::ProfileCategory::Simulation);
 
 		auto link = std::make_unique<PlayLink>();
+		link->SetBreakpoints(&Breakpoints);
+		link->SetScriptProfiling(ShowScriptProfile);
 		link->SetComputeHost([this](std::string worldName) {
 			return Renderer.ComputeForWorld(std::move(worldName));
 		});
@@ -392,33 +468,50 @@ namespace studio {
 		// identity it has to be - rule 4. Two clients that took one name would
 		// be two worlds nothing could tell apart, in a panel or in a recording.
 		const std::string label = "client " + std::to_string(run->Links.size() + 1);
+		link->SetNetwork(Settings.Network);
 
 		std::string error;
-		if (!link->Start(*Universe, run->World, Settings.TickRate, error, label)) {
+		bool linked = false;
+		{
+			ENGINE_PROFILE_CAT("make client world", engine::core::ProfileCategory::Simulation);
+			linked = link->Start(*Universe, run->World, Settings.TickRate, error, label);
+		}
+		if (!linked) {
 			Say("no client view: " + error, engine::core::LogLevel::Error);
 			return false;
 		}
 
 		const WorldId replica = link->ReplicaWorld();
-		Universe->Enter(replica, [this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
+		{
+			ENGINE_PROFILE_CAT("client content facts", engine::core::ProfileCategory::Assets);
+			Universe->Enter(replica, [this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
+		}
 		HandSourceRoot(run->World, replica);
 
-		// **One generated split per client.** The first opens beside the panel
-		// whose transport started Play. Later clients open beside the previous
-		// client, so increasing the count grows the layout instead of hiding the
-		// extra worlds behind tabs or leaving them without a panel.
-		size_t splitFrom = FocusedViewport;
-		if (!run->Links.empty()) {
-			const WorldId previousReplica = run->Links.back()->ReplicaWorld();
-			for (size_t index = 0; index < Extras.size(); index++) {
-				if (Extras[index].Open && Extras[index].World == previousReplica) {
-					splitFrom = index + 1;
-					break;
-				}
+		// **One generated split for all clients.** The first opens beside the panel
+		// whose transport started Play. Later ones are tabs of the panel that shows a
+		// client already, this run's first: a split each halves the last client's
+		// panel, and the fourth is a strip nobody can read.
+		size_t from = FocusedViewport;
+		bool joinsClient = false;
+		const auto shows = [this](size_t index, const WorldRun &candidate) {
+			return Extras[index].Open &&
+				   std::any_of(candidate.Links.begin(), candidate.Links.end(), [&](const auto &other) {
+					   return other != nullptr && other->ReplicaWorld() == Extras[index].World;
+				   });
+		};
+		const auto findIn = [&](const WorldRun &candidate) {
+			for (size_t index = 0; index < Extras.size() && !joinsClient; index++) {
+				if (!shows(index, candidate)) continue;
+				from = index + 1;
+				joinsClient = true;
 			}
-		}
+		};
+		findIn(*run);
+		for (const WorldRun &other : Runs)
+			findIn(other);
 
-		const size_t made = AddViewportBeside(splitFrom);
+		const size_t made = AddViewportBeside(from);
 		ViewportState *view = ExtraAt(made);
 		if (view == nullptr) {
 			StopPlayLink(*link);
@@ -428,10 +521,13 @@ namespace studio {
 
 		view->World = replica;
 		// A client is played on the device its run was started from.
-		if (const DeviceEmulation &from = PanelPreview(splitFrom).Device; from.Active())
-			view->GuiPreview.Device.Follow(from);
+		if (const DeviceEmulation &device = PanelPreview(from).Device; device.Active())
+			view->GuiPreview.Device.Follow(device);
 		view->CameraMemory.Place(replica, ViewportCameraPose{view->Frame, view->Yaw, view->Pitch});
-		view->SplitBeside = splitFrom + 1;
+		view->Flatness = {};
+		view->FirstPictureWaits = true;
+		view->SplitBeside = joinsClient ? 0 : from + 1;
+		view->TabBeside = joinsClient ? from + 1 : 0;
 		view->DockInto = 0;
 
 		// **The run's recorded mode follows the count.** Play and Server start
@@ -444,6 +540,31 @@ namespace studio {
 		Say(label + " joined");
 		SyncWorldStates();
 		return true;
+	}
+
+	void Editor::SimulateNetwork(const engine::net::NetworkProfile &profile) {
+		Settings.Network.Profile = profile;
+		for (WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) link->SetNetwork(Settings.Network);
+	}
+
+	void Editor::InterruptNetwork(double seconds) {
+		for (WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) link->InterruptNetwork(seconds);
+	}
+
+	const PlayLink *Editor::InspectedLink() {
+		const WorldId shown = ViewportWorld(FocusedViewport);
+		const PlayLink *first = nullptr;
+		for (const WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links) {
+				if (link == nullptr) continue;
+				if (link->ReplicaWorld() == shown) return link.get();
+				if (first == nullptr) first = link.get();
+			}
+		return first;
 	}
 
 	bool Editor::RemovePlayer(WorldId world) {
@@ -696,6 +817,9 @@ namespace studio {
 						(void)engine::script::ResetPlayerGui(store, landed);
 					});
 					moved = std::make_unique<PlayLink>();
+					moved->SetBreakpoints(&Breakpoints);
+					moved->SetScriptProfiling(ShowScriptProfile);
+					moved->SetNetwork(Settings.Network);
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();
 					}

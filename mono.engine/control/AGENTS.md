@@ -63,10 +63,22 @@ The surface has no authentication, so a tool that took a command line would turn
   binds `127.0.0.1`, takes one client, and opens only when the program is given
   `--mcp-port`. The `DEFAULT_*_PORT` constants are the conventional numbers.
   `SECURITY.md` has the reasons.
+- **A line that does not open with `{` or `[` ends the connection.** Loopback
+  does not keep a web page out: a browser sends a cross-origin POST without
+  asking, and its body may be a valid request. The HTTP request line comes first,
+  so the body is never read. Do not answer such a line and carry on.
 - `.mcp.json` and the `just mcp` recipe repeat port numbers.
   `mono.tools/mcpbridge/CMakeLists.txt` compares them with `Server.hpp` at
   configure time.
 - asio stays behind the pimpl in `Server.hpp`, so that no program linking this
   module compiles a networking library. The JSON library is the only public vendor.
+
+## The device bridge
+
+- `DeviceBridge` is the second port and keeps the same rules: `127.0.0.1`, closed
+  unless the program is asked, and a token in a file that only the user reads.
+- It has no thread. `Poll` does the socket work without waiting, and `Deliver` is the
+  only part that touches a store.
+- Samples and ends share one queue, so an end cannot pass a sample sent before it.
 
 Suites: `engine.control.*`, mainly `engine.control.surface`.

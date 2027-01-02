@@ -11,6 +11,7 @@
 #include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 #include "ImageComposer.hpp"
+#include "PanelPicture.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "StreamedWorlds.hpp"
 
@@ -29,11 +30,14 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Teams.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Clock.hpp>
@@ -48,6 +52,7 @@
 
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cdn/LocalPublish.hpp>
@@ -136,6 +141,13 @@ namespace studio {
 		static void DrawPalette(Editor &editor) {
 			editor.DrawPalette();
 		}
+		// Whether the settings of the client are still open after they were drawn once.
+		static bool ClientSettingsStayOpen(Editor &editor) {
+			ImGui::NewFrame();
+			editor.DrawClientSettings();
+			ImGui::Render();
+			return editor.ShowClientSettings;
+		}
 		static bool PaletteOpen(const Editor &editor) {
 			return editor.ShowPalette;
 		}
@@ -175,6 +187,9 @@ namespace studio {
 		static bool BreakpointEnabled(const Editor &editor) {
 			return editor.Breakpoints.Breakpoints().front().Enabled;
 		}
+		static uint64_t BreakpointId(const Editor &editor) {
+			return editor.Breakpoints.Breakpoints().front().Id;
+		}
 		static void DrawDebugger(Editor &editor) {
 			editor.ShowDebugger = true;
 			editor.DrawDebugger();
@@ -186,12 +201,45 @@ namespace studio {
 			engine::script::DebugHit hit;
 			hit.Source = "probe.luau";
 			hit.Line = line;
-			run->Runtime->Debug().Record(std::move(hit));
+			RecordHit(run->Runtime->Debug(), std::move(hit));
 		}
-		static uint64_t DebuggerHitId(Editor &editor, WorldId world, size_t index) {
+		// Every hit of these tests belongs to one breakpoint, so one ring holds them.
+		static void RecordHit(engine::script::Debugger &debug, engine::script::DebugHit hit) {
+			if (debug.Find("probe.luau", 1) == nullptr) REQUIRE(debug.Add("probe.luau", 1));
+			debug.Record(debug.Find("probe.luau", 1)->Id, std::move(hit));
+		}
+		static std::vector<const engine::script::DebugHit *> DebuggerHits(Editor &editor, WorldId world) {
 			auto *run = editor.RunOf(world);
 			REQUIRE(run != nullptr);
-			return run->Runtime->Debug().Hits()[index].CaptureId;
+			return run->Runtime->Debug().Latest(engine::script::Debugger::MAXIMUM_CAPTURES);
+		}
+		static uint64_t DebuggerHitId(Editor &editor, WorldId world, size_t index) {
+			return DebuggerHits(editor, world)[index]->CaptureId;
+		}
+		static uint64_t RuntimeId(Editor &editor, WorldId world) {
+			auto *run = editor.RunOf(world);
+			REQUIRE(run != nullptr);
+			return run->Runtime->Identity();
+		}
+		// Runs a chunk in a started world, with breakpoints set as a person does.
+		static void
+		RunProbe(Editor &editor, WorldId world, const engine::script::Breakpoint &point, const char *source) {
+			REQUIRE(editor.BreakpointsHost().Add(point));
+			auto *run = editor.RunOf(world);
+			REQUIRE(run != nullptr);
+			REQUIRE(run->Runtime->Run(source, point.Source));
+		}
+		static void DrawHistory(Editor &editor) {
+			editor.DrawBreakpointHistory();
+		}
+		static void ShowHistory(Editor &editor, const std::string &source, int line) {
+			editor.ShowHistoryOf(source, line);
+		}
+		static BreakpointHistoryView &HistoryView(Editor &editor) {
+			return editor.State->BreakHistory;
+		}
+		static std::vector<engine::script::DebugRun> DebugRuns(Editor &editor) {
+			return editor.BreakpointsHost().Runs();
 		}
 		static void DrawCallStack(Editor &editor) {
 			editor.ShowCallStack = true;
@@ -209,9 +257,9 @@ namespace studio {
 				frame.Line = line;
 				hit.Frames.push_back(std::move(frame));
 			}
-			run->Runtime->Debug().Record(std::move(hit));
+			RecordHit(run->Runtime->Debug(), std::move(hit));
 			editor.SelectedRuntime = run->Runtime->Identity();
-			editor.SelectedHit = run->Runtime->Debug().Hits().back().CaptureId;
+			editor.SelectedHit = DebuggerHits(editor, world).back()->CaptureId;
 			editor.SelectedFrame = 1;
 		}
 		static size_t SelectedDebuggerFrame(const Editor &editor) {
@@ -223,16 +271,14 @@ namespace studio {
 			run->Runtime->Debug().ClearHits();
 		}
 		static size_t DebuggerHitCount(Editor &editor, WorldId world) {
-			auto *run = editor.RunOf(world);
-			REQUIRE(run != nullptr);
-			return run->Runtime->Debug().Hits().size();
+			return DebuggerHits(editor, world).size();
 		}
 		static int SelectedDebuggerLine(Editor &editor, WorldId world) {
 			auto *run = editor.RunOf(world);
 			REQUIRE(run != nullptr);
 			if (editor.SelectedRuntime != run->Runtime->Identity()) return -1;
-			for (const auto &hit : run->Runtime->Debug().Hits()) {
-				if (hit.CaptureId == editor.SelectedHit) return hit.Line;
+			for (const auto *hit : DebuggerHits(editor, world)) {
+				if (hit->CaptureId == editor.SelectedHit) return hit->Line;
 			}
 			return -1;
 		}
@@ -578,7 +624,12 @@ namespace studio {
 		}
 
 		static bool ExportWorld(Editor &editor, const std::filesystem::path &path) {
-			return editor.ExportWorldFile(editor.Universe->Worlds().front(), path);
+			const WorldId active = std::exchange(editor.Active, editor.Universe->Worlds().front());
+			studio::ExportRequest request;
+			request.Destination = path;
+			const bool started = editor.BeginExport(request);
+			editor.Active = active;
+			return started;
 		}
 
 		static bool BeginServer(Editor &editor) {
@@ -644,11 +695,58 @@ namespace studio {
 			return result;
 		}
 
+		// Every panel's open flag, then the frames left to pull each in front.
+		static std::vector<int> PanelState(Editor &editor) {
+			std::vector<int> state;
+			for (const auto &panel : editor.PanelToggles())
+				state.push_back(*panel.Open ? 1 : 0);
+			state.push_back(editor.FocusWorlds);
+			state.push_back(editor.FocusScripts);
+			return state;
+		}
+
+		// Opens or closes every panel but the main viewport, which stays open.
+		static void SetToolPanels(Editor &editor, bool open) {
+			for (const auto &panel : editor.PanelToggles())
+				*panel.Open = open || panel.Open == &editor.ShowViewport;
+		}
+
+		struct ClientPanel {
+			size_t Index = 0;
+			size_t SplitBeside = 0;
+			size_t TabBeside = 0;
+			bool Open = false;
+		};
+		// The panel that shows `world`, a client of a run.
+		static ClientPanel PanelOf(const Editor &editor, WorldId world) {
+			for (size_t index = 0; index < editor.Extras.size(); index++) {
+				const auto &view = editor.Extras[index];
+				if (view.World == world) return {index + 1, view.SplitBeside, view.TabBeside, view.Open};
+			}
+			return {};
+		}
+		static bool AnyPanelAwaitsDock(const Editor &editor) {
+			return std::any_of(editor.Extras.begin(), editor.Extras.end(), [](const auto &view) {
+				return view.AwaitsDock();
+			});
+		}
+
 		static bool HasOpenViewport(const Editor &editor, WorldId world) {
 			for (const auto &view : editor.Extras) {
 				if (view.Open && view.World == world) return true;
 			}
 			return false;
+		}
+
+		// Whether the next picture could be of this world, once its panel has a size.
+		static bool NextFrameMayDraw(Editor &editor, WorldId world) {
+			for (auto &view : editor.Extras) {
+				if (view.World == world) view.Target = {.Width = 64, .Height = 64};
+			}
+			editor.GatherOpenPanels();
+			return std::any_of(editor.Candidates.begin(), editor.Candidates.end(), [&](size_t index) {
+				return index > 0 && editor.Extras[index - 1].World == world;
+			});
 		}
 
 		static void
@@ -853,7 +951,7 @@ namespace studio {
 		}
 
 		static void InstallFactoryTools(Editor &editor, engine::control::Surface &surface) {
-			editor.FactoryHost->InstallTools({.Surface = surface, .RendererReady = true});
+			editor.FactoryHost->InstallTools({.Surface = surface});
 		}
 
 		static void AddPinnedViewport(Editor &editor, engine::world::WorldId world) {
@@ -1267,23 +1365,17 @@ namespace studio {
 			editor.Active = world;
 		}
 
-		static void TrackScenePanels(Editor &editor) {
-			editor.TrackScenePanels();
+		static void AskForFrameGraph(Editor &editor) {
+			editor.Settings.ShowFrameGraph = true;
 		}
-		static bool &DebuggerOpen(Editor &editor) {
-			return editor.ShowDebugger;
+		static void RestoreOpenPanels(Editor &editor) {
+			editor.RestoreOpenPanels();
 		}
-		static size_t OpenPinnedViewport(Editor &editor, engine::world::WorldId world) {
-			const size_t index = editor.AddExtraViewport();
-			editor.ExtraAt(index)->World = world;
-			return index;
+		static void SaveOpenPanels(Editor &editor) {
+			editor.SaveOpenPanels();
 		}
-		static size_t PinnedViewports(Editor &editor, engine::world::WorldId world) {
-			size_t count = 0;
-			for (const auto &viewport : editor.Extras) {
-				if (viewport.Open && viewport.World == world) count++;
-			}
-			return count;
+		static bool &FrameGraphOpen(Editor &editor) {
+			return editor.ShowFrameGraph;
 		}
 
 		static void SelectWorldWorkspace(Editor &editor, engine::world::WorldId world) {
@@ -1383,6 +1475,13 @@ namespace studio {
 			return editor.Universe->LocalPresentationDirectory().Session;
 		}
 
+		// Frames the world's contents and returns where the main viewport then stands.
+		static engine::core::CFrame Framed(Editor &editor, engine::world::WorldId world) {
+			editor.Active = world;
+			REQUIRE(editor.FrameWorldContents(world));
+			return editor.CameraFrame;
+		}
+
 		static void PrepareOldViewportState(Editor &editor) {
 			const auto world = editor.Universe->Worlds().front();
 			editor.AddExtraViewport();
@@ -1412,6 +1511,10 @@ namespace studio {
 
 		static void DrawViewMenu(Editor &editor) {
 			editor.DrawTopbarMenu("View");
+		}
+
+		static void DrawDemosMenu(Editor &editor) {
+			editor.DrawTopbarMenu("Demos");
 		}
 
 		static bool UiAuthoringOpen(const Editor &editor) {
@@ -1479,8 +1582,12 @@ namespace studio {
 			return editor.CurrentTool == Editor::ToolMode::Select;
 		}
 
-		static void SetMove(Editor &editor) {
-			editor.CurrentTool = Editor::ToolMode::Move;
+		static void SetSelected(Editor &editor, engine::ecs::Entity instance) {
+			editor.Selection = {instance};
+		}
+
+		static bool HasSelection(const Editor &editor) {
+			return !editor.Selection.empty();
 		}
 
 		static void AddPlugin(Editor &editor, LoadedCppPlugin &plugin) {
@@ -1723,6 +1830,15 @@ TEST_CASE("the view menu and top bar list every panel and binding once", "[studi
 		};
 		REQUIRE(find("Profilers", "GPU FrameGraph") != nullptr);
 		CHECK(std::string_view(find("Profilers", "GPU FrameGraph")->Section) == "Frame Graphs");
+		for (const std::string_view graph : {"CPU Memory Graph", "GPU Memory Graph"}) {
+			REQUIRE(find("Profilers", graph) != nullptr);
+			CHECK(std::string_view(find("Profilers", graph)->Section) == "Frame Graphs");
+			// Right below the two frame graphs.
+			CHECK(find("Profilers", graph) - find("Profilers", "GPU FrameGraph") <= 2);
+			CHECK(find("Profilers", graph) > find("Profilers", "GPU FrameGraph"));
+		}
+		REQUIRE(find("Profilers", "Updates") != nullptr);
+		CHECK(std::string_view(find("Profilers", "Updates")->Section) == "Frame Graphs");
 		CHECK(std::string_view(find("Profilers", "GPU Heap")->Section) == "Heaps");
 		CHECK(std::string_view(find("Profilers", "Asset Profiler")->Section) == "Profilers");
 		CHECK(find("View", "Explorer") == nullptr);
@@ -7690,24 +7806,93 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("the demos menu lists the games last", "[studio][tools][demos_menu]") {
+	TemporaryConfig config;
+	struct RestoreAssets {
+		std::filesystem::path Previous = engine::core::Paths::Assets();
+		~RestoreAssets() {
+			engine::core::Paths::SetAssetsOverride(Previous);
+		}
+	} restoreAssets;
+	engine::core::Paths::SetAssetsOverride(config.Root);
+	const auto stage = [&](const std::filesystem::path &name) {
+		const std::filesystem::path demo = config.Root / "examples" / name.stem();
+		std::filesystem::create_directories(demo);
+		std::ofstream(demo / name) << "\n";
+	};
+	studio::Editor editor;
+	studio::ToolsProbe::PrepareRecentMenu(editor, config.Root / "missing.age");
+
+	// The dropdown's text, a line a row. ImGui does not clip what it logs, so
+	// this also reads rows below the end of the scrolled list.
+	const auto rows = [&] {
+		const panelpicture::Context context;
+		std::string text;
+		panelpicture::Frame([&] {
+			ImGui::Begin("Demos test");
+			ImGui::LogToBuffer();
+			studio::ToolsProbe::DrawDemosMenu(editor);
+			text = GImGui->LogBuffer.c_str();
+			ImGui::LogFinish();
+			ImGui::End();
+		});
+		return text;
+	};
+
+	stage("Rings.luau");
+	CHECK(rows() == "--- Script demos\nRings.luau");
+
+	stage("Arena.aworld");
+	stage("Island.luau");
+	stage("Rally.luau");
+	stage("Zeta.luau");
+	CHECK(
+		rows() == "--- Authored worlds\nArena.aworld\n--- Script demos\nRings.luau\nZeta.luau\n"
+				  "--- Games\nIsland.luau\nRally.luau"
+	);
+
+	// The same list, opened from the menu bar.
+	const panelpicture::Context context;
+	const auto bar = [&] { studio::ToolsProbe::DrawMenuBar(editor); };
+	panelpicture::Frame([&] {
+		if (ImGui::BeginMainMenuBar()) {
+			ImGui::OpenPopup("Demos");
+			ImGui::EndMainMenuBar();
+		}
+		bar();
+	});
+	for (int frame = 0; frame < 3; frame++)
+		panelpicture::Frame(bar);
+	const ImGuiWindow *menu = ImGui::FindWindowByName("Demos###Menu_00");
+	REQUIRE(menu != nullptr);
+	CHECK(menu->Active);
+	panelpicture::SavePanelPicture("demos-menu");
+}
+
 TEST_CASE("active toolbar tools can leave the viewport to the running game", "[studio][tools][viewport]") {
 	Context context;
 	studio::Editor editor;
 
 	// The first Select press removes Studio's selection and drag mode while the
 	// viewport surface stays active for subsequent game UI presses.
+	// The selection goes with it, since no click could clear it any more.
 	REQUIRE(studio::ToolsProbe::IsSelect(editor));
+	studio::ToolsProbe::SetSelected(editor, engine::ecs::Entity{7});
 	ClickTool(editor, studio::BuiltinStudioTool::SelectMode);
 	CHECK(studio::ToolsProbe::IsInactive(editor));
+	CHECK_FALSE(studio::ToolsProbe::HasSelection(editor));
 
 	// Selecting it again restores direct Studio selection. Any active gizmo
 	// also toggles off from its own button, so one click always provides the
 	// way to return a Play viewport to its game UI.
 	ClickTool(editor, studio::BuiltinStudioTool::SelectMode);
 	CHECK(studio::ToolsProbe::IsSelect(editor));
-	studio::ToolsProbe::SetMove(editor);
+	studio::ToolsProbe::SetSelected(editor, engine::ecs::Entity{7});
+	ClickTool(editor, studio::BuiltinStudioTool::MoveMode);
+	CHECK(studio::ToolsProbe::HasSelection(editor));
 	ClickTool(editor, studio::BuiltinStudioTool::MoveMode);
 	CHECK(studio::ToolsProbe::IsInactive(editor));
+	CHECK_FALSE(studio::ToolsProbe::HasSelection(editor));
 }
 
 TEST_CASE("transport controls read a run changed between controls", "[studio][tools][transport]") {
@@ -8036,6 +8221,30 @@ TEST_CASE(
 		CHECK(callbacks == 1);
 		CHECK(editor.Plugins.empty());
 		CHECK(plugin.Toolbars.empty());
+	}
+
+	SECTION("a new client's view is first drawn the frame after its world is made") {
+		Context context;
+		TemporaryConfig config;
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		const auto world = editor.Universe->Worlds().front();
+		editor.Universe->Enter(world, [](Store &store) { engine::scene::InstallServices(store); });
+		REQUIRE(studio::ToolsProbe::BeginServer(editor));
+
+		REQUIRE(studio::ToolsProbe::SpawnPlayer(editor, world));
+		const auto first = studio::ToolsProbe::ReplicaWorlds(editor, world).front();
+		CHECK_FALSE(studio::ToolsProbe::NextFrameMayDraw(editor, first));
+		CHECK(studio::ToolsProbe::NextFrameMayDraw(editor, first));
+
+		// A second client waits alone: the view already drawn keeps its turns.
+		REQUIRE(studio::ToolsProbe::SpawnPlayer(editor, world));
+		const auto second = studio::ToolsProbe::ReplicaWorlds(editor, world).back();
+		REQUIRE(second != first);
+		CHECK_FALSE(studio::ToolsProbe::NextFrameMayDraw(editor, second));
+		CHECK(studio::ToolsProbe::NextFrameMayDraw(editor, first));
+		CHECK(studio::ToolsProbe::NextFrameMayDraw(editor, second));
 	}
 
 	SECTION("a client viewport follows its player after teleport") {
@@ -8916,13 +9125,13 @@ TEST_CASE(
 		frame();
 		const ImGuiWindow *window = ImGui::FindWindowByName("Debugger");
 		REQUIRE(window != nullptr);
-		const int line = 12;
-		const ImGuiID lineId = ImHashData(&line, sizeof(line), window->ID);
-		const ImGuiID sourceId = ImHashStr("probe.luau", 0, lineId);
-		ImGui::ActivateItemByID(ImHashStr("##on", 0, sourceId));
+		const auto *point =
+			reinterpret_cast<const void *>(static_cast<uintptr_t>(studio::ToolsProbe::BreakpointId(editor)));
+		const ImGuiID pointId = ImHashData(&point, sizeof(point), window->ID);
+		ImGui::ActivateItemByID(ImHashStr("##on", 0, pointId));
 		frame();
 		CHECK_FALSE(studio::ToolsProbe::BreakpointEnabled(editor));
-		ImGui::ActivateItemByID(ImHashStr("x", 0, sourceId));
+		ImGui::ActivateItemByID(ImHashStr("x", 0, pointId));
 		frame();
 		CHECK(studio::ToolsProbe::BreakpointCount(editor) == 0);
 	}
@@ -8964,7 +9173,8 @@ TEST_CASE(
 			CHECK(studio::ToolsProbe::SelectedDebuggerLine(editor, world) == 62);
 		}
 		SECTION("an evicted capture clears its selection") {
-			for (int line = 64; line <= 126; ++line)
+			const int last = 62 + static_cast<int>(engine::script::Debugger::MAXIMUM_CAPTURES);
+			for (int line = 64; line <= last; ++line)
 				studio::ToolsProbe::RecordDebuggerHit(editor, world, line);
 			frame();
 			CHECK(studio::ToolsProbe::SelectedDebuggerLine(editor, world) == -1);
@@ -8988,13 +9198,95 @@ TEST_CASE(
 			REQUIRE(studio::ToolsProbe::StartServer(editor, other));
 			studio::ToolsProbe::RecordDebuggerHit(editor, other, 20);
 			frame();
-			const int otherIndex = static_cast<int>(other.Index);
-			const ImGuiID otherId = ImHashData(&otherIndex, sizeof(otherIndex), window->ID);
+			const auto *identity = reinterpret_cast<const void *>(
+				static_cast<uintptr_t>(studio::ToolsProbe::RuntimeId(editor, other))
+			);
+			const ImGuiID otherId = ImHashData(&identity, sizeof(identity), window->ID);
 			ImGui::ActivateItemByID(ImHashStr("Clear caught", 0, otherId));
 			frame();
 			CHECK(studio::ToolsProbe::DebuggerHitCount(editor, other) == 0);
 			CHECK(studio::ToolsProbe::SelectedDebuggerLine(editor, world) == 62);
 		}
+	}
+
+	SECTION("the breakpoint history panel shows a run, compares two hits and outlives Stop") {
+		using engine::script::BreakAction;
+		Context context;
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		const auto world = editor.Universe->Worlds().front();
+		editor.Universe->Enter(world, [&](Store &store) { engine::scene::InstallServices(store); });
+		const auto frame = [&] {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowSize(ImVec2(1000, 800), ImGuiCond_Always);
+			studio::ToolsProbe::DrawHistory(editor);
+			ImGui::Render();
+		};
+		// A closed panel makes no window, and an open one with no run says so.
+		frame();
+		CHECK(ImGui::FindWindowByName("Breakpoint History") == nullptr);
+		studio::ToolsProbe::ShowHistory(editor, "probe.luau", 4);
+		frame();
+		REQUIRE(ImGui::FindWindowByName("Breakpoint History") != nullptr);
+
+		REQUIRE(studio::ToolsProbe::BeginServer(editor));
+		engine::script::Breakpoint point;
+		point.Source = "probe.luau";
+		point.Line = 4;
+		point.Action = BreakAction::Capture | BreakAction::Profile;
+		studio::ToolsProbe::RunProbe(
+			editor,
+			world,
+			point,
+			"local total = 0\nlocal kept = {}\nfor i = 1, 8 do\n\ttotal += i\n\tkept[i] = { total }\nend\n"
+		);
+		studio::BreakpointHistoryView &view = studio::ToolsProbe::HistoryView(editor);
+		frame();
+		frame();
+		REQUIRE(view.Table.Rows.size() == 8);
+		CHECK(std::ranges::any_of(view.Table.Columns, [](const auto &column) {
+			return column.Name == "total" && column.Numeric;
+		}));
+
+		// Two rows picked, and then the other tab.
+		view.Picked = view.Table.Rows[1]->CaptureId;
+		frame();
+		view.Compared = view.Table.Rows[5]->CaptureId;
+		frame();
+		ImGuiWindow *detail = nullptr;
+		for (ImGuiWindow *candidate : GImGui->Windows) {
+			// The table inside it is a window too, and has this one's name in its own.
+			const std::string_view name(candidate->Name);
+			if (name.find("##detail") == std::string_view::npos) continue;
+			if (detail == nullptr || name.size() < std::string_view(detail->Name).size()) detail = candidate;
+		}
+		REQUIRE(detail != nullptr);
+		const ImGuiID tabs = detail->GetID("##views");
+		const ImGuiTabBar *bar = GImGui->TabBars.GetByKey(tabs);
+		REQUIRE(bar != nullptr);
+		const ImGuiID profile = ImHashStr("Profile", 0, tabs);
+		ImGui::ActivateItemByID(profile);
+		frame();
+		frame();
+		CHECK(bar->SelectedTabId == profile);
+		view.Iteration = 3;
+		view.Value = studio::FlameValue::Allocated;
+		frame();
+
+		// The runtime is gone after Stop, and what it saw is not.
+		studio::ToolsProbe::StopWorld(editor, world);
+		const auto runs = studio::ToolsProbe::DebugRuns(editor);
+		REQUIRE(runs.size() == 1);
+		CHECK(runs.front().Ended);
+		CHECK(runs.front().Debug->Latest().size() == 8);
+		frame();
+		CHECK(view.Run == runs.front().Identity);
+		ImGui::ActivateItemByID(ImHashStr("History", 0, tabs));
+		frame();
+		frame();
+		CHECK(view.Table.Rows.size() == 8);
+		CHECK(view.Table.Rows.front()->HitIndex == 1);
 	}
 
 	SECTION("call stack keyboard activation distinguishes recursive frames") {
@@ -9302,48 +9594,88 @@ TEST_CASE("play and run from a client view act on the scene it shows", "[studio]
 		studio::ToolsProbe::RunOperator(editor, studio::Action::Play);
 		CHECK(editor.ModeOf(world) == studio::RunMode::Edit);
 	}
+	SECTION("Client Settings open and close") {
+		studio::ToolsProbe::RunOperator(editor, studio::Action::ClientSettings);
+		CHECK(studio::ToolsProbe::ClientSettingsStayOpen(editor));
+		const ImGuiWindow *window = ImGui::FindWindowByName("Client Settings");
+		REQUIRE(window != nullptr);
+		CHECK(window->Active);
+		studio::ToolsProbe::RunOperator(editor, studio::Action::ClientSettings);
+		CHECK_FALSE(studio::ToolsProbe::ClientSettingsStayOpen(editor));
+	}
 	editor.EndAllRuns();
 }
 
-TEST_CASE("each scene brings back the panels it had open", "[studio][tools][panels]") {
+TEST_CASE("starting and stopping a run opens no tool panel", "[studio][tools][panels]") {
+	using Probe = studio::ToolsProbe;
 	Context context;
 	TemporaryConfig config;
+	engine::scene::RegisterSceneClasses();
 	studio::Editor editor;
-	editor.Universe = std::make_unique<engine::world::Universe>();
-	const auto keep = editor.Universe->Create({.Name = Name("Keep")});
-	const auto moat = editor.Universe->Create({.Name = Name("Moat")});
+	Probe::PrepareUnsavedGame(editor);
+	auto world = editor.Universe->Worlds().front();
+	const Name name = editor.Universe->NameOf(world);
+	editor.Universe->Enter(world, [](Store &store) { engine::scene::InstallServices(store); });
 
-	studio::ToolsProbe::SetActiveWorld(editor, keep);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	studio::ToolsProbe::DebuggerOpen(editor) = true;
-	studio::ToolsProbe::OpenPinnedViewport(editor, keep);
+	const bool open = GENERATE(false, true);
+	const auto mode = GENERATE(studio::RunMode::Play, studio::RunMode::Server);
+	CAPTURE(open, mode == studio::RunMode::Play);
+	Probe::SetToolPanels(editor, open);
+	const std::vector<int> before = Probe::PanelState(editor);
 
-	// A scene never seen keeps what is open. The viewport pinned to Keep is
-	// Keep's, so it stays as it is while Moat is showing.
-	studio::ToolsProbe::SetActiveWorld(editor, moat);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK(studio::ToolsProbe::DebuggerOpen(editor));
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, keep) == 1);
-	studio::ToolsProbe::DebuggerOpen(editor) = false;
-	studio::ToolsProbe::OpenPinnedViewport(editor, moat);
-	studio::ToolsProbe::OpenPinnedViewport(editor, moat);
+	editor.SetRunMode(world, mode);
+	REQUIRE(editor.ModeOf(world) == mode);
+	CHECK(Probe::PanelState(editor) == before);
+	REQUIRE(Probe::SpawnPlayer(editor, world));
+	REQUIRE(Probe::SpawnPlayer(editor, world));
+	CHECK(Probe::PanelState(editor) == before);
 
-	studio::ToolsProbe::SetActiveWorld(editor, keep);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK(studio::ToolsProbe::DebuggerOpen(editor));
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, keep) == 1);
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, moat) == 2);
+	// The first client splits the panel it was started from, and the others are tabs
+	// of the first.
+	const auto replicas = Probe::ReplicaWorlds(editor, world);
+	REQUIRE(replicas.size() >= 2);
+	const auto first = Probe::PanelOf(editor, replicas.front());
+	CHECK(first.Open);
+	CHECK(first.SplitBeside != 0);
+	CHECK(first.TabBeside == 0);
+	for (size_t index = 1; index < replicas.size(); index++) {
+		const auto other = Probe::PanelOf(editor, replicas[index]);
+		CHECK(other.Open);
+		CHECK(other.Index != first.Index);
+		CHECK(other.SplitBeside == 0);
+		CHECK(other.TabBeside == first.Index + 1);
+	}
 
-	// Closing Keep's viewport is remembered for Keep alone.
-	studio::ToolsProbe::CloseExtraViewport(editor);
-	REQUIRE(studio::ToolsProbe::PinnedViewports(editor, keep) == 0);
-	studio::ToolsProbe::SetActiveWorld(editor, moat);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK_FALSE(studio::ToolsProbe::DebuggerOpen(editor));
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, moat) == 2);
-	studio::ToolsProbe::SetActiveWorld(editor, keep);
-	studio::ToolsProbe::TrackScenePanels(editor);
-	CHECK(studio::ToolsProbe::PinnedViewports(editor, keep) == 0);
+	editor.SetRunMode(world, studio::RunMode::Edit);
+	CHECK(Probe::PanelState(editor) == before);
+	CHECK_FALSE(Probe::AnyPanelAwaitsDock(editor));
+	world = editor.Universe->Find(name);
+	REQUIRE(world.IsValid());
+	CHECK(editor.ModeOf(world) == studio::RunMode::Edit);
+}
+
+TEST_CASE("panels come back as they were left, without what a flag opened", "[studio][tools][panels]") {
+	using Probe = studio::ToolsProbe;
+	Context context;
+	TemporaryConfig config;
+	std::vector<int> left;
+	{
+		studio::Editor editor;
+		Probe::SetToolPanels(editor, true);
+		Probe::FrameGraphOpen(editor) = false;
+		left = Probe::PanelState(editor);
+		Probe::SaveOpenPanels(editor);
+	}
+	{
+		studio::Editor editor;
+		Probe::AskForFrameGraph(editor);
+		Probe::RestoreOpenPanels(editor);
+		CHECK(Probe::FrameGraphOpen(editor));
+		Probe::SaveOpenPanels(editor);
+	}
+	studio::Editor editor;
+	Probe::RestoreOpenPanels(editor);
+	CHECK(Probe::PanelState(editor) == left);
 }
 
 TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio][tools][plugins]") {
@@ -9378,6 +9710,36 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 				return item.AsText() == "Moved";
 			});
 			CHECK(listed);
+			// The engine's own frames are in the list, and each name draws what it says.
+			size_t traced = 0;
+			for (const auto &item : result.Items) {
+				const engine::core::Name name(item.AsText());
+				INFO(name.Text());
+				// `DefaultPBR` is what nobody picked: the game's first frame, if it has any.
+				const bool unpicked = name == engine::core::Name("DefaultPBR");
+				CHECK(
+					engine::render::InstallWorldPipeline(
+						editor.RenderingProfiles, editor.Renderer, 41, name
+					) == engine::render::WorldPipelineKey(unpicked ? engine::core::Name("Frame") : name, 41)
+				);
+				if (engine::graph::BuiltinFrame(name) == nullptr) continue;
+				engine::script::HostValue nodes;
+				const auto asked = engine::script::HostValue::Of(item.AsText());
+				REQUIRE(
+					surface->Call("RenderPipelineService.GetNodes", std::span(&asked, 1), nodes, failure)
+				);
+				const auto has = [&](std::string_view kind) {
+					return std::ranges::any_of(nodes.Items, [&](const engine::script::HostValue &node) {
+						return std::ranges::any_of(node.Entries, [&](const auto &entry) {
+							return entry.first == "Kind" && entry.second.AsText() == kind;
+						});
+					});
+				};
+				CHECK(has("path-trace") == (item.AsText() == "PathTraced"));
+				CHECK(has("ray-trace") == item.AsText().starts_with("RayTraced"));
+				traced += has("path-trace") || has("ray-trace") ? 1 : 0;
+			}
+			CHECK(traced == 3);
 			// A subgraph is a part of a frame, so no world can select it.
 			CHECK(std::none_of(result.Items.begin(), result.Items.end(), [](const auto &item) {
 				return item.AsText() == "engine.post";
@@ -9580,7 +9942,7 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 		studio::Editor editor;
 		studio::ToolsProbe::PrepareUnsavedGame(editor);
 		studio::ToolsProbe::PrepareCommands(editor);
-		const engine::core::Name frame("Default PBR");
+		const engine::core::Name frame("DefaultPBR");
 		editor.RenderingProfiles.Set(frame, engine::graph::DefaultPbrDocument());
 		const auto world = editor.Universe->Worlds().front();
 		studio::LoadedPlugin plugin;
@@ -9639,9 +10001,104 @@ TEST_CASE("plugins read and edit rendering profiles as undoable steps", "[studio
 			done("SetNodeParameter", {"ssao", "precision", ""});
 			CHECK(text().find("precision") == std::string::npos);
 
+			// A subgraph's own parameter is set on the composite.
+			const engine::core::Name glow("my.glow");
+			engine::graph::PipelineDocument document;
+			engine::graph::PipelineDocumentError refused;
+			REQUIRE(
+				engine::graph::Read(
+					"renderpipeline 4\nversion 2\nresource \"in\" colour RGBA16F\ninput \"in\"\n"
+					"output \"out\"\nnode \"soften\" \"blur\" view\nreads \"in\" \"source\"\n"
+					"writes \"out\" \"colour\"\nparameter \"spread\" \"soften\" \"radius\"\n",
+					document,
+					refused
+				) == engine::graph::PipelineDocumentStatus::Ok
+			);
+			editor.RenderingProfiles.Set(glow, document);
+			done("AddNode", {"glow", "my.glow"});
+			done("SetNodeParameter", {"glow", "spread", "9"});
+			CHECK(text().find("set \"spread\" \"9\"") != std::string::npos);
+			CHECK_FALSE(call("SetNodeParameter", {"glow", "radius", "9"}));
+			CHECK(failure.find("my.glow") != std::string::npos);
+
+			const auto of = [&](std::string_view method, engine::core::Name graph) {
+				const std::vector<HostValue> arguments{HostValue::Of(graph.Text())};
+				result = {};
+				failure.clear();
+				return surface->Call(
+					"RenderPipelineService." + std::string(method), arguments, result, failure
+				);
+			};
+			REQUIRE(of("GetInstances", glow));
+			REQUIRE(result.Items.size() == 1);
+			CHECK(field(result.Items[0], "Path").AsText() == "glow");
+			CHECK(field(result.Items[0], "Profile").AsText() == frame.Text());
+			REQUIRE(of("PublishSubgraph", glow));
+			CHECK(result.AsText() == "my.glow@2");
+			REQUIRE(editor.RenderingProfiles.Find(engine::core::Name("my.glow@2")) != nullptr);
+			const std::vector<HostValue> move{
+				HostValue::Of(std::string_view("my.glow@2")),
+				HostValue::Of(std::string_view("soften")),
+				HostValue::Of(4.0),
+				HostValue::Of(4.0)
+			};
+			CHECK_FALSE(surface->Call("RenderPipelineService.MoveNode", move, result, failure));
+			CHECK(failure.find("never changes") != std::string::npos);
+			CHECK_FALSE(of("PublishSubgraph", frame));
+			REQUIRE(of("GetNodeKinds", glow));
+			for (const HostValue &kind : result.Items) {
+				if (field(kind, "Kind").AsText() != "my.glow") continue;
+				CHECK(field(kind, "Version").AsNumber() == 2.0);
+				CHECK(field(kind, "Revision").AsText().size() == 16);
+				REQUIRE(field(kind, "Parameters").Items.size() == 1);
+				CHECK(field(field(kind, "Parameters").Items[0], "Name").AsText() == "spread");
+			}
+
+			// Layers: read in order, hidden, moved where legal, and given an effect. An
+			// unwired node may wait for its wire, so nothing after it would be checked.
+			done("ConnectPorts", {"translucency", "result", "glow", "in"});
+			const auto layers = [&] {
+				done("GetLayers", {});
+				std::string names;
+				for (const HostValue &layer : result.Items)
+					names += std::string(field(layer, "Name").AsText()) + " ";
+				return names;
+			};
+			CHECK(
+				layers() == "prepare world-opaque background world-transparent post world-overlay interface "
+			);
+			done("AddLayer", {"mood", "post"});
+			done("AddEffect", {"tint", "my.glow", "mood"});
+			CHECK(layers().find("world-transparent mood post") != std::string::npos);
+			REQUIRE(field(result.Items[4], "Effects").Items.size() == 1);
+			CHECK(field(field(result.Items[4], "Effects").Items[0], "Node").AsText() == "tint");
+			CHECK(field(field(result.Items[4], "Effects").Items[0], "Point").AsText() == "end");
+			done("MoveEffect", {"tint", "post", "before", "tonemap"});
+			CHECK(text().find("at \"post\" before \"tonemap\"") != std::string::npos);
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "above", "tonemap"}));
+			CHECK(failure.find("above") != std::string::npos);
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "before"}));
+			CHECK_FALSE(call("MoveEffect", {"tint", "post", "before", "fog"}));
+			CHECK(failure.find("fog") != std::string::npos);
+			CHECK_FALSE(call("MoveLayer", {"world-opaque", "interface"}));
+			CHECK_FALSE(call("MoveLayer", {"mood", "nowhere"}));
+			CHECK_FALSE(call("RemoveLayer", {"post"}));
+			done("MoveLayer", {"mood"});
+			CHECK(layers().ends_with("interface mood "));
+			done("RemoveLayer", {"mood"});
+			const std::vector<HostValue> hide{
+				HostValue::Of(frame.Text()),
+				HostValue::Of(std::string_view("background")),
+				HostValue::Of(true)
+			};
+			REQUIRE(surface->Call("RenderPipelineService.SetLayerHidden", hide, result, failure));
+			layers();
+			CHECK(field(result.Items[2], "Hidden").AsBoolean());
+
 			while (editor.Commands->CanUndo())
 				studio::ToolsProbe::UndoEdit(editor);
 			CHECK(text() == before);
+			CHECK(editor.RenderingProfiles.Find(engine::core::Name("my.glow@2")) == nullptr);
 		});
 	}
 }
@@ -9791,4 +10248,54 @@ TEST_CASE(
 	CHECK(studio::ToolsProbe::FreshInstanceCount(editor, stoppedStart) == startCount);
 	CHECK(studio::ToolsProbe::FreshInstanceCount(editor, stoppedOther) == otherCount);
 	editor.EndAllRuns();
+}
+
+TEST_CASE("a scene that its own fog hides opens where a player starts", "[studio][tools]") {
+	engine::scene::RegisterSceneClasses();
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	const engine::world::WorldId world = studio::ToolsProbe::AddWorld(editor, Name("fogged"));
+	REQUIRE(world.IsValid());
+	Entity fog, pad;
+	editor.Universe->Enter(world, [&](Store &store) {
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		engine::scene::PartDesc ground;
+		ground.Size = {400.0f, 2.0f, 400.0f};
+		REQUIRE(store.SetParent(engine::scene::MakePart(store, ground), workspace));
+		pad = store.CreateInstance(engine::scene::SpawnLocationClass(), "Glade");
+		const engine::core::CFrame turned = engine::core::CFrame(engine::core::Vector3{30.0f, 1.0f, 46.0f}) *
+											engine::core::CFrame::Angles(0.0f, 1.5707964f, 0.0f);
+		store.Set(pad, engine::scene::Transform{turned});
+		REQUIRE(store.SetParent(pad, workspace));
+		fog = store.CreateInstance(engine::ecs::Classes::Find(Name("FogEffect")), "Mist");
+		store.Set(fog, engine::scene::FogEffect{{}, 40.0f, 340.0f});
+		REQUIRE(store.SetParent(
+			fog, engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("Lighting")))
+		));
+	});
+
+	// From the pad, at the height of eyes, the way the pad faces.
+	const auto atPad = [](const engine::core::CFrame &eye) {
+		const engine::core::Vector3 ahead = eye.VectorToWorldSpace({0.0f, 0.0f, -1.0f});
+		CHECK((eye.Position - engine::core::Vector3{30.0f, eye.Position.Y, 46.0f}).Magnitude() < 0.01f);
+		CHECK(eye.Position.Y > 5.0f);
+		CHECK(eye.Position.Y < 8.0f);
+		CHECK((ahead - engine::core::Vector3{-1.0f, 0.0f, 0.0f}).Magnitude() < 0.001f);
+	};
+	atPad(studio::ToolsProbe::Framed(editor, world));
+
+	// Clear air shows the whole of it, from outside.
+	const auto set = [&](const engine::scene::FogEffect &value) {
+		editor.Universe->Enter(world, [&](Store &store) { store.Set(fog, value); });
+	};
+	set({{}, 40.0f, 100000.0f});
+	CHECK(studio::ToolsProbe::Framed(editor, world).Position.Magnitude() > 300.0f);
+	// Haze hides as well as a line does.
+	set({{}, 0.0f, 100000.0f, 200.0f});
+	atPad(studio::ToolsProbe::Framed(editor, world));
+	// A pad nobody may start on is no place to look from.
+	editor.Universe->Enter(world, [&](Store &store) {
+		store.GetMutable<engine::scene::SpawnLocation>(pad)->Enabled = false;
+	});
+	CHECK(studio::ToolsProbe::Framed(editor, world).Position.Magnitude() > 300.0f);
 }

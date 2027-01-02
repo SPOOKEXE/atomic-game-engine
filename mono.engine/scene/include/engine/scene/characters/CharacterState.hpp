@@ -30,6 +30,9 @@ namespace engine::scene {
 	// is refused rather than displacing one already queued.
 	inline constexpr size_t MAXIMUM_STATE_REQUESTS = 4;
 
+	// The state of a character without health.
+	inline constexpr std::string_view DEAD_STATE = "Dead";
+
 	// How many state names `SetStateEnabled(name, false)` can hold disabled.
 	inline constexpr size_t MAXIMUM_DISABLED_STATES = 8;
 
@@ -138,6 +141,11 @@ namespace engine::scene {
 		size_t consumedRequests,
 		float speed
 	);
+
+	// Logs a change to the state `humanoid` has now, for a row that was written by somebody
+	// else than its step: a copy of a character in another shard. No event when `from` is that
+	// state.
+	void NoteCharacterState(ecs::Store &store, ecs::Entity humanoid, core::Name from, float speed);
 
 	// Drops the events from before the last step; the step calls it once per tick
 	// before it commits.

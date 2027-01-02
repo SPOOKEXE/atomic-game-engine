@@ -9,6 +9,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -194,29 +195,34 @@ namespace engine::render {
 			if (!plan.Mouths[0].Visible && !plan.Mouths[1].Visible) continue;
 			nearest[count] = std::min(plan.Mouths[0].Distance, plan.Mouths[1].Distance);
 			uint32_t extent = 0;
+			uint32_t most = MAX_WORMHOLE_FACE;
 			for (const MouthFootprint &mouth : plan.Mouths) {
 				if (!mouth.Visible) continue;
-				extent = std::max(extent, mouth.EyeInside ? 2 * MAX_WORMHOLE_FACE : mouth.Extent);
+				if (mouth.EyeInside) most = INSIDE_WORMHOLE_FACE;
+				extent = std::max(extent, mouth.EyeInside ? 2 * INSIDE_WORMHOLE_FACE : mouth.Extent);
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
-			plan.Face = IsFlatOpening(pair)
-							? MIN_WORMHOLE_FACE
-							: std::clamp(
-								  MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
-								  MIN_WORMHOLE_FACE,
-								  MAX_WORMHOLE_FACE
-							  );
-			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
+			plan.Face =
+				IsFlatOpening(pair)
+					? MIN_WORMHOLE_FACE
+					: std::clamp(
+						  MirrorCaptureExtent(most, std::min(sharp, extent), held), MIN_WORMHOLE_FACE, most
+					  );
+			// At the larger face each mouth is drawn every other frame, in turn.
+			plan.RefreshInterval =
+				std::max(RefreshIntervalFor(nearest[count]), plan.Face > MAX_WORMHOLE_FACE ? 2u : 1u);
 			candidates[count++] = plan;
 		}
 
 		std::array<size_t, scene::MAX_SCENE_WORMHOLES> order{};
 		for (size_t index = 0; index < count; ++index)
 			order[index] = index;
-		std::sort(order.begin(), order.begin() + count, [&](size_t left, size_t right) {
-			return nearest[left] != nearest[right] ? nearest[left] < nearest[right]
-												   : candidates[left].Pair < candidates[right].Pair;
-		});
+		std::ranges::sort(
+			std::span(order).first(std::min(count, order.size())), [&](size_t left, size_t right) {
+				return nearest[left] != nearest[right] ? nearest[left] < nearest[right]
+													   : candidates[left].Pair < candidates[right].Pair;
+			}
+		);
 		size_t live = std::min({count, out.size(), MAX_LIVE_WORMHOLE_PAIRS});
 		for (size_t index = 0; index < live; ++index)
 			out[index] = candidates[order[index]];
@@ -227,13 +233,13 @@ namespace engine::render {
 		const auto texels = [&] {
 			uint64_t total = 0;
 			for (size_t index = 0; index < live; ++index)
-				total += 12ull * out[index].Face * out[index].Face;
+				if (out[index].Face <= MAX_WORMHOLE_FACE) total += 12ull * out[index].Face * out[index].Face;
 			return total;
 		};
 		while (live != 0 && texels() > WORMHOLE_PIXEL_BUDGET) {
 			size_t shrink = live;
 			for (size_t index = live; index-- > 0;) {
-				if (out[index].Face > MIN_WORMHOLE_FACE &&
+				if (out[index].Face > MIN_WORMHOLE_FACE && out[index].Face <= MAX_WORMHOLE_FACE &&
 					(shrink == live || out[index].Face > out[shrink].Face))
 					shrink = index;
 			}
@@ -286,12 +292,175 @@ namespace engine::render {
 			   inverse;
 	}
 
+	std::optional<glm::quat> TurnToOwnSide(const scene::WormholeState &pair, scene::WormholeEyeState &eye) {
+		const uint8_t side =
+			wormhole::SideOf({eye.Position[0], eye.Position[1], eye.Position[2], eye.Position[3]}) ==
+					wormhole::MouthSide::B
+				? 1
+				: 0;
+		if (!eye.Inside || side == eye.EntrySide || pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR)
+			return std::nullopt;
+		std::array<glm::dvec4, 3> axes;
+		for (size_t axis = 0; axis < axes.size(); ++axis)
+			axes[axis] = glm::make_vec4(&eye.Axes[4 * axis]);
+		// The way across all three axes is the surface's normal there. Taken in this order it points
+		// down along w on the sheet they came in on, and so up on the other one.
+		glm::dvec4 normal;
+		for (int part = 0; part < 4; ++part) {
+			glm::dmat3 minor;
+			for (int axis = 0; axis < 3; ++axis)
+				for (int row = 0, from = 0; from < 4; ++from)
+					if (from != part) minor[axis][row++] = axes[size_t(axis)][from];
+			normal[part] = (part % 2 == 0 ? 1.0 : -1.0) * glm::determinant(minor);
+		}
+		normal = glm::normalize(normal);
+		// The middle may be a straight piece, along which it leans neither way.
+		if (!(normal.w > -0.5)) return std::nullopt;
+		// The least turn that lays the surface flat there gives the axes in that side's chart.
+		const glm::dvec4 middle = (normal + glm::dvec4(0.0, 0.0, 0.0, 1.0)) / (1.0 + normal.w);
+		glm::dmat3 flat;
+		for (int axis = 0; axis < 3; ++axis)
+			flat[axis] = glm::dvec3(axes[size_t(axis)] - axes[size_t(axis)].w * middle);
+		for (int own = 0; own < 3; ++own) {
+			glm::dvec4 image(0.0);
+			for (int axis = 0; axis < 3; ++axis)
+				image += flat[axis][own] * axes[size_t(axis)];
+			for (int part = 0; part < 4; ++part)
+				eye.Axes[4 * own + part] = float(image[part]);
+		}
+		const auto toChart = [&](uint8_t of) {
+			return glm::dmat3(WorldToChart(
+				of == 1 ? pair.FrameB : pair.FrameA, of == 1, static_cast<wormhole::ShapeKind>(pair.Shape)
+			));
+		};
+		const glm::dmat3 turn = glm::transpose(toChart(side)) * flat * toChart(eye.EntrySide);
+		eye.EntrySide = side;
+		return glm::normalize(glm::quat(glm::quat_cast(turn)));
+	}
+
 	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side) {
 		const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
 		glm::mat4 toWorld = glm::mat4_cast(mouth.Rotation());
 		toWorld[3] = glm::vec4(mouth.Position.X, mouth.Position.Y, mouth.Position.Z, 1.0f);
 		if (pair.RemoteSide == side) toWorld[3].w = 0.0f;
 		return toWorld;
+	}
+
+	std::array<glm::vec3, 2> CubeStands(const CubeStandRequest &request) {
+		// Of the lens radius, how far off an eye no longer moves the cubes.
+		constexpr float LEAVES = 2.0f;
+		// How much a line counts that the view does not have, by one that it has. They keep the
+		// place from jumping where the view begins to see out of a side.
+		constexpr double UNSEEN = 0.01;
+		// Of the lens radius, how far a line passes that counts half. Those that wind round the
+		// throat leave anywhere.
+		constexpr double STRAY = 0.1;
+		// How hard the middle pulls, by all the lines.
+		constexpr double MIDDLE = 0.01;
+		constexpr int ACROSS = 9, UP = 5;
+
+		std::array<glm::vec3, 2> stands{glm::vec3(0.0f), glm::vec3(0.0f)};
+		const scene::WormholeState &pair = *request.Pair;
+		const wormhole::LensTable &table = *request.Table;
+		const core::Vector3 &eye = request.Camera.Position;
+		const auto lens = float(table.LensRadius);
+		const float toA = (eye - pair.FrameA.Position).Magnitude();
+		const float toB = (eye - pair.FrameB.Position).Magnitude();
+		const bool throat = request.Throat != nullptr;
+		const bool sideB = throat ? request.Throat->EntrySide == 1 : toB < toA;
+		const float weight = throat ? 1.0f : 1.0f - glm::smoothstep(1.0f, LEAVES, std::min(toA, toB) / lens);
+		if (!(weight > 0.0f)) return stands;
+
+		const glm::dmat4 toChart(
+			WorldToChart(sideB ? pair.FrameB : pair.FrameA, sideB, wormhole::ShapeKind::Sphere)
+		);
+		const wormhole::Double3 turned = wormhole::ChartReflection(wormhole::ShapeKind::Sphere);
+		const glm::dvec3 reflection(turned.X, turned.Y, turned.Z);
+		const glm::dvec4 origin = toChart * glm::dvec4(eye.X, eye.Y, eye.Z, 1.0);
+		struct Line {
+			glm::dvec3 Point, Way;
+			double Weight;
+			bool OfB;
+		};
+		std::array<Line, ACROSS * UP + 27> lines;
+		size_t count = 0;
+		const auto follow = [&](const glm::dvec3 &ray, double counts) {
+			const glm::dvec3 way = glm::normalize(glm::dmat3(toChart) * ray);
+			wormhole::MarchExit exit;
+			if (throat) {
+				const float *const at = request.Throat->Position, *const axes = request.Throat->Axes;
+				std::array<double, 4> heading{};
+				for (int row = 0; row < 4; ++row)
+					for (int axis = 0; axis < 3; ++axis)
+						heading[row] += double(axes[4 * axis + row]) * way[axis];
+				exit = wormhole::LookupLensFrom(
+					table, {{at[0], at[1], at[2], at[3]}, {heading[0], heading[1], heading[2], heading[3]}}
+				);
+			} else {
+				exit = wormhole::LookupLens(
+					table,
+					{sideB ? wormhole::MouthSide::B : wormhole::MouthSide::A,
+					 {origin.x, origin.y, origin.z},
+					 {way.x, way.y, way.z}}
+				);
+			}
+			if (exit.Lost) return;
+			const bool ofB = exit.Side == wormhole::MouthSide::B;
+			const glm::dvec3 axes = ofB ? reflection : glm::dvec3(1.0);
+			lines[count++] = {
+				axes * glm::dvec3(exit.Position.X, exit.Position.Y, exit.Position.Z),
+				axes * glm::dvec3(exit.Direction.X, exit.Direction.Y, exit.Direction.Z),
+				counts,
+				ofB
+			};
+		};
+		const glm::dmat3 camera(glm::mat3_cast(request.Camera.Rotation()));
+		for (int row = 0; row < UP; ++row)
+			for (int column = 0; column < ACROSS; ++column)
+				follow(
+					camera * glm::dvec3(
+								 (2.0 * column / (ACROSS - 1) - 1.0) * request.Half.x,
+								 (2.0 * row / (UP - 1) - 1.0) * request.Half.y,
+								 -1.0
+							 ),
+					1.0
+				);
+		for (int x = -1; x <= 1; ++x)
+			for (int y = -1; y <= 1; ++y)
+				for (int z = -1; z <= 1; ++z)
+					if (x != 0 || y != 0 || z != 0) follow(glm::dvec3(x, y, z), UNSEEN);
+
+		for (size_t side = 0; side < stands.size(); ++side) {
+			glm::dvec3 stand(0.0);
+			if (!throat && side == size_t(sideB)) {
+				// The world an eye stands in it sees straight, but for a rim of it in the ball.
+				stand = (sideB ? reflection : glm::dvec3(1.0)) * glm::dvec3(origin);
+				const double away = glm::length(stand);
+				stands[side] = weight * glm::vec3(away > lens ? stand * (lens / away) : stand);
+				continue;
+			}
+			// The second and third time without the strays of the one before.
+			for (int turn = 0; turn < 3; ++turn) {
+				glm::dmat3 left(0.0);
+				glm::dvec3 right(0.0);
+				double whole = 0.0;
+				for (const Line &line : std::span(lines).first(count)) {
+					if (line.OfB != (side == 1)) continue;
+					const glm::dmat3 across = glm::dmat3(1.0) - glm::outerProduct(line.Way, line.Way);
+					const double off = glm::length(across * (line.Point - stand)) / (STRAY * lens);
+					const double counts = turn == 0 ? line.Weight : line.Weight / (1.0 + off * off);
+					left += counts * across;
+					right += counts * (across * line.Point);
+					whole += counts;
+				}
+				if (!(whole > 0.0)) break;
+				stand = glm::inverse(left + glm::dmat3(MIDDLE * whole)) * right;
+			}
+			const double out = glm::length(stand);
+			if (out > lens) stand *= lens / out;
+			stands[side] = weight * glm::vec3(stand);
+		}
+		return stands;
 	}
 
 	void FillShapeUniforms(
@@ -525,7 +694,7 @@ namespace engine::render {
 					// One resident GPU row per twin: the mouth it comes out of
 					// tells the twins of one part apart.
 					const uint64_t out = side == 0 ? pair.EntityB : pair.EntityA;
-					twin.Variant = scene::MixSignature(row.Variant ^ 0xD00Dull, out) | 1;
+					twin.Variant = scene::NonzeroSignature(scene::MixSignature(row.Variant ^ 0xD00Dull, out));
 				}
 			}
 		}
@@ -583,6 +752,205 @@ namespace engine::render {
 			marked[slot] = 1;
 		});
 		return count;
+	}
+
+	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs) {
+		std::vector<MouthInWay> mouths;
+		for (size_t index = 0; index < pairs.size(); ++index) {
+			const scene::WormholeState &pair = pairs[index];
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const float radius = float(EffectiveLensRadius(pair, shape));
+			for (const size_t side : {size_t(0), size_t(1)}) {
+				const core::CFrame &placed = side == 0 ? pair.FrameA : pair.FrameB;
+				mouths.push_back(
+					{.Centre = placed.Position,
+					 .Axis = placed.VectorToWorldSpace({0.0f, 0.0f, 1.0f}),
+					 .Radius = radius,
+					 .Thin = wormhole::IsThinShape(shape),
+					 .Ball = pair.Shape == scene::WormholeShape::Sphere,
+					 .Pair = index,
+					 .Side = side}
+				);
+			}
+		}
+		return mouths;
+	}
+
+	std::optional<bool>
+	HiddenByBall(const MouthInWay &mouth, const core::Vector3 &eye, const core::Vector3 &middle) {
+		const core::Vector3 toSign = middle - eye, toMouth = mouth.Centre - eye;
+		const float away = toSign.Magnitude();
+		const float along = toSign.Dot(toMouth) / std::max(away, 1.0e-6f);
+		const float inside = along * along - toMouth.MagnitudeSquared() + mouth.Radius * mouth.Radius;
+		if (!mouth.Ball || inside < 0.0f || along + std::sqrt(inside) < 0.0f) return std::nullopt;
+		return away >= along - std::sqrt(inside);
+	}
+
+	std::optional<size_t> PlaceAmongMouths(
+		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
+	) {
+		const core::Vector3 toSign = middle - eye;
+		const float signAway = toSign.Magnitude();
+		const auto halfAngle = [](float radius, float away) {
+			return std::asin(std::min(radius / std::max(away, 1.0e-6f), 1.0f));
+		};
+		bool waits = false;
+		for (size_t index = 0; index < mouths.size(); ++index) {
+			const MouthInWay &mouth = mouths[index];
+			const core::Vector3 toMouth = mouth.Centre - eye;
+			const float away = toMouth.Magnitude();
+			if (away > mouth.Radius && signAway > reach) {
+				const float apart =
+					std::acos(std::clamp(toSign.Dot(toMouth) / (signAway * away), -1.0f, 1.0f));
+				if (apart > halfAngle(mouth.Radius, away) + halfAngle(reach, signAway)) continue;
+			}
+			const core::Vector3 fromMouth = middle - mouth.Centre;
+			bool before = mouth.Thin ? fromMouth.Dot(mouth.Axis) * toMouth.Dot(mouth.Axis) < 0.0f
+									 : fromMouth.Dot(toMouth) < 0.0f;
+			// The body of a sign that is in the sphere is hidden, so the sign is as well.
+			if (const std::optional<bool> hidden = HiddenByBall(mouth, eye, middle)) before = !*hidden;
+			if (before)
+				waits = true;
+			else if (waits)
+				return index;
+		}
+		return waits ? std::optional(mouths.size()) : std::nullopt;
+	}
+
+	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle) {
+		return std::ranges::any_of(parts, [&](const core::Vector3 &part) {
+			return (part - middle).MagnitudeSquared() <= SIGN_OVER_BODY * SIGN_OVER_BODY;
+		});
+	}
+
+	BallLook LookIntoBall(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const wormhole::LensTable &table,
+		const core::Vector3 &eye,
+		float pixelsPerRadian
+	) {
+		BallLook look;
+		look.Table = &table;
+		look.SideB = mouth == 1;
+		look.Pixels = pixelsPerRadian;
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		const glm::dmat4 toChart(
+			WorldToChart(look.SideB ? pair.FrameB : pair.FrameA, look.SideB, shape.Kind)
+		);
+		look.FarToChart =
+			glm::dmat4(WorldToChart(look.SideB ? pair.FrameA : pair.FrameB, !look.SideB, shape.Kind));
+		look.ChartToWorld = glm::transpose(glm::dmat3(toChart));
+		const core::Vector3 &centre = (look.SideB ? pair.FrameB : pair.FrameA).Position;
+		look.Centre = {centre.X, centre.Y, centre.Z};
+		look.Eye = glm::dvec3(toChart * glm::dvec4(eye.X, eye.Y, eye.Z, 1.0));
+		look.Away = glm::length(look.Eye);
+		const wormhole::LensProfile &profile = table.Profile;
+		look.Length = look.SideB ? profile.FlatLength : -profile.FlatLength;
+		look.Radius = wormhole::ProfilePoint(profile, profile.FlatLength).X;
+		if (const EyeOnProfile on = EyeProfile(
+				profile, shape, look.SideB ? wormhole::MouthSide::B : wormhole::MouthSide::A, look.Eye
+			);
+			on.Inside) {
+			look.Inside = true;
+			look.Length = on.L;
+			look.Radius = on.Radius;
+			look.Slope = std::abs(double(on.Along));
+		}
+		look.Widest = wormhole::CriticalAngle(profile, look.Length);
+		return look;
+	}
+
+	std::optional<BillboardImage>
+	SignThroughBall(const BallLook &look, const core::Vector3 &sign, float reach) {
+		const glm::dvec3 at = glm::dvec3(look.FarToChart * glm::dvec4(sign.X, sign.Y, sign.Z, 1.0));
+		const double beyond = glm::length(at);
+		if (look.Away < 1.0e-6 || beyond < 1.0e-6 || double(reach) * look.Widest * look.Pixels < beyond)
+			return std::nullopt;
+		const glm::dvec3 radial = look.Eye / look.Away;
+		const glm::dvec3 across = at - radial * glm::dot(at, radial);
+		const double sideways = glm::length(across);
+		// How far round the mouth the sign is from the eye. All rays stay in the plane of the three.
+		const double turn = std::atan2(sideways, glm::dot(at, radial));
+
+		// What a ray does that starts at `angle` from straight through.
+		struct Ray {
+			// From the way to the mouth's middle, at the eye.
+			double Aim = 0.0;
+			// How far round it is where it is as far from the other mouth as the sign.
+			double Turn = 0.0;
+		};
+		const auto follow = [&](double angle) {
+			Ray ray;
+			const double sine = std::sin(angle);
+			double start = 0.0;
+			if (look.Inside) {
+				ray.Aim = std::atan2(sine * look.Slope, std::cos(angle));
+			} else {
+				ray.Aim = std::asin(std::min(look.Radius * sine / look.Away, 1.0));
+				start = angle - ray.Aim;
+			}
+			const wormhole::LensSample left =
+				wormhole::SampleLens(*look.Table, look.Length, look.SideB ? std::numbers::pi - angle : angle);
+			// The last cell before the widest angle may take the side of the rays that turn back.
+			if (left.Side * (look.SideB ? -1.0 : 1.0) <= 0.0) {
+				ray.Turn = std::numeric_limits<double>::infinity();
+				return ray;
+			}
+			const double momentum = look.Away * std::sin(ray.Aim);
+			ray.Turn = start + left.DirectionAngle - std::asin(std::min(momentum / beyond, 1.0));
+			return ray;
+		};
+		const auto angleOf = [&](double wanted) -> std::optional<double> {
+			double low = 0.0, high = look.Widest;
+			double lowGap = -wanted, highGap = follow(high).Turn - wanted;
+			// By halves while there is no number at the far end, then by regula falsi (Illinois).
+			int kept = 0;
+			for (int step = 0; step < 40 && high - low > 1.0e-7; ++step) {
+				const bool known = std::isfinite(highGap);
+				if (known && highGap < 0.0) return std::nullopt;
+				const double middle =
+					known ? low - lowGap * (high - low) / (highGap - lowGap) : 0.5 * (low + high);
+				const double gap = follow(middle).Turn - wanted;
+				if (std::abs(gap) < 1.0e-7) return middle;
+				if (gap < 0.0) {
+					low = middle;
+					lowGap = gap;
+					if (kept < 0) highGap *= 0.5;
+					kept = -1;
+				} else {
+					high = middle;
+					highGap = gap;
+					if (kept > 0 && known) lowGap *= 0.5;
+					kept = 1;
+				}
+			}
+			return 0.5 * (low + high);
+		};
+		const std::optional<double> angle = angleOf(turn);
+		if (!angle) return std::nullopt;
+		const double aim = follow(*angle).Aim;
+		const double distance = look.Away + beyond;
+		// The lens draws a thing narrower along the way to the rim and wider along it. The sign takes
+		// the smaller of the two, so that it is never larger than the body it is over. The first is
+		// measured over several cells of the table, whose slope has steps.
+		constexpr double APART = 0.12;
+		const std::optional<double> inner = angleOf(std::max(turn - APART, 0.0));
+		const std::optional<double> outer = angleOf(turn + APART);
+		if (!inner || !outer) return std::nullopt;
+		const double turned = turn + APART - std::max(turn - APART, 0.0);
+		const double along = (follow(*outer).Aim - follow(*inner).Aim) / turned;
+		const double round = turn > 1.0e-3 ? std::sin(aim) / std::max(std::sin(turn), 1.0e-6) : along;
+		const double scale = std::min(along, round) * distance / beyond;
+		if (!(scale > 0.0)) return std::nullopt;
+
+		const glm::dvec3 side = sideways > 1.0e-9 ? across / sideways : glm::dvec3(0.0);
+		const glm::dvec3 way =
+			look.ChartToWorld * (radial * -std::cos(aim) + side * std::sin(aim)) * distance;
+		const glm::dvec3 shown = look.Centre + look.ChartToWorld * look.Eye + way;
+		return BillboardImage{
+			{float(shown.x), float(shown.y), float(shown.z)}, float(scale), float(1.0 / (1.0 + beyond))
+		};
 	}
 
 	size_t KeepTrailingLimbs(

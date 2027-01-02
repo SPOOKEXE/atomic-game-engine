@@ -4,9 +4,12 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <array>
+#include <string>
+#include <utility>
 
 namespace engine::render {
 
@@ -51,44 +54,94 @@ namespace engine::render {
 	TargetPipeline
 	TargetPipelines::Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats) {
 		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
-		const SDL_GPUGraphicsPipelineCreateInfo stored = Retarget(info, formats, targets);
-		return Keep(SDL_CreateGPUGraphicsPipeline(Device, &stored), stored);
+		PipelineRecipe recipe(Retarget(info, formats, targets));
+		SDL_GPUGraphicsPipeline *const built = SDL_CreateGPUGraphicsPipeline(Device, &recipe.Info);
+		return Keep(built, std::move(recipe));
 	}
 
-	TargetPipeline
-	TargetPipelines::Keep(SDL_GPUGraphicsPipeline *built, const SDL_GPUGraphicsPipelineCreateInfo &info) {
-		if (built == nullptr) return {};
-		Recipe &recipe = Recipes[built];
-		recipe.Info = info;
+	TargetPipelines::Wanted::Wanted(
+		TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats
+	)
+		: Slot(&slot) {
+		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
+		Recipe = PipelineRecipe(Retarget(info, formats != 0 ? formats : TargetFormatsOf(info), targets));
+	}
+
+	bool TargetPipelines::CreateAll(std::vector<Wanted> wanted, bool serial) {
+		std::vector<SDL_GPUGraphicsPipeline *> built(wanted.size());
+		// SDL's error string is per thread.
+		std::vector<std::string> errors(wanted.size());
+		parallel::Jobs::For(
+			serial ? parallel::JobContext::Serial : parallel::JobContext::Threaded,
+			wanted.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					built[index] = SDL_CreateGPUGraphicsPipeline(Device, &wanted[index].Recipe.Info);
+					if (built[index] == nullptr) errors[index] = SDL_GetError();
+				}
+			},
+			2
+		);
+		bool all = true;
+		for (size_t index = 0; index < wanted.size(); ++index) {
+			*wanted[index].Slot = Keep(built[index], std::move(wanted[index].Recipe));
+			if (built[index] == nullptr && std::exchange(all, false))
+				SDL_SetError("%s", errors[index].c_str());
+		}
+		return all;
+	}
+
+	PipelineRecipe::PipelineRecipe(const SDL_GPUGraphicsPipelineCreateInfo &info) : Info(info) {
 		const auto &vertex = info.vertex_input_state;
 		const auto &targets = info.target_info;
 		if (vertex.num_vertex_buffers != 0)
-			recipe.Buffers.assign(
+			Buffers.assign(
 				vertex.vertex_buffer_descriptions,
 				vertex.vertex_buffer_descriptions + vertex.num_vertex_buffers
 			);
 		if (vertex.num_vertex_attributes != 0)
-			recipe.Attributes.assign(
+			Attributes.assign(
 				vertex.vertex_attributes, vertex.vertex_attributes + vertex.num_vertex_attributes
 			);
 		if (targets.num_color_targets != 0)
-			recipe.Targets.assign(
+			Targets.assign(
 				targets.color_target_descriptions,
 				targets.color_target_descriptions + targets.num_color_targets
 			);
-		recipe.Info.vertex_input_state.vertex_buffer_descriptions = recipe.Buffers.data();
-		recipe.Info.vertex_input_state.vertex_attributes = recipe.Attributes.data();
-		recipe.Info.target_info.color_target_descriptions = recipe.Targets.data();
-		++Shaders[info.vertex_shader].Recipes;
-		++Shaders[info.fragment_shader].Recipes;
-		return {built, TargetFormatsOf(info)};
+		Info.vertex_input_state.vertex_buffer_descriptions = Buffers.data();
+		Info.vertex_input_state.vertex_attributes = Attributes.data();
+		Info.target_info.color_target_descriptions = Targets.data();
+	}
+
+	PipelineRecipe PipelineRecipe::For(TargetFormats formats) const {
+		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
+		return PipelineRecipe(Retarget(Info, formats, targets));
+	}
+
+	TargetPipeline TargetPipelines::Keep(SDL_GPUGraphicsPipeline *built, PipelineRecipe &&recipe) {
+		if (built == nullptr) return {};
+		++Shaders[recipe.Info.vertex_shader].Recipes;
+		++Shaders[recipe.Info.fragment_shader].Recipes;
+		const TargetFormats formats = TargetFormatsOf(recipe.Info);
+		Recipes[built] = std::move(recipe);
+		return {built, formats};
+	}
+
+	void TargetPipelines::KeepTwin(
+		const TargetPipeline &pipeline, TargetFormats formats, SDL_GPUGraphicsPipeline *twin
+	) {
+		Recipes.at(pipeline.Handle).Twins.emplace_back(formats, twin);
+		Count(RenderCounter::PipelineTargetCreates, 1);
 	}
 
 	void TargetPipelines::Release(TargetPipeline &pipeline) {
 		if (pipeline.Handle == nullptr) return;
 		if (const auto found = Recipes.find(pipeline.Handle); found != Recipes.end()) {
 			Drop(found->first, found->second);
+			TargetPipeline edges = found->second.Edges;
 			Recipes.erase(found);
+			if (edges.Handle != pipeline.Handle) Release(edges);
 		}
 		pipeline = {};
 	}
@@ -112,7 +165,7 @@ namespace engine::render {
 	SDL_GPUGraphicsPipeline *TargetPipelines::Twin(SDL_GPUGraphicsPipeline *pipeline, TargetFormats formats) {
 		const auto found = Recipes.find(pipeline);
 		if (found == Recipes.end()) return pipeline;
-		Recipe &recipe = found->second;
+		PipelineRecipe &recipe = found->second;
 		for (const auto &[known, twin] : recipe.Twins)
 			if (known == formats) return twin;
 
@@ -130,7 +183,24 @@ namespace engine::render {
 		return twin;
 	}
 
-	void TargetPipelines::Drop(SDL_GPUGraphicsPipeline *pipeline, const Recipe &recipe) {
+	TargetPipeline TargetPipelines::Lines(const TargetPipeline &pipeline) {
+		const auto found = Recipes.find(pipeline.Handle);
+		if (found == Recipes.end()) return pipeline;
+		TargetPipeline &edges = found->second.Edges;
+		if (edges.Handle != nullptr) return edges;
+
+		ENGINE_PROFILE_CAT("renderer.create line pipeline", core::ProfileCategory::Render);
+		PipelineRecipe recipe = found->second.For(pipeline.Formats);
+		recipe.Info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
+		SDL_GPUGraphicsPipeline *const built = SDL_CreateGPUGraphicsPipeline(Device, &recipe.Info);
+		if (built == nullptr) {
+			ENGINE_ERROR("pipeline for a wireframe view: {}", SDL_GetError());
+			return edges = pipeline;
+		}
+		return edges = Keep(built, std::move(recipe));
+	}
+
+	void TargetPipelines::Drop(SDL_GPUGraphicsPipeline *pipeline, const PipelineRecipe &recipe) {
 		for (const auto &[formats, twin] : recipe.Twins)
 			if (twin != pipeline) SDL_ReleaseGPUGraphicsPipeline(Device, twin);
 		SDL_ReleaseGPUGraphicsPipeline(Device, pipeline);

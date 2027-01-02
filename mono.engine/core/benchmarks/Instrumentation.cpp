@@ -28,6 +28,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -535,6 +536,34 @@ BENCH("FrameGraph frame · enabled, 8k scopes over a 4k buffer", 500) {
 		FrameGraph::EndFrame();
 		Consume(FrameGraph::Dropped());
 	}
+}
+
+// What the F5 panel pays each time it is drawn again: ten frames of a demo's size,
+// a third of whose trees only every other frame has.
+BENCH("FrameWindow::Read · worst of ten frames of 900 spans", 100) {
+	static const engine::core::FrameWindow window = [] {
+		std::vector<std::string> names;
+		for (int index = 0; index < 150; index++)
+			names.push_back("engine.system.of.the.frame." + std::to_string(index));
+		engine::core::FrameWindow filled;
+		for (int frame = 0; frame < 10; frame++) {
+			std::vector<engine::core::FrameSpan> spans;
+			for (uint32_t index = 0; index < 900; index++) {
+				if (index / 8 % 3 == 2 && frame % 2 == 1) continue;
+				engine::core::FrameSpan &span = spans.emplace_back();
+				span.Name = names[index % names.size()];
+				const bool root = spans.size() % 8 == 1;
+				span.Parent = root ? FrameGraph::NO_PARENT : static_cast<uint32_t>(spans.size() - 2);
+				span.Depth = static_cast<uint32_t>((spans.size() - 1) % 8);
+				span.Milliseconds = 0.01f;
+				span.SelfMilliseconds = 0.001f;
+			}
+			filled.Add({.Spans = spans, .Counts = {}, .Milliseconds = 9.0f});
+		}
+		return filled;
+	}();
+	for (int read = 0; read < 100; read++)
+		Consume(window.Read(engine::core::FrameStatistic::Maximum).Spans.size());
 }
 
 BENCH("FrameGraph::Spans · read back 512", 1000) {

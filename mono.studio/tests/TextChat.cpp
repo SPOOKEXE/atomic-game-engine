@@ -1,5 +1,6 @@
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -27,7 +28,8 @@ using namespace engine;
 namespace {
 	// Two Play clients in a world whose scripts are `language`. Each client's
 	// script sends one line, and each replica's default chat window shows both.
-	void PlayChat(script::Language language) {
+	// @param network The profile both clients are on.
+	void PlayChat(script::Language language, std::string_view network = "off") {
 		const bool javascript = language == script::Language::JavaScript;
 		const std::string path = javascript ? "studio-chat-client.js" : "studio-chat-client.luau";
 		parallel::Jobs::Start(1);
@@ -73,10 +75,16 @@ namespace {
 		std::array<studio::PlayLink, 2> links;
 		for (size_t index = 0; index < links.size(); ++index) {
 			std::string failure;
+			const auto profile = net::ParseProfileSpec(network, {}, failure);
+			REQUIRE(profile);
+			links[index].SetNetwork({*profile, {}, 1, {}});
 			REQUIRE(links[index].Start(worlds, authority, 60, failure, index == 0 ? "first" : "second"));
 		}
 		std::array<studio::PlayLink *, 2> stepped{&links[0], &links[1]};
-		for (int tick = 0; tick < 80; ++tick) {
+		const int ticks = network == "off" ? 80 : 600;
+		for (int tick = 0; tick < ticks; ++tick) {
+			for (studio::PlayLink &link : links)
+				link.AdvanceNetwork(1.0 / 60.0);
 			studio::PlayLink::StepMany(worlds, stepped, [&](world::WorldId world) {
 				return world == authority ? runtime.get() : nullptr;
 			});
@@ -99,12 +107,17 @@ namespace {
 				CHECK(delivered(store) == expected);
 
 				// The play viewport compiles this replica's PlayerGui, where the
-				// default chat window shows both lines as text.
+				// default chat window shows both lines as text once it is open.
 				gui::CompileRequest request;
 				request.Display.Width = 800.0f;
 				request.Display.Height = 600.0f;
 				request.ScreenGuis = gui::ScreenGuiSource::PlayerGui;
 				request.Viewer = store.Resource<scene::LocalPlayer>()->Instance;
+				const ecs::Entity chat =
+					store.FindFirstChild(store.FindFirstChild(request.Viewer, "PlayerGui"), "Chat");
+				const ecs::Entity window = store.FindFirstChild(chat, "Window");
+				REQUIRE(window != ecs::NULL_ENTITY);
+				store.GetMutable<gui::Element>(window)->Visible = true;
 				gui::Layout(store, request.Display);
 				gui::Compiled list;
 				list.Rebuild(store, request);
@@ -129,6 +142,7 @@ namespace {
 
 TEST_CASE("Studio play carries chat from each client to every client", "[studio][textchat]") {
 	PlayChat(script::Language::Luau);
+	PlayChat(script::Language::Luau, "poor");
 }
 
 TEST_CASE("Studio play shows the JavaScript chat window in a JavaScript world", "[studio][textchat]") {

@@ -10,9 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <iterator>
 #include <loadtest/Session.hpp>
-#include <string_view>
 
 TEST_SUITE_ID("tools.loadtest.session")
 
@@ -72,19 +70,4 @@ TEST_CASE("a terminal stage is terminal", "[loadtest]") {
 	REQUIRE(loadtest::Terminal(Stage::Refused));
 	REQUIRE(loadtest::Terminal(Stage::TimedOut));
 	REQUIRE_FALSE(loadtest::Terminal(Stage::Playing));
-}
-
-TEST_CASE("every stage has a name of its own", "[loadtest]") {
-	// The report prints these, and two stages sharing a name is a report that
-	// cannot tell a refusal from a timeout - which are opposite diagnoses.
-	const Stage every[]{Stage::Dialling, Stage::Streaming, Stage::Playing, Stage::Refused, Stage::TimedOut};
-	for (size_t left = 0; left < std::size(every); left++) {
-		REQUIRE(std::string_view(loadtest::Describe(every[left])) != "?");
-		for (size_t right = left + 1; right < std::size(every); right++) {
-			REQUIRE(
-				std::string_view(loadtest::Describe(every[left])) !=
-				std::string_view(loadtest::Describe(every[right]))
-			);
-		}
-	}
 }

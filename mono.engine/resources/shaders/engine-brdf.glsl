@@ -4,6 +4,9 @@
 #ifndef ENGINE_BRDF
 #define ENGINE_BRDF
 
+// The highlight of a rough shiny surface. It has the cosine but not the pi that a light's
+// colour holds, so a Part's own is 3.14159 times as bright. `SunHighlight` in
+// `highlight.glsl` is that one: it masks as rays do and has the width of the sun.
 float BrdfGgx(vec3 normal, vec3 view, vec3 toLight, float roughness) {
 	vec3 halfway = normalize(view + toLight);
 	float lambert = max(dot(normal, toLight), 0.0);

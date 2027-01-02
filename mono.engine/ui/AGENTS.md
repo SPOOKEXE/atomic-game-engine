@@ -14,6 +14,9 @@ It is the editor's toolkit. A game's interface is `gui`.
   `PaintGui` takes a `gui::DrawList` and an `ImDrawList`, with no store and no tree.
   It may be coarser than the client painter, but never disagree about where an
   element is.
+- `EncodedImages` finds the draws of textures the device decodes from sRGB and draws them
+  with a pipeline that encodes them again. Marked draw data is recorded through its
+  `RecordDrawData` only, detached windows too.
 - Do not port `render::OverlayImage`'s panels here. They must work when the renderer
   is broken, and ImGui is drawn by that renderer.
 
@@ -35,6 +38,8 @@ It is the editor's toolkit. A game's interface is `gui`.
   snapshot.
 - A panel reads what the store owns every frame. A cached name is wrong after a
   rename.
+- `MemoryGraphPanel` and `FlameBars` are for every program's profilers. They draw what they
+  are given and read no world, renderer or clock.
 - Studio chrome is its own presentation layer. Its signature may dirty the Studio
   composition and never a viewport's scene image or the game's compiled interface.
 - The signature covers commands and resources, not texture handles whose number can

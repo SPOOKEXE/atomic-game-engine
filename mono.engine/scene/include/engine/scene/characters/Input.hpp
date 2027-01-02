@@ -379,7 +379,7 @@ namespace engine::scene {
 		uint32_t Contact = 0;
 		TouchEventKind Kind = TouchEventKind::Started;
 		TouchGesturePhase Phase = TouchGesturePhase::Begin;
-		// How many fingers took part.
+		// How many fingers took part. None for an `Ended` the system took away.
 		uint8_t Fingers = 1;
 		// Which way a `Swipe` went.
 		SwipeDirection Direction = SwipeDirection::None;

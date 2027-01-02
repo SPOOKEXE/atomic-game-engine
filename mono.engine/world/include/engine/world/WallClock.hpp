@@ -21,6 +21,10 @@
 
 #include <cstdint>
 
+namespace engine::ecs {
+	class Store;
+}
+
 namespace engine::world {
 
 	// One world's anchor to real time. Not replicated: each process keeps its
@@ -66,12 +70,48 @@ namespace engine::world {
 	struct AuthorityTick {
 		uint64_t Tick = 0;
 		double LocalElapsed = 0.0;
+
+		// What to add to the replica's own elapsed time for the authority's Unix time, or
+		// zero while no `ServerClock` has come. Drawn to each message by `DrawnClock`: a
+		// message comes some ticks early or late, and what moves by the time would jump.
+		double UnixOffset = 0.0;
 	};
+
+	// How far a clock may be off, in seconds, before it is set rather than drawn.
+	//
+	// A server and a client on one machine leave out different numbers of ticks when it
+	// stalls, and what is off then must not show as a leap. Further apart than this the other
+	// clock is of another run.
+	inline constexpr double CLOCK_JUMP_SECONDS = 2.0;
+
+	// The most time one step of a drawn clock makes good for.
+	inline constexpr double CLOCK_STEP_SECONDS = 0.05;
+
+	// One step of a clock that follows another without a jump. It makes good a twentieth
+	// of what is missing each sixtieth of a second, and runs a tenth faster or slower at
+	// the most, and a tenth more for each second it is off. After a quiet spell a step is no more than after
+	// `CLOCK_STEP_SECONDS`, so a reader who looked a tick ago still never sees it go back.
+	//
+	// @param kept   How far ahead of this machine's clock it was.
+	// @param heard  How far ahead the other clock is, by its last word.
+	// @param passed Seconds of this machine's clock since the last step.
+	// @return How far ahead it is now.
+	double DrawnClock(double kept, double heard, double passed);
+
+	// Notes that a replica applied a message of the authority's `tick`.
+	void HearAuthorityTick(ecs::Store &store, uint64_t tick);
 
 	// Registers `world.WallClock`, `world.ServerClock` and
 	// `world.AuthorityTick`. Idempotent. Called
 	// with the mailbox types, so everything that touches a world has them.
 	void RegisterWallClockTypes();
+
+	// Seconds since something was anchored to a tick, never below zero.
+	//
+	// @param step    Seconds a tick of the machine that wrote the anchor takes.
+	// @param ownTick Whether that is this machine. If not the tick is the authority's,
+	//                and this machine's clock carries the time on between messages.
+	double SecondsSinceTick(const ecs::Store &store, uint64_t tick, double step, bool ownTick);
 
 	// The machine's Unix time now, in seconds with millisecond resolution.
 	double SampleUnixSeconds();

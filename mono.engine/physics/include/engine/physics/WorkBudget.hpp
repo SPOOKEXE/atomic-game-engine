@@ -5,8 +5,12 @@
 // Units count weighted bounded kernels and raw traversal visits, not CPU
 // instructions. The default limits are policy, without a measured time claim.
 // Direct queries and stages outside the scheduled context stay unlimited.
-// Exhaustion can follow partial integration, so recovery requires recreating
-// the store or restoring a complete snapshot taken before the failed tick.
+//
+// A scheduled tick that needs more undoes the step under way and leaves the rest
+// of its physics out. The world goes on without, and tries again a little later
+// with a quarter of the bodies a region; see `PhysicsWorkBudget::RetryTick`. A
+// stage called directly throws and leaves the store blocked, because nobody noted
+// where its bodies stood.
 //
 // @tier L8 · shared
 
@@ -45,7 +49,8 @@ namespace engine::physics {
 		uint64_t Joints = 4'096;
 		// Local bodies carrying copied contact geometry.
 		uint64_t CopiedBodies = 4'096;
-		// Editable mesh rows admitted before collision refresh.
+		// Editable meshes that colliders name, admitted before collision refresh. A mesh that is
+		// only drawn, as those of a plant are, is not one.
 		uint64_t EditableMeshes = 1'024;
 		// Total catalogue, geometry and collided editable array elements. An
 		// imported Roblox place with two million terrain triangles holds about
@@ -73,7 +78,7 @@ namespace engine::physics {
 		Welds,
 	};
 
-	// Persistent limits and last-tick status. Blocked is a sticky failure latch.
+	// Persistent limits and last-tick status.
 	struct PhysicsWorkBudget {
 		// Limits used for the next admission and remaining work.
 		PhysicsWorkLimits Limits;
@@ -83,11 +88,14 @@ namespace engine::physics {
 		uint64_t Used = 0;
 		// Generated spatial entries admitted across every rebuild and substep.
 		uint64_t GridEntriesUsed = 0;
-		// Terminal latch after a failed work reservation.
+		// A step stopped half way and was not undone, so the rows are not to be
+		// sent or stepped. A scheduled tick clears it as it undoes its step. It
+		// stays after a direct stage call, and after loading a snapshot taken in
+		// the middle of a tick.
 		bool Blocked = false;
 		// An incomplete snapshot restores as blocked rather than resuming partial work.
 		bool InProgress = false;
-		// First stage that refused further work.
+		// First stage that refused further work, kept until a tick is solved again.
 		PhysicsWorkStage ExhaustedStage = PhysicsWorkStage::None;
 
 		// Rotating admission. Moving bodies are grouped by the region their
@@ -103,6 +111,13 @@ namespace engine::physics {
 		// ticks use under half of `WorkPerTick` and shrinks above three quarters,
 		// so a world that would exceed the work cap slows down instead.
 		uint64_t RegionQuota = 0;
+		// Ticks in a row that ran out of work, and the tick physics tries again
+		// at: 1, 2, 4 and so on up to 32 ticks later. Bodies hold still until then
+		// and keep their speed, without the weight of the ticks they missed.
+		//@{
+		uint32_t Failures = 0;
+		uint64_t RetryTick = 0;
+		//@}
 		// When not empty, the sorted ids of the only moving bodies the next
 		// admission lets simulate. Every other moving body is parked, humanoid
 		// roots too. Set and cleared around one tick by `StepOnly`; never saved.

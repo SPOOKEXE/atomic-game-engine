@@ -152,7 +152,7 @@ namespace engine::render {
 		RendererAccess::RequireOwningThread(renderer, "PortalCaptureTreeReady");
 		if (token == 0) return false;
 		for (const auto &tree : State->ImportedPortalTrees) {
-			if (tree.Token != token || tree.Revoked) continue;
+			if (tree.Token != token) continue;
 			for (const auto &node : tree.Nodes)
 				if (!PortalImageLayerSetReady(renderer, node.Images[0])) return false;
 			return !tree.Nodes.empty();
@@ -168,61 +168,6 @@ namespace engine::render {
 		return nullptr;
 	}
 
-	uint64_t AcquirePortalCaptureTreeLease(Renderer &renderer, uint64_t token) {
-		auto &State = RendererAccess::State(renderer);
-		RendererAccess::RequireOwningThread(renderer, "AcquirePortalCaptureTreeLease");
-		if (!PortalCaptureTreeReady(renderer, token)) return 0;
-		size_t held = 0;
-		for (const auto &tree : State->ImportedPortalTrees)
-			for (const auto lease : tree.Leases)
-				held += lease != 0;
-		if (held >= MAX_PORTAL_CAPTURE_TREE_LEASES) return 0;
-		for (auto &tree : State->ImportedPortalTrees) {
-			if (tree.Token != token || !tree.Owner || tree.Revoked) continue;
-			for (auto &lease : tree.Leases) {
-				if (lease != 0) continue;
-				lease = TakeTreeToken();
-				return lease;
-			}
-		}
-		return 0;
-	}
-
-	void ReleasePortalCaptureTreeLease(Renderer &renderer, uint64_t lease) {
-		auto &State = RendererAccess::State(renderer);
-		RendererAccess::RequireOwningThread(renderer, "ReleasePortalCaptureTreeLease");
-		if (lease == 0) {
-			State->Recorder.AddRelease(RenderRelease::ReleaseCaptureTreeLease, lease, false);
-			return;
-		}
-		for (auto &tree : State->ImportedPortalTrees) {
-			for (auto &held : tree.Leases) {
-				if (held != lease) continue;
-				held = 0;
-				if (!tree.Owner && std::none_of(tree.Leases.begin(), tree.Leases.end(), [](auto value) {
-						return value != 0;
-					}))
-					DropPortalCaptureTree(renderer, tree.Token);
-				State->Recorder.AddRelease(RenderRelease::ReleaseCaptureTreeLease, lease, true);
-				return;
-			}
-		}
-		State->Recorder.AddRelease(RenderRelease::ReleaseCaptureTreeLease, lease, false);
-	}
-
-	void ReleasePortalCaptureTree(Renderer &renderer, uint64_t token) {
-		auto &State = RendererAccess::State(renderer);
-		RendererAccess::RequireOwningThread(renderer, "ReleasePortalCaptureTree");
-		if (token == 0) return;
-		for (auto &tree : State->ImportedPortalTrees) {
-			if (tree.Token != token) continue;
-			tree.Owner = false;
-			if (std::none_of(tree.Leases.begin(), tree.Leases.end(), [](auto lease) { return lease != 0; }))
-				DropPortalCaptureTree(renderer, token);
-			return;
-		}
-	}
-
 	void DropPortalCaptureTree(Renderer &renderer, uint64_t token) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "DropPortalCaptureTree");
@@ -230,22 +175,8 @@ namespace engine::render {
 			State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, false);
 			return;
 		}
-		bool firstRevocation = false;
 		for (auto &tree : State->ImportedPortalTrees) {
 			if (tree.Token != token) continue;
-			firstRevocation = !tree.Revoked;
-			tree.Owner = false;
-			tree.Revoked = true;
-			break;
-		}
-		for (auto &tree : State->ImportedPortalTrees) {
-			if (tree.Token != token) continue;
-			const bool leased =
-				std::any_of(tree.Leases.begin(), tree.Leases.end(), [](auto lease) { return lease != 0; });
-			if (leased) {
-				State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, firstRevocation);
-				return;
-			}
 			// Remove membership before dropping groups: member retirement routes here.
 			auto retired = std::move(tree);
 			tree = {};
@@ -253,7 +184,7 @@ namespace engine::render {
 				DropPortalImage(renderer, node.Images[0]);
 				ReleasePortalLensPrograms(renderer, node.LensPrograms);
 			}
-			State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, firstRevocation);
+			State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, true);
 			return;
 		}
 		State->Recorder.AddRelease(RenderRelease::DropCaptureTree, token, false);

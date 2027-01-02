@@ -40,7 +40,9 @@
 // @tier L4 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/world/CellBalance.hpp>
 #include <engine/world/Placement.hpp>
+#include <engine/world/ShardTransfer.hpp>
 #include <engine/world/Supervisor.hpp>
 #include <engine/world/Universe.hpp>
 #include <engine/world/World.hpp>
@@ -112,6 +114,9 @@ namespace engine::world {
 		// All supervised hosts must run the phase-controlled loop when enabled.
 		// Waiting happens only on the driver thread, with a monotonic deadline.
 		bool CoordinateHostTicks = false;
+		// When the shards of a distributed world give each other cells. Never, unless
+		// there is a budget.
+		CellBalanceSettings Balance;
 		// Maximum wait for one coordinated host round, in seconds.
 		double TickExchangeSeconds = 1.0;
 	};
@@ -146,6 +151,12 @@ namespace engine::world {
 		size_t Restarted = 0;
 		// Whether this barrier failed to complete a coordinated host round.
 		bool TickExchangeFailed = false;
+		// Sets that went from one shard to another.
+		size_t ShardTransfers = 0;
+		// Offers that were refused, and those that wait because the log is full or
+		// their shard does not tick.
+		size_t ShardOffersRefused = 0;
+		size_t ShardOffersWaiting = 0;
 	};
 
 	// One explicit presentation pump. Counts queue admission and transport refusal,
@@ -280,9 +291,46 @@ namespace engine::world {
 		// @param table  Who owns what. The driver keeps it and is the only writer.
 		// @param opener Opens the shards this process holds. A host needs its own,
 		//               given to `TickExchangeHost::SetShardOpener`.
+		// @param loaded What was loaded in which cell, from `game::LoadedInCells`. Without
+		//               it a shard is believed about what the file had.
 		// @return False without `DriverSettings::CoordinateHostTicks`, or for a
 		//         world that is distributed already.
-		bool Distribute(const CellTable &table, ShardOpener opener);
+		bool Distribute(
+			const CellTable &table,
+			ShardOpener opener,
+			std::optional<std::vector<LoadedInstance>> loaded = std::nullopt
+		);
+
+		// Installs what moves instances between shards, for the shards of this process
+		// and for the checks before a decision. A host needs its own, given to
+		// `TickExchangeHost::SetShardTransfers`. Without it every border is closed.
+		void SetShardTransfers(ShardTransferCallbacks callbacks);
+
+		// The log of what went from shard to shard in a distributed world, or null.
+		const ShardTransferLog *TransfersOf(core::Name world) const;
+
+		// Has a cell of a distributed world moved to another shard. It goes when all
+		// that is in it rests, one cell at a time, and stays when that takes too long.
+		//
+		// @param world Any shard of the world.
+		// @param busy  Whether it does not wait for that. The players in it are handed
+		//              over first, and it stands still until its new shard has it.
+		// @return The number of the order, or nothing with a reason.
+		std::optional<uint64_t> MoveCell(
+			core::Name world, const CellUnit &unit, uint32_t shard, std::string &reason, bool busy = false
+		);
+
+		// What each shard of a distributed world last said it costs. Empty while nothing
+		// is balanced.
+		std::span<const ShardLoad> LoadsOf(core::Name world) const;
+
+		// Changes `DriverSettings::Balance` while the worlds run.
+		void SetBalance(const CellBalanceSettings &balance) {
+			Settings_.Balance = balance;
+		}
+
+		// What became of those orders, or null for a world that is not distributed.
+		const CellMover *MovesOf(core::Name world) const;
 
 		// The table of a distributed world, or null.
 		const CellTable *TableOf(core::Name world) const;
@@ -373,16 +421,48 @@ namespace engine::world {
 			uint64_t Run = 0;
 			// The table revision that host was told.
 			uint64_t Told = 0;
+			// The block of handles this grant mints from.
+			uint32_t Block = 0;
+			// Whether it was asked how much of the log it has.
+			bool Asked = false;
+			// The last entry of the log it has taken in.
+			uint64_t Applied = 0;
+			// What it is told first, because the log no longer goes back far enough.
+			std::vector<ShardTransfer> Repair;
+			// The cell it has staged, and how many bytes of that.
+			uint64_t StagedMove = 0;
+			uint64_t StagedBytes = 0;
+			bool StagedWhole = false;
 		};
 		struct DistributedWorld {
 			CellTable Table;
 			std::vector<GrantedShard> Shards;
 			// What the first shard to answer had loaded.
 			std::optional<uint64_t> Authored;
+			ShardTransferLog Log;
+			CellMover Mover;
+			std::vector<ShardLoad> Loads;
+			CellBalanceState Balance;
+			// Blocks of handles given out. Never one twice.
+			uint32_t Blocks = 0;
 		};
 
 		// Adds the shards a host runs to its Begin, with the tables it lacks.
-		void StampShards(const HostStatus *host, TickExchangeCommand &command);
+		//
+		// @return False when a shard cannot be granted again.
+		bool StampShards(const HostStatus *host, TickExchangeCommand &command);
+		// Adds what the shards of a Settle have not taken in yet.
+		//
+		// @return Whether there is any reason to send it.
+		bool FillSettle(TickExchangeCommand &command);
+		// Decides about a cell both of its shards are ready to pass over.
+		void DecideCells();
+		// Decides whether a shard that costs too much gives a cell to another one.
+		void BalanceShards();
+		// Decides about what the shards offered at the end of a tick.
+		void TakeOffers(std::vector<ShardOffer> &offers, const std::function<bool(core::Name)> &ticks);
+		// Forgets what no shard can lose any more.
+		void PruneTransfers();
 		// Checks what a host answered for them.
 		bool SettleShards(const TickExchangeCommand &command, const TickExchangeResult &result);
 
@@ -410,6 +490,7 @@ namespace engine::world {
 		std::vector<DistributedWorld> Distributed;
 		uint64_t ShardRuns = 0;
 		FixedStepBarrierCallbacks Barrier;
+		ShardTransferCallbacks Transfers;
 
 		std::function<std::optional<WorldSettings>(core::Name)> Provider;
 		std::vector<DemandHost> Demand;

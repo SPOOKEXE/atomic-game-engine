@@ -9,12 +9,16 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <chrono>
+#include <memory>
+#include <span>
 #include <thread>
 
 TEST_SUITE_ID("engine.render.automaticmeshlod")
@@ -402,5 +406,58 @@ TEST_CASE(
 		);
 		CHECK(artifacts[0].Data.IsValid());
 		CHECK(artifacts[0].Data.Indices.size() <= source.Indices.size());
+	}
+}
+
+TEST_CASE("a ladder is built once and shared between worlds", "[render][lod][automatic]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::Renderer renderer;
+	const auto draw = [](ecs::Store &store, core::Name base) {
+		const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")), "part");
+		scene::Visual visual;
+		visual.Mesh = base;
+		store.Set(part, visual);
+		scene::LODAuto policy;
+		policy.Levels = 2;
+		policy.Ratios[0] = 0.5f;
+		store.Set(part, policy);
+	};
+	const auto settle = [&](render::AutomaticMeshLodUploader &uploader, std::span<ecs::Store *const> stores) {
+		for (int attempt = 0; attempt < 200; ++attempt) {
+			for (ecs::Store *store : stores)
+				(void)uploader.Refresh(*store, renderer);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	};
+
+	// A server and its client hold one converted mesh under names of their own.
+	{
+		ecs::Store server("lod.shared.server"), client("lod.shared.client");
+		(void)client.Create();
+		const auto mesh = std::make_shared<const assets::MeshData>(Grid(8));
+		render::AutomaticMeshLodUploader uploader;
+		for (ecs::Store *store : {&server, &client}) {
+			const auto entity = store->CreateInstance(scene::EditableMeshClass(), "mesh");
+			const core::Name base = scene::EditableMeshContentName(*store, entity);
+			draw(*store, base);
+			uploader.OfferSource(*store, base, mesh, *store->Get<scene::EditableMesh>(entity), {});
+		}
+		const std::array stores{&server, &client};
+		settle(uploader, stores);
+		CHECK(uploader.Built() == 1);
+	}
+
+	// A mesh that cannot be reduced is not tried again until it changes.
+	{
+		ecs::Store store("lod.unbuildable");
+		const core::Name base("lod.unbuildable-base");
+		draw(store, base);
+		render::AutomaticMeshLodUploader uploader;
+		const std::array<uint32_t, 1> tooFew{0};
+		CHECK(uploader.RefreshSource(store, renderer, base, Grid(4), {}, tooFew) == 0);
+		const std::array stores{&store};
+		settle(uploader, stores);
+		CHECK(uploader.Built() == 1);
 	}
 }

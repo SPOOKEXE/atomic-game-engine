@@ -4,16 +4,19 @@
 #include "presentation/PresentationSourceDamage.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -31,8 +34,12 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -116,7 +123,9 @@ TEST_CASE(
 		CHECK(view.EyeRig == rig.Root.Id);
 	}
 	SECTION("duplicate account cannot select an arbitrary rig") {
-		const auto second = scene::AddPlayer(authority, "other", false, 91);
+		// `AddPlayer` would make the second one a guest, so the same account is written by hand.
+		const auto second = scene::AddPlayer(authority, "other");
+		authority.GetMutable<scene::PlayerIdentity>(second)->UserId = 91;
 		REQUIRE(scene::LoadCharacter(authority, second) != ecs::NULL_ENTITY);
 		render::ResolveEyeBody(authority, view);
 		CHECK(view.EyeRig == 0);
@@ -199,6 +208,39 @@ TEST_CASE(
 	CHECK(reread != edited);
 	CHECK(objects(first) == reread);
 
+	// Rows that are known to be written are read alone, and the list signs as one read whole.
+	std::vector<scene::DrawInstance> many(1000);
+	for (size_t index = 0; index < many.size(); index++)
+		many[index].Source = index + 1;
+	render::View crowd;
+	crowd.Instances = many;
+	crowd.InstanceRevision = render::NextDrawRowsRevision();
+	uint64_t crowded = objects(crowd);
+	for (const uint32_t row : {0u, 63u, 64u, 700u, 999u}) {
+		render::WrittenRows written;
+		written.From = crowd.InstanceRevision;
+		written.To = crowd.InstanceRevision = render::NextDrawRowsRevision();
+		written.Add(row);
+		many[row].Tint.R = 0.5f;
+		crowd.Written = &written;
+		const uint64_t signature = objects(crowd);
+		CHECK(signature != crowded);
+		crowded = signature;
+		crowd.Written = nullptr;
+		render::View whole = crowd;
+		whole.InstanceRevision = 0;
+		CHECK(objects(whole) == crowded);
+	}
+	{
+		// A note that begins at a list nobody signed says nothing.
+		render::WrittenRows written;
+		written.From = render::NextDrawRowsRevision();
+		written.To = crowd.InstanceRevision = render::NextDrawRowsRevision();
+		many[5].Tint.R = 0.5f;
+		crowd.Written = &written;
+		CHECK(objects(crowd) != crowded);
+	}
+
 	const uint64_t original = render::ScenePresentationSignature(first, state);
 	joints[0].Position.X = 1.0f;
 	CHECK(render::ScenePresentationSignature(first, state) != original);
@@ -212,6 +254,14 @@ TEST_CASE(
 	state.Wireframe = true;
 	CHECK(render::ScenePresentationSignature(first, state) != original);
 	state.Wireframe = false;
+	CHECK(render::ScenePresentationSignature(first, state) == original);
+	// A picture at rest is drawn again when the world's wind is set.
+	for (const scene::GlobalWind &wind :
+		 {scene::GlobalWind{{0.0f, 0.0f, 6.0f}, 1}, scene::GlobalWind{{}, 0}}) {
+		state.Lighting.EnvironmentState.Wind = wind;
+		CHECK(render::ScenePresentationSignature(first, state) != original);
+	}
+	state.Lighting.EnvironmentState.Wind = {};
 	CHECK(render::ScenePresentationSignature(first, state) == original);
 
 	// Hiding the eye's own body changes the objects and leaves the environment.
@@ -316,9 +366,10 @@ TEST_CASE("draw list rows revision moves with every row writer", "[render][prese
 	placement.Frame.Position = {1, 2, 3};
 	store.Set(part, placement);
 	CHECK(collect());
-	// Interpolated rows change every presentation until the tick settles.
+	// The current tick is drawn, so a part whose last tick catches up with it stays
+	// where it is and its row is the same one.
 	store.Set(part, engine::scene::PreviousTransform{placement.Frame});
-	CHECK(collect());
+	CHECK_FALSE(collect());
 	CHECK_FALSE(collect());
 
 	label(part, "DataFactoryId", "object");
@@ -334,6 +385,22 @@ TEST_CASE("draw list rows revision moves with every row writer", "[render][prese
 	REQUIRE(store.SetParent(added, workspace));
 	REQUIRE(engine::scene::SyncRendered(store) == 2);
 	CHECK(collect());
+	CHECK_FALSE(collect());
+
+	// An attribute of another name labels nothing, so the labels go with the last of the three.
+	label(added, "Note", "any");
+	CHECK_FALSE(collect());
+	for (const char *name : {"DataFactoryId", "DataFactorySemanticId", "DataFactoryPartId"})
+		REQUIRE(engine::ecs::SetAttribute(store, part, Name(name), engine::ecs::AttributeValue{}));
+	CHECK(collect());
+	CHECK(draw->ObjectLabels.empty());
+	CHECK(draw->SemanticLabels.empty());
+	CHECK(draw->PartLabels.empty());
+	for (const engine::scene::DrawInstance &row : draw->Instances) {
+		CHECK(row.ObjectLabel == 0);
+		CHECK(row.SemanticLabel == 0);
+		CHECK(row.PartLabel == 0);
+	}
 	CHECK_FALSE(collect());
 
 	// A replaced list never repeats a revision an earlier list published.
@@ -424,13 +491,18 @@ TEST_CASE("fully transparent parts never enter the resident draw list", "[render
 
 	// A reused draw list may hold last frame's palette. Fresh unrigged rows reset
 	// their own offsets, and the no-Skeleton fast path must still clear the pool.
-	drawList->Instances[0].SkinFirst = 4;
-	drawList->Instances[0].SkinCount = 2;
+	const auto written =
+		std::ranges::find(drawList->Instances, opaque.Id, &engine::scene::DrawInstance::Source);
+	REQUIRE(written != drawList->Instances.end());
+	written->SkinFirst = 4;
+	written->SkinCount = 2;
 	drawList->JointFrames.push_back(engine::core::CFrame{});
 	store.Set(opaque, engine::scene::LocalTransparency{});
 	engine::render::CollectInstances(store);
-	CHECK(drawList->Instances[0].SkinFirst == 0);
-	CHECK(drawList->Instances[0].SkinCount == 0);
+	REQUIRE(drawList->Instances.size() == 2);
+	CHECK(written->Source == opaque.Id);
+	CHECK(written->SkinFirst == 0);
+	CHECK(written->SkinCount == 0);
 	CHECK(drawList->JointFrames.empty());
 }
 
@@ -612,6 +684,25 @@ TEST_CASE(
 	CHECK(drawn.front().Source == parts[0].Id);
 	CHECK(render::CollectLights(store, {}, {}, lights) == 1);
 
+	// An effect that puts the same lamp at a particle lights that place too, and with a scale
+	// it reaches further and is as bright from there.
+	effects::EffectRuns runs;
+	runs.Flashes.push_back(
+		{.Light = store.FindFirstChild(parts[0], "Lamp"),
+		 .Position = {0.0f, 50.0f, 0.0f},
+		 .Duration = 1.0f,
+		 .Scale = 3.0f}
+	);
+	store.SetResource(std::move(runs));
+	REQUIRE(render::CollectLights(store, {}, {}, lights) == 2);
+	const auto raised = std::ranges::find_if(lights, [](const render::SceneLight &light) {
+		return light.Position.Y == 50.0f;
+	});
+	REQUIRE(raised != lights.end());
+	CHECK(raised->Range == 24.0f);
+	CHECK(raised->Colour.R > 8.9f * lights[raised == lights.begin() ? 1 : 0].Colour.R);
+	store.SetResource(effects::EffectRuns{});
+
 	// A ViewportFrame draws its own contents and the world does not.
 	REQUIRE(store.SetParent(parts[1], viewport));
 	CHECK(collect().size() == 1);
@@ -660,6 +751,9 @@ TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][p
 	// An edit on the non-drawable holder still reaches the row.
 	store.Set(model, scene::LODHider{60.0f});
 	CHECK(row().LodHideDistance == 60.0f);
+	CHECK(row().LodImpostorDistance == 0.0f);
+	store.Set(model, scene::LODImpostor{500.0f});
+	CHECK(row().LodImpostorDistance == 500.0f);
 
 	// Tree edits are answered from the damage pass without a rebuild: one outside
 	// every holder touches no row, and a move across a holder re-resolves only
@@ -682,6 +776,7 @@ TEST_CASE("a container's LOD and hide rows reach drawn descendants", "[render][p
 	CHECK(drawList->RowsRevision != steady);
 	CHECK(drawList->Instances.front().LodStrategyMode == scene::LodStrategy::None);
 	CHECK(drawList->Instances.front().LodHideDistance == 0.0f);
+	CHECK(drawList->Instances.front().LodImpostorDistance == 0.0f);
 
 	REQUIRE(store.SetParent(part, spawned));
 	REQUIRE(store.SetParent(spawned, model));
@@ -1043,6 +1138,26 @@ TEST_CASE("pose-only presentation preserves static draw metadata", "[render][pre
 	CHECK(drawList->Instances[0].Frame.Position.X == 6.0f);
 	CHECK(drawList->Instances[0].Tint == tint);
 	CHECK_FALSE(drawList->HasInterpolation);
+
+	// A cut between two ticks is drawn where it went at once, and the row says that
+	// it is not the one from before.
+	CHECK(drawList->Instances[0].Cuts == 0);
+	for (uint16_t cut = 1; cut <= 2; ++cut) {
+		const float there = 100.0f * cut;
+		REQUIRE(engine::scene::CutTo(store, part, engine::core::CFrame(engine::core::Vector3(there, 0, 0))));
+		engine::render::CollectInstances(store);
+		REQUIRE(drawList->Instances.size() == 1);
+		CHECK(drawList->Instances[0].Frame.Position.X == there);
+		CHECK(drawList->Instances[0].Cuts == cut);
+		CHECK_FALSE(drawList->HasInterpolation);
+		// A tick's own movement after it is drawn as one, and the row stays the same.
+		current = *store.Get<engine::scene::Transform>(part);
+		current.Frame.Position.X += 4.0f;
+		store.Set(part, current);
+		engine::render::CollectInstances(store);
+		CHECK(drawList->Instances[0].Frame.Position.X == there + 2.0f);
+		CHECK(drawList->Instances[0].Cuts == cut);
+	}
 }
 
 TEST_CASE(
@@ -1171,6 +1286,350 @@ TEST_CASE("a draw list flattens each rig palette beside its instance", "[render]
 	CHECK(drawList->JointFrames[1].Position.X == 2.0f);
 }
 
+TEST_CASE("a skinned body is drawn between ticks where a plain part is", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("skinned-between-ticks");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const auto placed = [&] {
+		const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+		REQUIRE(store.SetParent(part, workspace));
+		return part;
+	};
+	const ecs::Entity rig = placed(), plain = placed(), limb = placed();
+	store.Set(rig, scene::Skeleton{Name("between.Rig"), 1, {}});
+	const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(store.SetParent(bone, rig));
+	scene::Bone pose;
+	pose.Joint = 0;
+	pose.ParentJoint = scene::NO_JOINT;
+	pose.Rest = core::CFrame(core::Vector3(0, 2, 0));
+	store.Set(bone, pose);
+	// A skinned part of a motor rig wears its root's bones.
+	const core::CFrame offset(core::Vector3(0, 1, 0));
+	store.Set(limb, scene::Skeleton{Name("between.Rig"), 0, {}});
+	store.Set(limb, scene::CharacterLimb{.Root = rig, .Bone = {}, .Offset = offset});
+	// A part shown for the first time starts where it is, so they are shown first.
+	REQUIRE(scene::SyncRendered(store) == 3);
+
+	const auto stand = [&](const core::CFrame &before, const core::CFrame &now) {
+		store.AdvanceTick(1.0f / 60.0f);
+		for (const ecs::Entity part : {rig, plain}) {
+			store.Set(part, scene::PreviousTransform{before});
+			store.Set(part, scene::Transform{now});
+		}
+		store.Set(limb, scene::PreviousTransform{before * offset});
+		store.Set(limb, scene::Transform{now * offset});
+		REQUIRE(scene::ResolveBones(store) == 1);
+	};
+	const auto check = [&](float alpha, float x) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->Instances.size() == 3);
+		const auto drawn = [&](ecs::Entity part) -> const scene::DrawInstance & {
+			const auto row = std::ranges::find(list->Instances, part.Id, &scene::DrawInstance::Source);
+			REQUIRE(row != list->Instances.end());
+			return *row;
+		};
+		const core::CFrame beside = drawn(plain).Frame;
+		REQUIRE(std::abs(beside.Position.X - x) < 1e-3f);
+		// A vertex at the root's origin, on the rig's one joint and on the limb's.
+		for (const ecs::Entity part : {rig, limb}) {
+			INFO((part == rig ? "rig" : "limb"));
+			const scene::DrawInstance &row = drawn(part);
+			REQUIRE(row.SkinCount == 1);
+			const core::CFrame worn = row.Frame * list->JointFrames[row.SkinFirst];
+			const core::Vector3 wanted =
+				beside.PointToWorldSpace(part == rig ? core::Vector3(0, 2, 0) : core::Vector3(0, 3, 0));
+			INFO("drawn at x " << worn.Position.X << ", the plain part has it at x " << wanted.X);
+			CHECK((worn.Position - wanted).Magnitude() < 1e-3f);
+		}
+	};
+
+	const core::CFrame first(core::Vector3(10, 0, 5));
+	const core::CFrame second = core::CFrame(core::Vector3(12, 1, 5)) * core::CFrame::Angles(0, 0.2f, 0);
+	stand(first, second);
+	for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
+		check(alpha, 10.0f + 2.0f * alpha);
+
+	// A body that was put somewhere else is there at once, like the part.
+	const core::CFrame away(core::Vector3(400, 0, 0));
+	stand(away, away);
+	for (const float alpha : {0.0f, 0.5f})
+		check(alpha, 400.0f);
+}
+
+TEST_CASE("bones of one part keep their distance far from the origin", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("skinned-far-out");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity rig = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(rig, workspace));
+	store.Set(rig, scene::Skeleton{Name("far.Rig"), 2, {}});
+	// A head and a lid, each turned a little out of the pose it was bound in.
+	const std::array<core::Vector3, 2> stands{
+		core::Vector3(0.1f, 0.4f, -0.2f), core::Vector3(-0.3f, 0.5f, 0.3f)
+	};
+	for (uint16_t joint = 0; joint < 2; joint++) {
+		const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), joint == 0 ? "Head" : "Lid");
+		REQUIRE(store.SetParent(bone, rig));
+		scene::Bone pose;
+		pose.Joint = joint;
+		pose.ParentJoint = scene::NO_JOINT;
+		pose.Rest = core::CFrame(stands[joint]) * core::CFrame::Angles(0.2f, joint == 0 ? 0.3f : -0.4f, 0.1f);
+		pose.InverseBind = core::CFrame(stands[joint]).Inverse();
+		store.Set(bone, pose);
+	}
+	REQUIRE(scene::SyncRendered(store) == 1);
+
+	// From a point on the lid to one on the head, in the part's own space.
+	const auto gap = [&](const core::Vector3 &place, const core::CFrame &turn) {
+		const core::CFrame frame(place, turn.Rotation());
+		store.AdvanceTick(1.0f / 60.0f);
+		store.SetFrame(1.0f / 60.0f, 1.0f);
+		store.Set(rig, scene::PreviousTransform{frame});
+		store.Set(rig, scene::Transform{frame});
+		REQUIRE(scene::ResolveBones(store) == 2);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->JointFrames.size() == 2);
+		return list->JointFrames[0].PointToWorldSpace(stands[0]) -
+			   list->JointFrames[1].PointToWorldSpace(stands[1]);
+	};
+	// A bone's place has steps of half a millimetre out there, and no more than
+	// that may show between two bones.
+	float worst = 0;
+	for (int step = 0; step < 64; step++) {
+		const float angle = 0.37f * static_cast<float>(step);
+		const core::CFrame turn = core::CFrame::Angles(0.5f * std::sin(angle), angle, 0.3f * std::cos(angle));
+		const core::Vector3 near = gap(core::Vector3::Zero, turn);
+		const core::Vector3 far =
+			gap(core::Vector3(-7680.0f, 12.0f, 40.0f + 0.37f * static_cast<float>(step)), turn);
+		worst = std::max(worst, (far - near).Magnitude());
+	}
+	INFO("off by " << 1000.0f * worst << " mm");
+	CHECK(worst < 0.0006f);
+}
+
+TEST_CASE("a skinned pose is drawn between ticks", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("pose-between-ticks");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity rig = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(rig, workspace));
+	store.Set(rig, scene::Skeleton{Name("pose.Rig"), 1, {}});
+	const ecs::Entity bone = store.CreateInstance(scene::BoneClass(), "Root");
+	REQUIRE(store.SetParent(bone, rig));
+	scene::Bone row;
+	row.Joint = 0;
+	row.ParentJoint = scene::NO_JOINT;
+	store.Set(bone, row);
+
+	const auto pose = [&](float x) {
+		store.GetMutable<scene::Bone>(bone)->Transform = core::CFrame(core::Vector3(x, 0, 0));
+	};
+	const auto ticks = [&](int count) {
+		for (int tick = 0; tick < count; tick++)
+			store.AdvanceTick(1.0f / 60.0f);
+	};
+	// Where one picture has the joint.
+	const auto drawn = [&](float alpha) {
+		store.SetFrame(1.0f / 240.0f, alpha);
+		(void)scene::ResolveBones(store);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->Instances.size() == 1);
+		REQUIRE(list->JointFrames.size() == 1);
+		return list->JointFrames[0].Position.X;
+	};
+	const auto near = [](float value, float wanted) { return std::abs(value - wanted) < 1e-4f; };
+
+	SECTION("from the last tick's to this one's, and still when nothing moves") {
+		pose(1);
+		ticks(1);
+		// Seen for the first time: there is no place it came from.
+		CHECK(near(drawn(0.25f), 1.0f));
+		pose(3);
+		ticks(1);
+		for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+			INFO("alpha " << alpha);
+			CHECK(near(drawn(alpha), 1.0f + 2.0f * alpha));
+		}
+		ticks(1);
+		CHECK(near(drawn(0.5f), 3.0f));
+		const auto *list = store.Resource<render::DrawList>();
+		CHECK_FALSE(list->PosesMove);
+		const uint64_t rows = list->RowsRevision;
+		CHECK(near(drawn(0.75f), 3.0f));
+		CHECK(store.Resource<render::DrawList>()->RowsRevision == rows);
+		// Ticks on which it stood still do not count as part of the way.
+		ticks(9);
+		pose(5);
+		ticks(1);
+		CHECK(near(drawn(0.5f), 4.0f));
+	}
+	SECTION("over ticks no picture was drawn on") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		pose(2);
+		ticks(1);
+		(void)drawn(0.5f);
+		// Two ticks later. Half a tick before it is a quarter of the way back.
+		pose(4);
+		ticks(2);
+		CHECK(near(drawn(0.5f), 3.5f));
+	}
+	SECTION("not when it comes back into the world") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		store.GetMutable<scene::Visual>(rig)->Visible = false;
+		ticks(1);
+		(void)scene::SyncRendered(store);
+		render::CollectInstances(store);
+		REQUIRE(store.Resource<render::DrawList>()->Instances.empty());
+		store.GetMutable<scene::Visual>(rig)->Visible = true;
+		pose(9);
+		ticks(1);
+		CHECK(near(drawn(0.0f), 9.0f));
+	}
+	SECTION("not over a cut") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		pose(9);
+		ticks(1);
+		REQUIRE(scene::CutTo(store, rig, core::CFrame(core::Vector3(50, 0, 0))));
+		CHECK(near(drawn(0.0f), 9.0f));
+		pose(11);
+		ticks(1);
+		CHECK(near(drawn(0.5f), 10.0f));
+	}
+	SECTION("the same for two rows of one source") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.5f);
+		pose(3);
+		ticks(1);
+		(void)scene::ResolveBones(store);
+		auto *list = store.ResourceMutable<render::DrawList>();
+		list->Instances.push_back(list->Instances[0]);
+		render::CollectSkinPalettes(store, *list, 0.5f);
+		CHECK(near(list->JointFrames[list->Instances[0].SkinFirst].Position.X, 2.0f));
+		CHECK(near(list->JointFrames[list->Instances[1].SkinFirst].Position.X, 2.0f));
+		CHECK(list->SkinPoses.size() == 1);
+	}
+	SECTION("not when a script writes it for every picture") {
+		pose(1);
+		ticks(1);
+		(void)drawn(0.0f);
+		pose(2);
+		CHECK(near(drawn(0.5f), 2.0f));
+		pose(3);
+		ticks(1);
+		CHECK(near(drawn(0.0f), 3.0f));
+		pose(4);
+		CHECK(near(drawn(0.5f), 4.0f));
+		// The script stops, and what a tick writes is drawn between ticks again.
+		ticks(1);
+		(void)drawn(0.0f);
+		(void)drawn(0.5f);
+		pose(6);
+		ticks(1);
+		CHECK(near(drawn(0.5f), 5.0f));
+	}
+}
+
+TEST_CASE("skinned rows are found again when bodies come and go", "[render][presentation][skinning]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("skinned-rows");
+	store.SetResource(render::DrawList{});
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const auto placed = [&] {
+		const ecs::Entity part = scene::MakePart(store, scene::PartDesc{});
+		REQUIRE(store.SetParent(part, workspace));
+		return part;
+	};
+	const auto bone = [&](ecs::Entity part) {
+		const ecs::Entity made = store.CreateInstance(scene::BoneClass(), "Root");
+		REQUIRE(store.SetParent(made, part));
+		scene::Bone row;
+		row.Joint = 0;
+		row.ParentJoint = scene::NO_JOINT;
+		store.Set(made, row);
+	};
+	const std::array parts{placed(), placed(), placed()};
+	for (const size_t rig : {0u, 2u})
+		bone(parts[rig]);
+	const auto wear = [&](size_t rig) { store.Set(parts[rig], scene::Skeleton{Name("rows.Rig"), 1, {}}); };
+	constexpr size_t NONE = 3;
+	const auto check = [&](size_t worn, const std::string &when) {
+		// Twice in a tick, so the second takes the way that keeps the rows.
+		for (const float alpha : {0.25f, 0.75f}) {
+			INFO(when << ", alpha " << alpha);
+			store.SetFrame(1.0f / 240.0f, alpha);
+			(void)scene::ResolveBones(store);
+			(void)scene::SyncRendered(store);
+			render::CollectInstances(store);
+			const auto *list = store.Resource<render::DrawList>();
+			REQUIRE(list->Instances.size() == parts.size());
+			CHECK(list->JointFrames.size() == (worn == NONE ? 0u : 1u));
+			for (const scene::DrawInstance &row : list->Instances)
+				CHECK(row.SkinCount == (worn != NONE && row.Source == parts[worn].Id ? 1u : 0u));
+		}
+	};
+	wear(0);
+	// Something moves on every tick, so no list is used twice.
+	const auto tick = [&] {
+		store.AdvanceTick(1.0f / 60.0f);
+		const core::CFrame before = store.Get<scene::Transform>(parts[1])->Frame;
+		store.Set(parts[1], scene::PreviousTransform{before});
+		store.Set(parts[1], scene::Transform{before * core::CFrame(core::Vector3(1, 0, 0))});
+	};
+	check(0, "at first");
+	tick();
+	check(0, "beside a part that moves");
+	// One goes and one comes in the same tick, so their number stays.
+	tick();
+	store.Remove<scene::Skeleton>(parts[0]);
+	wear(2);
+	check(2, "after a change of bodies");
+	tick();
+	check(2, "and after that");
+
+	// The same in a world that stands still, where nothing but the skeletons
+	// themselves can tell.
+	store.Set(parts[1], scene::PreviousTransform{store.Get<scene::Transform>(parts[1])->Frame});
+	check(2, "standing still");
+	const auto rows = [&] { return store.Resource<render::DrawList>()->RowsRevision; };
+	const uint64_t kept = rows();
+	check(2, "still standing still");
+	CHECK(rows() == kept);
+	store.Remove<scene::Skeleton>(parts[2]);
+	wear(0);
+	check(0, "after a change of bodies in a still world");
+	store.Remove<scene::Skeleton>(parts[0]);
+	check(NONE, "with no body left");
+	wear(2);
+	check(2, "with a plain part rigged");
+}
+
 TEST_CASE("copied skin palettes are rebased and malformed runs are disabled", "[render][skinning]") {
 	std::array<engine::scene::DrawInstance, 2> instances{};
 	instances[0].SkinFirst = 1;
@@ -1213,6 +1672,112 @@ TEST_CASE("world pipeline selection is qualified and replaced in one engine cach
 		Name("cinematic#17")
 	);
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("cinematic#17")});
+
+	// An update that cannot run leaves the last working frame, at the revision it had.
+	const auto working = renderer.ResolvePipelineIdentity(Name("cinematic#17"));
+	REQUIRE(working.has_value());
+	engine::graph::PipelineDocument broken = engine::graph::DefaultPbrDocument();
+	broken.Record(
+		{.Kind = engine::graph::EditKind::AddNode, .Name = Name("glow"), .NodeKind = Name("composite")}
+	);
+	broken.Record(
+		{.Kind = engine::graph::EditKind::Set, .Key = Name("graph"), .Value = "game.never-authored"}
+	);
+	REQUIRE(replacement.Set(Name("cinematic"), broken));
+	REQUIRE(replacement.Set(Name("spare"), engine::graph::DefaultPbrDocument()));
+	CHECK(
+		engine::render::InstallWorldPipeline(replacement, renderer, 17, Name("cinematic")) ==
+		Name("cinematic#17")
+	);
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("cinematic#17")});
+	CHECK(renderer.ResolvePipelineIdentity(Name("cinematic#17"))->Revision == working->Revision);
+
+	// The same broken profile with nothing installed falls through to one that runs.
+	CHECK(
+		engine::render::InstallWorldPipeline(replacement, renderer, 18, Name("cinematic")) == Name("spare#18")
+	);
+	// And a good update takes its place.
+	REQUIRE(replacement.Set(Name("cinematic"), engine::graph::DefaultPbrDocument()));
+	CHECK(
+		engine::render::InstallWorldPipeline(replacement, renderer, 17, Name("cinematic")) ==
+		Name("cinematic#17")
+	);
+	CHECK(renderer.ResolvePipelineIdentity(Name("cinematic#17"))->Revision != working->Revision);
+}
+
+TEST_CASE("a world that asks for an unknown rendering profile is told so", "[render][pipeline]") {
+	std::vector<std::string> warnings;
+	const auto sink = std::make_shared<spdlog::sinks::callback_sink_mt>([&](const auto &entry) {
+		if (entry.level == spdlog::level::warn)
+			warnings.emplace_back(entry.payload.data(), entry.payload.size());
+	});
+	engine::core::Log::Logger().sinks().push_back(sink);
+	const auto told = [&](std::string_view what) {
+		return std::ranges::any_of(warnings, [&](const std::string &line) {
+			return line.find(what) != std::string::npos;
+		});
+	};
+	engine::graph::PipelineSet own;
+	REQUIRE(own.Set(Name("main"), engine::graph::DefaultPbrDocument()));
+	engine::render::Renderer renderer;
+
+	// One of the game's, one of the engine's, and the setting a world starts with.
+	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("main")) == Name("main#21"));
+	CHECK(
+		engine::render::InstallWorldPipeline(own, renderer, 21, Name("RayTracedQuality")) ==
+		Name("RayTracedQuality#21")
+	);
+	CHECK(engine::render::InstallWorldPipeline(own, renderer, 21, Name("DefaultPBR")) == Name("main#21"));
+	CHECK_FALSE(told("no rendering profile"));
+
+	// The game's first frame stands in, and DefaultPBR where the game has none.
+	CHECK(
+		engine::render::InstallWorldPipeline(own, renderer, 21, Name("Ray Traced Fast")) == Name("main#21")
+	);
+	CHECK(told("no rendering profile is called 'Ray Traced Fast'"));
+	CHECK(told("world 21 is drawn with 'main'"));
+	CHECK(
+		engine::render::InstallWorldPipeline({}, renderer, 22, Name("Ray Traced Fast")) ==
+		Name("DefaultPBR#22")
+	);
+	CHECK(told("world 22 is drawn with 'DefaultPBR'"));
+	std::erase(engine::core::Log::Logger().sinks(), sink);
+}
+
+TEST_CASE("the rows are signed only while nothing else of the picture moved", "[render][presentation]") {
+	using namespace engine;
+	std::array instances{scene::DrawInstance{}, scene::DrawInstance{}};
+	render::View view;
+	view.Instances = instances;
+	uint64_t last = 0;
+	const auto signature = [&] {
+		render::ScenePresentationState state;
+		state.LastBesideRows = &last;
+		return render::ScenePresentationSignaturesOf(view, state).Objects;
+	};
+	const auto first = signature();
+	const auto still = signature();
+	CHECK(first != still);
+	CHECK(signature() == still);
+
+	// A row that moves under a still camera is seen, and seen again when it goes back.
+	const auto held = instances[1];
+	instances[1].Frame.Position.X += 1.0f;
+	CHECK(signature() != still);
+	instances[1] = held;
+	CHECK(signature() == still);
+
+	// No two pictures of a moving camera are the same one, and the first where it
+	// stands again counts as another too.
+	view.CameraFrame.Position.X = 1.0f;
+	const auto moving = signature();
+	view.CameraFrame.Position.X = 2.0f;
+	const auto further = signature();
+	CHECK(moving != still);
+	CHECK(further != moving);
+	const auto stands = signature();
+	CHECK(stands != further);
+	CHECK(signature() == stands);
 }
 
 TEST_CASE(
@@ -1429,6 +1994,40 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"a view of ribbons alone signs its camera, and only a graded ribbon follows the clock",
+	"[render][presentation][cache]"
+) {
+	using namespace engine;
+	render::View view;
+	const auto empty = render::ScenePresentationSignature(view, {});
+	CHECK_FALSE(render::RibbonsFollowClock(view));
+
+	// A beam, two images on faces and a weather ribbon behind them.
+	std::array<effects::RibbonRun, 4> runs;
+	view.RibbonRuns = runs;
+	const auto still = render::ScenePresentationSignature(view, {});
+	CHECK(still != empty);
+	// A pool that steps with nothing in it is no other picture.
+	view.ParticleRevision++;
+	CHECK(render::ScenePresentationSignature(view, {}) == still);
+	view.CameraFrame.Position.X = 3.0f;
+	CHECK(render::ScenePresentationSignature(view, {}) != still);
+
+	effects::FaceImageStretch faces;
+	faces.FirstRun = 1;
+	faces.Runs = 2;
+	for (const bool told : {true, false}) {
+		view.RibbonFaces = told ? &faces : nullptr;
+		CHECK_FALSE(render::RibbonsFollowClock(view));
+		for (const size_t graded : {size_t{0}, size_t{3}}) {
+			runs[graded].Effect = scene::SurfaceEffect::NightVision;
+			CHECK(render::RibbonsFollowClock(view));
+			runs[graded].Effect = scene::SurfaceEffect::None;
+		}
+	}
+}
+
+TEST_CASE(
 	"particle signatures follow resident and device input, time and camera, apart from other causes",
 	"[render][presentation][cache]"
 ) {
@@ -1541,14 +2140,20 @@ TEST_CASE(
 	ecs::Store store("request-mirrors");
 	const auto workspace = scene::InstallServices(store);
 	store.RemoveResource<scene::ActiveCamera>();
+	const auto cameraClass = ecs::Classes::Find(Name("SurfaceCamera"));
+	// One that shows nothing before the first mirror and one between the two: it has no face.
+	const auto faceless = [&] {
+		REQUIRE(store.SetParent(store.CreateInstance(cameraClass, "Faceless"), workspace));
+	};
 	std::array<ecs::Entity, 2> cameras, panes;
 	for (size_t index = 0; index < cameras.size(); ++index) {
+		faceless();
 		scene::PartDesc part;
 		part.Frame.Position = {float(index) * 4, 0, -4};
 		part.Size = {2, 2, .1f};
 		panes[index] = scene::MakePart(store, part);
 		REQUIRE(store.SetParent(panes[index], workspace));
-		cameras[index] = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mirror");
+		cameras[index] = store.CreateInstance(cameraClass, "Mirror");
 		REQUIRE(store.SetParent(cameras[index], panes[index]));
 		auto surface = *store.Get<scene::SurfaceCamera>(cameras[index]);
 		surface.Surface = -1;
@@ -1561,6 +2166,8 @@ TEST_CASE(
 	REQUIRE(render::CollectSurfaceViews(store, surfaces, &viewer) == 2);
 	CHECK(surfaces[0].Index == 0);
 	CHECK(surfaces[1].Index == 1);
+	CHECK(surfaces[0].PaneCentre.X == 0.0f);
+	CHECK(surfaces[1].PaneCentre.X == 4.0f);
 	const std::array<core::CFrame, 2> lockedFrames{surfaces[0].Frame, surfaces[1].Frame};
 	CHECK(viewer.CameraFrame.Position == core::Vector3{0, 0, 2});
 

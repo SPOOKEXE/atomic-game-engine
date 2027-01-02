@@ -45,7 +45,6 @@
 #include <engine/scene/Sounds.hpp>
 
 #include <cstddef>
-#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -70,6 +69,15 @@ namespace client {
 	// @since v0.9
 	std::optional<engine::audio::SampleBuffer> DecodeAudio(std::span<const std::byte> bytes);
 
+	// The most memory the decoded sounds of one client may hold.
+	//
+	// A game names sounds without a limit and one encoded megabyte is ten or
+	// more decoded, so without this a playlist is an out-of-memory kill. It is
+	// room for the longest single sound a conversion produces.
+	//
+	// @since v0.28
+	inline constexpr size_t MAXIMUM_SOUND_HELD_BYTES = 768u * 1024u * 1024u;
+
 	// The sounds this client has, by the name the manifest published them under.
 	//
 	// @since v0.9
@@ -84,7 +92,8 @@ namespace client {
 		//
 		// @param name The manifest's name, extension included.
 		// @param samples The decoded audio, already in the device's format.
-		// @return False for an invalid name or null samples.
+		// @return False for an invalid name, null samples, or one that does not
+		//         fit `MAXIMUM_SOUND_HELD_BYTES` beside what is here.
 		bool Add(engine::core::Name name, std::shared_ptr<const engine::audio::SampleBuffer> samples);
 
 		// Forgets a sound. A voice already playing it finishes, and the samples
@@ -93,6 +102,16 @@ namespace client {
 		//
 		// @return False for a name nothing was registered under.
 		bool Remove(engine::core::Name name);
+
+		// Whether this much more would still fit.
+		//
+		// @since v0.28
+		bool Fits(size_t bytes) const;
+
+		// What the samples hold in memory, those a last voice still plays included.
+		//
+		// @since v0.28
+		size_t HeldBytes() const;
 
 		// What a `SoundId` resolves to.
 		//
@@ -118,27 +137,6 @@ namespace client {
 		engine::scene::SoundLengths Seconds;
 		// Forgotten sounds a voice may still hold.
 		std::vector<std::shared_ptr<const engine::audio::SampleBuffer>> Retired;
-	};
-
-	// The sounds staged beside the program, each answering to `audio/<file name>`
-	// and decoded when a world first names it.
-	//
-	// @since v0.27
-	class PackagedSounds {
-	  public:
-		// Finds the files. Reads none of them.
-		void Index();
-
-		// Decodes the files a world's sounds name and no world named before.
-		//
-		// @param store     The world to read. Not modified.
-		// @param catalogue Where the sounds go.
-		// @param format    What the device mixes in.
-		void
-		Load(engine::ecs::Store &store, SoundCatalogue &catalogue, const engine::audio::AudioFormat &format);
-
-	  private:
-		std::unordered_map<uint32_t, std::filesystem::path> Pending;
 	};
 
 	// What one `scene::Sound` row is currently sounding as.
@@ -299,12 +297,15 @@ namespace client {
 		// @param catalogue What a `SoundId` resolves to.
 		// @param listener  Where the mixer's one ear is, from `ResolveListener`.
 		// @param sampleRate The device's rate, for scheduling a start.
+		// @param right     The way to the listener's right ear, a unit vector. The camera's, also when the
+		//                  world put the ear on an object: a sound is on the side one sees it on.
 		void Sync(
 			engine::ecs::Store &store,
 			engine::audio::AudioMixer &mixer,
 			const SoundCatalogue &catalogue,
 			const engine::core::Vector3 &listener,
-			uint32_t sampleRate
+			uint32_t sampleRate,
+			const engine::core::Vector3 &right = {1.0f, 0.0f, 0.0f}
 		);
 
 		// Stops everything and releases every node.

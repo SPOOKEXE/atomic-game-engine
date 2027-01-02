@@ -1,4 +1,5 @@
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
@@ -24,7 +25,7 @@ namespace engine::scene {
 
 		// Gives a platform standing root back to its controller.
 		void Tighten(ecs::Store &store, ecs::Entity root, const CharacterHold &hold) {
-			if (RigidBody *body = store.GetMutable<RigidBody>(root)) body->Kind = hold.Body;
+			if (RigidBody *body = store.GetMutableImmediate<RigidBody>(root)) body->Kind = hold.Body;
 			store.Set(root, CharacterRoot{});
 		}
 	}
@@ -47,7 +48,7 @@ namespace engine::scene {
 		if (kind != HoldKind::Ragdoll && IsDead(*store.Get<Humanoid>(humanoid))) return false;
 		if (kind == HoldKind::Platform && (!store.Has<RigidBody>(root) || store.Has<WormholeRider>(root)))
 			return false;
-		Collider *collider = store.GetMutable<Collider>(root);
+		const Collider *collider = store.Get<Collider>(root);
 		if (collider == nullptr) return false;
 
 		CharacterHold hold;
@@ -68,14 +69,14 @@ namespace engine::scene {
 		hold.Humanoid = humanoid;
 		hold.Kind = kind;
 		if (kind == HoldKind::Platform) {
-			RigidBody *body = store.GetMutable<RigidBody>(root);
+			RigidBody *body = store.GetMutableImmediate<RigidBody>(root);
 			hold.Body = body->Kind;
 			body->Kind = BodyKind::Dynamic;
 			const Motion *motion = store.Get<Motion>(root);
 			Motion loose = motion == nullptr ? Motion{} : *motion;
 			loose.Linear = LoosenedVelocity(
 				store,
-				*store.GetMutable<Humanoid>(humanoid),
+				*store.GetMutableImmediate<Humanoid>(humanoid),
 				store.Get<Transform>(root)->Frame.Position,
 				loose.Linear
 			);
@@ -85,9 +86,9 @@ namespace engine::scene {
 			ConsumeJump(store, humanoid);
 			return true;
 		}
-		collider = store.GetMutable<Collider>(root);
-		collider->Mask = spatial::LayerMask::None();
-		if (kind == HoldKind::Ragdoll) collider->Layer = spatial::LayerMask::None();
+		Collider *held = store.GetMutableImmediate<Collider>(root);
+		held->Mask = spatial::LayerMask::None();
+		if (kind == HoldKind::Ragdoll) held->Layer = spatial::LayerMask::None();
 		store.Set(root, hold);
 		ConsumeJump(store, humanoid);
 		return true;
@@ -101,7 +102,7 @@ namespace engine::scene {
 		if (store.AdoptOnly() || held == nullptr) return false;
 		const CharacterHold hold = *held;
 		if (hold.Kind == HoldKind::Platform) Tighten(store, root, hold);
-		if (Collider *collider = store.GetMutable<Collider>(root)) {
+		if (Collider *collider = store.GetMutableImmediate<Collider>(root)) {
 			collider->Layer = hold.Layer;
 			collider->Mask = hold.Mask;
 			if (hold.GroupMask)
@@ -112,7 +113,7 @@ namespace engine::scene {
 		if (Transform *placed = store.GetMutable<Transform>(root)) placed->Frame = frame;
 		store.Set(root, Motion{velocity, core::Vector3::Zero});
 		// In the air until a step finds the ground, so the velocity is kept.
-		if (Humanoid *steering = store.GetMutable<Humanoid>(humanoid)) {
+		if (Humanoid *steering = store.GetMutableImmediate<Humanoid>(humanoid)) {
 			steering->Grounded = false;
 			steering->GroundEntity = ecs::NULL_ENTITY;
 		}
@@ -149,11 +150,9 @@ namespace engine::scene {
 	}
 
 	bool SetPlatformStand(ecs::Store &store, ecs::Entity humanoid, bool standing) {
-		Humanoid *row = store.AdoptOnly() && !ecs::Store::IsPredicted(humanoid)
-							? nullptr
-							: store.GetMutable<Humanoid>(humanoid);
-		if (row == nullptr) return false;
-		row->PlatformStand = standing;
+		if (store.AdoptOnly() && !ecs::Store::IsPredicted(humanoid)) return false;
+		if (!ecs::WriteField<&Humanoid::PlatformStand>(store, humanoid, standing)) return false;
+		const Humanoid *row = store.Get<Humanoid>(humanoid);
 		const CharacterState *state = store.Get<CharacterState>(humanoid);
 		if (WantsPlatformStand(*row, state == nullptr ? CharacterState{} : *state))
 			(void)HoldCharacter(store, humanoid, HoldKind::Platform, humanoid);

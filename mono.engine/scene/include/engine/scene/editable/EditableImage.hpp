@@ -20,6 +20,7 @@
 //
 // @tier L7 · shared
 
+#include <engine/core/ImageLimits.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector2.hpp>
@@ -44,11 +45,17 @@ namespace engine::scene {
 	// buffer costs `Width * Height * 4` there uncompressed.
 	inline constexpr uint32_t DEFAULT_EDITABLE_IMAGE_SIZE = 256;
 
-	// The largest an `EditableImage` may be. Sixteen million pixels is a
-	// 4096x4096 sheet at four bytes each - 64 MB - which is already past what
-	// a script drawing UI or a decal should need; the ceiling exists so a
-	// mistyped `Resize` cannot allocate an unbounded buffer.
-	inline constexpr uint32_t MAXIMUM_EDITABLE_IMAGE_PIXELS = 16u * 1024u * 1024u;
+	// Whether an `EditableImage` may have these dimensions. Each side is held to
+	// the cap every game image has: a limit on the area alone allows a row of
+	// sixteen million pixels, which is a texture no device can create.
+	constexpr bool IsEditableImageSize(uint32_t width, uint32_t height) {
+		return width > 0 && height > 0 && width <= core::MAXIMUM_GAME_IMAGE_SIDE &&
+			   height <= core::MAXIMUM_GAME_IMAGE_SIDE;
+	}
+
+	// The most pixels an `EditableImage` may hold, 64 MiB of RGBA8.
+	inline constexpr uint32_t MAXIMUM_EDITABLE_IMAGE_PIXELS =
+		core::MAXIMUM_GAME_IMAGE_SIDE * core::MAXIMUM_GAME_IMAGE_SIDE;
 	// Maximum width for bounded whole-image imports and base64 export.
 	inline constexpr uint32_t MAXIMUM_EDITABLE_IMAGE_IMPORT_WIDTH = 1920;
 	// Maximum height for bounded whole-image imports and base64 export.
@@ -119,7 +126,7 @@ namespace engine::scene {
 	// @param width    The new width in pixels. Clamped to at least one.
 	// @param height   The new height in pixels. Clamped to at least one.
 	// @return `false` for anything but an `EditableImage`, or a size past
-	//         `MAXIMUM_EDITABLE_IMAGE_PIXELS`.
+	//         `core::MAXIMUM_GAME_IMAGE_SIDE` a side.
 	// @since v0.18
 	bool ResizeEditableImage(ecs::Store &store, ecs::Entity instance, uint32_t width, uint32_t height);
 

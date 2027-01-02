@@ -87,9 +87,6 @@ namespace engine::script {
 		// Releases every published completion.
 		void ClearCompletions();
 
-		// Number of submitted requests not yet published.
-		size_t PendingCount() const;
-
 		// Most recent synchronous refusal diagnostic.
 		const std::string &LastError() const;
 

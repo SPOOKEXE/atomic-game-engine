@@ -52,6 +52,15 @@ namespace engine::core {
 		static Four Min(Four a, Four b) {
 			return {_mm_min_ps(a.V, b.V)};
 		}
+		// Per lane, `v` where it is below (above) `held` and `held` elsewhere, so a NaN or a
+		// zero of the other sign never replaces what is held. That is what `glm::min(held, v)`
+		// and `glm::max(held, v)` give; `Min` and `Max` differ there from target to target.
+		static Four Lower(Four v, Four held) {
+			return {_mm_min_ps(v.V, held.V)};
+		}
+		static Four Higher(Four v, Four held) {
+			return {_mm_max_ps(v.V, held.V)};
+		}
 		static Four Abs(Four a) {
 			return {_mm_andnot_ps(_mm_set1_ps(-0.0f), a.V)};
 		}
@@ -108,6 +117,15 @@ namespace engine::core {
 		}
 		static Four Min(Four a, Four b) {
 			return {vminq_f32(a.V, b.V)};
+		}
+		// Per lane, `v` where it is below (above) `held` and `held` elsewhere, so a NaN or a
+		// zero of the other sign never replaces what is held. That is what `glm::min(held, v)`
+		// and `glm::max(held, v)` give; `Min` and `Max` differ there from target to target.
+		static Four Lower(Four v, Four held) {
+			return {vbslq_f32(vcltq_f32(v.V, held.V), v.V, held.V)};
+		}
+		static Four Higher(Four v, Four held) {
+			return {vbslq_f32(vcgtq_f32(v.V, held.V), v.V, held.V)};
 		}
 		static Four Abs(Four a) {
 			return {vabsq_f32(a.V)};
@@ -168,6 +186,15 @@ namespace engine::core {
 		}
 		static Four Min(const Four &a, const Four &b) {
 			return Make([&](int k) { return std::min(a.V[k], b.V[k]); });
+		}
+		// Per lane, `v` where it is below (above) `held` and `held` elsewhere, so a NaN or a
+		// zero of the other sign never replaces what is held. That is what `glm::min(held, v)`
+		// and `glm::max(held, v)` give; `Min` and `Max` differ there from target to target.
+		static Four Lower(const Four &v, const Four &held) {
+			return Make([&](int k) { return v.V[k] < held.V[k] ? v.V[k] : held.V[k]; });
+		}
+		static Four Higher(const Four &v, const Four &held) {
+			return Make([&](int k) { return v.V[k] > held.V[k] ? v.V[k] : held.V[k]; });
 		}
 		static Four Abs(const Four &a) {
 			return Make([&](int k) { return std::abs(a.V[k]); });

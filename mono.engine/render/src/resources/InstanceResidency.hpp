@@ -13,6 +13,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +26,9 @@ namespace engine::render {
 		uint64_t Source = 0;
 		uint64_t Variant = 0;
 		uint32_t Fallback = 0;
+		// `DrawInstance::Cuts`: what was put elsewhere is another thing, so nothing
+		// a view remembers of its slot is taken for where it was.
+		uint32_t Cuts = 0;
 
 		bool operator==(const InstanceKey &) const = default;
 	};
@@ -92,6 +97,35 @@ namespace engine::render {
 
 		void Touch(uint32_t slot);
 
+		// Whether no row was seen yet in this frame.
+		bool SeenNone() const {
+			return SeenLive == 0 && !AllSeen;
+		}
+
+		// `Touch` for every slot of a view, which may be called after some of them were
+		// updated. When the last such call saw all there is, and nothing came or went
+		// since, every live row is seen again without walking one.
+		//
+		// @param slots   The view's slots.
+		// @param alone   Whether this view was the first of the frame, so that what was
+		//                seen before the call is of these slots. See `SeenNone`.
+		// @param covered The caller's memory of the last call. Zero at first, and set
+		//                back to zero when `slots` holds another slot than before.
+		void TouchAll(std::span<const uint32_t> slots, bool alone, uint64_t &covered);
+
+		// Whether the last `TouchAll` with this memory saw all there is, and nothing came or
+		// went since. Asked before a view brings rows of its own, for `TouchAllBut`.
+		bool Covers(uint64_t covered) const {
+			return covered == Membership;
+		}
+
+		// `TouchAll` for a view that covered everything until it changed some rows: all is
+		// seen but what it let go of, and only that is looked at when the frame ends.
+		//
+		// @param left    The slots the view named before and does not any more.
+		// @param covered The caller's memory of the last call.
+		void TouchAllBut(std::span<const uint32_t> left, uint64_t &covered);
+
 		// One job range's share of a parallel refresh, folded in by `MergeHeld`.
 		struct HeldPass {
 			std::vector<uint32_t> Dirty;
@@ -141,10 +175,27 @@ namespace engine::render {
 			return slot < Entries.size() && Entries[slot].Occupied && Entries[slot].Key == key;
 		}
 
+		// Whether the row of a held slot was packed with this placement.
+		bool PlacedAt(uint32_t slot, const core::CFrame &frame) const {
+			return Entries[slot].SourceKnown &&
+				   std::memcmp(&Entries[slot].Source.Frame, &frame, sizeof(frame)) == 0;
+		}
+
+		// What occupies `slot`, or an empty key.
+		InstanceKey KeyOf(uint32_t slot) const {
+			return slot < Entries.size() && Entries[slot].Occupied ? Entries[slot].Key : InstanceKey{};
+		}
+
 		// Changes whenever a slot is released, and differs between instances.
 		// Slots a caller recorded under an equal generation are all still held.
 		uint64_t Generation() const {
 			return CurrentGeneration;
+		}
+
+		// The slots that were released since `generation`, or nothing when that is not known.
+		std::optional<std::span<const uint32_t>> ReleasedSince(uint64_t generation) const {
+			if (generation != FormerGeneration) return std::nullopt;
+			return Released;
 		}
 
 		void EndFrame();
@@ -161,6 +212,12 @@ namespace engine::render {
 		std::span<const InstanceUploadRange> DirtyRanges();
 
 		const GpuInstance &Row(uint32_t slot) const;
+
+		// How often the packed row of an occupied slot was written, never zero. While
+		// `Generation` is the same, the same number means the same row of the same key.
+		uint32_t WritesOf(uint32_t slot) const {
+			return slot < Writes.size() ? Writes[slot] : 0;
+		}
 
 		std::span<const GpuInstance> PackedRows() const {
 			return Packed;
@@ -197,6 +254,7 @@ namespace engine::render {
 			PackingSource Source;
 			float Transparency = 0.0f;
 			float AlphaCutoff = 0.5f;
+			float Reveal = 0.0f;
 			uint32_t FeatureEnable = 0;
 			uint32_t FeatureDisable = 0;
 			uint32_t ObjectLabel = 0;
@@ -235,13 +293,17 @@ namespace engine::render {
 		void MarkDirty(uint32_t slot);
 		// Marks an occupied entry seen in the current frame, counting it once.
 		void MarkSeen(Entry &entry);
+		void Release(uint32_t slot);
 		void ReleaseUnseen();
 
 		std::unordered_map<InstanceKey, uint32_t, InstanceKeyHash> Slots;
 		std::vector<Entry> Entries;
 		std::vector<GpuInstance> Packed;
+		std::vector<uint32_t> Writes;
 		std::vector<uint32_t> Free;
 		std::vector<uint32_t> Dirty;
+		// A bit for each slot, for the order of a long `Dirty`.
+		std::vector<uint64_t> DirtyMarks;
 		std::vector<InstanceUploadRange> Ranges;
 		std::unordered_map<uint32_t, uint32_t> StagedByMesh;
 		std::vector<uint8_t> Claims;
@@ -252,6 +314,16 @@ namespace engine::render {
 		// Occupied entries seen in the current frame. Equal to `Live` means
 		// nothing is unseen, so a release needs no scan.
 		uint32_t SeenLive = 0;
+		// Every live row but those of `Left` counts as seen, whatever its own mark and
+		// `SeenLive` say.
+		bool AllSeen = false;
+		// Slots that go when the frame ends, unless another view marked one as seen.
+		std::vector<uint32_t> Left;
+		// What the last release took, and the generation before it.
+		std::vector<uint32_t> Released;
+		uint64_t FormerGeneration = 0;
+		// Another number whenever a row came or went. No two tables ever share one.
+		uint64_t Membership = NextGeneration();
 		bool TokenMode = false;
 		bool RangesReady = true;
 		bool FullRowsDirty = false;

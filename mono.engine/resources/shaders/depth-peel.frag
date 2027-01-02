@@ -59,18 +59,16 @@ layout(set = 3, binding = 1) uniform Peel {
 } peel;
 
 #include "opaque-eligibility.glsl"
+#include "scene-depth.glsl"
 
 float NextSourceDepth(float first) {
-	if (peel.DepthRule.y > 0.5) {
-		return uintBitsToFloat(floatBitsToUint(first) + 1u);
-	}
-	return first + peel.DepthRule.x;
+	return NextFarther(first, peel.DepthRule.x, peel.DepthRule.y > 0.5);
 }
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	float first = texelFetch(firstDepthMap, pixel, 0).r;
-	if (first >= 1.0 || gl_FragCoord.z < NextSourceDepth(first)) {
+	if (NothingDrawn(first) || Nearer(gl_FragCoord.z, NextSourceDepth(first))) {
 		discard;
 	}
 	SampleEligibleOpaqueSurface();

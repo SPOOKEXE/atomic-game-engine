@@ -49,7 +49,7 @@ namespace {
 		return {
 			{"schema_version", "data-scene-options/v1"},
 			{"channels", {"rgb_linear_hdr"}},
-			{"pipeline", "Default PBR"},
+			{"pipeline", "DefaultPBR"},
 			{"capture_node", "data-capture"},
 			{"temporal_history", "preserve"},
 			{"storage_profile", "lossless"},

@@ -42,7 +42,14 @@
 #include <span>
 #include <vector>
 
+namespace engine::scene {
+	class RowFacts;
+	class RowRanks;
+}
+
 namespace engine::graph {
+	class RowBounds;
+	struct RowsWritten;
 
 	// One named list of instances, as it travels between nodes.
 	//
@@ -66,6 +73,9 @@ namespace engine::graph {
 		// pretending that a filtered or reordered subset still describes the
 		// whole world needed by the shadow fit.
 		bool WholeDrawList = false;
+
+		// How long a list `EntityFlow::OpenWhole` made is, whose `Indices` stay empty.
+		size_t WholeCount = 0;
 	};
 
 	// Where the lists live while a view's nodes run.
@@ -93,6 +103,13 @@ namespace engine::graph {
 		// @return The list's storage, cleared. Valid until the next `Set` or
 		//         `Clear`.
 		std::vector<uint32_t> &Open(core::Name name, bool wholeDrawList = false);
+
+		// Makes a list the whole draw list in source order. Nothing is written for it: all such
+		// lists are the head of one that is kept.
+		//
+		// @param name  Which resource.
+		// @param count How many rows the draw list has.
+		void OpenWhole(core::Name name, size_t count);
 
 		// What is in a named list.
 		//
@@ -133,6 +150,9 @@ namespace engine::graph {
 		// whole file; a steady scene settles to zero of them.
 		std::vector<EntityList> Lists;
 
+		// `0..n`, as long as the longest draw list so far.
+		std::vector<uint32_t> Rows;
+
 		// How many of `Lists` this view has written. The rest are last view's
 		// storage, waiting to be reused.
 		size_t Live = 0;
@@ -163,6 +183,10 @@ namespace engine::graph {
 
 		// Whether `Projection` is what to use.
 		bool Fitted = false;
+
+		// How many pixels high the picture is, or zero when nobody said. `cull-frustum`
+		// leaves out what looks smaller than its `smallest` only where it is known.
+		float Height = 0.0f;
 	};
 
 	// Named viewpoints, for as long as a view's nodes run.
@@ -331,6 +355,14 @@ namespace engine::graph {
 	// @param aspect      Target width divided by height.
 	// @param entities    Named entity lists for this view.
 	// @param viewpoints  Named viewpoints for this view.
+	// @param kept        The view's boxes of its last frame, for a cull of the whole
+	//                    draw list. Null works every box out again, to the same answer.
+	// @param revision    What promises `kept` the same rows. See `RowBounds::CullAndBound`.
+	// @param facts       What is known of the rows, or null to ask each of them.
+	// @param written     Which rows are others than under an earlier revision, or null when
+	//                    nobody knows.
+	// @param ranks       Which of two rows is drawn first where nothing else decides, or null
+	//                    for the first one in the list.
 	// @return What was handled and produced.
 	EntityNodeRun RunEntityNode(
 		const RenderGraph &graph,
@@ -339,6 +371,11 @@ namespace engine::graph {
 		const Viewpoint &fallback,
 		float aspect,
 		EntityFlow &entities,
-		Viewpoints &viewpoints
+		Viewpoints &viewpoints,
+		RowBounds *kept = nullptr,
+		uint64_t revision = 0,
+		const scene::RowFacts *facts = nullptr,
+		const RowsWritten *written = nullptr,
+		const scene::RowRanks *ranks = nullptr
 	);
 }

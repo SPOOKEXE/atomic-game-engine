@@ -38,6 +38,7 @@ namespace engine::render {
 	struct alignas(16) GpuLodSelection {
 		glm::vec4 CentreTarget;
 		glm::vec4 ExtentLevels;
+		// w: 1 for a row that is drawn wherever it stands, not for the camera alone.
 		glm::vec4 MinimumDistances;
 		glm::uvec4 Triangles;
 		glm::uvec4 FirstArguments;
@@ -57,6 +58,7 @@ namespace engine::render {
 	// already transformed into world space because the selection pass has no
 	// access to the graphics instance buffer.
 	struct alignas(16) GpuLodCluster {
+		// w: the surface, 0 for a range that has no box of its own to be hidden by.
 		glm::vec4 CentreArea;
 		glm::vec4 ExtentLevel;
 		glm::uvec4 Draw;
@@ -108,7 +110,8 @@ namespace engine::render {
 		core::Vector3 eye,
 		std::array<float, 3> minimumDistances,
 		uint32_t width,
-		uint32_t height
+		uint32_t height,
+		float distanceScale = 1.0f
 	) {
 		const uint32_t levelCount = std::clamp(
 			static_cast<uint32_t>(selection.ExtentLevels.w), 1u, static_cast<uint32_t>(scene::LOD_LEVELS)
@@ -145,7 +148,7 @@ namespace engine::render {
 			return static_cast<uint8_t>(chosen);
 		}
 		const float distance =
-			glm::length(glm::vec3(selection.CentreTarget) - glm::vec3(eye.X, eye.Y, eye.Z));
+			glm::length(glm::vec3(selection.CentreTarget) - glm::vec3(eye.X, eye.Y, eye.Z)) * distanceScale;
 		uint32_t floor = 0;
 		if (distance >= minimumDistances[0]) floor = 1;
 		if (distance >= minimumDistances[1]) floor = 2;
@@ -159,6 +162,8 @@ namespace engine::render {
 		uint32_t ArgumentCount = 0;
 		uint32_t Row = 0;
 		core::Name Texture;
+		// Whether it is the picture that turns to the eye, not a mesh turned with the part.
+		bool Billboard = false;
 	};
 
 	struct LodDrawRange {
@@ -170,7 +175,6 @@ namespace engine::render {
 		uint32_t Slot = 0;
 		uint8_t LevelCount = 0;
 		std::array<LodDrawLevel, scene::LOD_LEVELS> Levels{};
-		std::array<std::vector<LodDrawRange>, scene::LOD_LEVELS> Clusters;
 	};
 
 	struct LodPlan {
@@ -180,16 +184,27 @@ namespace engine::render {
 		std::vector<uint32_t> Indices;
 		std::vector<uint32_t> SkinOffsets;
 		std::vector<SDL_GPUIndexedIndirectDrawCommand> Commands;
+		// What each of the commands draws.
+		std::vector<LodDrawRange> Ranges;
 		std::vector<LodDraw> Draws;
+		// Of the ladders it was built from, zero for none. A plan with the key of another one says the
+		// same, and a ladder has a page for each of some thousand clusters.
+		uint64_t Key = 0;
 
 		void Clear() {
+			Key = 0;
 			Selections.clear();
 			Clusters.clear();
 			Instances.clear();
 			Indices.clear();
 			SkinOffsets.clear();
 			Commands.clear();
+			Ranges.clear();
 			Draws.clear();
+		}
+
+		std::span<const LodDrawRange> RangesOf(const LodDrawLevel &level) const {
+			return std::span(Ranges).subspan(level.FirstArgument, level.ArgumentCount);
 		}
 	};
 
@@ -218,6 +233,15 @@ namespace engine::render {
 			static_cast<uint32_t>(plan.Commands.size() * sizeof(SDL_GPUIndexedIndirectDrawCommand));
 		return layout;
 	}
+
+	// A row and the meshes it is drawn from, before they are in a plan.
+	struct LodAsk {
+		uint32_t Slot = 0;
+		uint32_t LevelCount = 0;
+		std::array<const MeshEntry *, scene::LOD_LEVELS> Levels{};
+		// What the last level is drawn from in place of its mesh, or null.
+		const MeshEntry *Billboard = nullptr;
+	};
 
 	// Adds one resolved automatic/custom ladder. The caller resolves only resident meshes and
 	// stops at the first missing level, so the GPU never chooses fallback cube
@@ -296,7 +320,7 @@ namespace engine::render {
 						row,
 					}
 				);
-				draw.Clusters[level].push_back({range, material});
+				plan.Ranges.push_back({range, material});
 				const glm::vec3 meshExtent{mesh.Extent.X, mesh.Extent.Y, mesh.Extent.Z};
 				const glm::vec3 scale = half / glm::max(meshExtent, glm::vec3(1e-6f));
 				const glm::vec3 localCentre =
@@ -322,7 +346,7 @@ namespace engine::render {
 				});
 			};
 			if (mesh.Clusters.empty()) {
-				if (mesh.Runs.empty()) {
+				if (mesh.DrawnWhole()) {
 					addCommand(mesh.Whole, std::numeric_limits<uint32_t>::max(), nullptr);
 				} else {
 					for (uint32_t material = 0; material < mesh.Runs.size(); material++) {
@@ -336,7 +360,9 @@ namespace engine::render {
 			}
 
 			const uint32_t argumentCount = static_cast<uint32_t>(plan.Commands.size()) - firstArgument;
-			draw.Levels[level] = {&mesh, firstArgument, argumentCount, row, levelInstance.Texture};
+			draw.Levels[level] = {
+				&mesh, firstArgument, argumentCount, row, levelInstance.Texture, isBillboard
+			};
 			selection.Triangles[level] = std::max(mesh.Whole.IndexCount / 3u, 1u);
 			selection.FirstArguments[level] = firstArgument;
 			selection.ArgumentCounts[level] = argumentCount;

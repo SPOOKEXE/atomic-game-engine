@@ -2,7 +2,7 @@
 
 // A placed participating medium for the renderer.
 //
-// A Volume is deliberately just authored density data and a transform. The
+// It is the component of a `FogVolume`: deliberately just authored density data and a transform. The
 // renderer resolves it into a value payload before recording, so physics and
 // gameplay never gain a rendering dependency and no world pointer crosses the
 // presentation boundary.
@@ -16,6 +16,7 @@
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -47,7 +48,7 @@ namespace engine::scene {
 		Debris = 4,
 	};
 
-	// On a `Volume`: a field source (a `WeatherCompute`) whose sample at the
+	// On a `FogVolume`: a field source (a `WeatherCompute`) whose sample at the
 	// volume's centre scales its density every tick, as `Scale` times the
 	// channel's value. Unset, the authored density applies alone. The sample
 	// is canonical, so server and client compute the same factor and nothing
@@ -106,6 +107,9 @@ namespace engine::scene {
 		bool Enabled = true;
 		// Explicit padding retained for the fixed presentation record layout.
 		uint8_t Reserved[2] = {};
+		// How far light spreads through the medium, 0 to 1: lit edges glow toward the light and
+		// a lamp brightens the medium around it, past what stands in its way.
+		float Scattering = 0.0f;
 	};
 
 	// The fixed-size snapshot a renderer receives for one authored volume.
@@ -135,6 +139,8 @@ namespace engine::scene {
 		uint32_t Seed = 1;
 		// Resolved boundary geometry.
 		VolumeShape Shape = VolumeShape::Box;
+		// Resolved spread of light through the medium.
+		float Scattering = 0.0f;
 		// The vortex whose cloud, or debris when `VortexDebris`, multiplies the density at every point.
 		//@{
 		std::optional<VortexField> Vortex;
@@ -150,13 +156,28 @@ namespace engine::scene {
 	// volume marked `OutsideWorld` (see WorldMembership.hpp).
 	size_t ResolveVolumes(const ecs::Store &store, std::span<VolumeState> out);
 
-	// Copies the enabled volumes nearest to visible receivers into `out`, using
-	// `eye` when there are no receivers. This keeps authored volume count
-	// independent from the fixed fragment-work budget.
-	size_t ResolveVolumes(
-		const ecs::Store &store,
-		const core::Vector3 &eye,
-		std::span<const core::AABB> receivers,
-		std::span<VolumeState> out
-	);
+	// Where a picture is taken from, for choosing its volumes.
+	struct VolumeSight {
+		// One edge of the picture. A point is inside when `Normal . point + Distance` is not
+		// below zero, and the normal is one metre long.
+		struct Side {
+			core::Vector3 Normal;
+			float Distance = 0.0f;
+		};
+
+		core::Vector3 Eye;
+		// The first `SideCount` are the picture's edges. None looks every way at once.
+		//@{
+		std::array<Side, 6> Sides{};
+		size_t SideCount = 0;
+		//@}
+	};
+
+	// Copies the enabled volumes that fill most of a picture into `out`, in entity order.
+	//
+	// Which volumes win depends on where the eye is and not on what else it sees, so a
+	// medium the eye stands in or looks through stays while the eye turns. One that is a
+	// little outside the picture gives way bit by bit, and where more compete than fit, the
+	// density of the last ones in falls to nothing before they leave. So none pops.
+	size_t ResolveVolumes(const ecs::Store &store, const VolumeSight &sight, std::span<VolumeState> out);
 }

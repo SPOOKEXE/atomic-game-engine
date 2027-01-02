@@ -1,11 +1,13 @@
 #include "EditorState.hpp"
 
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 
 #include <algorithm>
+#include <format>
 #include <imgui.h>
 #include <studio/Editor.hpp>
 #include <studio/RenderPipelineGraph.hpp>
@@ -60,37 +62,108 @@ namespace studio {
 			);
 			return renderer.ResourcePreviewTexture(pipeline, resource, slot);
 		}
-	}
-	void Editor::DrawPipelineProfile() {
-		if (!ShowPipelineProfile) {
-			if (Renderer.Inspecting().IsValid()) {
-				Renderer.Inspect({});
+
+		// Draws one image of a frame, or says that it has none.
+		//
+		// @return Whether it was clicked.
+		bool DrawFrameImage(
+			void *texture, engine::core::Name resource, uint32_t width, uint32_t height, float maximumWidth
+		) {
+			const std::string name(resource.Text());
+			ImGui::TextUnformatted(name.c_str());
+			if (texture == nullptr || width == 0 || height == 0) {
+				ImGui::TextDisabled("No image is allocated for this viewport.");
+				return false;
 			}
+			const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
+			const float shown = std::min(available, maximumWidth);
+			const float aspect = static_cast<float>(width) / static_cast<float>(height);
+			ImGui::Image(
+				reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)}
+			);
+			const bool clicked = ImGui::IsItemClicked();
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip("Click to inspect %s with its histogram.", name.c_str());
+			}
+			return clicked;
+		}
+	}
+
+	bool Editor::AimPipelineProfile() {
+		std::vector<ProfiledViewport> viewports(Extras.size() + 1);
+		for (size_t index = 0; index < viewports.size(); index++)
+			viewports[index] = {
+				.Drawn = index < Overlays.size() && Overlays[index].Drawn,
+				.Focused = index == FocusedViewport,
+				.Client = IsReplicaWorld(ViewportWorld(index)),
+			};
+		PipelineProfileTarget target;
+		engine::render::WorldFrame asked;
+		const std::optional<size_t> viewport = ChooseProfiledViewport(viewports);
+		if (viewport) {
+			const engine::render::SceneTarget &drawn =
+				*viewport == 0 ? WorldTarget : Extras[*viewport - 1].Target;
+			target.View = {.Slot = *viewport, .Panels = viewports.size()};
+			target.World = ViewportWorld(*viewport);
+			target.Width = drawn.Width;
+			target.Height = drawn.Height;
+			// A client's world is drawn with the frame of the world behind it.
+			const uint32_t visual = VisualWorldOf(target.World).Index;
+			if (const auto held = PipelineSelected.find(visual); held != PipelineSelected.end())
+				target.Installed = held->second;
+			if (const auto wanted = PipelineRequested.find(visual); wanted != PipelineRequested.end())
+				asked = wanted->second;
+		}
+		State->PipelineProfile.Aim(target, asked, RenderingProfiles);
+		return viewport.has_value();
+	}
+
+	void Editor::DrawPipelineProfile() {
+		PipelineProfileSource &source = State->PipelineProfile;
+		// Closes the pass before this one, so a hidden panel stops the records.
+		source.Frames.EndPanels();
+		source.Visible = false;
+		const auto stopInspecting = [this] {
+			if (Renderer.Inspecting().IsValid()) Renderer.Inspect({});
+		};
+		if (!ShowPipelineProfile) {
+			stopInspecting();
 			return;
 		}
-		if (RenderPipelineNeedsLoad(RenderPipelineTriedWorld, Active.Index)) {
-			LoadRenderPipeline(Active, {});
-		}
 		if (!BeginPanel("Pipeline Profile", &ShowPipelineProfile)) {
+			stopInspecting();
 			ImGui::End();
 			return;
 		}
+		source.Visible = true;
 
-		PrepareRenderPipelineCanvas();
-		FollowRenderPipeline();
-		const RenderPipelineTrace *trace = State->RenderPipelines.Trace();
+		if (!AimPipelineProfile()) {
+			stopInspecting();
+			ImGui::TextWrapped(
+				"No viewport is on screen. Open one, or bring its tab to the front, to measure its frames."
+			);
+			ImGui::End();
+			return;
+		}
+		const PipelineProfileTarget &target = source.Target();
+		const std::string shown(Universe->NameOf(target.World).Text());
+		const RenderPipelineTrace *trace = source.Pipelines.Trace();
 		if (trace == nullptr) {
-			ImGui::TextWrapped("%s", State->RenderPipelines.Status.c_str());
-			DrawProfileWatch();
+			stopInspecting();
+			ImGui::TextWrapped(
+				"%s in %s: %s",
+				shown.c_str(),
+				ViewportTitle(target.View.Slot),
+				target.Installed.IsValid() ? source.Pipelines.Status.c_str()
+										   : "its first frame has not been drawn yet"
+			);
 			ImGui::End();
 			return;
 		}
 		const engine::graph::RenderGraph &graph = trace->Graph;
 
-		const uint32_t width = WorldTarget.IsValid() ? WorldTarget.Width : 1920;
-		const uint32_t height = WorldTarget.IsValid() ? WorldTarget.Height : 1080;
-		engine::graph::PipelineProfile profile =
-			engine::graph::ProfilePipeline(graph, trace->Compiled, width, height);
+		source.Frames.Read(target.Installed, target.View);
+		engine::graph::PipelineProfile profile = source.Profile();
 		engine::graph::ExecutionSchedule schedule;
 		engine::core::Name scheduleOffender;
 		std::vector<engine::graph::PlannedCommandBuffer> commandBuffers;
@@ -98,14 +171,22 @@ namespace studio {
 			engine::graph::ScheduleStatus::Ok) {
 			commandBuffers = engine::graph::PlanCommandBuffers(schedule);
 		}
-		State->RenderPipelineFrames.Read(RenderPipelineInstalledName);
-		State->RenderPipelineFrames.Time(profile);
 		const auto mib = [](uint64_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
-		int profilingTier = static_cast<int>(Renderer.Profiling());
+		ImGui::Text(
+			"%s in %s, drawn with \"%s\" at %ux%u",
+			shown.c_str(),
+			ViewportTitle(target.View.Slot),
+			std::string(source.Document().Text()).c_str(),
+			target.Width,
+			target.Height
+		);
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click another viewport to measure that one.");
+		int profilingTier = static_cast<int>(source.Timing);
 		const char *profilingTiers[] = {"Off", "CPU", "Full"};
 		ImGui::SetNextItemWidth(110.0f);
 		if (ImGui::Combo("Timing", &profilingTier, profilingTiers, 3)) {
-			Renderer.SetProfiling(static_cast<engine::render::ProfilingTier>(profilingTier));
+			source.Timing = static_cast<engine::render::ProfilingTier>(profilingTier);
+			source.AskForFrames();
 		}
 		if (Renderer.DroppedProfileMarks() > 0) {
 			ImGui::SameLine();
@@ -115,10 +196,25 @@ namespace studio {
 				Renderer.DroppedProfileMarks()
 			);
 		}
-		if (profilingTier == static_cast<int>(engine::render::ProfilingTier::Off)) {
+		const bool wantsGpu = source.Timing == engine::render::ProfilingTier::Full && Renderer.Timed();
+		const bool measured =
+			std::ranges::any_of(profile.Passes, [wantsGpu](const engine::graph::ProfilePass &pass) {
+				return wantsGpu ? pass.Elapsed > 0.0 : pass.Wall > 0.0;
+			});
+		if (source.Timing != engine::render::ProfilingTier::Off && source.WantsFrame(measured))
+			VisualResourceRevision++;
+		if (source.Timing == engine::render::ProfilingTier::Off) {
+			ImGui::TextDisabled("Timing is off. Choose CPU or Full to time each pass.");
+		} else if (source.Timing == engine::render::ProfilingTier::Full && !Renderer.Timed()) {
+			ImGui::TextDisabled("This device gives no GPU times here. Wall times are measured.");
+		} else if (wantsGpu && engine::core::GpuFrameGraph::IsEnabled() &&
+				   !engine::core::GpuFrameGraph::IsPrecise()) {
 			ImGui::TextDisabled(
-				"Passes and memory are available now. Select CPU or Full timing while a viewport runs "
-				"to collect elapsed times."
+				"The GPU frame graph times whole frames now. Pause it, or make it precise, to time each pass."
+			);
+		} else if (!measured) {
+			ImGui::TextDisabled(
+				"Waiting for a timed frame. A still scene is not drawn again: move its camera."
 			);
 		}
 
@@ -172,6 +268,18 @@ namespace studio {
 					const engine::graph::ProfilePass &pass = profile.Passes[index];
 					const std::string indent(group.Composite.IsValid() ? "    " : "");
 					row(indent + std::string(pass.Name.Text()), pass.Elapsed, pass.Wall);
+					if (pass.Kind != engine::core::Name("surface-capture")) continue;
+					const auto depths = source.Frames.Captures(pass.Name);
+					for (size_t level = 0; level < depths.size() && depths[level].Views != 0; level++)
+						row(std::format(
+								"{}    depth {}  {} views  {} px",
+								indent,
+								level + 1,
+								depths[level].Views,
+								depths[level].Pixels
+							),
+							depths[level].Gpu * 1000.0,
+							0.0);
 				}
 			}
 			ImGui::EndTable();
@@ -198,8 +306,12 @@ namespace studio {
 			if (open) {
 				const engine::graph::Node *node = graph.Find(pass.Node);
 				const bool drewImage =
-					node != nullptr && DrawStageImages(profile, *node, [this](const auto &resource) {
-						DrawProfileImage(resource.Name, resource.Width, resource.Height, 320.0f);
+					node != nullptr && DrawStageImages(profile, *node, [&](const auto &resource) {
+						void *texture = ProfilePicture(
+							Renderer, source.Pipelines, target.Installed, resource.Name, target.View.Slot
+						);
+						if (DrawFrameImage(texture, resource.Name, resource.Width, resource.Height, 320.0f))
+							ProfileWatched = resource.Name;
 					});
 				if (!drewImage) {
 					ImGui::TextDisabled("This stage does not produce an image.");
@@ -232,7 +344,6 @@ namespace studio {
 				const bool watched = ProfileWatched == resource.Name;
 				if (ImGui::Selectable(label.c_str(), watched, ImGuiSelectableFlags_SpanAllColumns)) {
 					ProfileWatched = watched ? engine::core::Name{} : resource.Name;
-					Renderer.Inspect(ProfileWatched, 0);
 				}
 				if (ImGui::IsItemHovered()) {
 					ImGui::SetTooltip(
@@ -265,7 +376,6 @@ namespace studio {
 	void Editor::DrawProfileImage(
 		engine::core::Name resource, uint32_t width, uint32_t height, float maximumWidth
 	) {
-		const std::string name(resource.Text());
 		const auto drawn = RenderPipelineRenderedSlots.find(RenderPipelineWorld.Index);
 		void *texture = ProfilePicture(
 			Renderer,
@@ -274,51 +384,35 @@ namespace studio {
 			resource,
 			drawn == RenderPipelineRenderedSlots.end() ? 0 : drawn->second
 		);
-		ImGui::TextUnformatted(name.c_str());
-		if (texture == nullptr || width == 0 || height == 0) {
-			ImGui::TextDisabled("No image is allocated for the current viewport.");
-			return;
-		}
-
-		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
-		const float shown = std::min(available, maximumWidth);
-		const float aspect = static_cast<float>(width) / static_cast<float>(height);
-		ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)});
-		if (ImGui::IsItemClicked()) {
+		if (DrawFrameImage(texture, resource, width, height, maximumWidth)) {
 			ProfileWatched = resource;
 			ShowPipelineProfile = true;
-			Renderer.Inspect(resource, 0);
-		}
-		if (ImGui::IsItemHovered()) {
-			ImGui::SetTooltip("Click to inspect %s with its histogram.", name.c_str());
 		}
 	}
 
 	void Editor::DrawProfileWatch() {
 		if (!ProfileWatched.IsValid()) {
+			if (Renderer.Inspecting().IsValid()) Renderer.Inspect({});
 			ImGui::TextDisabled("Select a resource to inspect its output.");
 			return;
 		}
 
 		ImGui::Separator();
 		const std::string name(ProfileWatched.Text());
-		const auto drawn = RenderPipelineRenderedSlots.find(RenderPipelineWorld.Index);
-		void *texture = ProfilePicture(
-			Renderer,
-			State->RenderPipelines,
-			RenderPipelineInstalledName,
-			ProfileWatched,
-			drawn == RenderPipelineRenderedSlots.end() ? 0 : drawn->second
-		);
-		if (texture == nullptr || !WorldTarget.IsValid()) {
-			ImGui::TextDisabled("%s has no allocated image in the current viewport.", name.c_str());
+		const PipelineProfileSource &source = State->PipelineProfile;
+		const PipelineProfileTarget &target = source.Target();
+		const size_t slot = target.View.Slot;
+		void *texture = ProfilePicture(Renderer, source.Pipelines, target.Installed, ProfileWatched, slot);
+		if (texture == nullptr || target.Width == 0 || target.Height == 0) {
+			ImGui::TextDisabled("%s has no allocated image in this viewport.", name.c_str());
 			return;
 		}
-		Renderer.Inspect(ProfileWatched, 0);
+		Renderer.Inspect(ProfileWatched, slot);
 
 		const engine::render::Renderer::ReadbackImage readback = Renderer.Readback();
-		const bool matching = readback.IsValid() && readback.Source == ProfileWatched && readback.Slot == 0;
-		ImGui::Text("%s, %ux%u", name.c_str(), WorldTarget.Width, WorldTarget.Height);
+		const bool matching =
+			readback.IsValid() && readback.Source == ProfileWatched && readback.Slot == slot;
+		ImGui::Text("%s, %ux%u", name.c_str(), target.Width, target.Height);
 		ImGui::SameLine();
 		const bool histogramSupported = ProfileWatched == engine::core::Name("colour") ||
 										ProfileWatched == engine::core::Name("display") ||
@@ -335,7 +429,7 @@ namespace studio {
 
 		const float available = std::max(ImGui::GetContentRegionAvail().x, 64.0f);
 		const float shown = std::min(available, 420.0f);
-		const float aspect = static_cast<float>(WorldTarget.Width) / static_cast<float>(WorldTarget.Height);
+		const float aspect = static_cast<float>(target.Width) / static_cast<float>(target.Height);
 		ImGui::Image(reinterpret_cast<ImTextureID>(texture), ImVec2{shown, shown / std::max(aspect, 0.01f)});
 
 		if (!matching) {

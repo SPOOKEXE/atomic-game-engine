@@ -2,14 +2,10 @@
 
 // What a part is made of, as an asset rather than as a word.
 //
-// **This replaces `Enum.Material`, and the enum is gone rather than deprecated.**
-// It held seventeen names - `Plastic`, `Wood`, `Metal` - checked against a
-// registered set, and the check was the only thing it did: nothing in the
-// renderer sampled a different texture because a part said `Wood`, because a
-// name is not a texture. `AGENTS.md` calls two ways to do one job the most
-// expensive debt in a monorepo, and a material enum beside a material asset is
-// exactly that, so `Visual::Material` and the `Material` `EnumTable` entry are
-// deleted with the thing that replaces them.
+// **`Enum.Material` is something else.** `BasePart.Material` names a row of the
+// `SurfaceTable`, which says how a part feels: its friction and its bounce. It
+// draws nothing, because a name is not a texture. What a part looks like is only
+// ever said here.
 //
 // ## A `Material` is an instance, not a field
 //
@@ -21,8 +17,9 @@
 //
 // A part or a `ClothLattice` wears the `Material` its `MaterialInstance` names, so
 // thousands of parts share one kept in `ReplicatedStorage`. One that names none
-// wears a `Material` child, the last of several. `MaterialOf` is that rule, and
-// everything that asks what a part wears goes through it.
+// wears a `Material` child, the last of several, and one without either wears the `Fur`
+// of the Model around it, see `Fur.hpp`. `MaterialOf` is that rule, and everything that
+// asks what a part wears goes through it.
 //
 // ## The resolve pass, and what it writes
 //
@@ -56,7 +53,9 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::ecs {
 	struct PropertyDescriptor;
@@ -129,6 +128,13 @@ namespace engine::scene {
 		float IndexOfRefraction = 1.5f;
 		// Authored surface thickness used by volume transmission.
 		float Thickness = 0.0f;
+		// What light scattered under the surface does, see `MaterialRef::ScatterMap`.
+		//@{
+		core::Name Scatter = {};
+		float Scattering = 0.0f;
+		float Sparkle = 0.0f;
+		float SparkleGrains = 512.0f;
+		//@}
 
 		// The authored shader and the values it reads, from `assets::MaterialData`.
 		core::Name Shader = {};
@@ -145,7 +151,8 @@ namespace engine::scene {
 		bool IsValid() const {
 			return Colour.IsValid() || Normal.IsValid() || Roughness.IsValid() || Occlusion.IsValid() ||
 				   Height.IsValid() || Metalness.IsValid() || Emissive.IsValid() || PackedPbr.IsValid() ||
-				   Shader.IsValid() || Texture0.IsValid() || Texture1.IsValid() || ParameterMask != 0;
+				   Shader.IsValid() || Texture0.IsValid() || Texture1.IsValid() || ParameterMask != 0 ||
+				   Scatter.IsValid() || Scattering > 0.0f || Sparkle > 0.0f;
 		}
 
 		bool operator==(const MaterialMaps &) const = default;
@@ -170,6 +177,41 @@ namespace engine::scene {
 
 		// What `SyncMaterials` last resolved from. Zero is never.
 		uint64_t Stamp = 0;
+
+		// Who wears what, so that a changed material reaches its own parts and no
+		// others are looked at. Kept by `SyncMaterials` and never saved.
+		struct WearIndex {
+			// What one part names: its `MaterialInstance`, and the material it wears,
+			// which is that one or its last Material child. Zero is none.
+			struct Held {
+				uint64_t Bound = 0;
+				uint64_t Worn = 0;
+			};
+			// The parts that name one material. Those that stopped are left in the
+			// list until it is half stale.
+			struct Wearers {
+				std::vector<uint64_t> Parts{};
+				size_t Live = 0;
+			};
+			std::unordered_map<uint64_t, Held> ByPart{};
+			std::unordered_map<uint64_t, Wearers> ByMaterial{};
+			// How many of the parts wear something.
+			size_t Worn = 0;
+			// Every `Fur`, and one more than the count of Materials made and destroyed
+			// that the list was made at. Zero is never.
+			std::vector<ecs::Entity> Furs{};
+			uint64_t FurStamp = 0;
+			// The last write of each watched component that was read.
+			std::array<uint64_t, 5> Writes{};
+			// The answers of every part at once hang on these.
+			uint64_t Shared = 0;
+			bool Ready = false;
+		};
+		WearIndex Wear{};
+
+		// How many parts were resolved since the world was made, for tests and
+		// benchmarks.
+		uint64_t PartsResolved = 0;
 
 		// The colour map a material names, or an invalid name.
 		//
@@ -219,16 +261,26 @@ namespace engine::scene {
 	MaterialMaps ColourMapOf(const ecs::Store &store, const core::Name &material);
 
 	// The `Material` `part` wears: the one its `MaterialInstance` names, else its
-	// last `Material` child. A name that points at nothing living is no name.
+	// last `Material` child, else the last `Fur` in the nearest Model around it that has
+	// one. A name that points at nothing living is no name. The workspace is no such Model.
 	//
 	// @return The `Material` instance, or `NULL_ENTITY`.
 	ecs::Entity MaterialOf(const ecs::Store &store, ecs::Entity part);
+
+	// Every drawable that wears the `Fur` of a Model around it, each once.
+	void
+	EachFurredByModel(ecs::Store &store, const std::function<void(ecs::Entity part, ecs::Entity fur)> &body);
 
 	// The shader a `Material` draws with: its own, else its asset's.
 	//
 	// @param material A `Material` instance, or `NULL_ENTITY`.
 	// @return The shader's name, or an invalid one for the engine's.
 	core::Name MaterialShaderOf(const ecs::Store &store, ecs::Entity material);
+
+	// What a `Material` gives whatever wears it: only the derived fields are set.
+	//
+	// @return A default row for anything that is not a `Material`.
+	SurfaceAppearance MaterialLook(const ecs::Store &store, ecs::Entity material);
 
 	// Writes what every `Material` comes to into the `SurfaceAppearance` of the
 	// parts wearing it, then composes their layers. Writes only rows that differ.

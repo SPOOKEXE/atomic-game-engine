@@ -64,32 +64,6 @@ namespace studio {
 		return std::nullopt;
 	}
 
-	std::optional<SourceDocument> ReadSourceDocument(Store &store, const Entity instance) {
-		const std::optional<SourceDocumentKind> kind = SourceDocumentKindOf(store, instance);
-		if (!kind.has_value()) {
-			return std::nullopt;
-		}
-
-		SourceDocument document;
-		document.Kind = *kind;
-
-		if (*kind == SourceDocumentKind::Shader) {
-			document.Text = store.Get<engine::scene::ShaderSource>(instance)->Code;
-			return document;
-		}
-
-		document.Path = engine::script::ActiveSourceOf(store, instance);
-		if (!document.Path.IsValid()) {
-			return document;
-		}
-
-		std::string error;
-		if (!engine::script::ReadSource(store, document.Path, document.Text, error)) {
-			document.Text.clear();
-		}
-		return document;
-	}
-
 	bool WriteSourceDocument(
 		Store &store,
 		const Entity instance,

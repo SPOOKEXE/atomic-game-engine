@@ -8,6 +8,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <initializer_list>
 #include <unordered_set>
 #include <vector>
 
@@ -59,6 +60,64 @@ namespace engine::render {
 			while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
 				text.remove_suffix(1);
 			return text;
+		}
+
+		// Puts what `with(word, before, after)` gives, unless it is empty, for each whole word of `text`
+		// that is no comment. `before` and `after` are the code around it, comments blanked.
+		template <class With> void ReplaceWords(std::string &text, const With &with) {
+			const std::string held = WithoutComments(text);
+			const std::string_view code = held;
+			std::string out;
+			size_t copied = 0;
+			for (size_t at = 0, end = 0; at < code.size(); at = std::max(end, at + 1)) {
+				for (end = at; end < code.size() && IsWord(code[end]);)
+					++end;
+				if (end == at) continue;
+				const std::string_view instead =
+					with(code.substr(at, end - at), code.substr(0, at), code.substr(end));
+				if (instead.empty()) continue;
+				out.append(text, copied, at - copied).append(instead);
+				copied = end;
+			}
+			text = out.append(text, copied);
+		}
+
+		// A script reads and writes the depth of its pixel as 0 at the near plane and 1 at the far one,
+		// for good. The engine's own runs the other way, see `SceneDepth`. No line is added, so an error
+		// still names the author's. The engine modules a script includes are part of `text`, so none of them
+		// may name the depth of its pixel.
+		//
+		// @return Whether the text writes its depth, which `TurnWrittenDepth` then has to finish.
+		bool KeepAuthorDepth(std::string &text) {
+			bool writes = false;
+			ReplaceWords(
+				text,
+				[&](std::string_view word, std::string_view before, std::string_view) -> std::string_view {
+					// `in vec4 gl_FragCoord;` declares it again and reads nothing.
+					if (word == "gl_FragCoord" && !Trim(before).ends_with("vec4"))
+						return "vec4(gl_FragCoord.xy, 1.0 - gl_FragCoord.z, gl_FragCoord.w)";
+					writes = writes || word == "gl_FragDepth";
+					// What the author promises about the written depth turns with it.
+					if (word == "depth_less") return "depth_greater";
+					if (word == "depth_greater") return "depth_less";
+					return {};
+				}
+			);
+			return writes;
+		}
+
+		// Calls the program's own `main` from a new one that turns the depth it wrote, however it
+		// returned. A depth it left alone stays the pixel's to the bit.
+		std::string TurnWrittenDepth(std::string program) {
+			ReplaceWords(
+				program,
+				[](std::string_view word, std::string_view, std::string_view after) -> std::string_view {
+					return word == "main" && Trim(after).starts_with('(') ? "engineAuthorMain" : "";
+				}
+			);
+			return program + "\nvoid main() {\n	gl_FragDepth = 1.0 - gl_FragCoord.z;\n	engineAuthorMain();\n"
+							 "	gl_FragDepth = gl_FragDepth == 1.0 - gl_FragCoord.z ? gl_FragCoord.z : "
+							 "1.0 - gl_FragDepth;\n}\n";
 		}
 
 		// The whole `type name(...) { ... }` definition in `text`, with a `#line`
@@ -130,6 +189,49 @@ namespace engine::render {
 				at = end + 1;
 			}
 			return out;
+		}
+
+		// Whether an authored `Vertex` names one of these. It reaches no function but the
+		// engine's, so its own text says what it may do.
+		bool Names(std::string_view hook, std::initializer_list<std::string_view> names) {
+			for (const std::string_view name : names)
+				for (size_t at = hook.find(name); at != std::string_view::npos;
+					 at = hook.find(name, at + 1)) {
+					const size_t end = at + name.size();
+					if ((at == 0 || !IsWord(hook[at - 1])) && (end == hook.size() || !IsWord(hook[end])))
+						return true;
+				}
+			return false;
+		}
+
+		// Whether it may put a vertex elsewhere.
+		bool PlacesVertices(std::string_view hook) {
+			return Names(hook, {"Position", "MoveLocal", "Inflate", "Blow", "GrowShell"});
+		}
+
+		// Whether it gives this field of the vertex another value, a part of it as well.
+		bool Writes(std::string_view hook, std::string_view field) {
+			constexpr std::string_view BLANK = " \t\r\n";
+			for (size_t at = hook.find(field); at != std::string_view::npos; at = hook.find(field, at + 1)) {
+				size_t end = at + field.size();
+				if ((at != 0 && IsWord(hook[at - 1])) || (end < hook.size() && IsWord(hook[end]))) continue;
+				end = std::min(hook.find_first_not_of(BLANK, end), hook.size());
+				if (end < hook.size() && hook[end] == '[') return true;
+				if (end < hook.size() && hook[end] == '.')
+					while (++end < hook.size() &&
+						   (IsWord(hook[end]) || BLANK.find(hook[end]) != std::string_view::npos)) {}
+				const std::string_view next = hook.substr(end, 2);
+				if ((next.starts_with('=') && next != "==") || next == "+=" || next == "-=" || next == "*=" ||
+					next == "/=" || next == "++" || next == "--")
+					return true;
+			}
+			return false;
+		}
+		// Whether what it casts is not the outline of its mesh. A coat casts none, so what only
+		// grows one casts its skin; see docs/engine/SHELLS.md.
+		bool MovesOutline(std::string_view hook) {
+			return Names(hook, {"MoveLocal", "Inflate", "Blow"}) || Writes(hook, "Position") ||
+				   Writes(hook, "Shell");
 		}
 
 		struct Expansion {
@@ -238,12 +340,15 @@ namespace engine::render {
 		};
 
 		// Sorted by name for the lookup.
-		constexpr std::array<EngineModule, 8> ENGINE_MODULES{{
+		constexpr std::array<EngineModule, 11> ENGINE_MODULES{{
 			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
+			{"engine/ground", &ENGINE_GROUND_GLSL, false, {}},
 			{"engine/look", &ENGINE_LOOK_GLSL, false, {}},
 			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
 			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
 			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},
+			{"engine/scatter", &ENGINE_SCATTER_GLSL, false, "engine/shell"},
+			{"engine/shell", &ENGINE_SHELL_GLSL, false, {}},
 			{"engine/surface", &ENGINE_SURFACE_GLSL, true, {}},
 			{"engine/wet", &ENGINE_WET_GLSL, false, "engine/rain"},
 			{"engine/wrinkle", &ENGINE_WRINKLE_GLSL, false, {}},
@@ -287,6 +392,16 @@ namespace engine::render {
 			result.Error = std::move(expansion.Error);
 			return result;
 		}
+		// `Time` of any input, the engine's own values, and the wind, which reads its clock itself.
+		if (result.Surface || result.Pass) {
+			const std::string words = WithoutComments(expansion.Out);
+			result.Timed = std::ranges::any_of(
+				std::array<std::string_view, 3>{"Time", "lighting", "WindSway"},
+				[&](std::string_view word) { return words.find(word) != std::string::npos; }
+			);
+		}
+		// A pass covers the picture and has no place in the scene.
+		const bool writesDepth = !result.Pass && KeepAuthorDepth(expansion.Out);
 		// A Light can live in a module the script includes.
 		if (result.Surface && !result.Lit)
 			result.Lit = Declares(WithoutComments(expansion.Out), "vec3", "Light");
@@ -324,7 +439,7 @@ namespace engine::render {
 		}
 		if (!result.Surface && !result.Pass) {
 			if (expansion.Seen.empty()) {
-				result.Forward = std::string(source);
+				result.Forward = std::move(expansion.Out);
 			} else {
 				// Named #line directives need the extension, after `#version`.
 				const std::string &text = expansion.Out;
@@ -334,6 +449,7 @@ namespace engine::render {
 								 "#extension GL_GOOGLE_cpp_style_line_directive : require\n#line 2 \"" +
 								 label + "\"\n" + text.substr(after);
 			}
+			if (writesDepth) result.Forward = TurnWrittenDepth(std::move(result.Forward));
 			return result;
 		}
 		// Declared names become globals read from the part's values. Only the
@@ -352,7 +468,15 @@ namespace engine::render {
 			return result;
 		}
 		result.Images = layout.Images;
+		result.Shells = layout.Shells;
+		const bool shelled = layout.Shells.Count != 0;
+		if (shelled && (!result.Surface || !Declares(WithoutComments(expansion.Out), "void", "Vertex"))) {
+			result.Error = label + ": shells need a Surface and a Vertex that moves v.Position by v.Shell";
+			return result;
+		}
 		std::string declared;
+		// Whether the program is the one for pieces found ahead; see `ShaderBuild::Program`.
+		if (layout.Shells.Points) declared += "layout(constant_id = 0) const bool surfacePoint = false;\n";
 		for (size_t slot = 0; slot < layout.Textures.size(); ++slot) {
 			const std::string &texture = layout.Textures[slot];
 			const uint32_t layers = slot < layout.TextureLayers.size() ? layout.TextureLayers[slot] : 0;
@@ -401,31 +525,56 @@ namespace engine::render {
 			if (at != std::string::npos)
 				for (size_t index = at; index < at + body.size(); ++index)
 					if (expansion.Out[index] != '\n') expansion.Out[index] = ' ';
-			// Parameters only: a vertex stage samples no material texture.
-			std::string values;
+			// Parameters only: a vertex stage samples no material texture. A motion stage
+			// takes them twice, so there they are declared apart from being read.
+			std::string values, names, reads;
 			for (const scene::MaterialParameter &parameter : layout.Parameters) {
-				const size_t at = declared.find(" " + parameter.Name + " = (int(lighting.ParameterState");
-				const size_t start = declared.rfind('\n', at);
-				const size_t end = declared.find('\n', at);
+				const size_t declaredAt =
+					declared.find(" " + parameter.Name + " = (int(lighting.ParameterState");
+				const size_t start = declared.rfind('\n', declaredAt);
+				const size_t end = declared.find('\n', declaredAt);
 				values += declared.substr(
 					start == std::string::npos ? 0 : start + 1,
 					end - (start == std::string::npos ? 0 : start + 1) + 1
 				);
+				const std::string_view line = std::string_view(declared).substr(declaredAt, end - declaredAt);
+				names += declared.substr(start == std::string::npos ? 0 : start + 1, declaredAt - start - 1) +
+						 " " + parameter.Name + ";\n";
+				reads += "	" + std::string(Trim(line)) + "\n";
 			}
-			const std::array<std::pair<std::string_view, int>, 4> stages{{
+			const std::string hook = WithoutComments(vertex);
+			const bool places = PlacesVertices(hook);
+			// The outline a part casts is that of its vertices and of the holes its picture cuts.
+			const bool outlines = MovesOutline(hook) || Names(hook, {"UV"});
+			const std::array<std::pair<std::string_view, int>, VERTEX_STAGE_COUNT> stages{{
 				{OPAQUE_VERTEX_GLSL, 1},
 				{PACKED_OPAQUE_VERTEX_GLSL, 2},
 				{SHADOW_VERTEX_GLSL, 1},
 				{PACKED_SHADOW_VERTEX_GLSL, 2},
+				{OPAQUE_VERTEX_GLSL, 1},
+				{PACKED_OPAQUE_VERTEX_GLSL, 2},
+				{VELOCITY_VERTEX_GLSL, 1},
+				{PACKED_VELOCITY_VERTEX_GLSL, 2},
 			}};
 			for (size_t index = 0; index < stages.size(); ++index) {
+				const bool motion = index >= size_t(VertexStage::Velocity);
+				const bool fin = index == size_t(VertexStage::Fin) || index == size_t(VertexStage::PackedFin);
+				if (motion && !places) break;
+				if (fin && !shelled) continue;
+				if (!outlines &&
+					(index == size_t(VertexStage::Shadow) || index == size_t(VertexStage::PackedShadow)))
+					continue;
 				std::string text = "#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n";
+				if (motion) text += "#define VERTEX_MOTION\n";
+				if (fin) text += "#define FIN_VERTEX\n";
+				if (shelled) text += "#define SURFACE_SHELLS\n";
 				text += "#define AUTHORED_VERTEX\n#define VERTEX_VALUES_BINDING " +
 						std::to_string(stages[index].second) + "\n#line 1 \"engine/vertex\"\n";
 				text += ENGINE_VERTEX_GLSL;
 				text += '\n';
-				text += values;
+				text += motion ? names : values;
 				text += vertex;
+				if (motion) text += "void ReadVertexParameters() {\n" + reads + "}\n";
 				text += "#line 1 \"engine/vertex-main\"\n";
 				text += VertexBody(stages[index].first);
 				result.Vertex[index] = std::move(text);
@@ -460,6 +609,7 @@ namespace engine::render {
 			if (result.Lit) text += "#define SURFACE_LIT\n";
 			if (gbuffer) text += "#define SURFACE_GBUFFER\n";
 			if (bake) text += "#define SURFACE_BAKE\n";
+			if (shelled) text += "#define SURFACE_SHELLS\n";
 			text += SURFACE_SHADING_GLSL;
 			text += "\n#line 1 \"engine/brdf\"\n";
 			text += ENGINE_BRDF_GLSL;
@@ -469,7 +619,8 @@ namespace engine::render {
 			text += declared;
 			text += expansion.Out;
 			text += "\n#line 1 \"engine/surface-main\"\n";
-			text += ENGINE_SURFACE_MAIN_GLSL;
+			text += writesDepth ? TurnWrittenDepth(std::string(ENGINE_SURFACE_MAIN_GLSL))
+								: std::string(ENGINE_SURFACE_MAIN_GLSL);
 			return text;
 		};
 		result.Forward = wrap(false);

@@ -21,13 +21,16 @@
 #include <engine/net/Wire.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/replication/ReceivedRanges.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,6 +48,37 @@ using engine::net::Transport;
 using engine::replication::ClientId;
 using namespace replication_wire;
 
+TEST_CASE("chunks that come late, twice or over one another are counted once", "[replication][loss]") {
+	using engine::replication::ReceivedRanges;
+	constexpr size_t BLOB = 400;
+	std::mt19937 random(3);
+	for (int blob = 0; blob < 40; ++blob) {
+		ReceivedRanges ranges;
+		std::vector<bool> arrived(BLOB, false);
+		size_t missing = BLOB;
+		while (missing > 0) {
+			const size_t from = random() % BLOB, to = std::min<size_t>(from + random() % 60, BLOB);
+			size_t fresh = 0;
+			for (size_t at = from; at < to; ++at) {
+				fresh += arrived[at] ? 0 : 1;
+				arrived[at] = true;
+			}
+			REQUIRE(ranges.Mark(from, to) == fresh);
+			missing -= fresh;
+		}
+		CHECK(ranges.Count() == 1);
+	}
+
+	// A blob of any size that comes in order is one range at every moment.
+	ReceivedRanges ranges;
+	for (size_t at = 0; at < 1000; ++at) {
+		CHECK(ranges.Mark(at * 1100, (at + 1) * 1100) == 1100);
+		CHECK(ranges.Count() == 1);
+	}
+	ranges.Clear();
+	CHECK(ranges.Mark(0, 1) == 1);
+}
+
 TEST_CASE(
 	"bulk creations survive backpressure and loss while their deltas keep changing", "[replication][loss]"
 ) {
@@ -53,7 +87,7 @@ TEST_CASE(
 	engine::replication::AuthoritySettings authority;
 	authority.MessagesPerTick = 8;
 	engine::net::LossSettings loss;
-	loss.LossChance = 0.15f;
+	loss.Inbound.LossChance = 0.15f;
 	loss.Seed = 17;
 	Wire wire(session, authority, loss, loss);
 	REQUIRE(wire.Join(512));
@@ -588,11 +622,11 @@ TEST_CASE("a join survives a link that is dropping datagrams", "[replication][lo
 	// meant to cope and had never been asked to. Stated by seed rather than by
 	// percentage alone: the case is reproducible from the two numbers below.
 	LossSettings toClient;
-	toClient.LossChance = 0.5f;
+	toClient.Inbound.LossChance = 0.5f;
 	toClient.Seed = 4;
 
 	LossSettings toServer;
-	toServer.LossChance = 0.5f;
+	toServer.Inbound.LossChance = 0.5f;
 	toServer.Seed = 104;
 
 	Wire wire({}, {}, toClient, toServer);
@@ -618,11 +652,11 @@ TEST_CASE("a handshake survives a link that is dropping datagrams", "[replicatio
 	RegisterTypes();
 
 	LossSettings toServer;
-	toServer.LossChance = 0.4f;
+	toServer.Inbound.LossChance = 0.4f;
 	toServer.Seed = 1;
 
 	LossSettings toClient;
-	toClient.LossChance = 0.4f;
+	toClient.Inbound.LossChance = 0.4f;
 	toClient.Seed = 51;
 
 	std::vector<std::unique_ptr<Transport>> ends = engine::net::MakeLoopbackTransport(2);
@@ -683,7 +717,7 @@ TEST_CASE("the priority rotation still drains under loss", "[replication][loss]"
 	authority.StarvationTicks = 5;
 
 	LossSettings toClient;
-	toClient.LossChance = 0.25f;
+	toClient.Inbound.LossChance = 0.25f;
 	toClient.Seed = 3;
 
 	Wire wire({}, authority, toClient);

@@ -5,6 +5,7 @@
 #include "TextShapeCache.hpp"
 #include "Utf8.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -28,8 +29,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -149,14 +152,22 @@ namespace engine::gui {
 
 		// Folds one term in, order included.
 		//
-		// **Order-dependent deliberately.** Two archetypes that swap their rows
-		// hold the same elements and would compile identically, so an
-		// order-independent fold would be the more accurate answer - and would
-		// also collide far more readily, because commutative folds do. A
-		// reshuffle costs one rebuild nobody sees; a collision is a UI showing
-		// what is no longer there.
+		// **Order-dependent deliberately**, since one row's fields trade places
+		// with each other all the time. Whole rows are put together by `RowTerm`,
+		// which has no order.
 		constexpr uint64_t Fold(uint64_t running, uint64_t term) {
 			return (running ^ Scramble(term)) * GOLDEN;
+		}
+
+		// What one finished row adds to a stamp of many.
+		//
+		// **A sum, so the order rows stand in is nobody's change.** A row moves
+		// within its table whenever any component joins or leaves it, and a camera
+		// flying past name tags had every one of them signed as new. The row's own
+		// fold holds its entity and every field, and it is scrambled whole before it
+		// is added, so two sums meet by chance as rarely as two folds do.
+		constexpr uint64_t RowTerm(uint64_t row) {
+			return Scramble(row ^ GOLDEN);
 		}
 
 		// **Floats fold by their bits, not by their value.** `std::bit_cast`
@@ -469,6 +480,16 @@ namespace engine::gui {
 			return true;
 		}
 
+		// The element `same` accepts, trying the one at `guess` before the rest. Collectors
+		// keep their order from one compile to the next, so a list that is matched against
+		// another by position is walked once instead of once for every element.
+		template <class List, class Same> auto FindNear(List &list, size_t guess, Same same) {
+			if (guess < list.size() && same(list[guess])) {
+				return list.begin() + static_cast<std::ptrdiff_t>(guess);
+			}
+			return std::find_if(list.begin(), list.end(), same);
+		}
+
 		template <typename Baseline, typename SignaturesFor>
 		bool BuildDamage(
 			const DrawList &list,
@@ -483,7 +504,8 @@ namespace engine::gui {
 				if (bounds.Empty()) {
 					return;
 				}
-				for (auto &region : regions) {
+				// From the back, because a collector's commands stand together.
+				for (auto &region : regions | std::views::reverse) {
 					if (region.Collector == collector && region.Spatial == spatial) {
 						region.Bounds.Min.X = std::min(region.Bounds.Min.X, bounds.Min.X);
 						region.Bounds.Min.Y = std::min(region.Bounds.Min.Y, bounds.Min.Y);
@@ -508,18 +530,21 @@ namespace engine::gui {
 			// painted collector only on a compile miss so retained targets for
 			// unchanged siblings keep their pixels.
 			signaturesFor(next);
-			for (const Baseline &region : previous) {
-				const auto match = std::find_if(next.begin(), next.end(), [&](const Baseline &candidate) {
-					return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
-				});
+			const auto matching =
+				[](const std::vector<Baseline> &regions, size_t guess, const Baseline &region) {
+					return FindNear(regions, guess, [&](const Baseline &candidate) {
+						return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
+					});
+				};
+			for (size_t index = 0; index < previous.size(); index++) {
+				const Baseline &region = previous[index];
+				const auto match = matching(next, index, region);
 				if (match == next.end() || match->Signature != region.Signature)
 					append(damage, region.Collector, region.Spatial, region.Bounds);
 			}
-			for (const Baseline &region : next) {
-				const auto match =
-					std::find_if(previous.begin(), previous.end(), [&](const Baseline &candidate) {
-						return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
-					});
+			for (size_t index = 0; index < next.size(); index++) {
+				const Baseline &region = next[index];
+				const auto match = matching(previous, index, region);
 				if (match == previous.end() || match->Signature != region.Signature)
 					append(damage, region.Collector, region.Spatial, region.Bounds);
 			}
@@ -875,6 +900,10 @@ namespace engine::gui {
 			return Fold(running, value.ZIndex);
 		}
 
+		uint64_t Fold(uint64_t running, const ParticleLayer &value) {
+			return Fold(running, value.ZIndex);
+		}
+
 		uint64_t Fold(uint64_t running, const Scale &value) {
 			return Fold(running, value.Factor);
 		}
@@ -983,14 +1012,13 @@ namespace engine::gui {
 			return Fold(running, value.ItemLine);
 		}
 
-		// Layout measures text but never reads its paint colours. Keeping those
-		// fields out lets a text tint edit replace commands without reshaping.
+		// Layout measures text but never reads its paint colours, nor where in its
+		// rectangle it stands. Keeping those fields out lets a text tint edit replace
+		// commands without reshaping.
 		uint64_t FoldLayout(uint64_t running, const Label &value) {
 			running = Fold(running, value.Text);
 			running = Fold(running, value.Size);
 			running = Fold(running, value.Font);
-			running = Fold(running, value.XAlignment);
-			running = Fold(running, value.YAlignment);
 			running = Fold(running, value.Wrapped);
 			running = Fold(running, value.Scaled);
 			running = Fold(running, value.Truncate);
@@ -999,18 +1027,40 @@ namespace engine::gui {
 			return Fold(running, value.Rich);
 		}
 
-		uint64_t FoldLayoutRows(Store &store, uint64_t running) {
-			store.Each<const Label, const Hierarchy>(
-				[&](Entity entity, const Label &label, const Hierarchy &node) {
-					if (SourceRow(store, entity)) return;
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = FoldLayout(running, label);
-				}
-			);
-			return running;
+		// What stands in front, and what a pointer or a pad does with an element, place nothing.
+		uint64_t FoldLayout(uint64_t running, const Element &value) {
+			running = Fold(running, value.Position);
+			running = Fold(running, value.Size);
+			running = Fold(running, value.AnchorPoint);
+			running = Fold(running, value.Rotation);
+			running = Fold(running, value.LayoutOrder);
+			running = Fold(running, value.Visible);
+			running = Fold(running, value.ClipsDescendants);
+			running = Fold(running, value.Constraint);
+			return Fold(running, value.Automatic);
+		}
+
+		// The corners and the outline are drawn over a rectangle and move none.
+		uint64_t FoldLayout(uint64_t running, const ElementModifiers &value) {
+			running = Fold(running, value.Inset);
+			running = Fold(running, value.List);
+			running = Fold(running, value.Grid);
+			running = Fold(running, value.Aspect);
+			running = Fold(running, value.Size);
+			running = Fold(running, value.Text);
+			running = Fold(running, value.Zoom);
+			running = Fold(running, value.Padded);
+			running = Fold(running, value.Arrange);
+			running = Fold(running, value.Shape);
+			return Fold(running, value.Limits);
+		}
+
+		// A row's identity and its place in the tree.
+		uint64_t FoldPlace(Entity entity, const Hierarchy &node) {
+			uint64_t row = Fold(uint64_t{0}, entity);
+			row = Fold(row, node.Parent);
+			row = Fold(row, node.FirstChild);
+			return Fold(row, node.NextSibling);
 		}
 
 		uint64_t FoldLayout(uint64_t running, const PresentationState &value) {
@@ -1025,18 +1075,16 @@ namespace engine::gui {
 			return running;
 		}
 
-		uint64_t FoldLayoutPresentationRows(Store &store, uint64_t running) {
-			store.Each<const PresentationState, const Hierarchy>(
-				[&](Entity entity, const PresentationState &state, const Hierarchy &node) {
+		// The rows of a component that holds fields only paint reads.
+		template <class T> uint64_t SumLayoutRows(Store &store) {
+			uint64_t rows = 0;
+			store.Each<const T, const Hierarchy>(
+				[&](Entity entity, const T &component, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = FoldLayout(running, state);
+					rows += RowTerm(FoldLayout(FoldPlace(entity, node), component));
 				}
 			);
-			return running;
+			return rows;
 		}
 
 		bool LayoutMoving(Store &store) {
@@ -1061,21 +1109,29 @@ namespace engine::gui {
 			return moving;
 		}
 
-		uint64_t FoldLayoutVirtualAnchorRows(Store &store, uint64_t running) {
+		uint64_t SumLayoutAnchors(Store &store) {
+			uint64_t rows = 0;
 			store.Each<const VirtualAnchorState, const Hierarchy>(
 				[&](Entity entity, const VirtualAnchorState &anchor, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = Fold(running, anchor.Revision);
-					running = Fold(running, anchor.Key);
-					running = Fold(running, anchor.OffsetY);
+					uint64_t row = FoldPlace(entity, node);
+					row = Fold(row, anchor.Revision);
+					row = Fold(row, anchor.Key);
+					rows += RowTerm(Fold(row, anchor.OffsetY));
 				}
 			);
-			return running;
+			return rows;
 		}
+
+		// Whether `T` is a component collectors carry.
+		//
+		// What stands beside a collector is the world's: the next part of a model a
+		// name tag hangs in, say. Nothing here reads it. A theme and a localization
+		// scope can be on an element too, whose place its `Element` row folds.
+		template <class T>
+		constexpr bool ON_COLLECTORS =
+			std::is_same_v<T, Layer> || std::is_same_v<T, Surface> || std::is_same_v<T, Billboard> ||
+			std::is_same_v<T, ThemeBinding> || std::is_same_v<T, LocalizationScope>;
 
 		// One pass over every row carrying `T`, folding the row's identity, its
 		// place in the tree and the component itself.
@@ -1090,18 +1146,19 @@ namespace engine::gui {
 			running = Fold(running, entity);
 			running = Fold(running, node.Parent);
 			running = Fold(running, node.FirstChild);
-			running = Fold(running, node.NextSibling);
+			if constexpr (!ON_COLLECTORS<T>) running = Fold(running, node.NextSibling);
 			return Fold(running, component);
 		}
 
-		template <class T> uint64_t FoldRows(Store &store, uint64_t running) {
+		template <class T> uint64_t SumRows(Store &store) {
+			uint64_t rows = 0;
 			store.Each<const T, const Hierarchy>(
 				[&](Entity entity, const T &component, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					running = FoldRow(running, entity, component, node);
+					rows += RowTerm(FoldRow(0, entity, component, node));
 				}
 			);
-			return running;
+			return rows;
 		}
 
 		// Which collector each instance was found under. Open addressing in one
@@ -1203,14 +1260,31 @@ namespace engine::gui {
 				return Outer[index];
 			}
 
+			// Whether the one stamp is the whole world's.
+			bool OfTheWorld() const {
+				return Whole;
+			}
+
+			// Names the component a pass reads, which every row of it starts from:
+			// two components of one shape are not each other's.
+			void Read(ecs::ComponentId component) {
+				Reading = component;
+				Start = Fold(uint64_t{0}, static_cast<uint64_t>(component.Index));
+			}
+
+			// Adds one row of the current pass, folded on from `Start`.
+			void Add(Entity entity, uint64_t row) {
+				const uint64_t term = RowTerm(row);
+				Owners(entity, [&](size_t index) { Values[index] += term; });
+			}
+
 			template <class T> void Rows() {
+				Read(ecs::Components::Of<T>());
 				Source.Each<const T, const Hierarchy>(
 					[&](Entity entity, const T &component, const Hierarchy &node) {
 						Met = true;
 						if (SourceRow(Source, entity)) return;
-						Owners(entity, [&](size_t index) {
-							Values[index] = FoldRow(Values[index], entity, component, node);
-						});
+						Add(entity, FoldRow(Start, entity, component, node));
 					}
 				);
 			}
@@ -1218,9 +1292,18 @@ namespace engine::gui {
 			Store &Source;
 			std::span<const Entity> Collectors;
 			std::vector<uint64_t> Values;
+			// Each collector's stamp of everything but the canvases, and the first one's of
+			// the canvases alone.
+			std::vector<uint64_t> Rest;
+			uint64_t FirstCanvases = 0;
 			std::vector<uint8_t> Moving;
 			// Set by a pass that met any row, a hidden source row included.
 			bool Met = false;
+			// The component the last pass read, and what its rows start from.
+			ecs::ComponentId Reading;
+			uint64_t Start = 0;
+			// Where the first stamp stood after each pass, when somebody asks.
+			std::vector<detail::SignatureMark> *Marks = nullptr;
 
 		  private:
 			static constexpr int32_t NONE = -1;
@@ -1565,6 +1648,12 @@ namespace engine::gui {
 			};
 		}
 
+		// The radius of a `UICorner` on an element.
+		float RadiusOf(const Corner &corner, const Resolved &element) {
+			return corner.Radius.Scale * std::min(element.AbsoluteSize.X, element.AbsoluteSize.Y) +
+				   corner.Radius.Offset * element.Scale;
+		}
+
 		// Everything one element draws for itself, back to front.
 		//
 		// @return How many of the last commands are `UIStroke` outlines, which lie
@@ -1654,9 +1743,7 @@ namespace engine::gui {
 				if (const Corner *corner = store.Get<Corner>(child); corner != nullptr && !ownCorners) {
 					// Against the *smaller* axis, which is what stops a scale
 					// of 0.5 turning a wide element into an ellipse.
-					radius =
-						corner->Radius.Scale * std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) +
-						corner->Radius.Offset * resolved.Scale;
+					radius = RadiusOf(*corner, resolved);
 					cornered = true;
 				}
 				if (const Stroke *found = store.Get<Stroke>(child);
@@ -2521,6 +2608,48 @@ namespace engine::gui {
 			return result;
 		}
 
+		// Where a child paints among what it is compared with.
+		int32_t PaintOrder(const Store &store, Entity entity) {
+			if (const Element *element = store.Get<Element>(entity)) return element->ZIndex;
+			const ParticleLayer *particles = store.Get<ParticleLayer>(entity);
+			return particles != nullptr ? particles->ZIndex : 0;
+		}
+
+		// Leaves the place of an emitter's particles over its parent, an element or a
+		// collector.
+		void EmitParticleLayer(
+			const Store &store,
+			Entity emitter,
+			Entity instance,
+			Entity collector,
+			const Resolved &parent,
+			const Rect &clip,
+			const Color3 &tint,
+			float opacity,
+			DrawList &out
+		) {
+			DrawCommand command;
+			command.Kind = DrawKind::Particles;
+			command.Source = emitter;
+			command.Collector = collector;
+			command.Spatial = store.Get<SpatialCanvas>(collector) != nullptr;
+			command.Bounds = Rect{parent.AbsolutePosition, parent.AbsolutePosition + parent.AbsoluteSize};
+			command.Clip = clip;
+			command.Rotation = parent.AbsoluteRotation;
+			if (const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+				own != nullptr && own->Corners != CornerMode::None) {
+				command.CornerRadius = detail::OwnCornerRadius(*own, parent.AbsoluteSize, parent.Scale);
+			} else {
+				store.EachChild(instance, [&](Entity child) {
+					if (const Corner *corner = store.Get<Corner>(child))
+						command.CornerRadius = RadiusOf(*corner, parent);
+				});
+			}
+			command.Tint = tint;
+			command.Transparency = 1.0f - opacity;
+			out.Commands.push_back(std::move(command));
+		}
+
 		void Walk(
 			Store &store,
 			Entity instance,
@@ -2783,6 +2912,12 @@ namespace engine::gui {
 				if (!detailed) {
 					return;
 				}
+				// Particles live in canvas pixels of their own, so neither a facet
+				// drawn once a record nor a zoomed canvas has a place for them.
+				if (store.Get<ParticleLayer>(child) != nullptr) {
+					if (virtualClip == nullptr && ActiveNodeCanvas == nullptr) children.push_back(child);
+					return;
+				}
 				const Resolved *below = store.Get<Resolved>(child);
 				if (below == nullptr || !below->Rendered) {
 					return;
@@ -2817,10 +2952,8 @@ namespace engine::gui {
 				ActiveNodeCanvas != nullptr && !ActiveNodeCanvas->Selected.empty() ? ActiveNodeCanvas
 																				   : nullptr;
 			std::stable_sort(children.begin(), children.end(), [&](Entity left, Entity right) {
-				const Element *a = store.Get<Element>(left);
-				const Element *b = store.Get<Element>(right);
-				const int32_t za = a != nullptr ? a->ZIndex : 0;
-				const int32_t zb = b != nullptr ? b->ZIndex : 0;
+				const int32_t za = PaintOrder(store, left);
+				const int32_t zb = PaintOrder(store, right);
 				if (za != zb || siblingScope == nullptr) {
 					return za < zb;
 				}
@@ -2828,6 +2961,25 @@ namespace engine::gui {
 			});
 
 			for (const Entity child : children) {
+				if (store.Get<ParticleLayer>(child) != nullptr) {
+					const Rect inside{
+						facetResolved.AbsolutePosition,
+						facetResolved.AbsolutePosition + facetResolved.AbsoluteSize
+					};
+					const bool clips = store.Get<Element>(instance)->ClipsDescendants;
+					EmitParticleLayer(
+						store,
+						child,
+						instance,
+						collector,
+						facetResolved,
+						clips ? facetResolved.Clip.Intersection(inside) : facetResolved.Clip,
+						tint,
+						opacity,
+						out
+					);
+					continue;
+				}
 				Rect childVirtualClip;
 				const Rect *childClip = virtualClip;
 				if (virtualClip != nullptr && store.Get<Element>(instance)->ClipsDescendants) {
@@ -3016,6 +3168,39 @@ namespace engine::gui {
 			std::move(heldOutlines.begin(), heldOutlines.end(), std::back_inserter(out.Commands));
 		}
 
+		// Everything under a collector, in paint order.
+		void WalkCollector(Store &store, Entity collector, const CompileRequest &request, DrawList &out) {
+			const ClassId object = Classes().Object;
+			std::vector<Entity> roots;
+			store.EachChild(collector, [&](Entity child) {
+				if (store.IsA(child, object) || store.Get<ParticleLayer>(child) != nullptr) {
+					roots.push_back(child);
+				}
+			});
+			std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
+				return PaintOrder(store, left) < PaintOrder(store, right);
+			});
+
+			for (const Entity root : roots) {
+				if (store.Get<ParticleLayer>(root) != nullptr) {
+					const Resolved canvas = *store.Get<Resolved>(collector);
+					EmitParticleLayer(
+						store,
+						root,
+						collector,
+						collector,
+						canvas,
+						canvas.Clip,
+						Color3{1.0f, 1.0f, 1.0f},
+						1.0f,
+						out
+					);
+					continue;
+				}
+				Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, out);
+			}
+		}
+
 		uint64_t FoldRequest(Store &store, const CompileRequest &request, Entity collector) {
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, collector);
@@ -3087,34 +3272,65 @@ namespace engine::gui {
 
 		// One step of `ScanSignatures`: a query and what it folds. A step sets
 		// `CollectorStamps::Met` for every row it is handed.
-		using ScanPass = void (*)(CollectorStamps &);
+		struct ScanPass {
+			void (*Scan)(CollectorStamps &);
+			// A number that repeats only while no row the step reads was written, or
+			// nothing when a row can be written without a trace.
+			std::optional<uint64_t> (*Written)(const Store &);
+		};
+
+		// `ScanPass::Written` for a step that reads these components.
+		template <class... T> std::optional<uint64_t> WrittenOf(const Store &store) {
+			if ((store.ComponentMutationEscaped(ecs::Components::Of<T>()) || ...)) return std::nullopt;
+			// Every term only grows, so the sum repeats only while each does.
+			return (store.ComponentMutationVersion(ecs::Components::Of<T>()) + ...);
+		}
 
 		void ScanThemes(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
+			stamps.Read(ecs::Components::Of<UITheme>());
 			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
 				stamps.Met = true;
 				if (SourceRow(store, entity)) return;
 				const UITheme *theme =
 					store.Alive(binding.Theme) ? store.Get<UITheme>(binding.Theme) : nullptr;
-				stamps.Owners(entity, [&](size_t index) {
-					uint64_t &stamp = stamps.Values[index];
-					stamp = Fold(stamp, binding.Theme);
-					if (theme != nullptr) stamp = FoldStyleSet(stamp, theme->Tokens);
-				});
+				const uint64_t row = Fold(Fold(stamps.Start, entity), binding.Theme);
+				stamps.Add(entity, theme != nullptr ? FoldStyleSet(row, theme->Tokens) : row);
 			});
 		}
 
 		void ScanNames(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
+			stamps.Read(ecs::Components::Of<InstanceName>());
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
 					stamps.Met = true;
 					if (SourceRow(store, entity)) return;
-					stamps.Owners(entity, [&](size_t index) {
-						stamps.Values[index] = Fold(Fold(stamps.Values[index], entity), label.Value);
-					});
+					stamps.Add(entity, Fold(Fold(stamps.Start, entity), label.Value));
 				}
 			);
+		}
+
+		// The canvas a host resolved for a collector in the world. Only what layout
+		// reads: where it stands, how it is turned and how far off it is are the
+		// draw's, and a camera moves them every frame.
+		uint64_t FoldCanvas(uint64_t running, Entity entity, const SpatialCanvas &canvas) {
+			running = Fold(Fold(running, entity), canvas.Visible);
+			// A size in studs is a new fraction of a pixel with every step a camera
+			// takes. Within one pixel the draw scales the list it has.
+			return canvas.Visible
+					   ? Fold(running, Vector2{std::round(canvas.Size.X), std::round(canvas.Size.Y)})
+					   : running;
+		}
+
+		void ScanCanvases(CollectorStamps &stamps) {
+			Store &store = stamps.Source;
+			stamps.Read(ecs::Components::Of<SpatialCanvas>());
+			store.Each<const SpatialCanvas>([&](Entity entity, const SpatialCanvas &canvas) {
+				stamps.Met = true;
+				if (SourceRow(store, entity)) return;
+				stamps.Add(entity, FoldCanvas(stamps.Start, entity, canvas));
+			});
 		}
 
 		bool InFlight(const PageMotion &motion) {
@@ -3130,6 +3346,7 @@ namespace engine::gui {
 		// Marks the collectors over a row that is still moving.
 		template <class T> void ScanMotion(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
+			stamps.Read(ecs::Components::Of<T>());
 			store.Each<const T>([&](Entity entity, const T &motion) {
 				stamps.Met = true;
 				if (!InFlight(motion) || SourceRow(store, entity)) return;
@@ -3141,89 +3358,190 @@ namespace engine::gui {
 			stamps.Rows<T>();
 		}
 
-		// Every pass, in fold order.
+		// The steps with what they read. `Hierarchy` and `PlayerGuiSource` are in each,
+		// since `SourceRow` asks both which rows are hidden.
+		template <class T> constexpr ScanPass ROWS{ScanRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+		template <class T> constexpr ScanPass MOTION{ScanMotion<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+
+		// Every pass, in fold order. `ScanCanvases` comes after them, see `ScanSignatures`.
 		constexpr ScanPass SCAN_PASSES[] = {
-			ScanThemes,
-			ScanNames,
-			ScanRows<Element>,
-			ScanRows<Background>,
-			ScanRows<Label>,
-			ScanRows<LabelPresentation>,
-			ScanRows<LabelShaping>,
-			ScanRows<LabelLocalizationArguments>,
-			ScanRows<LocalizationScope>,
-			ScanRows<StyleClass>,
-			ScanRows<UIStyle>,
-			ScanRows<ThemeBinding>,
-			ScanRows<Picture>,
-			ScanRows<VideoSource>,
-			ScanRows<Button>,
-			ScanRows<Scrolling>,
-			ScanRows<NodeCanvas>,
-			ScanRows<NodeCanvasNode>,
-			ScanRows<NodeCanvasNodeStatus>,
-			ScanRows<NodeCanvasGroup>,
-			ScanRows<NodeCanvasPort>,
-			ScanRows<NodeCanvasLink>,
-			ScanRows<NodeCanvasStyle>,
-			ScanRows<NodeCanvasNodeStyle>,
-			ScanRows<NodeCanvasPortStyle>,
-			ScanRows<NodeCanvasLinkStyle>,
-			ScanRows<NodeCanvasWaypoint>,
-			ScanRows<NodeCanvasWidget>,
-			ScanRows<Entry>,
-			ScanRows<BindingOutput>,
-			ScanRows<VirtualCollection>,
-			ScanRows<Layer>,
-			ScanRows<Surface>,
-			ScanRows<Billboard>,
-			ScanRows<Group>,
-			ScanRows<Mask>,
-			ScanRows<Viewport>,
-			ScanRows<Padding>,
-			ScanRows<ListLayout>,
-			ScanRows<GridLayout>,
-			ScanRows<TableLayout>,
-			ScanRows<PageLayout>,
-			ScanRows<PageMotion>,
-			ScanRows<ScrollMotion>,
-			ScanRows<AnimationPlayback>,
-			ScanRows<PresentationState>,
-			ScanRows<DragDetector>,
-			ScanRows<AspectRatio>,
-			ScanRows<SizeLimits>,
-			ScanRows<TextSizeLimits>,
-			ScanRows<Corner>,
-			ScanRows<Stroke>,
-			ScanRows<Scale>,
-			ScanRows<ElementModifiers>,
-			ScanRows<FlexItem>,
-			ScanRows<Gradient>,
-			ScanRows<Selection>,
-			ScanRows<GuiServiceState>,
-			ScanRows<TextCompositionState>,
-			ScanMotion<PageMotion>,
-			ScanMotion<ScrollMotion>,
-			ScanMotion<PresentationState>,
+			{ScanThemes, WrittenOf<ThemeBinding, UITheme, Hierarchy, PlayerGuiSource>},
+			{ScanNames, WrittenOf<Element, InstanceName, Hierarchy, PlayerGuiSource>},
+			ROWS<Element>,
+			ROWS<Background>,
+			ROWS<Label>,
+			ROWS<LabelPresentation>,
+			ROWS<LabelShaping>,
+			ROWS<LabelLocalizationArguments>,
+			ROWS<LocalizationScope>,
+			ROWS<StyleClass>,
+			ROWS<UIStyle>,
+			ROWS<ThemeBinding>,
+			ROWS<Picture>,
+			ROWS<VideoSource>,
+			ROWS<Button>,
+			ROWS<Scrolling>,
+			ROWS<NodeCanvas>,
+			ROWS<NodeCanvasNode>,
+			ROWS<NodeCanvasNodeStatus>,
+			ROWS<NodeCanvasGroup>,
+			ROWS<NodeCanvasPort>,
+			ROWS<NodeCanvasLink>,
+			ROWS<NodeCanvasStyle>,
+			ROWS<NodeCanvasNodeStyle>,
+			ROWS<NodeCanvasPortStyle>,
+			ROWS<NodeCanvasLinkStyle>,
+			ROWS<NodeCanvasWaypoint>,
+			ROWS<NodeCanvasWidget>,
+			ROWS<Entry>,
+			ROWS<BindingOutput>,
+			ROWS<VirtualCollection>,
+			ROWS<Layer>,
+			ROWS<Surface>,
+			ROWS<Billboard>,
+			ROWS<Group>,
+			ROWS<Mask>,
+			ROWS<Viewport>,
+			ROWS<Padding>,
+			ROWS<ListLayout>,
+			ROWS<GridLayout>,
+			ROWS<TableLayout>,
+			ROWS<PageLayout>,
+			ROWS<PageMotion>,
+			ROWS<ScrollMotion>,
+			ROWS<AnimationPlayback>,
+			ROWS<PresentationState>,
+			ROWS<DragDetector>,
+			ROWS<AspectRatio>,
+			ROWS<SizeLimits>,
+			ROWS<TextSizeLimits>,
+			ROWS<Corner>,
+			ROWS<Stroke>,
+			ROWS<ParticleLayer>,
+			ROWS<Scale>,
+			ROWS<ElementModifiers>,
+			ROWS<FlexItem>,
+			ROWS<Gradient>,
+			ROWS<Selection>,
+			ROWS<GuiServiceState>,
+			ROWS<TextCompositionState>,
+			MOTION<PageMotion>,
+			MOTION<ScrollMotion>,
+			MOTION<PresentationState>,
 		};
 		static_assert(std::size(SCAN_PASSES) <= UINT8_MAX);
+
+		// Finishes stamps whose `Rest` is known with the canvases of the world.
+		//
+		// **Apart from the other passes, because a camera that flies changes only
+		// these**: every sign it nears is a few pixels larger. Then the rest need not
+		// be read again.
+		void AddCanvases(CollectorStamps &stamps) {
+			std::ranges::fill(stamps.Values, uint64_t{0});
+			ScanCanvases(stamps);
+			stamps.Share();
+			stamps.FirstCanvases = stamps.Values[0];
+			for (size_t index = 0; index < stamps.Collectors.size(); index++)
+				stamps.Values[index] = Fold(stamps.Rest[index], stamps.Values[index]);
+		}
 
 		// What each collector would paint, folded to one number apiece. `moving`
 		// says whether anything under the collector is mid-animation, in which
 		// case the clock is part of the number.
 		//
+		// The whole world's stamp takes the sum of a pass as it was when nothing the
+		// pass reads was written since. A place with thousands of labels read each of
+		// them every frame to learn that none had changed.
+		//
+		// A scan of the collectors does the same with a sum for each of them: a clock
+		// that ticks in one label has the labels read again and no other family.
+		//
 		// @param plan Which passes can meet a row, kept by the caller between
 		//             scans and refreshed here when the store's rows moved.
+		// @param kept The sums of the last scan of collectors, for a scan of several.
 		void ScanSignatures(
 			CollectorStamps &stamps,
 			const CompileRequest &request,
 			detail::SignaturePlan &plan,
-			Compiled::WorkCounters &work
+			Compiled::WorkCounters &work,
+			detail::CollectorSums *kept = nullptr
 		) {
 			Store &store = stamps.Source;
 			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
 				stamps.Values[index] = FoldRequest(store, request, stamps.Collectors[index]);
 			}
+
+			const auto mark = [&](ecs::ComponentId component) {
+				if (stamps.Marks != nullptr) stamps.Marks->push_back({component, stamps.Values[0]});
+			};
+			mark({});
+
+			if (plan.Store != store.Identity()) plan.Sums.clear();
+			plan.Sums.resize(std::size(SCAN_PASSES));
+			if (kept != nullptr) {
+				// Whose a row is hangs on `Hierarchy`, which each step names, and on these.
+				if (kept->Store != store.Identity() ||
+					!std::ranges::equal(kept->Collectors, stamps.Collectors)) {
+					kept->Steps.clear();
+					kept->Store = store.Identity();
+					kept->Collectors.assign(stamps.Collectors.begin(), stamps.Collectors.end());
+				}
+				kept->Steps.resize(std::size(SCAN_PASSES));
+			}
+			const auto scanCollectors =
+				[&](const ScanPass &step, detail::CollectorSum &sum, uint64_t written) {
+					if (!sum.Known || sum.Written != written) {
+						sum.Known = false;
+						sum.Sums.assign(stamps.Values.size(), 0);
+						sum.Moving.assign(stamps.Moving.size(), 0);
+						std::swap(sum.Sums, stamps.Values);
+						std::swap(sum.Moving, stamps.Moving);
+						step.Scan(stamps);
+						std::swap(sum.Sums, stamps.Values);
+						std::swap(sum.Moving, stamps.Moving);
+						work.SignaturePasses++;
+						sum.Written = written;
+						sum.Known = true;
+					}
+					for (size_t index = 0; index < stamps.Values.size(); index++) {
+						stamps.Values[index] += sum.Sums[index];
+						stamps.Moving[index] |= sum.Moving[index];
+					}
+					// Not known here, and a step named for nothing costs one question.
+					stamps.Met = true;
+				};
+			const auto scan = [&](size_t pass) {
+				const ScanPass &step = SCAN_PASSES[pass];
+				const std::optional<uint64_t> written =
+					stamps.OfTheWorld() || kept != nullptr ? step.Written(store) : std::nullopt;
+				if (written && kept != nullptr) {
+					scanCollectors(step, kept->Steps[pass], *written);
+					return;
+				}
+				if (!written) {
+					step.Scan(stamps);
+					work.SignaturePasses++;
+					return;
+				}
+				detail::SignatureSum &held = plan.Sums[pass];
+				if (!held.Known || held.Written != *written) {
+					const uint64_t value = std::exchange(stamps.Values[0], 0);
+					const uint8_t moving = std::exchange(stamps.Moving[0], 0);
+					const bool met = std::exchange(stamps.Met, false);
+					step.Scan(stamps);
+					work.SignaturePasses++;
+					held = {
+						*written, stamps.Values[0], stamps.Reading, stamps.Met, stamps.Moving[0] != 0, true
+					};
+					stamps.Values[0] = value;
+					stamps.Moving[0] = moving;
+					stamps.Met = met;
+				}
+				stamps.Values[0] += held.Sum;
+				stamps.Moving[0] |= static_cast<uint8_t>(held.Moving);
+				stamps.Met |= held.Met;
+				stamps.Reading = held.Component;
+			};
 
 			// Most families have no row in most worlds, and asking the store about
 			// each is most of what an unchanged frame would spend here. A family
@@ -3231,14 +3549,17 @@ namespace engine::gui {
 			// counts.
 			if (plan.Known && plan.Store == store.Identity() && plan.Layout == store.LayoutRevision()) {
 				for (const uint8_t pass : plan.Passes) {
-					SCAN_PASSES[pass](stamps);
+					scan(pass);
+					mark(stamps.Reading);
 				}
 			} else {
 				plan.Passes.clear();
 				for (size_t pass = 0; pass < std::size(SCAN_PASSES); pass++) {
 					stamps.Met = false;
-					SCAN_PASSES[pass](stamps);
-					if (stamps.Met) plan.Passes.push_back(static_cast<uint8_t>(pass));
+					scan(pass);
+					if (!stamps.Met) continue;
+					plan.Passes.push_back(static_cast<uint8_t>(pass));
+					mark(stamps.Reading);
 				}
 				plan.Store = store.Identity();
 				plan.Layout = store.LayoutRevision();
@@ -3252,7 +3573,19 @@ namespace engine::gui {
 					stamps.Values[index] = Fold(stamps.Values[index], static_cast<float>(request.Seconds));
 				}
 			}
+			stamps.Rest.assign(
+				stamps.Values.begin(),
+				stamps.Values.begin() + static_cast<std::ptrdiff_t>(stamps.Collectors.size())
+			);
+			AddCanvases(stamps);
+			mark(stamps.Reading);
 		}
+
+		// The two halves of one signature.
+		struct SignatureHalves {
+			uint64_t Rest = 0;
+			uint64_t Canvases = 0;
+		};
 
 		// One collector, or the whole world for a null one.
 		uint64_t ScanSignature(
@@ -3261,15 +3594,125 @@ namespace engine::gui {
 			Entity collector,
 			bool &moving,
 			detail::SignaturePlan &plan,
-			Compiled::WorkCounters &work
+			Compiled::WorkCounters &work,
+			std::vector<detail::SignatureMark> *marks = nullptr,
+			SignatureHalves *halves = nullptr
 		) {
+			ENGINE_PROFILE_CAT("gui signature", engine::core::ProfileCategory::Interface);
 			CollectorStamps stamps(store, std::span<const Entity>(&collector, 1));
+			stamps.Marks = marks;
 			ScanSignatures(stamps, request, plan, work);
 			moving = stamps.Moving[0] != 0;
+			if (halves != nullptr) *halves = {stamps.Rest[0], stamps.FirstCanvases};
 			return stamps.Values[0];
 		}
 
-		uint64_t ScanLayoutSignature(Store &store, const CompileRequest &request) {
+		// Names the first family of rows whose stamp left the last one. Every
+		// later stamp has the earlier ones in it, so only the first is a cause.
+		// The names are as many as there are components.
+		core::Name
+		CauseOf(std::span<const detail::SignatureMark> last, std::span<const detail::SignatureMark> now) {
+			if (last.empty()) return core::Name("gui built first");
+			for (size_t index = 0; index < now.size(); index++) {
+				if (index < last.size() && last[index].Component == now[index].Component &&
+					last[index].Value == now[index].Value) {
+					continue;
+				}
+				if (!now[index].Component.IsValid()) return core::Name("gui rebuilt by the view");
+				return core::Name(
+					"gui rebuilt by " +
+					std::string(ecs::Components::Describe(now[index].Component).Name.Text())
+				);
+			}
+			// The rows repeat, so a family went away or something is moving.
+			return core::Name(now.size() < last.size() ? "gui rebuilt by removal" : "gui rebuilt by motion");
+		}
+
+		// Only a container that sorts by name reads the names of what it holds.
+		uint64_t SumLayoutNames(Store &store) {
+			uint64_t names = 0;
+			const auto add = [&](Entity container) {
+				if (container == ecs::NULL_ENTITY || SourceRow(store, container)) return;
+				store.EachChild(container, [&](Entity child) {
+					if (store.Has<Element>(child))
+						names += RowTerm(Fold(Fold(uint64_t{0}, child), store.InstanceNameOf(child)));
+				});
+			};
+			const auto child = [&](Entity layout, const auto &order) {
+				if (order.Order == SortOrder::Name) add(store.ParentOf(layout));
+			};
+			store.Each<const ListLayout>(child);
+			store.Each<const GridLayout>(child);
+			store.Each<const TableLayout>(child);
+			store.Each<const PageLayout>(child);
+			store.Each<const ElementModifiers>([&](Entity element, const ElementModifiers &own) {
+				const SortOrder order = own.Arrange == ArrangeMode::Grid ? own.Grid.Order : own.List.Order;
+				if (own.Arrange != ArrangeMode::None && order == SortOrder::Name) add(element);
+			});
+			return names;
+		}
+
+		// One step of `ScanLayoutSignature`: what its rows add up to, and `ScanPass::Written`.
+		struct LayoutStep {
+			uint64_t (*Sum)(Store &);
+			std::optional<uint64_t> (*Written)(const Store &);
+		};
+		template <class T>
+		constexpr LayoutStep LAYOUT_ROWS{SumRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+		template <class T>
+		constexpr LayoutStep LAYOUT_PARTS{SumLayoutRows<T>, WrittenOf<T, Hierarchy, PlayerGuiSource>};
+
+		constexpr LayoutStep LAYOUT_STEPS[] = {
+			{SumLayoutNames,
+			 WrittenOf<
+				 Element,
+				 InstanceName,
+				 ListLayout,
+				 GridLayout,
+				 TableLayout,
+				 PageLayout,
+				 ElementModifiers,
+				 Hierarchy,
+				 PlayerGuiSource>},
+			LAYOUT_PARTS<Element>,
+			LAYOUT_PARTS<Label>,
+			LAYOUT_ROWS<LabelPresentation>,
+			LAYOUT_ROWS<LabelShaping>,
+			LAYOUT_ROWS<LabelLocalizationArguments>,
+			LAYOUT_ROWS<LocalizationScope>,
+			LAYOUT_ROWS<BindingOutput>,
+			LAYOUT_ROWS<TextCompositionState>,
+			LAYOUT_ROWS<Scrolling>,
+			LAYOUT_ROWS<VirtualCollection>,
+			{SumLayoutAnchors, WrittenOf<VirtualAnchorState, Hierarchy, PlayerGuiSource>},
+			LAYOUT_ROWS<Layer>,
+			LAYOUT_ROWS<Surface>,
+			LAYOUT_ROWS<Billboard>,
+			LAYOUT_ROWS<Padding>,
+			LAYOUT_ROWS<ListLayout>,
+			LAYOUT_ROWS<GridLayout>,
+			LAYOUT_ROWS<TableLayout>,
+			LAYOUT_ROWS<PageLayout>,
+			LAYOUT_ROWS<PageMotion>,
+			LAYOUT_ROWS<ScrollMotion>,
+			LAYOUT_PARTS<PresentationState>,
+			LAYOUT_ROWS<AspectRatio>,
+			LAYOUT_ROWS<SizeLimits>,
+			LAYOUT_ROWS<TextSizeLimits>,
+			LAYOUT_ROWS<Scale>,
+			LAYOUT_PARTS<ElementModifiers>,
+			LAYOUT_ROWS<FlexItem>,
+		};
+
+		// What layout reads of everything but the canvases. A step of it is walked again
+		// when a row it reads was written, as in `ScanSignatures`.
+		uint64_t ScanLayoutSignature(
+			Store &store,
+			const CompileRequest &request,
+			detail::LayoutSums &kept,
+			Compiled::WorkCounters &work
+		) {
+			ENGINE_PROFILE_CAT("gui layout signature", engine::core::ProfileCategory::Interface);
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, request.Display.Width);
 			stamp = Fold(stamp, request.Display.Height);
@@ -3292,41 +3735,19 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.PluginOverlays);
 			stamp = Fold(stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : uint64_t{0});
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
-			store.Each<const Element, const InstanceName>(
-				[&](Entity entity, const Element &, const InstanceName &label) {
-					if (SourceRow(store, entity)) return;
-					stamp = Fold(stamp, entity);
-					stamp = Fold(stamp, label.Value);
+			if (kept.Store != store.Identity()) kept.Steps.clear();
+			kept.Store = store.Identity();
+			kept.Steps.resize(std::size(LAYOUT_STEPS));
+			for (size_t index = 0; index < std::size(LAYOUT_STEPS); index++) {
+				const LayoutStep &pass = LAYOUT_STEPS[index];
+				detail::LayoutSums::Step &step = kept.Steps[index];
+				const std::optional<uint64_t> written = pass.Written(store);
+				if (!written || !step.Known || step.Written != *written) {
+					step = {written.value_or(0), pass.Sum(store), written.has_value()};
+					work.LayoutPasses++;
 				}
-			);
-			stamp = FoldRows<Element>(store, stamp);
-			stamp = FoldLayoutRows(store, stamp);
-			stamp = FoldRows<LabelPresentation>(store, stamp);
-			stamp = FoldRows<LabelShaping>(store, stamp);
-			stamp = FoldRows<LabelLocalizationArguments>(store, stamp);
-			stamp = FoldRows<LocalizationScope>(store, stamp);
-			stamp = FoldRows<BindingOutput>(store, stamp);
-			stamp = FoldRows<TextCompositionState>(store, stamp);
-			stamp = FoldRows<Scrolling>(store, stamp);
-			stamp = FoldRows<VirtualCollection>(store, stamp);
-			stamp = FoldLayoutVirtualAnchorRows(store, stamp);
-			stamp = FoldRows<Layer>(store, stamp);
-			stamp = FoldRows<Surface>(store, stamp);
-			stamp = FoldRows<Billboard>(store, stamp);
-			stamp = FoldRows<Padding>(store, stamp);
-			stamp = FoldRows<ListLayout>(store, stamp);
-			stamp = FoldRows<GridLayout>(store, stamp);
-			stamp = FoldRows<TableLayout>(store, stamp);
-			stamp = FoldRows<PageLayout>(store, stamp);
-			stamp = FoldRows<PageMotion>(store, stamp);
-			stamp = FoldRows<ScrollMotion>(store, stamp);
-			stamp = FoldLayoutPresentationRows(store, stamp);
-			stamp = FoldRows<AspectRatio>(store, stamp);
-			stamp = FoldRows<SizeLimits>(store, stamp);
-			stamp = FoldRows<TextSizeLimits>(store, stamp);
-			stamp = FoldRows<Scale>(store, stamp);
-			stamp = FoldRows<ElementModifiers>(store, stamp);
-			stamp = FoldRows<FlexItem>(store, stamp);
+				stamp = Fold(stamp, step.Sum);
+			}
 			if (LayoutMoving(store)) {
 				stamp = Fold(stamp, request.Seconds);
 			}
@@ -3371,6 +3792,7 @@ namespace engine::gui {
 	bool Compiled::Rebuild(Store &store, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui compile", engine::core::ProfileCategory::Interface);
 		const auto commitDamage = [&] {
+			ENGINE_PROFILE_CAT("gui damage", engine::core::ProfileCategory::Interface);
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;
 			// With one collector the whole-world stamp already says whether it
@@ -3378,9 +3800,11 @@ namespace engine::gui {
 			// stamp folds more than the collector does, which can only damage
 			// more often - the safe direction.
 			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
-					for (DamageBaseline &region : painted) {
-						const auto at =
-							std::ranges::find(Painted, region.Collector, &PaintedCollector::Collector);
+					for (size_t index = 0; index < painted.size(); index++) {
+						DamageBaseline &region = painted[index];
+						const auto at = FindNear(Painted, index, [&](const PaintedCollector &record) {
+							return record.Collector == region.Collector;
+						});
 						region.Signature = at != Painted.end() ? at->Signature : Stamp;
 					}
 				})) {
@@ -3484,7 +3908,10 @@ namespace engine::gui {
 		// the last one.
 
 		bool moving = false;
-		const uint64_t stamp = ScanSignature(store, request, ecs::NULL_ENTITY, moving, Plan, WorkDone);
+		SignatureHalves halves;
+		Marks.clear();
+		const uint64_t stamp =
+			ScanSignature(store, request, ecs::NULL_ENTITY, moving, Plan, WorkDone, &Marks, &halves);
 
 		core::Metrics::Count("gui.compile.asked", 1.0);
 
@@ -3496,7 +3923,22 @@ namespace engine::gui {
 			return false;
 		}
 
-		const uint64_t layoutStamp = ScanLayoutSignature(store, request);
+		Cause = CauseOf(
+			Fresh ? std::span<const detail::SignatureMark>(LastMarks)
+				  : std::span<const detail::SignatureMark>{},
+			Marks
+		);
+		std::swap(LastMarks, Marks);
+		// The bar in the frame graph says what made the interface build again.
+		ENGINE_PROFILE_DYNAMIC_STABLE("gui rebuilt", Cause.Text(), engine::core::ProfileCategory::Interface);
+		ENGINE_DELTA("gui.interface.build");
+
+		// The camera flew on and nothing else happened, so only canvases are read again.
+		const bool onlyCanvases = Fresh && RestKnown && halves.Rest == Rest;
+		Rest = halves.Rest;
+		RestKnown = true;
+		if (!onlyCanvases) LayoutRest = ScanLayoutSignature(store, request, LayoutSteps, WorkDone);
+		const uint64_t layoutStamp = Fold(LayoutRest, halves.Canvases);
 
 		// --- the compile, which is what the scan exists to skip ---------------
 
@@ -3505,7 +3947,7 @@ namespace engine::gui {
 		// rebuild with `moving` set is an animation and one without it is a real
 		// change - and the two are indistinguishable from the outside.
 		core::Metrics::Count(moving ? "gui.compile.built.moving" : "gui.compile.built.changed", 1.0);
-		ENGINE_TRACE("rebuilding: signature {} -> {}, {}", Stamp, stamp, moving ? "animating" : "changed");
+		ENGINE_TRACE("{}: signature {} -> {}", Cause.Text(), Stamp, stamp);
 
 		// Which collectors have to be built again. A change usually sits in one
 		// `ScreenGui` while the others, often the larger part of the interface,
@@ -3518,19 +3960,32 @@ namespace engine::gui {
 				if (!SourceRow(store, entity)) layers.push_back(entity);
 			});
 			if (layers.size() > 1) {
+				ENGINE_PROFILE_CAT("gui collector signatures", engine::core::ProfileCategory::Interface);
+				ENGINE_DELTA("gui.collectors.sign");
 				CollectorStamps stamps(store, layers, true);
-				ScanSignatures(stamps, request, Plan, WorkDone);
+				// A layout can move collectors about in their tables, so each looks for its own.
+				for (size_t index = 0; onlyCanvases && index < layers.size(); index++) {
+					const auto held = FindNear(Painted, index, [&](const PaintedCollector &record) {
+						return record.Collector == layers[index];
+					});
+					if (held == Painted.end()) break;
+					stamps.Rest.push_back(held->Rest);
+				}
+				if (stamps.Rest.size() == layers.size()) {
+					AddCanvases(stamps);
+					WorkDone.CanvasRebuilds++;
+				} else {
+					ScanSignatures(stamps, request, Plan, WorkDone, &CollectorSteps);
+				}
 				std::vector<uint8_t> changed(layers.size());
 				for (size_t index = 0; index < layers.size(); index++) {
-					// A host resolves the canvas of a collector in the world, and
-					// layout reads it.
-					uint64_t signature = stamps.Values[index];
-					if (const SpatialCanvas *canvas = store.Get<SpatialCanvas>(layers[index])) {
-						signature = Fold(Fold(signature, canvas->Size), canvas->Visible);
-					}
-					painted.push_back({.Collector = layers[index], .Signature = signature});
-					const auto before =
-						std::ranges::find(Painted, layers[index], &PaintedCollector::Collector);
+					const uint64_t signature = stamps.Values[index];
+					painted.push_back(
+						{.Collector = layers[index], .Signature = signature, .Rest = stamps.Rest[index]}
+					);
+					const auto before = FindNear(Painted, index, [&](const PaintedCollector &record) {
+						return record.Collector == layers[index];
+					});
 					changed[index] = !Fresh || before == Painted.end() || before->Signature != signature;
 				}
 				for (size_t index = 0; index < layers.size(); index++) {
@@ -3540,6 +3995,7 @@ namespace engine::gui {
 						 outer = stamps.OuterOf(static_cast<size_t>(outer))) {
 						build = changed[static_cast<size_t>(outer)] != 0;
 					}
+					painted[index].Build = build;
 					if (build) dirty.push_back(layers[index]);
 				}
 			}
@@ -3585,108 +4041,99 @@ namespace engine::gui {
 
 		const Ids &ids = Classes();
 
-		std::vector<Entity> collectors;
-		store.Each<const Layer>([&](Entity entity, const Layer &) {
-			if (!SourceRow(store, entity)) collectors.push_back(entity);
+		// `Place` is where the store's own order has it, which is the order of `painted`.
+		struct Ordered {
+			Entity Collector;
+			int32_t DisplayOrder;
+			size_t Place;
+		};
+		std::vector<Ordered> collectors;
+		store.Each<const Layer>([&](Entity entity, const Layer &layer) {
+			if (!SourceRow(store, entity)) {
+				collectors.push_back({entity, layer.DisplayOrder, collectors.size()});
+			}
 		});
+		std::ranges::stable_sort(collectors, std::less{}, &Ordered::DisplayOrder);
 
-		std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
-			const Layer *a = store.Get<Layer>(left);
-			const Layer *b = store.Get<Layer>(right);
-			return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
-		});
-
-		for (const Entity collector : collectors) {
-			const Resolved *resolved = store.Get<Resolved>(collector);
-			if (resolved == nullptr || !resolved->Rendered) {
-				continue;
-			}
-			if (store.IsA(collector, ids.Screen) &&
-				(!ScreenGuiAllowed(store, collector, request.ScreenGuis, request.Viewer) ||
-				 (!request.PluginOverlays && IsPluginOverlay(store, collector)))) {
-				continue;
-			}
-
-			// **Hidden from one viewer and drawn for every other**, which is what
-			// makes this a compile-time decision rather than a layout one: the
-			// tree is laid out identically for everybody and only what reaches
-			// the list differs. A null `Viewer` matches no billboard, because
-			// `PlayerToHideFrom` unset is also null and "nobody" must not hide it
-			// from everybody.
-			if (const Billboard *billboard = store.Get<Billboard>(collector);
-				billboard != nullptr && request.Viewer != ecs::NULL_ENTITY &&
-				billboard->PlayerToHideFrom == request.Viewer) {
-				continue;
-			}
-			if (const CanvasTransform *transform = store.Get<CanvasTransform>(collector);
-				transform != nullptr) {
-				List.Transforms.push_back({collector, transform->Origin, transform->Scale});
-			}
-
-			const size_t first = List.Commands.size();
-
-			const auto record = std::ranges::find(painted, collector, &PaintedCollector::Collector);
-			if (record != painted.end()) {
-				record->Painted = true;
-				record->FirstCommand = first;
-				record->FirstOperation = List.Operations.size();
-				record->FirstGradient = List.Gradients.size();
-				const auto before = std::ranges::find(last, collector, &PaintedCollector::Collector);
-				if (before != last.end() && before->Painted &&
-					std::ranges::find(dirty, collector) == dirty.end()) {
-					core::FrameGraph::Count("screens kept", core::ProfileCategory::Interface, 1.0);
-					record->Elements = before->Elements;
-					record->Commands = before->Commands;
-					record->Operations = before->Operations;
-					record->Gradients = before->Gradients;
-					KeepCommands(*before, Previous, List);
-					WorkDone.CollectorsKept++;
+		{
+			ENGINE_PROFILE_CAT("gui walk", engine::core::ProfileCategory::Interface);
+			for (const auto &[collector, displayOrder, place] : collectors) {
+				const Resolved *resolved = store.Get<Resolved>(collector);
+				if (resolved == nullptr || !resolved->Rendered) {
 					continue;
 				}
-			}
-			const size_t elements = List.Elements;
-			WorkDone.CollectorsWalked++;
-
-			std::vector<Entity> roots;
-			store.EachChild(collector, [&](Entity child) {
-				if (store.IsA(child, ids.Object)) {
-					roots.push_back(child);
+				if (store.IsA(collector, ids.Screen) &&
+					(!ScreenGuiAllowed(store, collector, request.ScreenGuis, request.Viewer) ||
+					 (!request.PluginOverlays && IsPluginOverlay(store, collector)))) {
+					continue;
 				}
-			});
 
-			std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
-				const Element *a = store.Get<Element>(left);
-				const Element *b = store.Get<Element>(right);
-				return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
-			});
+				// **Hidden from one viewer and drawn for every other**, which is what
+				// makes this a compile-time decision rather than a layout one: the
+				// tree is laid out identically for everybody and only what reaches
+				// the list differs. A null `Viewer` matches no billboard, because
+				// `PlayerToHideFrom` unset is also null and "nobody" must not hide it
+				// from everybody.
+				if (const Billboard *billboard = store.Get<Billboard>(collector);
+					billboard != nullptr && request.Viewer != ecs::NULL_ENTITY &&
+					billboard->PlayerToHideFrom == request.Viewer) {
+					continue;
+				}
+				if (const CanvasTransform *transform = store.Get<CanvasTransform>(collector);
+					transform != nullptr) {
+					List.Transforms.push_back({collector, transform->Origin, transform->Scale});
+				}
 
-			for (const Entity root : roots) {
-				Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, List);
-			}
+				const size_t first = List.Commands.size();
 
-			// **`Global` is a re-sort of what `Sibling` produced**, rather than
-			// a second walk. The two behaviours differ only in whether depth
-			// beats `ZIndex`, so sorting the already-flat range by `ZIndex`
-			// alone - stably, so the tree order survives as the tiebreak - is
-			// exactly the legacy rule and costs one sort on the collectors that
-			// ask for it.
-			const Layer *layer = store.Get<Layer>(collector);
-			if (layer != nullptr && layer->Behavior == ZIndexBehavior::Global) {
-				std::stable_sort(
-					List.Commands.begin() + static_cast<std::ptrdiff_t>(first),
-					List.Commands.end(),
-					[&](const DrawCommand &left, const DrawCommand &right) {
-						const Element *a = store.Get<Element>(left.Source);
-						const Element *b = store.Get<Element>(right.Source);
-						return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+				const auto same = [wanted = collector](const PaintedCollector &candidate) {
+					return candidate.Collector == wanted;
+				};
+				const auto record = FindNear(painted, place, same);
+				if (record != painted.end()) {
+					record->Painted = true;
+					record->FirstCommand = first;
+					record->FirstOperation = List.Operations.size();
+					record->FirstGradient = List.Gradients.size();
+					const auto before = FindNear(last, place, same);
+					if (before != last.end() && before->Painted && !record->Build) {
+						core::FrameGraph::Count("screens kept", core::ProfileCategory::Interface, 1.0);
+						record->Elements = before->Elements;
+						record->Commands = before->Commands;
+						record->Operations = before->Operations;
+						record->Gradients = before->Gradients;
+						KeepCommands(*before, Previous, List);
+						WorkDone.CollectorsKept++;
+						continue;
 					}
-				);
-			}
-			if (record != painted.end()) {
-				record->Elements = List.Elements - elements;
-				record->Commands = List.Commands.size() - first;
-				record->Operations = List.Operations.size() - record->FirstOperation;
-				record->Gradients = List.Gradients.size() - record->FirstGradient;
+				}
+				const size_t elements = List.Elements;
+				WorkDone.CollectorsWalked++;
+
+				WalkCollector(store, collector, request, List);
+
+				// **`Global` is a re-sort of what `Sibling` produced**, rather than
+				// a second walk. The two behaviours differ only in whether depth
+				// beats `ZIndex`, so sorting the already-flat range by `ZIndex`
+				// alone - stably, so the tree order survives as the tiebreak - is
+				// exactly the legacy rule and costs one sort on the collectors that
+				// ask for it.
+				const Layer *layer = store.Get<Layer>(collector);
+				if (layer != nullptr && layer->Behavior == ZIndexBehavior::Global) {
+					std::stable_sort(
+						List.Commands.begin() + static_cast<std::ptrdiff_t>(first),
+						List.Commands.end(),
+						[&](const DrawCommand &left, const DrawCommand &right) {
+							return PaintOrder(store, left.Source) < PaintOrder(store, right.Source);
+						}
+					);
+				}
+				if (record != painted.end()) {
+					record->Elements = List.Elements - elements;
+					record->Commands = List.Commands.size() - first;
+					record->Operations = List.Operations.size() - record->FirstOperation;
+					record->Gradients = List.Gradients.size() - record->FirstGradient;
+				}
 			}
 		}
 		Painted = std::move(painted);
@@ -3816,8 +4263,10 @@ namespace engine::gui {
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::Interface);
+		ENGINE_DELTA("gui.collectors.build");
 		// `List` is this collector's alone now, whatever `Rebuild` left in it.
 		Painted.clear();
+		RestKnown = false;
 		detail::ArrangeNodeCanvases(store);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
@@ -3909,22 +4358,7 @@ namespace engine::gui {
 			List.Transforms.push_back({collector, transform->Origin, transform->Scale});
 		}
 
-		const Ids &ids = Classes();
-		std::vector<Entity> roots;
-		store.EachChild(collector, [&](Entity child) {
-			if (store.IsA(child, ids.Object)) {
-				roots.push_back(child);
-			}
-		});
-		std::stable_sort(roots.begin(), roots.end(), [&](Entity left, Entity right) {
-			const Element *a = store.Get<Element>(left);
-			const Element *b = store.Get<Element>(right);
-			return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
-		});
-
-		for (const Entity root : roots) {
-			Walk(store, root, collector, request, 1, Color3{1.0f, 1.0f, 1.0f}, 1.0f, List);
-		}
+		WalkCollector(store, collector, request, List);
 
 		if (const Layer *layer = store.Get<Layer>(collector);
 			layer != nullptr && layer->Behavior == ZIndexBehavior::Global) {
@@ -3932,9 +4366,7 @@ namespace engine::gui {
 				List.Commands.begin(),
 				List.Commands.end(),
 				[&](const DrawCommand &left, const DrawCommand &right) {
-					const Element *a = store.Get<Element>(left.Source);
-					const Element *b = store.Get<Element>(right.Source);
-					return (a != nullptr ? a->ZIndex : 0) < (b != nullptr ? b->ZIndex : 0);
+					return PaintOrder(store, left.Source) < PaintOrder(store, right.Source);
 				}
 			);
 		}

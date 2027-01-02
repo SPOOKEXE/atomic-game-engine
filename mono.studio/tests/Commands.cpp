@@ -12,6 +12,8 @@
 // undo the world before the edit?** Not "did undo return true", which a log that
 // did nothing at all would also manage.
 
+#include "RecordedWrite.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
@@ -21,6 +23,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -1212,15 +1215,16 @@ TEST_CASE("waypoint listeners hear each committed step once and cannot replace i
 
 		// The peer's world is its own and the sender's ids mean nothing here, so
 		// both are repointed the way a real edit stream does before applying: the
-		// world by name, and each id the command *reads* by resolving it locally.
-		// A create binds its own subject as a side effect of rebuilding.
+		// world by name, each id the command *reads* by resolving it locally, and
+		// a fresh id for the subject a create is about to make.
 		const Entity ours = peer.Workspace();
 		for (studio::Command &command : sent) {
 			command.World = peer.Scene;
-			peer.Log.Adopt(command.OldParent, peer.Scene, ours);
+			command.OldParent = peer.Log.Track(peer.Scene, ours);
+			command.Subject = peer.Log.Mint();
+			command.DocumentBindings.clear();
+			CHECK(peer.Log.ApplyForeignCommand(command));
 		}
-
-		CHECK(peer.Log.ApplyForeign(sent) == 2);
 		CHECK(peer.ChildCount(peer.Workspace()) == 4);
 
 		// **Applied and not recorded.** Ctrl+Z is a promise about what you did, and
@@ -1406,4 +1410,64 @@ TEST_CASE("world rename carries wormhole destinations through its history", "[st
 		CHECK(fixture.Worlds.NameOf(fixture.Scene) == Name("NewScene"));
 		CHECK_FALSE(fixture.Log.CanUndo());
 	}
+}
+
+TEST_CASE("undo gives back every setting a ray tracing profile replaced", "[studio][undo][raytrace]") {
+	using engine::ecs::PropertyType;
+	using engine::scene::RaytraceOptions;
+	Fixture fixture;
+	const auto lightingOf = [](const Store &store) {
+		return engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("Lighting")));
+	};
+	const auto write = [&](const char *name, const PropertyValue &value) {
+		bool changed = false;
+		const auto recording = fixture.Log.TryBeginRecording("Set");
+		REQUIRE(recording);
+		fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+			changed = studio::WriteRecorded(
+				store, fixture.Scene, lightingOf(store), name, value, "Set", fixture.Log
+			);
+		});
+		REQUIRE(fixture.Log.FinishRecording(
+			*recording, changed ? studio::FinishOperation::Commit : studio::FinishOperation::Cancel
+		));
+		return changed;
+	};
+	const auto choose = [&](const char *profile) {
+		PropertyValue value;
+		value.Type = PropertyType::Enum;
+		value.Name = Name(profile);
+		return write("RaytraceProfile", value);
+	};
+	const auto held = [&] {
+		RaytraceOptions options;
+		fixture.Worlds.Enter(fixture.Scene, [&](Store &store) {
+			if (const auto *own = store.Get<RaytraceOptions>(lightingOf(store))) options = *own;
+		});
+		return options;
+	};
+
+	REQUIRE(choose("Quality"));
+	PropertyValue bounces;
+	bounces.Type = PropertyType::Int32;
+	bounces.Int32 = 6;
+	REQUIRE(write("RaytraceBounces", bounces));
+	const RaytraceOptions custom = held();
+	// Only one setting differs here, and the old name of the profile, Custom, does not say which.
+	REQUIRE(choose("Quality"));
+	REQUIRE(choose("PathTraced"));
+	const RaytraceOptions paths = held();
+
+	REQUIRE(fixture.Log.Undo());
+	CHECK(engine::scene::RaytraceProfileOf(held()) == engine::scene::RaytraceProfile::Quality);
+	REQUIRE(fixture.Log.Undo());
+	CHECK(held() == custom);
+	REQUIRE(fixture.Log.Redo());
+	REQUIRE(fixture.Log.Redo());
+	CHECK(held() == paths);
+	// Four choices are four steps back, however many settings each of them changed.
+	for (int step = 0; step < 4; step++)
+		REQUIRE(fixture.Log.Undo());
+	CHECK(held() == RaytraceOptions{});
+	CHECK(fixture.Log.Depth() == 0);
 }

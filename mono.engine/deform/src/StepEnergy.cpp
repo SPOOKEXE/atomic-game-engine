@@ -17,8 +17,8 @@ namespace engine::deform::detail {
 		// 1 / (2 Compliance) for a link the meter counts soft at a substep
 		// whose square is `h2`, 0 for one it counts hard. A link stiffer than
 		// VBD holds softly stores only the solve's leftover error, which
-		// swings by more than the motion it would judge (U11): it is hard here
-		// under either solver.
+		// swings by more than the motion it would judge: it is hard here under
+		// either solver.
 		double Softness(const ParticleSystem &system, const Link &link, float h2) {
 			const bool soft =
 				link.Compliance > 0.0f &&
@@ -36,7 +36,7 @@ namespace engine::deform::detail {
 		}
 
 		// Zeroes the masses of the particles an anchor of strength 1 holds,
-		// and of the sleeping ones (cloth-pieces.md PS13): a sleeper keeps
+		// and of the sleeping ones: a sleeper keeps
 		// its place and its links' lengths, so it is boundary as a pin is,
 		// and a wake or a sleep between steps sets `Fresh`.
 		void Unanchored(const ParticleSystem &system, std::vector<double> &masses) {

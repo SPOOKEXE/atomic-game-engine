@@ -1,9 +1,11 @@
 #include "editable/EditablePackingProperties.hpp"
 #include "editable/SavedBlob.hpp"
+#include "editable/SharedCollision.hpp"
 
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
@@ -19,8 +21,10 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/EditableMeshMotion.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>
@@ -130,7 +134,7 @@ namespace engine::scene {
 			return signature == 0 ? 1 : signature;
 		}
 
-		bool SameGeometry(const EditableMesh &mesh, const EditableMeshGeometry &geometry) {
+		bool SameGeometry(const EditableMesh &mesh, const SharedMeshGeometry &geometry) {
 			return mesh.Positions == geometry.Positions && mesh.Normals == geometry.Normals &&
 				   mesh.UVs == geometry.UVs && mesh.Colours == geometry.Colours &&
 				   mesh.Alphas == geometry.Alphas && mesh.Indices == geometry.Indices &&
@@ -157,7 +161,7 @@ namespace engine::scene {
 		// so a consumer can patch them as it would a SetEditableVertexStream()
 		// write. Zero when anything else changed and the replacement is a
 		// rebuild.
-		uint16_t ReplacedStreams(const EditableMesh &mesh, const EditableMeshGeometry &geometry) {
+		uint16_t ReplacedStreams(const EditableMesh &mesh, const SharedMeshGeometry &geometry) {
 			if (mesh.Positions.size() != geometry.Positions.size() || !mesh.Welds.empty() ||
 				mesh.Indices != geometry.Indices || mesh.Colours != geometry.Colours ||
 				mesh.Alphas != geometry.Alphas || mesh.Joints != geometry.Joints ||
@@ -184,11 +188,6 @@ namespace engine::scene {
 
 		void ApplyPreparedEditableMesh(EditableMesh &mesh, PreparedEditableMesh &prepared) noexcept {
 			const uint16_t streams = ReplacedStreams(mesh, prepared.Geometry);
-			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector3>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector2>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<core::Color3>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<float>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<uint32_t>>);
 			mesh.Positions.swap(prepared.Geometry.Positions);
 			mesh.Normals.swap(prepared.Geometry.Normals);
 			mesh.UVs.swap(prepared.Geometry.UVs);
@@ -619,26 +618,6 @@ namespace engine::scene {
 			);
 			return found != ledger->Rows.end() && found->Instance == instance ? &*found : nullptr;
 		}
-
-		// The demand row for one mesh, or null. `demand` is sorted by instance.
-		const EditableMeshCollisionDemand *
-		DemandFor(const std::vector<EditableMeshCollisionDemand> &demand, uint64_t instance) {
-			const auto found = std::lower_bound(
-				demand.begin(),
-				demand.end(),
-				instance,
-				[](const EditableMeshCollisionDemand &row, uint64_t id) { return row.Instance < id; }
-			);
-			return found != demand.end() && found->Instance == instance ? &*found : nullptr;
-		}
-
-		core::AABB WorldBoundsOf(
-			const ecs::Store &store, ecs::Entity entity, const Transform &transform, const Collider &collider
-		) {
-			const Bounds *bounds = store.Get<Bounds>(entity);
-			const core::Vector3 half = bounds != nullptr ? bounds->HalfExtent : collider.Extent * 0.5f;
-			return core::OrientedBoxBounds(transform.Frame, half);
-		}
 	}
 
 	// Reading a name's text takes the name registry's lock, and this runs for
@@ -668,250 +647,106 @@ namespace engine::scene {
 		return parsed != NOT_EDITABLE;
 	}
 
-	void CollectEditableMeshCollisionDemand(
-		const ecs::Store &store, std::vector<EditableMeshCollisionDemand> &out
-	) {
-		out.clear();
-		auto &mutableStore = const_cast<ecs::Store &>(store);
-
-		// Contact-only colliders wait for something that moves. The margin
-		// covers more than a tick of travel at walking and falling speeds, so
-		// the shape exists before the first contact it could take part in.
-		constexpr float MOVER_MARGIN = 4.0f;
-		constexpr float MOVER_LOOKAHEAD_SECONDS = 0.25f;
-		// Past this many movers the pairwise test would cost more than the
-		// bakes it avoids, so contact-only colliders are baked up front.
-		constexpr size_t MOVER_LIMIT = 256;
-		std::vector<core::AABB> movers;
-		bool moversKnown = false;
-		bool tooManyMovers = false;
-		const auto gatherMovers = [&] {
-			moversKnown = true;
-			// A body in storage is never moved, so it is never a mover.
-			mutableStore.Query<const Collider, const Transform, const Motion>().Without<OutsideWorld>().Each(
-				[&](ecs::Entity entity,
-					const Collider &collider,
-					const Transform &transform,
-					const Motion &motion) {
-					if (tooManyMovers) return;
-					if (movers.size() == MOVER_LIMIT) {
-						tooManyMovers = true;
-						return;
-					}
-					const core::AABB box = WorldBoundsOf(store, entity, transform, collider);
-					const float reach = MOVER_MARGIN + motion.Linear.Magnitude() * MOVER_LOOKAHEAD_SECONDS;
-					const core::Vector3 margin{reach, reach, reach};
-					movers.push_back(core::AABB{box.Minimum - margin, box.Maximum + margin});
-				}
-			);
-		};
-
-		// Only colliders in Workspace demand a shape. The mesh they name may
-		// itself sit in storage; demand is keyed by the mesh instance, so it
-		// still bakes.
-		for (const ecs::Entity entity : ShapedCollidersOf(mutableStore).Editable()) {
-			const Collider &collider = *store.Get<Collider>(entity);
-			// Nothing can collide with, touch or query it.
-			if (collider.Trigger && collider.TouchDisabled && !collider.CanQuery) continue;
-			uint64_t instance = 0;
-			if (!EditableMeshInstanceOf(collider.Geometry, instance)) continue;
-			if (!collider.CanQuery && !store.Has<Motion>(entity)) {
-				const Transform *transform = store.Get<Transform>(entity);
-				if (transform == nullptr) continue;
-				if (!moversKnown) gatherMovers();
-				if (!tooManyMovers) {
-					const core::AABB box = WorldBoundsOf(store, entity, *transform, collider);
-					const bool near = std::any_of(movers.begin(), movers.end(), [&](const core::AABB &mover) {
-						return mover.Overlaps(box);
-					});
-					if (!near) continue;
-				}
-			}
-			out.push_back(
-				EditableMeshCollisionDemand{
-					instance, collider.Shape == ShapeKind::Hull, collider.Shape == ShapeKind::Compound
-				}
-			);
-		}
-		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
-			return left.Instance < right.Instance;
-		});
-		size_t unique = 0;
-		for (const EditableMeshCollisionDemand current : out) {
-			if (unique != 0 && out[unique - 1].Instance == current.Instance) {
-				out[unique - 1].Hull = out[unique - 1].Hull || current.Hull;
-				out[unique - 1].Compound = out[unique - 1].Compound || current.Compound;
-			} else {
-				out[unique++] = current;
-			}
-		}
-		out.resize(unique);
+	bool EditableMeshBaked(const ecs::Store &store, uint64_t instance, const ShapedColliders::Wish &wish) {
+		const EditableMesh *mesh = store.Get<EditableMesh>(ecs::Entity{instance});
+		const EditableMeshCollision::Baked *known =
+			FindBaked(store.Resource<EditableMeshCollision>(), instance);
+		const CollisionShapes *shapes = CollisionShapesOf(store);
+		if (mesh == nullptr || known == nullptr || known->Revision != mesh->Revision || shapes == nullptr)
+			return false;
+		const core::Name name = EditableMeshContentName(store, ecs::Entity{instance});
+		return shapes->FindMesh(name) != nullptr && (wish.Hulls == 0 || shapes->FindHull(name) != nullptr);
 	}
 
 	size_t RefreshEditableMeshCollision(ecs::Store &store, std::span<const uint64_t> deferred) {
-		// Refuse the expensive path before copying either resource. Both can hold
-		// whole terrain chunks, and copying them merely to discover that every
-		// revision is already resident made a stopped editable scene cost
-		// milliseconds on every presentation.
-		EditableMeshCollision *heldLedger = store.ResourceMutable<EditableMeshCollision>();
-		if (heldLedger != nullptr) {
-			CanonicalizeBakedRows(*heldLedger);
-		}
-		const EditableMeshCollision *heldBaked = heldLedger;
-		const CollisionShapes *heldShapes = CollisionShapesOf(store);
-		// Nothing to bake and nothing baked: worlds with no script-built
-		// geometry skip the collider walk entirely.
-		if (store.Query<const EditableMesh>().Count() == 0 &&
-			(heldBaked == nullptr || heldBaked->Rows.empty()))
+		// Worlds with no script-built geometry keep no lists for it.
+		const EditableMeshCollision *held = store.Resource<EditableMeshCollision>();
+		if (store.Query<const EditableMesh>().Count() == 0 && (held == nullptr || held->Rows.empty()))
 			return 0;
-		// Gathered once; both passes below read the same answer.
-		std::vector<EditableMeshCollisionDemand> demanded;
-		CollectEditableMeshCollisionDemand(store, demanded);
-		const auto demandOf = [&](ecs::Entity instance) { return DemandFor(demanded, instance.Id); };
-		// The steady check walks only demanded meshes, not every editable mesh
-		// in the world. A baked row whose mesh is gone or no longer demanded
-		// leaves the ledger larger than `retained`, which marks it dirty.
-		size_t retained = 0;
-		bool dirty = false;
-		for (const EditableMeshCollisionDemand &wanted : demanded) {
-			const ecs::Entity instance{wanted.Instance};
-			const EditableMesh *held = store.Alive(instance) ? store.Get<EditableMesh>(instance) : nullptr;
-			if (held == nullptr) continue;
-			const EditableMesh &mesh = *held;
-			const EditableMeshCollisionDemand *demand = &wanted;
-			const EditableMeshCollision::Baked *known = FindBaked(heldBaked, instance.Id);
-			retained += known != nullptr ? 1u : 0u;
-
-			const bool hasTriangles = !mesh.Positions.empty() && mesh.Indices.size() >= 3;
-			if (known == nullptr) {
-				// A newly created mesh is commonly incomplete for several edits.
-				// There is no resident shape to replace or remove until it has a
-				// triangle, so copying the catalogue cannot change the answer.
-				dirty = dirty || hasTriangles;
-				continue;
-			}
-			if (known->Revision != mesh.Revision) {
-				dirty = true;
-				continue;
-			}
-			const core::Name name = EditableMeshContentName(store, instance);
-			if (heldShapes == nullptr || heldShapes->FindMesh(name) == nullptr) {
-				dirty = true;
-				continue;
-			}
-			if (demand->Hull && heldShapes->FindHull(name) == nullptr) {
-				dirty = true;
-			}
-		}
-		// Count matching identities instead of all live meshes. An incomplete
-		// replacement has no shape yet, but it must not make a destroyed mesh's
-		// ledger row look retained merely because the two totals happen to match.
-		if (heldBaked != nullptr && heldBaked->Rows.size() != retained) {
-			dirty = true;
-		}
-		if (!dirty) {
-			return 0;
-		}
+		ShapedColliders &lists = ShapedCollidersMet(store);
+		// The steady state: nothing was written since the last look.
+		if (lists.Unsettled().empty()) return 0;
+		ENGINE_PROFILE_CAT("editable collision", core::ProfileCategory::Physics);
+		ENGINE_DELTA("scene.collision.editable.look");
 
 		struct CollisionBuild {
-			core::Name Name;
+			uint64_t Instance = 0;
+			uint32_t Revision = 0;
 			const EditableMesh *Source = nullptr;
 			bool WantsHull = false;
 			bool Split = false;
+			// Whether this is the first shape of the mesh here, which another world may
+			// have already. One that is edited is this world's alone from then on, and its
+			// shape is written over in place.
+			bool Arrival = false;
 			collision::TriangleMesh Mesh{};
 			collision::ConvexHull Hull{};
+			SharedCollision Shared{};
 		};
 		std::vector<CollisionBuild> builds;
+		std::vector<uint64_t> forgotten;
+		std::vector<uint64_t> unsettled;
+		if (EditableMeshCollision *ledger = store.ResourceMutable<EditableMeshCollision>())
+			CanonicalizeBakedRows(*ledger);
+		held = store.Resource<EditableMeshCollision>();
 
-		// What is in the world this call, so the sweep below can tell a mesh
-		// that was destroyed from one that simply did not change.
-		std::vector<EditableMeshCollision::Baked> seen;
-		if (heldBaked != nullptr) {
-			seen.reserve(heldBaked->Rows.size());
-		}
-
-		store.Each<const EditableMesh>([&](ecs::Entity instance, const EditableMesh &mesh) {
-			const EditableMeshCollisionDemand *demand = demandOf(instance);
-			if (demand == nullptr) {
-				return;
+		for (const uint64_t id : lists.Unsettled()) {
+			const ecs::Entity instance{id};
+			const EditableMesh *mesh = store.Alive(instance) ? store.Get<EditableMesh>(instance) : nullptr;
+			const ShapedColliders::Wish *wish = lists.WishOf(id);
+			const bool wanted = wish != nullptr && wish->Shapes != 0;
+			const EditableMeshCollision::Baked *known = FindBaked(held, id);
+			// **A mesh mid-edit registers nothing rather than an empty shape.**
+			// Vertices and no triangle yet is the ordinary state right after
+			// `Instance.new("EditableMesh")`, and a hull of three points with no soup
+			// behind it stops nothing. The next edit lists it here again.
+			const bool whole = mesh != nullptr && !mesh->Positions.empty() && mesh->Indices.size() >= 3;
+			if (!wanted || !whole) {
+				if (known != nullptr) forgotten.push_back(id);
+				// What a mesh that never becomes valid looks like: a part with no
+				// collision and nothing saying why.
+				if (wanted && mesh != nullptr)
+					ENGINE_TRACE_EVERY(
+						5.0,
+						"an editable mesh has {} position(s) and {} index/indices; no collider yet",
+						mesh->Positions.size(),
+						mesh->Indices.size()
+					);
+				continue;
 			}
-			const core::Name name = EditableMeshContentName(store, instance);
-			const EditableMeshCollision::Baked *known = FindBaked(heldBaked, instance.Id);
-
-			// The steady state: one binary revision lookup after the bounded
-			// ledger canonicalization pass, which is
-			// `EditableMeshUploader::Refresh`'s decision and its reason.
-			//
-			// **Unless a hull is wanted and is not there**, which is a part
-			// switched to `ShapeKind::Hull` after its mesh was baked. See the
-			// bake below for why a hull is not built until it is asked for.
-			if (known != nullptr && known->Revision == mesh.Revision && heldShapes != nullptr &&
-				heldShapes->FindMesh(name) != nullptr &&
-				(heldShapes->FindHull(name) != nullptr || !demand->Hull)) {
-				seen.push_back(EditableMeshCollision::Baked{instance.Id, mesh.Revision});
-				return;
+			if (EditableMeshBaked(store, id, *wish)) {
+				// `RefreshCompoundShapes` splits it after this, and a split it could not
+				// make yet is asked for again.
+				if (wish->Compounds != 0 &&
+					CollisionShapesOf(store)->FindCompound(EditableMeshContentName(store, instance)) ==
+						nullptr)
+					unsettled.push_back(id);
+				continue;
 			}
 			// Over this tick's work budget: keep what it had, under its old
-			// revision, so a later call still sees it as stale. One with no
-			// shape yet gets an empty one, because a mesh collider with no
-			// shape collides as its whole bound; it waits colliding with
-			// nothing, under a revision no mesh reaches.
-			if (std::binary_search(deferred.begin(), deferred.end(), instance.Id)) {
-				if (known != nullptr) {
-					seen.push_back(*known);
-				} else {
-					builds.push_back(CollisionBuild{.Name = name, .Source = &mesh, .Split = true});
-					seen.push_back(
-						EditableMeshCollision::Baked{instance.Id, std::numeric_limits<uint32_t>::max()}
-					);
-				}
-				return;
-			}
-
-			// **A mesh mid-edit registers nothing rather than an empty shape.**
-			// Vertices added and no triangle yet is the ordinary state right
-			// after `Instance.new("EditableMesh")`, and a hull of three points
-			// with no soup behind it is a collider that stops nothing. The
-			// revision is left unrecorded so the next call tries again.
-			if (mesh.Positions.empty() || mesh.Indices.size() < 3) {
-				// Retried every tick until it becomes valid, which is right and
-				// is also what a mesh that never becomes valid looks like: a
-				// part with no collision and nothing saying why.
-				ENGINE_TRACE_EVERY(
-					5.0,
-					"an editable mesh has {} position(s) and {} index/indices; no collider yet",
-					mesh.Positions.size(),
-					mesh.Indices.size()
-				);
-				return;
-			}
-
-			// **The soup for every demanded shape and the hull only when asked**,
-			// which is the difference between this being affordable and not.
-			// Measured with the bench preset on a terrain chunk of 4,225 points
-			// beside 2,000 resident shapes: the full refresh costs 0.885 ms. A
-			// quickhull alone cost 7.3 ms in the same terrain fixture, and a heightfield's
-			// convex hull is a dome over its summit that no collider in that
-			// scene will ever ask for. `game::AddCollisionShapes` bakes both
-			// because a delivered mesh is baked once at load; this runs on the
-			// tick a script builds geometry, and a streamed world builds one a
-			// tick for as long as somebody keeps walking.
-			//
-			// A part that is switched to `Hull` later gets one on the next
-			// refresh, because the test below is "wanted and missing" rather
-			// than "changed".
+			// revision, and look again. One with no shape yet gets an empty one,
+			// because a mesh collider with no shape collides as its whole bound; it
+			// waits colliding with nothing, under a revision no mesh reaches.
+			const bool waits = std::ranges::binary_search(deferred, id);
+			if (waits || wish->Compounds != 0) unsettled.push_back(id);
+			if (waits && known != nullptr) continue;
+			// **The soup for every wanted shape and the hull only when asked.**
+			// Measured with the bench preset on a terrain chunk of 4,225 points, a
+			// quickhull alone cost 7.3 ms, and a heightfield's convex hull is a dome
+			// over its summit that no collider in that scene will ever ask for.
+			// `game::AddCollisionShapes` bakes both because a delivered mesh is baked
+			// once at load; this runs on the tick a script builds geometry.
 			builds.push_back(
 				CollisionBuild{
-					.Name = name,
-					.Source = &mesh,
-					.WantsHull = demand->Hull,
-					.Split = EditableMeshSplitsCollision(store, instance, mesh),
-					.Mesh = {},
-					.Hull = {},
+					.Instance = id,
+					.Revision = waits ? std::numeric_limits<uint32_t>::max() : mesh->Revision,
+					.Source = mesh,
+					.WantsHull = !waits && wish->Hulls != 0,
+					.Split = waits || EditableMeshSplitsCollision(store, instance, *mesh),
+					.Arrival = known == nullptr || known->Revision == std::numeric_limits<uint32_t>::max(),
 				}
 			);
-			seen.push_back(EditableMeshCollision::Baked{instance.Id, mesh.Revision});
-		});
+		}
 
 		// The store is read-only until this fork-join finishes, so each source
 		// pointer remains valid and no world storage reaches a later tick. With
@@ -919,12 +754,19 @@ namespace engine::scene {
 		// scene; with one world, several changed meshes use the process pool.
 		if (!builds.empty()) {
 			ENGINE_PROFILE_CAT("editable collision build", core::ProfileCategory::Physics);
+			ENGINE_DELTA("scene.collision.editable.build");
 			parallel::Jobs::For(
 				builds.size(),
 				1,
 				[&builds](size_t begin, size_t end) {
 					for (size_t index = begin; index < end; index++) {
 						CollisionBuild &build = builds[index];
+						if (build.Arrival && !build.Split) {
+							build.Shared = ShareCollision(
+								build.Source->Positions, build.Source->Indices, build.WantsHull
+							);
+							continue;
+						}
 						// A split mesh collides through its cells: an empty shape.
 						if (!build.Split)
 							build.Mesh =
@@ -937,57 +779,46 @@ namespace engine::scene {
 				2
 			);
 		}
-		// **The shapes of meshes that are gone, dropped here.** A streamed
-		// world creates and destroys a mesh per chunk, and a table that only
-		// grew would hold a hull and a triangle soup for every chunk anybody
-		// ever walked past. Nothing can name them again: the content name
-		// carries the entity's generation, so even a reused id mints a new one.
-		// `Store::Each` has no ordering contract. Sort once at the owner-thread
-		// barrier, then merge the two ledgers instead of checking every old row
-		// against every live mesh. A terrain with N retained chunks used to make
-		// this housekeeping O(N squared) even when no worker had any geometry to
-		// build.
-		std::sort(seen.begin(), seen.end(), BakedBefore);
-		std::vector<core::Name> forgotten;
-		if (heldBaked != nullptr) {
-			size_t live = 0;
-			for (const EditableMeshCollision::Baked &was : heldBaked->Rows) {
-				while (live < seen.size() && seen[live].Instance < was.Instance) {
-					live++;
-				}
-				if (live == seen.size() || seen[live].Instance != was.Instance) {
-					forgotten.emplace_back("editable-mesh://" + std::to_string(was.Instance));
-				}
-			}
-		}
 
+		// Committed after every worker has joined, in place: the ECS owns the only
+		// table, and a copy of it would copy every unchanged terrain BVH.
 		const size_t changed = builds.size() + forgotten.size();
-
-		if (changed == 0) {
-			return 0;
-		}
-
-		// Commit after every worker has joined. Keeping the resident shape table
-		// in place avoids copying every unchanged terrain BVH just to replace one
-		// chunk. The ECS still owns the only table and observes the whole edit at
-		// this owner-thread barrier.
-		if (store.Resource<CollisionShapes>() == nullptr) {
-			store.SetResource(CollisionShapes{});
-		}
-		CollisionShapes *shapes = store.ResourceMutable<CollisionShapes>();
-		for (CollisionBuild &build : builds) {
-			shapes->SetMesh(build.Name, std::move(build.Mesh));
-			if (build.WantsHull) {
-				shapes->SetHull(build.Name, std::move(build.Hull));
+		if (changed != 0) {
+			if (!store.HasResource<CollisionShapes>()) store.SetResource(CollisionShapes{});
+			if (!store.HasResource<EditableMeshCollision>()) store.SetResource(EditableMeshCollision{});
+			CollisionShapes &shapes = *store.ResourceMutable<CollisionShapes>();
+			std::vector<EditableMeshCollision::Baked> &rows =
+				store.ResourceMutable<EditableMeshCollision>()->Rows;
+			const auto rowOf = [&rows](uint64_t id) {
+				return std::ranges::lower_bound(rows, id, {}, &EditableMeshCollision::Baked::Instance);
+			};
+			for (CollisionBuild &build : builds) {
+				const core::Name name = EditableMeshContentName(store, ecs::Entity{build.Instance});
+				if (build.Shared.Mesh != nullptr) {
+					shapes.SetMesh(name, std::move(build.Shared.Mesh));
+					if (build.WantsHull) shapes.SetHull(name, std::move(build.Shared.Hull));
+				} else {
+					shapes.SetMesh(name, std::move(build.Mesh));
+					if (build.WantsHull) shapes.SetHull(name, std::move(build.Hull));
+				}
+				const auto row = rowOf(build.Instance);
+				if (row != rows.end() && row->Instance == build.Instance)
+					row->Revision = build.Revision;
+				else
+					rows.insert(row, {build.Instance, build.Revision});
 			}
+			// A streamed world makes and destroys a mesh per chunk, and nothing can name
+			// one that is gone again: the name carries the entity's generation.
+			for (const uint64_t id : forgotten) {
+				shapes.Forget(core::Name("editable-mesh://" + std::to_string(id)));
+				rows.erase(rowOf(id));
+			}
+			TidySharedCollision();
 		}
-		for (const core::Name name : forgotten) {
-			shapes->Forget(name);
-		}
-
-		EditableMeshCollision baked;
-		baked.Rows = std::move(seen);
-		store.SetResource(std::move(baked));
+		const CollisionShapes *shapes = CollisionShapesOf(store);
+		store.ResourceMutable<ShapedColliders>()->Settle(
+			std::move(unsettled), shapes != nullptr ? shapes->Edition() : 0
+		);
 		return changed;
 	}
 
@@ -1020,16 +851,34 @@ namespace engine::scene {
 			return true;
 		}
 
-		// Reads `Count` values of `T` at one element of a field. The caller has
-		// already bounded the whole field. Buffers are little-endian, which is
-		// every platform this engine builds for.
-		template <class T, size_t Count>
-		std::array<T, Count>
-		ReadElement(std::span<const std::byte> bytes, const EditableBufferField &field, size_t element) {
-			std::array<T, Count> value{};
-			const size_t stride = field.Stride != 0 ? field.Stride : sizeof(T) * Count;
-			std::memcpy(value.data(), bytes.data() + field.Offset + element * stride, sizeof(T) * Count);
-			return value;
+		static_assert(
+			sizeof(core::Vector3) == 12 && sizeof(core::Vector2) == 8 && sizeof(core::Color3) == 12 &&
+			sizeof(EditableJoints) == 8 && sizeof(EditableWeights) == 16 && sizeof(EditableAttribute) == 16
+		);
+
+		// Fills `out` with one field of `count` vertices. The caller has already
+		// bounded the whole field. Buffers are little-endian, which is every
+		// platform this engine builds for. It copies through plain pointers, as a
+		// script waits for this and an unoptimized build pays for every call.
+		template <class T>
+		void ReadField(
+			std::span<const std::byte> bytes,
+			const EditableBufferField &field,
+			uint32_t count,
+			std::vector<T> &out
+		) {
+			static_assert(std::is_trivially_copyable_v<T>);
+			out.resize(count);
+			if (count == 0) return;
+			const size_t stride = field.Stride != 0 ? field.Stride : sizeof(T);
+			const std::byte *from = bytes.data() + field.Offset;
+			if (stride == sizeof(T)) {
+				std::memcpy(out.data(), from, count * sizeof(T));
+				return;
+			}
+			T *to = out.data();
+			for (uint32_t vertex = 0; vertex < count; vertex++)
+				std::memcpy(to + vertex, from + vertex * stride, sizeof(T));
 		}
 
 		// Whether a field's last element ends inside the buffer.
@@ -1084,60 +933,30 @@ namespace engine::scene {
 				return std::string(check.Name) + " reads past the end of the vertex buffer";
 
 		EditableMeshGeometry geometry;
-		const auto vector3 = [&](const EditableBufferField &field, size_t element) {
-			const auto value = ReadElement<float, 3>(vertices, field, element);
-			return core::Vector3{value[0], value[1], value[2]};
-		};
-		geometry.Positions.resize(count);
-		for (uint32_t vertex = 0; vertex < count; vertex++)
-			geometry.Positions[vertex] = vector3(layout.Position, vertex);
-		if (layout.Normal.Present) {
-			geometry.Normals.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++)
-				geometry.Normals[vertex] = vector3(layout.Normal, vertex);
-		} else {
+		ReadField(vertices, layout.Position, count, geometry.Positions);
+		if (layout.Normal.Present)
+			ReadField(vertices, layout.Normal, count, geometry.Normals);
+		else
 			geometry.Normals.assign(count, core::Vector3{0.0f, 1.0f, 0.0f});
-		}
-		if (layout.UV.Present) {
-			geometry.UVs.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++) {
-				const auto value = ReadElement<float, 2>(vertices, layout.UV, vertex);
-				geometry.UVs[vertex] = core::Vector2{value[0], value[1]};
-			}
-		} else {
+		if (layout.UV.Present)
+			ReadField(vertices, layout.UV, count, geometry.UVs);
+		else
 			geometry.UVs.assign(count, core::Vector2{});
-		}
-		if (layout.Colour.Present) {
-			geometry.Colours.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++) {
-				const auto value = ReadElement<float, 3>(vertices, layout.Colour, vertex);
-				geometry.Colours[vertex] = core::Color3{value[0], value[1], value[2]};
-			}
-		} else {
+		if (layout.Colour.Present)
+			ReadField(vertices, layout.Colour, count, geometry.Colours);
+		else
 			geometry.Colours.assign(count, core::Color3{1.0f, 1.0f, 1.0f});
-		}
-		if (layout.Alpha.Present) {
-			geometry.Alphas.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++)
-				geometry.Alphas[vertex] = ReadElement<float, 1>(vertices, layout.Alpha, vertex)[0];
-		} else {
+		if (layout.Alpha.Present)
+			ReadField(vertices, layout.Alpha, count, geometry.Alphas);
+		else
 			geometry.Alphas.assign(count, 0.0f);
-		}
 		if (layout.Joints.Present) {
-			geometry.Joints.resize(count);
-			geometry.Weights.resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++) {
-				geometry.Joints[vertex] = ReadElement<uint16_t, 4>(vertices, layout.Joints, vertex);
-				geometry.Weights[vertex] = ReadElement<float, 4>(vertices, layout.Weights, vertex);
-			}
+			ReadField(vertices, layout.Joints, count, geometry.Joints);
+			ReadField(vertices, layout.Weights, count, geometry.Weights);
 		}
-		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++) {
-			if (!layout.Attributes[channel].Present) continue;
-			geometry.Attributes[channel].resize(count);
-			for (uint32_t vertex = 0; vertex < count; vertex++)
-				geometry.Attributes[channel][vertex] =
-					ReadElement<float, 4>(vertices, layout.Attributes[channel], vertex);
-		}
+		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++)
+			if (layout.Attributes[channel].Present)
+				ReadField(vertices, layout.Attributes[channel], count, geometry.Attributes[channel]);
 
 		const size_t indexCount = indices.size() / indexBytes;
 		geometry.Indices.resize(indexCount);
@@ -1156,6 +975,30 @@ namespace engine::scene {
 
 	uint64_t EditableMeshSignature(const EditableMeshGeometry &geometry) {
 		return SignGeometry(geometry);
+	}
+
+	SharedMeshGeometry::SharedMeshGeometry(EditableMeshGeometry geometry)
+		: Positions(std::move(geometry.Positions)), Normals(std::move(geometry.Normals)),
+		  UVs(std::move(geometry.UVs)), Colours(std::move(geometry.Colours)),
+		  Alphas(std::move(geometry.Alphas)), Indices(std::move(geometry.Indices)),
+		  Joints(std::move(geometry.Joints)), Weights(std::move(geometry.Weights)) {
+		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++)
+			Attributes[channel] = std::move(geometry.Attributes[channel]);
+	}
+
+	EditableMeshGeometry SharedMeshGeometry::Take() && {
+		EditableMeshGeometry taken;
+		taken.Positions = Positions.Take();
+		taken.Normals = Normals.Take();
+		taken.UVs = UVs.Take();
+		taken.Colours = Colours.Take();
+		taken.Alphas = Alphas.Take();
+		taken.Indices = Indices.Take();
+		taken.Joints = Joints.Take();
+		taken.Weights = Weights.Take();
+		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++)
+			taken.Attributes[channel] = Attributes[channel].Take();
+		return taken;
 	}
 
 	PreparedEditableMesh PrepareEditableMesh(EditableMeshGeometry geometry) {
@@ -1177,7 +1020,7 @@ namespace engine::scene {
 		if (prepared.Valid) prepared.Valid = ValidExtras(geometry);
 
 		prepared.Signature = SignGeometry(geometry);
-		prepared.Geometry = std::move(geometry);
+		prepared.Geometry = SharedMeshGeometry(std::move(geometry));
 		return prepared;
 	}
 
@@ -1214,6 +1057,7 @@ namespace engine::scene {
 			uint64_t Signature = 0;
 			bool Changed = false;
 		};
+		if (!updates.empty()) ENGINE_DELTA("scene.meshes.edits.commit");
 		std::array<Destination, MAXIMUM_EDITABLE_MESH_BATCH> destinations{};
 		bool anyChanged = false;
 		for (size_t index = 0; index < updates.size(); ++index) {
@@ -1375,12 +1219,13 @@ namespace engine::scene {
 		// swap-and-pop, three indices at a time - the method's own header
 		// carries what this does to the last triangle's id.
 		const size_t last = triangles - 1;
+		std::vector<uint32_t> &indices = mesh->Indices.Edit();
 		if (triangle != last) {
-			mesh->Indices[triangle * 3 + 0] = mesh->Indices[last * 3 + 0];
-			mesh->Indices[triangle * 3 + 1] = mesh->Indices[last * 3 + 1];
-			mesh->Indices[triangle * 3 + 2] = mesh->Indices[last * 3 + 2];
+			indices[triangle * 3 + 0] = indices[last * 3 + 0];
+			indices[triangle * 3 + 1] = indices[last * 3 + 1];
+			indices[triangle * 3 + 2] = indices[last * 3 + 2];
 		}
-		mesh->Indices.resize(last * 3);
+		indices.resize(last * 3);
 		mesh->Signature = 0;
 		mesh->Revision++;
 		return true;
@@ -1396,7 +1241,7 @@ namespace engine::scene {
 		if (mesh->Positions[vertex] == position) {
 			return true;
 		}
-		mesh->Positions[vertex] = position;
+		mesh->Positions.Edit()[vertex] = position;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Position), vertex, vertex + 1);
@@ -1412,7 +1257,7 @@ namespace engine::scene {
 		if (mesh->Normals[vertex] == normal) {
 			return true;
 		}
-		mesh->Normals[vertex] = normal;
+		mesh->Normals.Edit()[vertex] = normal;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Normal), vertex, vertex + 1);
@@ -1427,7 +1272,7 @@ namespace engine::scene {
 		if (mesh->UVs[vertex] == uv) {
 			return true;
 		}
-		mesh->UVs[vertex] = uv;
+		mesh->UVs.Edit()[vertex] = uv;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::UV), vertex, vertex + 1);
@@ -1444,8 +1289,8 @@ namespace engine::scene {
 		if (mesh->Colours[vertex] == colour && mesh->Alphas[vertex] == alpha) {
 			return true;
 		}
-		mesh->Colours[vertex] = colour;
-		mesh->Alphas[vertex] = alpha;
+		mesh->Colours.Edit()[vertex] = colour;
+		mesh->Alphas.Edit()[vertex] = alpha;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		return true;
@@ -1494,8 +1339,8 @@ namespace engine::scene {
 			mesh->Joints.assign(mesh->Positions.size(), EditableJoints{});
 			mesh->Weights.assign(mesh->Positions.size(), EditableWeights{});
 		}
-		mesh->Joints[vertex] = slots;
-		mesh->Weights[vertex] = amounts;
+		mesh->Joints.Edit()[vertex] = slots;
+		mesh->Weights.Edit()[vertex] = amounts;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		return true;
@@ -1516,7 +1361,7 @@ namespace engine::scene {
 		auto &values = mesh->Attributes[channel];
 		const bool carried = !values.empty();
 		if (!carried) values.assign(mesh->Positions.size(), EditableAttribute{});
-		values[vertex] = value;
+		values.Edit()[vertex] = value;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		// A new channel changes what the mesh carries, which no patch describes.
@@ -1535,7 +1380,7 @@ namespace engine::scene {
 	}
 
 	bool SetEditableMeshPacking(ecs::Store &store, ecs::Entity instance, const EditablePacking &packing) {
-		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
+		EditableMesh *mesh = store.GetMutableImmediate<EditableMesh>(instance);
 		constexpr uint8_t attributes = static_cast<uint8_t>(EditablePackingAttribute::Position) |
 									   static_cast<uint8_t>(EditablePackingAttribute::Normal) |
 									   static_cast<uint8_t>(EditablePackingAttribute::UV) |
@@ -1622,7 +1467,8 @@ namespace engine::scene {
 			if (same) return true;
 			EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
 			core::Vector3 *to =
-				(stream == EditableVertexStream::Position ? mesh->Positions : mesh->Normals).data() + first;
+				(stream == EditableVertexStream::Position ? mesh->Positions : mesh->Normals).Edit().data() +
+				first;
 			for (size_t record = 0; record < written; record++) {
 				to[record].X = in[record * 3];
 				to[record].Y = in[record * 3 + 1];
@@ -1672,28 +1518,29 @@ namespace engine::scene {
 			const size_t vertex = first + record;
 			switch (stream) {
 			case EditableVertexStream::UV:
-				mesh->UVs[vertex] = core::Vector2{floats[record * 2], floats[record * 2 + 1]};
+				mesh->UVs.Edit()[vertex] = core::Vector2{floats[record * 2], floats[record * 2 + 1]};
 				break;
 			case EditableVertexStream::Colour: {
 				const EditableAttribute value = float4(record);
-				mesh->Colours[vertex] = core::Color3{value[0], value[1], value[2]};
-				mesh->Alphas[vertex] = value[3];
+				mesh->Colours.Edit()[vertex] = core::Color3{value[0], value[1], value[2]};
+				mesh->Alphas.Edit()[vertex] = value[3];
 				break;
 			}
 			case EditableVertexStream::Weld:
 				if (mesh->Welds.empty()) {
-					mesh->Welds.resize(vertices);
+					std::vector<uint32_t> own(vertices);
 					for (size_t index = 0; index < vertices; index++)
-						mesh->Welds[index] = static_cast<uint32_t>(index);
+						own[index] = static_cast<uint32_t>(index);
+					mesh->Welds = std::move(own);
 				}
-				mesh->Welds[vertex] = welds[record];
+				mesh->Welds.Edit()[vertex] = welds[record];
 				break;
 			default:
 				if (mesh->Attributes[channel].empty()) {
 					mesh->Attributes[channel].assign(vertices, EditableAttribute{});
 					patch = false;
 				}
-				mesh->Attributes[channel][vertex] = float4(record);
+				mesh->Attributes[channel].Edit()[vertex] = float4(record);
 				break;
 			}
 		}
@@ -1707,6 +1554,58 @@ namespace engine::scene {
 		return true;
 	}
 
+	namespace {
+		// Writes into `normals`, which holds the current normals of the vertices
+		// from `first`, what the triangles give them.
+		//
+		// @return Whether any differs.
+		bool TurnNormals(
+			std::span<const core::Vector3> positions,
+			std::span<const uint32_t> indices,
+			std::span<const uint32_t> welds,
+			uint32_t first,
+			std::span<core::Vector3> normals
+		) {
+			const size_t written = normals.size();
+			// Triangles at the end that touch none of the range add nothing to it.
+			size_t used = indices.size();
+			const uint32_t *index = indices.data();
+			const auto outside = [&](uint32_t vertex) { return vertex < first || vertex >= first + written; };
+			while (welds.empty() && used >= 3 && outside(index[used - 1]) && outside(index[used - 2]) &&
+				   outside(index[used - 3]))
+				used -= 3;
+			const std::vector<core::Vector3> sums =
+				core::math::mesh::NormalSums(positions, indices.first(used), welds);
+
+			// Raw pointers and plain floats: a drawn cloth recalculates its sheet
+			// every step, and on `dev` the calls per vertex were most of it.
+			bool changed = false;
+			const core::Vector3 *summed = sums.data();
+			const uint32_t *weld = welds.empty() ? nullptr : welds.data();
+			core::Vector3 *out = normals.data();
+			for (size_t record = 0; record < written; record++) {
+				const uint32_t vertex = static_cast<uint32_t>(first + record);
+				const core::Vector3 &sum = summed[weld != nullptr ? weld[vertex] : vertex];
+				const float length = std::sqrt(sum.X * sum.X + sum.Y * sum.Y + sum.Z * sum.Z);
+				if (!(length > 0.0f) || !std::isfinite(length)) continue;
+				const float x = sum.X / length, y = sum.Y / length, z = sum.Z / length;
+				core::Vector3 &normal = out[record];
+				if (normal.X == x && normal.Y == y && normal.Z == z) continue;
+				normal.X = x;
+				normal.Y = y;
+				normal.Z = z;
+				changed = true;
+			}
+			return changed;
+		}
+
+		// The welds of a mesh that has one for each vertex, else none.
+		std::span<const uint32_t> WholeWelds(const core::SharedArray<uint32_t> &welds, size_t vertices) {
+			return welds.size() == vertices ? std::span<const uint32_t>(welds.Read())
+											: std::span<const uint32_t>();
+		}
+	}
+
 	bool RecalculateEditableMeshNormals(
 		ecs::Store &store, ecs::Entity instance, uint32_t first, std::optional<uint32_t> count
 	) {
@@ -1718,45 +1617,20 @@ namespace engine::scene {
 		if (written > vertices - first) return false;
 		if (written == 0) return true;
 
-		const bool welded = held->Welds.size() == vertices;
-		// Triangles at the end that touch none of the range add nothing to it.
-		size_t used = held->Indices.size();
-		const auto outside = [&](uint32_t vertex) { return vertex < first || vertex >= first + written; };
-		while (!welded && used >= 3 && outside(held->Indices[used - 1]) && outside(held->Indices[used - 2]) &&
-			   outside(held->Indices[used - 3]))
-			used -= 3;
-		const std::vector<core::Vector3> sums = core::math::mesh::NormalSums(
-			held->Positions,
-			std::span(held->Indices).first(used),
-			welded ? std::span<const uint32_t>(held->Welds) : std::span<const uint32_t>{}
-		);
-
 		std::vector<core::Vector3> normals(
 			held->Normals.begin() + first, held->Normals.begin() + first + written
 		);
-		// Raw pointers and plain floats: a drawn cloth recalculates its sheet
-		// every step, and on `dev` the calls per vertex were most of it.
-		bool changed = false;
-		const core::Vector3 *summed = sums.data();
-		const uint32_t *welds = welded ? held->Welds.data() : nullptr;
-		core::Vector3 *out = normals.data();
-		for (size_t record = 0; record < written; record++) {
-			const uint32_t vertex = static_cast<uint32_t>(first + record);
-			const core::Vector3 &sum = summed[welds != nullptr ? welds[vertex] : vertex];
-			const float length = std::sqrt(sum.X * sum.X + sum.Y * sum.Y + sum.Z * sum.Z);
-			if (!(length > 0.0f) || !std::isfinite(length)) continue;
-			const float x = sum.X / length, y = sum.Y / length, z = sum.Z / length;
-			core::Vector3 &normal = out[record];
-			if (normal.X == x && normal.Y == y && normal.Z == z) continue;
-			normal.X = x;
-			normal.Y = y;
-			normal.Z = z;
-			changed = true;
-		}
-		if (!changed) return true;
+		if (!TurnNormals(
+				held->Positions.Read(),
+				held->Indices.Read(),
+				WholeWelds(held->Welds, vertices),
+				first,
+				normals
+			))
+			return true;
 
 		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
-		std::copy(normals.begin(), normals.end(), mesh->Normals.begin() + first);
+		std::copy(normals.begin(), normals.end(), mesh->Normals.Edit().begin() + first);
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(
@@ -1765,6 +1639,71 @@ namespace engine::scene {
 			first,
 			static_cast<uint32_t>(first + written)
 		);
+		return true;
+	}
+
+	bool BeginEditableMeshMotion(const ecs::Store &store, ecs::Entity instance, EditableMeshMotion &motion) {
+		motion = {};
+		const EditableMesh *held = store.Get<EditableMesh>(instance);
+		if (held == nullptr) return false;
+		motion.OldPositions = held->Positions;
+		motion.OldNormals = held->Normals;
+		motion.Indices = held->Indices;
+		motion.Welds = held->Welds;
+		motion.Revision = held->Revision;
+		return true;
+	}
+
+	bool WorkEditableMeshMotion(
+		EditableMeshMotion &motion, std::vector<core::Vector3> positions, uint32_t turned
+	) {
+		const size_t vertices = motion.OldPositions.size();
+		if (positions.size() != vertices || motion.OldNormals.size() != vertices || turned > vertices)
+			return false;
+		const core::Vector3 *in = positions.data(), *was = motion.OldPositions.data();
+		bool moves = false;
+		for (size_t vertex = 0; vertex < vertices; vertex++) {
+			const core::Vector3 &p = in[vertex];
+			if (!std::isfinite(p.X) || !std::isfinite(p.Y) || !std::isfinite(p.Z)) return false;
+			moves = moves || !(was[vertex].X == p.X && was[vertex].Y == p.Y && was[vertex].Z == p.Z);
+		}
+		motion.Moves = moves;
+		motion.Normals = motion.OldNormals.Read();
+		motion.Turned = turned;
+		motion.Turns = turned != 0 && TurnNormals(
+										  positions,
+										  motion.Indices.Read(),
+										  WholeWelds(motion.Welds, vertices),
+										  0,
+										  std::span(motion.Normals).first(turned)
+									  );
+		motion.Positions = std::move(positions);
+		motion.Worked = true;
+		return true;
+	}
+
+	bool CommitEditableMeshMotion(ecs::Store &store, ecs::Entity instance, EditableMeshMotion &motion) {
+		if (!motion.Worked) return false;
+		const EditableMesh *held = store.Get<EditableMesh>(instance);
+		// The arrays too: another mesh in this one's place may count the same.
+		if (held == nullptr || held->Revision != motion.Revision ||
+			!held->Positions.SharesWith(motion.OldPositions) || !held->Normals.SharesWith(motion.OldNormals))
+			return false;
+		motion.Worked = false;
+		if (!motion.Moves && !motion.Turns) return true;
+		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
+		mesh->Signature = 0;
+		if (motion.Moves) {
+			const uint32_t end = static_cast<uint32_t>(motion.Positions.size());
+			mesh->Positions = std::move(motion.Positions);
+			mesh->Revision++;
+			NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Position), 0, end);
+		}
+		if (motion.Turns) {
+			mesh->Normals = std::move(motion.Normals);
+			mesh->Revision++;
+			NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Normal), 0, motion.Turned);
+		}
 		return true;
 	}
 
@@ -1805,9 +1744,9 @@ namespace engine::scene {
 				   left.TouchDisabled == right.TouchDisabled;
 		}
 
-		// Cuts `mesh` into cells by triangle centre. Each keeps only the
+		// Cuts `mesh`, placed by `fit`, into cells by triangle centre. Each keeps only the
 		// vertices it uses; a triangle wider than a cell stays whole in one.
-		std::vector<CutCell> CutCells(const EditableMesh &mesh) {
+		std::vector<CutCell> CutCells(const EditableMesh &mesh, const MeshFit &fit) {
 			struct Key {
 				int32_t X, Y, Z;
 				bool operator==(const Key &) const = default;
@@ -1830,7 +1769,8 @@ namespace engine::scene {
 							   c = mesh.Indices[first + 2];
 				if (a >= mesh.Positions.size() || b >= mesh.Positions.size() || c >= mesh.Positions.size())
 					continue;
-				const core::Vector3 sum = mesh.Positions[a] + mesh.Positions[b] + mesh.Positions[c];
+				const core::Vector3 sum = fit.Place(mesh.Positions[a]) + fit.Place(mesh.Positions[b]) +
+										  fit.Place(mesh.Positions[c]);
 				const auto [found, added] =
 					cellOf.try_emplace(Key{at(sum.X), at(sum.Y), at(sum.Z)}, cells.size());
 				if (added) {
@@ -1843,7 +1783,7 @@ namespace engine::scene {
 				for (const uint32_t source : {a, b, c}) {
 					const auto [slot, fresh] =
 						map.try_emplace(source, static_cast<uint32_t>(cell.Positions.size()));
-					if (fresh) cell.Positions.push_back(mesh.Positions[source]);
+					if (fresh) cell.Positions.push_back(fit.Place(mesh.Positions[source]));
 					cell.Indices.push_back(slot->second);
 				}
 			}
@@ -1862,7 +1802,7 @@ namespace engine::scene {
 					};
 				}
 				const core::Vector3 centre = (low + high) * 0.5f;
-				for (core::Vector3 &position : cell.Positions)
+				for (core::Vector3 &position : cell.Positions.Edit())
 					position = position - centre;
 				// Flat cells have no thickness on one axis; a bound needs some.
 				const core::Vector3 half = (high - low) * 0.5f;
@@ -1888,9 +1828,21 @@ namespace engine::scene {
 
 	bool SyncSplitCollision(ecs::Store &store) {
 		// Most worlds have no editable mesh and no cell; neither walk runs.
-		if (store.Query<const EditableMesh>().Count() == 0 &&
-			store.Query<const SplitCollisionCell>().Count() == 0)
-			return false;
+		const size_t standing = store.Query<const SplitCollisionCell>().Count();
+		if (store.Query<const EditableMesh>().Count() == 0 && standing == 0) return false;
+		const ShapedColliders &lists = ShapedCollidersOf(store);
+		if (lists.Cut().empty() && standing == 0) return false;
+		// Where the owners stand and how they draw their mesh. Zero is a component
+		// nobody observes, whose writes are not known.
+		const std::array versions{
+			store.ComponentChangeVersion<Transform>(),
+			store.ComponentChangeVersion<Visual>(),
+			store.ComponentChangeVersion<Bounds>(),
+			store.ComponentChangeVersion<EditableMeshFit>(),
+		};
+		if (!lists.CutsMoved(versions)) return false;
+		const std::vector<ecs::Entity> owners(lists.Cut().begin(), lists.Cut().end());
+		store.ResourceMutable<ShapedColliders>()->CutsLookedAt(versions);
 
 		// The cells there are now, by owner.
 		std::unordered_map<uint64_t, std::vector<ecs::Entity>> cellsOf;
@@ -1902,11 +1854,12 @@ namespace engine::scene {
 		struct Cut {
 			ecs::Entity Owner;
 			ecs::Entity Source;
+			MeshFit Fit;
 		};
 		std::vector<Cut> cuts;
 		// An owner in storage wants no cells, so any it had are dropped and are
 		// cut again when it returns to Workspace.
-		for (const ecs::Entity owner : ShapedCollidersOf(store).Editable()) {
+		for (const ecs::Entity owner : owners) {
 			const Collider collider = *store.Get<Collider>(owner);
 			if (collider.Shape != ShapeKind::Mesh || store.Has<SplitCollisionCell>(owner)) continue;
 			uint64_t instance = 0;
@@ -1918,13 +1871,17 @@ namespace engine::scene {
 			const bool wanted = mesh != nullptr && transform != nullptr && !store.Has<Motion>(owner) &&
 								EditableMeshSplitsCollision(store, source, *mesh);
 			if (!wanted) continue;
+			const MeshFit fit = DrawnFitOf(store, owner);
+			// Read again: the call above may have added a resource.
+			mesh = store.Get<EditableMesh>(source);
+			transform = store.Get<Transform>(owner);
 			bool current = held != cellsOf.end() && !held->second.empty();
 			if (current) {
 				const SplitCollisionCell *row = store.Get<SplitCollisionCell>(held->second.front());
-				current = row->Source == source && row->Revision == mesh->Revision;
+				current = row->Source == source && row->Revision == mesh->Revision && row->Fit == fit;
 			}
 			if (!current) {
-				cuts.push_back(Cut{owner, source});
+				cuts.push_back(Cut{owner, source, fit});
 				continue;
 			}
 			// Follow the owner. Written only when different, so a still world
@@ -1957,14 +1914,14 @@ namespace engine::scene {
 		for (const Cut &cut : cuts) {
 			const EditableMesh &mesh = *store.Get<EditableMesh>(cut.Source);
 			const uint32_t revision = mesh.Revision;
-			std::vector<CutCell> cells = CutCells(mesh);
+			std::vector<CutCell> cells = CutCells(mesh, cut.Fit);
 			for (CutCell &piece : cells) {
 				// Reads before `Create`, which may move the columns they live in.
 				const Transform transform = *store.Get<Transform>(cut.Owner);
 				const Collider collider = *store.Get<Collider>(cut.Owner);
 				const ecs::Entity cell = store.CreatePredicted();
 				store.Set(cell, std::move(piece.Mesh));
-				store.Set(cell, SplitCollisionCell{cut.Owner, cut.Source, revision, piece.Centre});
+				store.Set(cell, SplitCollisionCell{cut.Owner, cut.Source, revision, cut.Fit, piece.Centre});
 				store.Set(cell, CellTransform(transform, piece.Centre));
 				store.Set(cell, CellCollider(collider, EditableMeshContentName(store, cell), piece.Extent));
 			}

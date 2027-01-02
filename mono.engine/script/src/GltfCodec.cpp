@@ -45,6 +45,30 @@ namespace engine::script::gltf {
 			return value->Number;
 		}
 
+		// A whole number a file gives as an index, an offset or a length, up to
+		// the four gigabytes a `.glb` can hold. Anything else is refused before it
+		// reaches a size, so no bounds check can wrap.
+		std::optional<size_t> WholeOf(const ScriptValue *value) {
+			const auto number = NumberOf(value);
+			if (!number || !(*number >= 0 && *number <= double(std::numeric_limits<uint32_t>::max())) ||
+				*number != std::floor(*number))
+				return std::nullopt;
+			return size_t(*number);
+		}
+
+		// `WholeOf`, with `absent` where the file leaves the field out.
+		std::optional<size_t> WholeOr(const ScriptValue *value, size_t absent) {
+			return value == nullptr ? std::optional(absent) : WholeOf(value);
+		}
+
+		// The most numbers and name bytes one file may decode to, as every
+		// primitive counts them. A file may name one accessor any number of
+		// times, so its own size bounds nothing.
+		constexpr size_t MAXIMUM_DECODED_VALUES = size_t(16) << 20;
+
+		// The most parent links followed to place a skin's joints.
+		constexpr size_t MAXIMUM_JOINT_STEPS = size_t(1) << 20;
+
 		std::string TextOf(const ScriptValue *value) {
 			return value != nullptr && value->Tag == ValueTag::String ? value->Text : std::string();
 		}
@@ -642,45 +666,55 @@ namespace engine::script::gltf {
 			failure = "sparse accessors are not read";
 			return false;
 		}
-		const int componentType = int(NumberOf(Find(*accessor, "componentType")).value_or(0));
+		const int componentType = int(WholeOf(Find(*accessor, "componentType")).value_or(0));
 		const size_t width = WidthOf(componentType);
 		const size_t components = ComponentsOf(TextOf(Find(*accessor, "type")));
-		const double count = NumberOf(Find(*accessor, "count")).value_or(-1);
-		if (width == 0 || components == 0 || !(count >= 0) || count != std::floor(count)) {
+		const auto counted = WholeOf(Find(*accessor, "count"));
+		if (width == 0 || components == 0) {
 			failure = "accessor " + std::to_string(index) + " has an unknown type";
 			return false;
 		}
 		// Every element of a stored accessor costs at least one byte of the
 		// binary chunk, so a count past it is refused before anything is
 		// allocated for it.
-		if (count > double(parts.Binary.size())) {
+		if (!counted || *counted > parts.Binary.size()) {
 			failure = "accessor " + std::to_string(index) + " counts more elements than the file holds";
+			return false;
+		}
+		const size_t count = *counted;
+		if (count > MAXIMUM_DECODED_VALUES / components) {
+			failure = "accessor " + std::to_string(index) + " decodes to more than 16777216 numbers";
 			return false;
 		}
 		const bool normalized = [&] {
 			const ScriptValue *flag = Find(*accessor, "normalized");
 			return flag && flag->Tag == ValueTag::True;
 		}();
-		std::vector<double> values(size_t(count) * components, 0.0);
-		const auto bufferView = NumberOf(Find(*accessor, "bufferView"));
-		if (bufferView) {
-			const ScriptValue *view = Item(Find(parts.Document, "bufferViews"), size_t(*bufferView));
+		std::vector<double> values(count * components, 0.0);
+		if (const ScriptValue *bufferView = Find(*accessor, "bufferView")) {
+			const auto viewIndex = WholeOf(bufferView);
+			const ScriptValue *view =
+				viewIndex ? Item(Find(parts.Document, "bufferViews"), *viewIndex) : nullptr;
 			if (view == nullptr || NumberOf(Find(*view, "buffer")).value_or(0) != 0) {
 				failure = "accessor " + std::to_string(index) + " reads a buffer other than the binary chunk";
 				return false;
 			}
-			const size_t viewOffset = size_t(NumberOf(Find(*view, "byteOffset")).value_or(0));
-			const size_t viewLength = size_t(NumberOf(Find(*view, "byteLength")).value_or(0));
-			const size_t offset = size_t(NumberOf(Find(*accessor, "byteOffset")).value_or(0));
+			// Each is at most four gigabytes and `count` is at most the file's
+			// bytes, so none of the sums below can wrap.
 			const size_t element = width * components;
-			const size_t stride = size_t(NumberOf(Find(*view, "byteStride")).value_or(double(element)));
-			if (size_t(count) > 0 && (viewOffset + viewLength > parts.Binary.size() ||
-									  offset + stride * (size_t(count) - 1) + element > viewLength)) {
+			const auto viewOffset = WholeOr(Find(*view, "byteOffset"), 0);
+			const auto viewLength = WholeOr(Find(*view, "byteLength"), 0);
+			const auto accessorOffset = WholeOr(Find(*accessor, "byteOffset"), 0);
+			const auto viewStride = WholeOr(Find(*view, "byteStride"), element);
+			if (!viewOffset || !viewLength || !accessorOffset || !viewStride ||
+				(count > 0 && (*viewOffset + *viewLength > parts.Binary.size() ||
+							   *accessorOffset + *viewStride * (count - 1) + element > *viewLength))) {
 				failure = "accessor " + std::to_string(index) + " runs past its buffer view";
 				return false;
 			}
-			const std::byte *base = parts.Binary.data() + viewOffset + offset;
-			for (size_t i = 0; i < size_t(count); ++i) {
+			const size_t stride = *viewStride;
+			const std::byte *base = parts.Binary.data() + *viewOffset + *accessorOffset;
+			for (size_t i = 0; i < count; ++i) {
 				for (size_t c = 0; c < components; ++c) {
 					const std::byte *at = base + i * stride + c * width;
 					double v = 0;
@@ -737,13 +771,27 @@ namespace engine::script::gltf {
 		const ScriptValue &document = parts.Document;
 		const ScriptValue *nodes = Find(document, "nodes");
 		std::vector<double> values;
+		size_t left = MAXIMUM_DECODED_VALUES;
+		// Takes `amount` numbers or name bytes from what the file may still decode to.
+		auto charge = [&](size_t amount) {
+			if (amount > left) {
+				failure = "the scene decodes to more than 16777216 numbers";
+				return false;
+			}
+			left -= amount;
+			return true;
+		};
 		auto read = [&](const ScriptValue *index, std::vector<double> &into) {
-			const auto at = NumberOf(index);
-			if (!at) {
+			if (!NumberOf(index)) {
 				into.clear();
 				return true;
 			}
-			return ReadAccessor(parts, size_t(*at), into, failure);
+			const auto at = WholeOf(index);
+			if (!at) {
+				failure = "an accessor index is not a whole number";
+				return false;
+			}
+			return ReadAccessor(parts, *at, into, failure) && charge(into.size());
 		};
 		auto unscaled = [&](std::vector<double> &into) {
 			for (double &v : into)
@@ -772,7 +820,7 @@ namespace engine::script::gltf {
 				std::vector<double> children;
 				if (Numbers(Find(nodes->Items[n], "children"), children))
 					for (double child : children)
-						if (child >= 0 && size_t(child) < parentNode.size())
+						if (child >= 0 && child < double(parentNode.size()))
 							parentNode[size_t(child)] = int(n);
 			}
 			std::vector<int> nodeJoint(nodeCount, -1);
@@ -832,10 +880,15 @@ namespace engine::script::gltf {
 			if (!read(Find(*skin, "inverseBindMatrices"), inverse)) return false;
 			std::vector<int> parentJoint(skinJoints.size(), -1);
 			std::vector<core::CFrame> worlds(skinJoints.size());
+			size_t climbed = 0;
 			for (size_t j = 0; j < skinJoints.size(); ++j) {
 				glm::mat4 transform = local(skinJoints[j]);
 				int walk = parentNode[skinJoints[j]];
 				for (size_t steps = 0; walk >= 0 && steps < nodeCount; ++steps) {
+					if (++climbed > MAXIMUM_JOINT_STEPS) {
+						failure = "the skin's joints sit too deep in the node tree";
+						return false;
+					}
 					if (parentJoint[j] < 0 && nodeJoint[size_t(walk)] >= 0)
 						parentJoint[j] = nodeJoint[size_t(walk)];
 					transform = local(size_t(walk)) * transform;
@@ -892,6 +945,7 @@ namespace engine::script::gltf {
 					ScriptValue entry(ValueTag::Map);
 					std::string name = TextOf(Find(mesh, "name"));
 					if (primitiveCount > 1) name += "." + std::to_string(p);
+					if (!charge(name.size())) return false;
 					Set(entry, "Name", Text(name));
 					if (!read(Find(*attributes, "POSITION"), values)) return false;
 					unscaled(values);
@@ -912,6 +966,7 @@ namespace engine::script::gltf {
 					}
 					if (!read(Find(primitive, "indices"), values)) return false;
 					if (values.empty()) {
+						if (!charge(n)) return false;
 						values.resize(n);
 						for (size_t i = 0; i < n; ++i)
 							values[i] = double(i);
@@ -925,11 +980,15 @@ namespace engine::script::gltf {
 						for (size_t t = 0; t < targets->Items.size(); ++t) {
 							if (!read(Find(targets->Items[t], "POSITION"), values)) return false;
 							unscaled(values);
-							if (values.empty()) values.assign(n * 3, 0.0);
+							if (values.empty()) {
+								if (!charge(n * 3)) return false;
+								values.assign(n * 3, 0.0);
+							}
+							const std::string targetName =
+								t < targetNames.size() ? targetNames[t] : "target" + std::to_string(t);
+							if (!charge(targetName.size())) return false;
 							ScriptValue morph(ValueTag::Map);
-							Set(morph,
-								"Name",
-								Text(t < targetNames.size() ? targetNames[t] : "target" + std::to_string(t)));
+							Set(morph, "Name", Text(targetName));
 							Set(morph, "Positions", Array(values));
 							morphs.Items.push_back(std::move(morph));
 						}
@@ -945,10 +1004,10 @@ namespace engine::script::gltf {
 			const ScriptValue *textures = Find(document, "textures");
 			const ScriptValue *images = Find(document, "images");
 			auto uriOf = [&](const ScriptValue *info) -> std::string {
-				const auto index = info ? NumberOf(Find(*info, "index")) : std::nullopt;
-				const ScriptValue *texture = index ? Item(textures, size_t(*index)) : nullptr;
-				const auto source = texture ? NumberOf(Find(*texture, "source")) : std::nullopt;
-				const ScriptValue *image = source ? Item(images, size_t(*source)) : nullptr;
+				const auto index = info ? WholeOf(Find(*info, "index")) : std::nullopt;
+				const ScriptValue *texture = index ? Item(textures, *index) : nullptr;
+				const auto source = texture ? WholeOf(Find(*texture, "source")) : std::nullopt;
+				const ScriptValue *image = source ? Item(images, *source) : nullptr;
 				return image ? TextOf(Find(*image, "uri")) : std::string();
 			};
 			ScriptValue materials(ValueTag::Array);
@@ -969,10 +1028,14 @@ namespace engine::script::gltf {
 					Set(entry, "BaseColorFactor", std::move(colour));
 				}
 				if (const std::string uri = uriOf(pbr ? Find(*pbr, "baseColorTexture") : nullptr);
-					!uri.empty())
+					!uri.empty()) {
+					if (!charge(uri.size())) return false;
 					Set(entry, "BaseColor", Text(uri));
-				if (const std::string uri = uriOf(Find(material, "normalTexture")); !uri.empty())
+				}
+				if (const std::string uri = uriOf(Find(material, "normalTexture")); !uri.empty()) {
+					if (!charge(uri.size())) return false;
 					Set(entry, "Normal", Text(uri));
+				}
 				materials.Items.push_back(std::move(entry));
 			}
 			Set(result, "Materials", std::move(materials));

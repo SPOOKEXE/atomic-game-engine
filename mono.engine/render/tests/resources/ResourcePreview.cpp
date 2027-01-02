@@ -12,21 +12,21 @@ using engine::render::ResourcePreviewSlots;
 
 TEST_CASE("a preview route includes its pipeline resource and viewport", "[render][preview]") {
 	const ResourcePreviewRoute wanted{
-		engine::core::Name("Default PBR#7"), engine::core::Name("tonemapped"), 2
+		engine::core::Name("DefaultPBR#7"), engine::core::Name("tonemapped"), 2
 	};
 	CHECK(
 		wanted ==
-		ResourcePreviewRoute{engine::core::Name("Default PBR#7"), engine::core::Name("tonemapped"), 2}
+		ResourcePreviewRoute{engine::core::Name("DefaultPBR#7"), engine::core::Name("tonemapped"), 2}
 	);
 	CHECK_FALSE(
 		wanted == ResourcePreviewRoute{engine::core::Name("Thermal#7"), engine::core::Name("tonemapped"), 2}
 	);
 	CHECK_FALSE(
-		wanted == ResourcePreviewRoute{engine::core::Name("Default PBR#7"), engine::core::Name("depth"), 2}
+		wanted == ResourcePreviewRoute{engine::core::Name("DefaultPBR#7"), engine::core::Name("depth"), 2}
 	);
 	CHECK_FALSE(
 		wanted ==
-		ResourcePreviewRoute{engine::core::Name("Default PBR#7"), engine::core::Name("tonemapped"), 1}
+		ResourcePreviewRoute{engine::core::Name("DefaultPBR#7"), engine::core::Name("tonemapped"), 1}
 	);
 }
 
@@ -71,10 +71,10 @@ TEST_CASE("image preview uniforms distinguish channels from spectrum reversal", 
 	const auto ordinary = ImageMode(false, false);
 	CHECK(ordinary.SingleChannel == 0.0f);
 	CHECK(ordinary.ReverseSpectrum == 0.0f);
+	CHECK(ordinary.DepthShare == 0.0f);
 
-	const auto reversedDepth = ImageMode(true, true);
+	const auto reversedDepth = ImageMode(true, true, 0.001f);
 	CHECK(reversedDepth.SingleChannel == 1.0f);
 	CHECK(reversedDepth.ReverseSpectrum == 1.0f);
-	CHECK(reversedDepth.Reserved[0] == 0.0f);
-	CHECK(reversedDepth.Reserved[1] == 0.0f);
+	CHECK(reversedDepth.DepthShare == 0.001f);
 }

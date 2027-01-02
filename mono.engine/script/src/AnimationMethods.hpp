@@ -4,8 +4,15 @@
 // methods, Roblox-shaped. Each maps onto the stored rows (`scene/characters/
 // Animation.hpp`): there is no second playback type, so a track a method
 // started is the same row a property write or the clock moves.
+#include <engine/ecs/Entity.hpp>
+
 namespace engine::script {
 	class ScriptCall;
+
+	// `ScriptMethods.cpp`'s ownership rule, for the rows animation methods
+	// write: a client changes only its own local instances, a server never a
+	// client's. Raises otherwise.
+	void RequireAnimationOwnership(ScriptCall &call, ecs::Entity instance);
 
 	// `animator:LoadAnimation(animation)` -> AnimationTrack. Creates a new track
 	// under the animator every call; reusing one is the caller's job. From a

@@ -762,6 +762,8 @@ TEST_CASE(
 					wall.CastShadow = false;
 					wall.EmissiveMap = emission;
 					wall.EmissiveTint = {1, 0, 0};
+					// Body and wall are told apart by colour, so neither has a sheen of the sun.
+					wall.SpecularFactor = 0.0f;
 					if (shaded) {
 						view.Lighting.Direction =
 							view.CameraFrame.VectorToWorldSpace({-.3f, -.4f, -1}).Unit();
@@ -889,6 +891,7 @@ TEST_CASE(
 									row.Frame = through.Place(row.Frame);
 									row.HalfExtent = row.HalfExtent * through.Scale;
 									row.CastShadow = false;
+									row.SpecularFactor = 0.0f;
 									row.EmissiveMap = emission;
 									row.EmissiveTint = {0, 0, 1};
 									if (shaded) {

@@ -2,6 +2,7 @@
 #include "EffectsPresentation.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -10,6 +11,7 @@
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -25,6 +27,7 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LocalWelds.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
@@ -33,6 +36,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/Wire.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -44,22 +48,30 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Streaming.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WallClock.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cstdlib>
@@ -70,11 +82,15 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace client {
 
 	using engine::core::CFrame;
 	using engine::core::Name;
+	using engine::core::Vector3;
 	using engine::ecs::Entity;
 	using engine::ecs::Phase;
 	using engine::ecs::Scheduler;
@@ -139,6 +155,20 @@ namespace client {
 			);
 		}
 
+		// Seconds of one tick of the authority, as its own water clock has them.
+		double AuthorityDelta(const Store &store) {
+			const auto *clock = store.Resource<engine::world::ServerClock>();
+			return clock != nullptr && clock->TickDelta > 0.0 ? clock->TickDelta
+															  : static_cast<double>(store.Time().Delta);
+		}
+
+		// The ticks of the authority that a step of `seconds` stands for.
+		uint64_t TicksOf(const Store &store, float seconds) {
+			const double delta = AuthorityDelta(store);
+			if (!(seconds > 0.0f) || !(delta > 0.0)) return 0;
+			return static_cast<uint64_t>(std::max(std::llround(seconds / delta), 1ll));
+		}
+
 		// Advances the local prediction by one move.
 		//
 		// **With a store, through the bound controller's `Step`** - the same Luau
@@ -160,6 +190,9 @@ namespace client {
 		// **Not into a group region this machine does not have all of**, as
 		// `scene::StepPlayersAtRegions` holds the body on the authority.
 		//
+		// **Not near a planet whose map is not here yet**, with a store: there is no
+		// ground to walk on, so the pose stays the authority's until there is.
+		//
 		// @return Whether the bound `Step`, or the throat, advanced it.
 		bool AdvanceLocalPlayerPrediction(
 			LocalPlayerPrediction &prediction,
@@ -170,6 +203,7 @@ namespace client {
 			// The move as the authority's intent row will hold it.
 			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
+			if (store != nullptr && prediction.WaterTick != 0) prediction.WaterTick += TicksOf(*store, delta);
 			if (move.EditsHipHeight) prediction.Humanoid.HipHeight = move.HipHeight;
 			if (move.EditsPlatformStand) prediction.Humanoid.PlatformStand = move.PlatformStand;
 			const auto crossed = [&prediction](const std::optional<CFrame> &map) {
@@ -193,6 +227,14 @@ namespace client {
 				);
 				return true;
 			}
+			if (store != nullptr) {
+				const Vector3 &at = prediction.Frame.Position;
+				if (engine::scene::AwaitsGroundAt(
+						engine::scene::LocalAwaitedPlanetsOf(*store), {at.X, at.Y, at.Z}
+					) ||
+					!engine::scene::HasEditsAround(*store, prediction.Root))
+					return false;
+			}
 			const CFrame before = prediction.Frame;
 			const auto enter = [&](bool stepped) {
 				if (store != nullptr)
@@ -212,7 +254,10 @@ namespace client {
 					prediction.Angular,
 					prediction.Humanoid,
 					prediction.State,
-					prediction.Resting
+					prediction.Resting,
+					prediction.WaterTick != 0
+						? static_cast<double>(prediction.WaterTick) * AuthorityDelta(*store)
+						: -1.0
 				};
 				if (engine::script::PredictCharacter(*store, prediction.Root, character, command, delta)) {
 					prediction.Frame = character.Frame;
@@ -221,6 +266,10 @@ namespace client {
 					prediction.Humanoid = character.Humanoid;
 					prediction.State = character.State;
 					prediction.Resting = character.Resting;
+					if (!prediction.Trail.empty()) {
+						prediction.Trail.back().WaterTick = prediction.WaterTick;
+						prediction.Trail.back().ByWater = character.ByWater;
+					}
 					return enter(true);
 				}
 			}
@@ -258,19 +307,6 @@ namespace client {
 				(void)engine::physics::AdoptPredictedThroat(
 					store, prediction.Throat, *riding, prediction.Frame
 				);
-		}
-
-		bool ReplayLocalPlayerInput(
-			LocalPlayerPrediction &prediction,
-			const engine::game::MoveInput &move,
-			float fallbackStep,
-			Store *store = nullptr
-		) {
-			if (move.StepSeconds > std::numeric_limits<float>::max()) return false;
-			// Timed input retains its source clock when replay moves to another world.
-			const float step = move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : fallbackStep;
-			AdvanceLocalPlayerPrediction(prediction, move, step, store);
-			return true;
 		}
 
 		std::optional<PredictionReplayClock> ReplayClock(
@@ -380,14 +416,49 @@ namespace client {
 			next.Angular = previous.Angular;
 		}
 
+		// Keeps the predicted position when a replay from a published pose lands
+		// within that pose's rounding of it.
+		//
+		// **Why.** A published position is on the grid of `scene/Wire.hpp`, so
+		// the authority can be anywhere within half a step of it, and the
+		// prediction inside that is as right as the replay. Taking the replay
+		// anyway made a correction of the rounding each tick. Where no input is
+		// left to replay, a character at rest got the same one every tick (the
+		// rounded height, then the step that lifts it back onto its floor), the
+		// blend began again each time, and the body was drawn a tenth of a stud
+		// off for as long as it stood. Each reconcile tests against a newer pose,
+		// so the kept position is never further from one than the rounding.
+		void KeepAgreeingPosition(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
+			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root ||
+				previous.Throat.Riding || next.Throat.Riding)
+				return;
+			const auto apart = previous.Frame.Position - next.Frame.Position;
+			constexpr float ROUNDING = engine::scene::WIRE_POSITION_ERROR_METRES;
+			if (std::abs(apart.X) <= ROUNDING && std::abs(apart.Y) <= ROUNDING &&
+				std::abs(apart.Z) <= ROUNDING)
+				next.Frame.Position = previous.Frame.Position;
+		}
+
 		// The longest blend a correction gets, two studs at the default walk.
 		// A longer one is a teleport or a respawn rather than a misprediction,
 		// and is snapped instead of drawn sliding there.
 		constexpr float MAX_POSITION_CORRECTION_SECONDS = .25f;
 
+		// The least a reconcile must move the body to count as a correction, in
+		// studs. Replaying the same inputs in floats lands closer than this.
+		constexpr float COUNTED_CORRECTION = .001f;
+
 		void RetainPositionCorrection(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
+			next.Totals = previous.Totals;
 			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root) return;
 			const auto difference = previous.Frame.Position - next.Frame.Position;
+			engine::replication::PredictionTotals &totals = next.Totals;
+			totals.Reconciles++;
+			if (const float moved = difference.Magnitude(); moved > COUNTED_CORRECTION) {
+				totals.Corrections++;
+				totals.Distance += moved;
+				totals.Furthest = std::max(totals.Furthest, moved);
+			}
 			next.PositionCorrection = difference + previous.PositionCorrection;
 			const float distance = next.PositionCorrection.Magnitude();
 			if (!std::isfinite(distance) || distance == 0) {
@@ -405,9 +476,193 @@ namespace client {
 			const float speed = std::max(.01f, next.Humanoid.WalkSpeed * .5f);
 			next.CorrectionSeconds = std::max(.1f, distance / speed);
 			if (next.CorrectionSeconds > MAX_POSITION_CORRECTION_SECONDS) {
+				totals.Snaps++;
 				next.PositionCorrection = {};
 				next.CorrectionSeconds = 0;
 			}
+		}
+
+		// Starts a prediction again, and keeps what it has counted, the host's clock and
+		// which shapes it saw.
+		void ForgetPrediction(LocalPlayerPrediction &prediction) {
+			const engine::replication::PredictionTotals totals = prediction.Totals;
+			const uint64_t standsFor = prediction.StandsForTick;
+			const uint64_t shapes = prediction.ShapesEdition;
+			const uint64_t confirmed = prediction.Confirmed;
+			prediction = {};
+			prediction.Totals = totals;
+			prediction.StandsForTick = standsFor;
+			prediction.ShapesEdition = shapes;
+			prediction.Confirmed = confirmed;
+		}
+
+		// Keeps what the prediction is before it takes a step, for `ConfirmsPrediction`.
+		void NoteStep(
+			const Store &store,
+			LocalPlayerPrediction &prediction,
+			const engine::game::MoveInput &move,
+			float seconds
+		) {
+			std::vector<PredictedStep> &trail = prediction.Trail;
+			if (trail.size() >= engine::script::PREDICTION_REPLAY_WINDOW) trail.erase(trail.begin());
+			trail.push_back(
+				{move,
+				 seconds,
+				 engine::scene::WeightOf(
+					 store, engine::scene::WorldGravityOf(store), prediction.Root, prediction.Frame.Position
+				 ),
+				 prediction.Frame,
+				 prediction.Linear,
+				 prediction.Angular,
+				 prediction.Humanoid,
+				 prediction.State}
+			);
+		}
+
+		// One step a reconcile would replay.
+		struct PendingStep {
+			engine::game::MoveInput Move;
+			float Seconds = 0.0f;
+		};
+
+		// The steps that `unconfirmed` stands for, oldest first.
+		//
+		// Inputs are numbered by tick. A client that ran several ticks in a frame
+		// sent one for them, and the authority kept the move before through the gap.
+		std::vector<PendingStep>
+		StepsOf(std::span<const engine::replication::Input> unconfirmed, float delta) {
+			std::vector<PendingStep> steps;
+			steps.reserve(unconfirmed.size());
+			const auto add = [&steps, delta](const engine::game::MoveInput &move) {
+				if (move.StepSeconds > std::numeric_limits<float>::max()) return;
+				// Timed input keeps its source clock when it is replayed in another world.
+				steps.push_back({move, move.StepSeconds > 0 ? static_cast<float>(move.StepSeconds) : delta});
+			};
+			uint64_t spareTicks = engine::script::PREDICTION_REPLAY_WINDOW - unconfirmed.size();
+			uint64_t heldAt = 0;
+			engine::game::MoveInput held;
+			for (const engine::replication::Input &input : unconfirmed) {
+				engine::game::MoveInput move;
+				if (!engine::game::DecodeMoveInput(input.Bytes, move)) continue;
+				if (heldAt != 0 && input.Tick > heldAt + 1) {
+					const uint64_t gap =
+						std::min({input.Tick - heldAt - 1, MAXIMUM_HELD_TICKS - 1, spareTicks});
+					spareTicks -= gap;
+					for (uint64_t tick = 0; tick < gap; ++tick)
+						add(held);
+				}
+				add(move);
+				held = move;
+				// A jump is an edge: only its own tick takes off.
+				held.Jump = false;
+				heldAt = input.Tick;
+			}
+			return steps;
+		}
+
+		// Whether two moves ask the same of a step.
+		bool SameStep(const PredictedStep &taken, const PendingStep &pending) {
+			const engine::game::MoveInput &left = taken.Move, &right = pending.Move;
+			return taken.Seconds == pending.Seconds && left.Direction == right.Direction &&
+				   left.FacingDirection == right.FacingDirection && left.Jump == right.Jump &&
+				   left.EditsHipHeight == right.EditsHipHeight &&
+				   (!left.EditsHipHeight || left.HipHeight == right.HipHeight) &&
+				   left.EditsPlatformStand == right.EditsPlatformStand &&
+				   (!left.EditsPlatformStand || left.PlatformStand == right.PlatformStand);
+		}
+
+		bool Within(const engine::core::Vector3 &left, const engine::core::Vector3 &right, float most) {
+			const auto apart = left - right;
+			return std::abs(apart.X) <= most && std::abs(apart.Y) <= most && std::abs(apart.Z) <= most;
+		}
+
+		// Whether the authority's character is where the prediction had it before
+		// `step`, to within what a published pose is rounded by.
+		bool Confirms(
+			const PredictedStep &step,
+			const CFrame &frame,
+			const engine::scene::Motion &motion,
+			const engine::scene::Humanoid &humanoid,
+			const engine::scene::CharacterState &state
+		) {
+			constexpr float ROUNDING = engine::scene::WIRE_POSITION_ERROR_METRES;
+			// A speed that does not carry a body past the rounding in a replay window
+			// of a sixtieth of a second a step.
+			constexpr float DRIFT =
+				ROUNDING * 60.0f / static_cast<float>(engine::script::PREDICTION_REPLAY_WINDOW);
+			constexpr float TURN = 2.0f * engine::scene::WIRE_ANGULAR_ERROR_RADIANS_PER_SECOND;
+			const engine::scene::Humanoid &had = step.Humanoid;
+			if (!Within(step.Frame.Position, frame.Position, ROUNDING) ||
+				!Within(step.Linear, motion.Linear, DRIFT) || !Within(step.Angular, motion.Angular, TURN) ||
+				!Within(had.ExternalVelocity, humanoid.ExternalVelocity, DRIFT) ||
+				!(std::abs(had.StoodHipHeight - humanoid.StoodHipHeight) <= ROUNDING))
+				return false;
+			// The angle between two rotations is twice the one between their quaternions.
+			const float turned = std::abs(glm::dot(step.Frame.Rotation(), frame.Rotation()));
+			if (!(turned >= std::cos(engine::scene::WIRE_ROTATION_ERROR_RADIANS))) return false;
+			if (had.RootPart != humanoid.RootPart || had.Grounded != humanoid.Grounded ||
+				(had.Grounded && had.GroundEntity != humanoid.GroundEntity) ||
+				had.WalkSpeed != humanoid.WalkSpeed || had.JumpSpeed != humanoid.JumpSpeed ||
+				had.HipHeight != humanoid.HipHeight || had.CapsuleHipHeight != humanoid.CapsuleHipHeight ||
+				had.GroundSnapDistance != humanoid.GroundSnapDistance ||
+				had.StepHeight != humanoid.StepHeight || had.MaxSlopeAngle != humanoid.MaxSlopeAngle ||
+				had.SwimSpeed != humanoid.SwimSpeed || had.CanSwim != humanoid.CanSwim ||
+				had.Enabled != humanoid.Enabled || had.AutoRotate != humanoid.AutoRotate ||
+				had.PlatformStand || humanoid.PlatformStand ||
+				engine::scene::IsDead(had) != engine::scene::IsDead(humanoid))
+				return false;
+			return step.State.Name == state.Name && step.State.Previous == state.Previous &&
+				   step.State.Revision == state.Revision && step.State.RequestCount == state.RequestCount &&
+				   step.State.DisabledCount == state.DisabledCount &&
+				   std::equal(state.Requests, state.Requests + state.RequestCount, step.State.Requests) &&
+				   std::equal(state.Disabled, state.Disabled + state.DisabledCount, step.State.Disabled) &&
+				   std::abs(step.State.Elapsed - state.Elapsed) <= 0.5f * step.Seconds;
+		}
+
+		// Keeps a prediction that a new authority tick bears out, so that no move is
+		// walked again.
+		//
+		// **When.** The pending steps are the last ones taken, the authority is where
+		// the first of them began, and nothing the body could touch has changed since
+		// it took them. A replay would then come to the same pose to within the
+		// rounding of the published one, at the price of every pending step. Each tick
+		// is tested, so what is kept is never further than that from the authority.
+		//
+		// **Not across a mouth, nor in a throat**, whose crossings are counted anew
+		// from each published pose.
+		bool ConfirmsPrediction(
+			const Store &store,
+			const LocalPlayerPrediction &prediction,
+			const engine::scene::Character &rig,
+			const engine::scene::Humanoid &humanoid,
+			std::span<const PendingStep> pending,
+			uint64_t tick
+		) {
+			const std::vector<PredictedStep> &trail = prediction.Trail;
+			if (pending.empty() || pending.size() > trail.size() || !prediction.Watched ||
+				prediction.Disturbed || prediction.Throat.Riding || prediction.PendingTransits != 0 ||
+				store.Has<engine::scene::WormholeRiding>(rig.Root) || RestingThere(store, rig))
+				return false;
+			const auto taken = std::span(trail).last(pending.size());
+			const engine::scene::WorldGravity world = engine::scene::WorldGravityOf(store);
+			uint64_t stands = tick;
+			for (size_t at = 0; at < pending.size(); ++at) {
+				stands += TicksOf(store, pending[at].Seconds);
+				if (!SameStep(taken[at], pending[at]) ||
+					taken[at].Weight !=
+						engine::scene::WeightOf(store, world, rig.Root, taken[at].Frame.Position) ||
+					(taken[at].ByWater && taken[at].WaterTick != stands))
+					return false;
+			}
+			const auto *motion = store.Get<engine::scene::Motion>(rig.Root);
+			const auto *state = store.Get<engine::scene::CharacterState>(rig.Humanoid);
+			return Confirms(
+				taken.front(),
+				store.Get<Transform>(rig.Root)->Frame,
+				motion != nullptr ? *motion : engine::scene::Motion{},
+				humanoid,
+				state != nullptr ? *state : engine::scene::CharacterState{}
+			);
 		}
 
 		void AdvancePositionCorrection(Store &store) {
@@ -423,8 +678,17 @@ namespace client {
 
 		CFrame PredictionPresentationFrame(const Store &store, const LocalPlayerPrediction &prediction) {
 			const auto time = store.Time();
-			const double seconds =
-				prediction.PresentationOffsetSeconds + static_cast<double>(time.Alpha) * time.Delta;
+			// A host that predicts before it ticks draws a frame without a tick a
+			// part of a tick behind the pose, and one of several ticks ahead of it.
+			// The alpha alone would step the body back and hold it still in turn.
+			double ticks = time.Alpha;
+			if (prediction.StandsForTick != 0)
+				ticks += std::clamp(
+					static_cast<double>(time.Tick) - static_cast<double>(prediction.StandsForTick),
+					-1.0,
+					static_cast<double>(MAXIMUM_HELD_TICKS)
+				);
+			const double seconds = prediction.PresentationOffsetSeconds + ticks * time.Delta;
 			auto frame = prediction.Frame;
 			if (seconds != 0 && std::isfinite(seconds) &&
 				std::abs(seconds) <= std::numeric_limits<float>::max())
@@ -433,21 +697,6 @@ namespace client {
 				);
 			frame.Position = frame.Position + prediction.PositionCorrection;
 			return frame;
-		}
-
-		std::optional<CFrame> PredictedFrame(const Store &store, Entity entity, const CFrame &presented) {
-			const auto *prediction = store.Resource<LocalPlayerPrediction>();
-			if (prediction == nullptr || !prediction->Active) {
-				return std::nullopt;
-			}
-			if (entity == prediction->Root) {
-				return presented;
-			}
-			const auto *limb = store.Get<engine::scene::CharacterLimb>(entity);
-			if (limb != nullptr && limb->Root == prediction->Root) {
-				return presented * engine::scene::CharacterLimbFrame(store, *limb);
-			}
-			return std::nullopt;
 		}
 
 		// Whether `entity` is a body this client stepped for its player in the
@@ -600,211 +849,413 @@ namespace client {
 			return engine::physics::Advanced(frame, motion->Linear, motion->Angular, travelSeconds);
 		}
 
-		void CollectReplicated(Store &store) {
-			// **Named, because it was the one collector with no span.**
-			// `collect-instances` has had one since v0.5 and this is its twin
-			// for a replicated world, so a `--connect` run's `pre-render` bar
-			// had a hole in it exactly the size of the loop below - which is
-			// also the number `docs/retired/ARCH_REVIEW.md` F3 asks for and nobody
-			// could read.
-			ENGINE_PROFILE_CAT("collect-replicated", engine::core::ProfileCategory::Simulation);
+		// What the draw list was made from, so that a picture makes again only the
+		// rows that may look different from the last one.
+		//
+		// A resource of a replica that is presented. It never crosses a wire or a
+		// save: an empty one makes the next collection walk every row.
+		struct RetainedRows {
+			// Whether the rows below stand for the draw list as it is.
+			bool Ready = false;
+			// Rows made from entities. What stands after them is made anew each time.
+			size_t Base = 0;
+			// The row of an entity. Filled by the first collection that looks one up.
+			std::unordered_map<uint64_t, uint32_t> RowOf;
+			// Rows made again for every picture, since what places them is not one
+			// component of their own: limbs and bodies this client steps.
+			std::vector<Entity> Live;
+			// One for each row, which are in `Live`, and the pass that made it last.
+			//@{
+			std::vector<uint8_t> InLive;
+			std::vector<uint32_t> MadeIn;
+			uint32_t Pass = 0;
+			//@}
+			// Rows placed by something outside the entity on the last picture: the
+			// predicted character, its seat, and what was carried past its last pose.
+			std::vector<Entity> Placed;
+			// Writes of each of `RowWrites` seen so far, and the `Skeleton` rows.
+			std::vector<uint64_t> Seen;
+			uint64_t Skeletons = 0;
+			// Whether the last collection appended particles.
+			bool Particles = false;
+		};
 
-			auto *drawList = store.ResourceMutable<DrawList>();
-			auto *buffer = store.ResourceMutable<SnapshotBuffer>();
-			if (drawList == nullptr || buffer == nullptr) {
-				return;
+		void WriteRetainedRows(engine::core::ByteWriter &, const void *, size_t) {}
+		void ReadRetainedRows(engine::core::ByteReader &, void *destination, size_t count) {
+			auto *rows = static_cast<RetainedRows *>(destination);
+			for (size_t index = 0; index < count; index++)
+				rows[index] = RetainedRows{};
+		}
+
+		// The components one draw row is made from. A new input of
+		// `ReplicatedRowMaker` belongs here too, or its change is not drawn.
+		std::span<const engine::ecs::ComponentId> RowWrites() {
+			using engine::ecs::Components;
+			static const std::array ids{
+				Components::Of<Transform>(),
+				Components::Of<Bounds>(),
+				Components::Of<Visual>(),
+				Components::Of<SurfaceAppearance>(),
+				Components::Of<Tags>(),
+				Components::Of<LocalTransparency>(),
+				Components::Of<engine::scene::CharacterLimb>(),
+				Components::Of<engine::scene::LODAuto>(),
+				Components::Of<engine::scene::LODCustom>(),
+				Components::Of<engine::scene::LODSettings>(),
+				Components::Of<engine::scene::RenderEffects>(),
+				Components::Of<engine::scene::NetworkOwner>(),
+				Components::Of<engine::scene::LocalReveal>(),
+				Components::Of<engine::scene::PlacementCut>(),
+			};
+			return ids;
+		}
+
+		// The same, and the tag that takes a row out of the picture.
+		std::span<const engine::ecs::ComponentId> RowMembers() {
+			static const std::vector<engine::ecs::ComponentId> ids = [] {
+				std::vector<engine::ecs::ComponentId> found(RowWrites().begin(), RowWrites().end());
+				found.push_back(engine::ecs::Components::Of<engine::scene::OutsideWorld>());
+				return found;
+			}();
+			return ids;
+		}
+
+		// Makes the draw row of one replicated entity, for the walk over all of
+		// them and for the pass over the changed ones.
+		class ReplicatedRowMaker {
+		  public:
+			ReplicatedRowMaker(Store &store, SnapshotBuffer &buffer)
+				: World(store), Buffer(buffer), ReckonSeconds(buffer.DeadReckonSeconds()),
+				  Seated(SeatedHere(store)) {
+				const auto *prediction = store.Resource<LocalPlayerPrediction>();
+				if (prediction != nullptr && prediction->Active) {
+					PredictedRoot = prediction->Root;
+					Presented = PredictionPresentationFrame(store, *prediction);
+				}
 			}
 
-			// Advance with the world's frame delta so stalls remain testable.
-			buffer->Advance(store.Time().FrameDelta);
+			// The row, or nothing for an entity that is not drawn.
+			std::optional<DrawInstance>
+			Make(Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual) {
+				ReadColumns(entity);
+				const auto *reveal = Read<engine::scene::LocalReveal>(entity, Columns.Reveal);
+				if (!visual.Visible && (reveal == nullptr || reveal->Share == 0.0f)) return std::nullopt;
 
-			// Zero unless the buffer has run out of ticks to interpolate
-			// between, so the branch below costs a comparison on every ordinary
-			// frame and the component lookups happen only while the link is
-			// actually failing to deliver.
-			const double reckonSeconds = buffer->DeadReckonSeconds();
+				const auto *limb = Read<engine::scene::CharacterLimb>(entity, Columns.Limb);
+				const CFrame frame = Place(entity, transform, bounds, limb);
 
-			// Entity joins are required here; retain draw-list capacity.
-			// Rebuilt from interpolated snapshots on every collection.
-			drawList->Instances.clear();
-			drawList->RowsRevision = engine::render::NextDrawRowsRevision();
-			drawList->Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
+				// `LocalTransparency` is this machine's alone: nothing arrived to
+				// fill the row, and nothing sends what a script writes into it.
+				DrawInstance instance = engine::scene::MakeDrawInstance(
+					frame,
+					bounds,
+					visual,
+					Read<SurfaceAppearance>(entity, Columns.Appearance),
+					Read<Tags>(entity, Columns.Tagged),
+					entity.Id,
+					Read<LocalTransparency>(entity, Columns.Local),
+					// Which rig this row belongs to, so a portal cuts a replicated
+					// character in one piece.
+					limb,
+					Read<engine::scene::LODAuto>(entity, Columns.LodAuto),
+					Read<engine::scene::LODCustom>(entity, Columns.LodCustom),
+					Read<engine::scene::LODSettings>(entity, Columns.LodSettings),
+					Read<engine::scene::RenderEffects>(entity, Columns.Effects)
+				);
+				if (reveal != nullptr) instance.Reveal = reveal->Share;
+				if (Columns.Cut)
+					instance.Cuts =
+						static_cast<uint16_t>(World.Get<engine::scene::PlacementCut>(entity)->Count);
+				// Fully transparent rows stop here, before residency, sorting,
+				// shadows or portal cloning can charge for geometry that
+				// contributes no pixel.
+				if (instance.Transparency >= 1.0f) return std::nullopt;
+				return instance;
+			}
 
-			// Only Workspace is drawn. The authority sends shared storage too
-			// (`ReplicatedStorage`, `Lighting` and their template rigs), so rows
-			// marked `scene::OutsideWorld` by `scene.world-membership.present`
-			// are left out here, and so is a row the replica hid with `Visible`.
-			// Optional appearance and tag components must not be query requirements.
-			//
-			// **Serial, and the reason is not the crossover.** Rule 5 asks for
-			// the number, so: measured in `release` against a server holding
-			// 20,000 replicated rows, this loop is **1.542 ms at p50, 77 ns a
-			// row** - read off the `collect-replicated` span above. A pool
-			// handover is 7.74 us for eight ranges (`parallel/Jobs.hpp`,
-			// re-measured at `-O3`), so at this row cost the handover is a
-			// quarter of the serial work at about **400 rows**. That is a very
-			// low crossover and the loop clears it by fifty times: at 20,000
-			// rows a perfect split across 23 workers would be about 75 us
-			// against 1.542 ms. `docs/retired/ARCH_REVIEW.md` F3 is right that the
-			// blocker is not the loop shape, and it is right that the
-			// crossover is not the argument either - so the argument has to be
-			// written down rather than implied by leaving it serial.
-			//
-			// **Two things stop it, both outside this loop and neither cheap.**
-			//
-			//  * `SnapshotBuffer::Sample` is not thread-safe and its header says
-			//    why it never will be quietly: it counts `Statistics::Held`
-			//    against `Statistics::Interpolated` on every call, which is what
-			//    says whether the buffer is smoothing anything at all, and that
-			//    header refuses to hide those behind a `mutable`. Twenty-three
-			//    workers incrementing two plain counters is a race, and making
-			//    them atomic puts a contended write on the per-row path this
-			//    loop is trying to make cheaper.
-			//  * The output is a *filtered* `push_back`. `visual.Visible` is a
-			//    field test rather than a query term, so a row's position in the
-			//    walk does not decide its position in the draw list - which is
-			//    exactly what `engine::render::CollectInstances` relies on to let
-			//    workers write `out[base + first + row]` with no atomic and no
-			//    reshuffling. Making this list dense needs `scene::Rendered` in
-			//    the query, and marking it needs a visibility system running in
-			//    a world that `mono.client/AGENTS.md` says advances nothing.
-			//
-			// The four optional joins below are *not* a third reason. They rule
-			// out `EachBatchParallel`, which is handed columns and no entity, but
-			// `Store::EachParallel` hands out entities and could express them.
-			//
-			// So this is a measured decision to leave it, not an unmeasured one:
-			// the win is real and it is bought with a change to `replication`'s
-			// public contract and a new system in the replica. Neither belongs
-			// in a loop rewrite.
-			const auto *prediction = store.Resource<LocalPlayerPrediction>();
-			const CFrame presented =
-				prediction && prediction->Active ? PredictionPresentationFrame(store, *prediction) : CFrame{};
-			const auto seated = SeatedHere(store);
+			// The same for an entity named by a list, which may have gone, or may
+			// not be in the picture any more.
+			std::optional<DrawInstance> Make(Entity entity) {
+				if (!World.Alive(entity) || World.Has<engine::scene::OutsideWorld>(entity))
+					return std::nullopt;
+				const auto *transform = World.Get<Transform>(entity);
+				const auto *bounds = World.Get<Bounds>(entity);
+				const auto *visual = World.Get<Visual>(entity);
+				if (transform == nullptr || bounds == nullptr || visual == nullptr) return std::nullopt;
+				return Make(entity, *transform, *bounds, *visual);
+			}
 
-			// Which optional components the current row's table carries. Rows of
-			// one table arrive together and their component list is the same
-			// interned span, so it is resolved once per table and a row only
-			// pays a `Get` for a component its table actually has.
+			// Whether the entity made last is one for `RetainedRows::Live`.
+			bool IsLive() const {
+				return Columns.Limb || Columns.Owned;
+			}
+
+			// The rows that something outside the entity places in this picture.
+			void ListPlaced(std::vector<Entity> &placed) {
+				placed.clear();
+				if (PredictedRoot != engine::ecs::NULL_ENTITY) placed.push_back(PredictedRoot);
+				if (Seated) placed.push_back(Seated->first);
+				if (ReckonSeconds > 0.0)
+					World.Each<const engine::scene::Motion>([&](Entity entity,
+																const engine::scene::Motion &motion) {
+						if (!(motion.Linear == Vector3::Zero) || !(motion.Angular == Vector3::Zero))
+							placed.push_back(entity);
+					});
+			}
+
+			// Where the predicted character is drawn, for `ContinueCameraBodyPose`.
+			CFrame Presented;
+
+		  private:
+			// Which optional components the rows of one table carry. Rows of one
+			// table arrive together and their component list is the same interned
+			// span, so it is resolved once per table and a row only pays a `Get`
+			// for a component its table has.
 			struct OptionalColumns {
 				const engine::ecs::ComponentId *Table = nullptr;
 				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
-					 LodCustom = false, LodSettings = false, Effects = false, Owned = false;
-			} optional;
-			const auto columnsFor = [&store, &optional](Entity entity) {
-				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
-				if (carried.data() == optional.Table && optional.Table != nullptr) return;
+					 LodCustom = false, LodSettings = false, Effects = false, Owned = false, Reveal = false,
+					 Cut = false;
+			};
+
+			void ReadColumns(Entity entity) {
+				const std::span<const engine::ecs::ComponentId> carried = World.ComponentsOf(entity);
+				if (carried.data() == Columns.Table && Columns.Table != nullptr) return;
 				const auto has = [&carried]<class T>(std::type_identity<T>) {
 					return std::binary_search(
 						carried.begin(), carried.end(), engine::ecs::Components::Of<T>()
 					);
 				};
-				optional.Table = carried.data();
-				optional.Limb = has(std::type_identity<engine::scene::CharacterLimb>{});
-				optional.Appearance = has(std::type_identity<SurfaceAppearance>{});
-				optional.Tagged = has(std::type_identity<Tags>{});
-				optional.Local = has(std::type_identity<LocalTransparency>{});
-				optional.LodAuto = has(std::type_identity<engine::scene::LODAuto>{});
-				optional.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
-				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
-				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
-				optional.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
-			};
+				Columns.Table = carried.data();
+				Columns.Limb = has(std::type_identity<engine::scene::CharacterLimb>{});
+				Columns.Appearance = has(std::type_identity<SurfaceAppearance>{});
+				Columns.Tagged = has(std::type_identity<Tags>{});
+				Columns.Local = has(std::type_identity<LocalTransparency>{});
+				Columns.LodAuto = has(std::type_identity<engine::scene::LODAuto>{});
+				Columns.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
+				Columns.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
+				Columns.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
+				Columns.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
+				Columns.Reveal = has(std::type_identity<engine::scene::LocalReveal>{});
+				Columns.Cut = has(std::type_identity<engine::scene::PlacementCut>{});
+			}
+
+			template <class T> const T *Read(Entity entity, bool carried) const {
+				return carried ? World.Get<T>(entity) : nullptr;
+			}
+
+			CFrame Place(
+				Entity entity,
+				const Transform &transform,
+				const Bounds &bounds,
+				const engine::scene::CharacterLimb *limb
+			) {
+				// What this client steps or predicts is drawn where it has it.
+				if (limb != nullptr) {
+					if (Seated && limb->Root == Seated->first)
+						return Seated->second * engine::scene::CharacterLimbFrame(World, *limb);
+				}
+				if (Seated && entity == Seated->first) return Seated->second;
+				if (Columns.Owned && SteppedHere(World, entity)) return transform.Frame;
+				if (PredictedRoot != engine::ecs::NULL_ENTITY) {
+					if (entity == PredictedRoot) return Presented;
+					if (limb != nullptr && limb->Root == PredictedRoot)
+						return Presented * engine::scene::CharacterLimbFrame(World, *limb);
+				}
+
+				std::optional<CFrame> interpolated = Buffer.Sample(limb != nullptr ? limb->Root : entity);
+				// No history: a row that arrived this frame, or the predicted range.
+				// Neither is something to extrapolate.
+				if (!interpolated) return transform.Frame;
+				if (limb != nullptr)
+					interpolated = *interpolated * engine::scene::CharacterLimbFrame(World, *limb);
+				return ReckonSeconds > 0.0 ? DeadReckon(World, entity, *interpolated, bounds, ReckonSeconds)
+										   : *interpolated;
+			}
+
+			Store &World;
+			SnapshotBuffer &Buffer;
+			// Zero unless the buffer has run out of ticks to interpolate between.
+			double ReckonSeconds = 0.0;
+			std::optional<std::pair<Entity, CFrame>> Seated;
+			Entity PredictedRoot = engine::ecs::NULL_ENTITY;
+			OptionalColumns Columns;
+		};
+
+		// Lists the rows that may differ from the ones `retained` stands for, or
+		// answers `false` when that is not known.
+		bool ListChangedRows(
+			Store &store, SnapshotBuffer &buffer, RetainedRows &retained, std::vector<Entity> &changed
+		) {
+			ENGINE_PROFILE_CAT("find changed rows", engine::core::ProfileCategory::Simulation);
+			static const Name READER("client.ReplicatedRows");
+			const std::span<const engine::ecs::ComponentId> writes = RowWrites();
+			for (const engine::ecs::ComponentId id : writes)
+				store.Observe(id);
+
+			// Both journals are taken whatever the answer is, so that they start over.
+			bool known = engine::ecs::TakeMembership(store, READER, RowMembers(), changed, writes);
+			std::vector<Entity> moved;
+			known = buffer.TakeMoved(moved) && known;
+			if (retained.Seen.size() != writes.size()) {
+				retained.Seen.assign(writes.size(), 0);
+				known = false;
+			}
+			known = known && retained.Ready;
+			for (size_t index = 0; index < writes.size(); index++) {
+				const uint64_t version = store.ComponentChangeVersion(writes[index]);
+				if (version == retained.Seen[index]) continue;
+				retained.Seen[index] = version;
+				if (known)
+					store.EachConstChangedRuns(
+						writes[index], [&](const Entity *entities, const void *, size_t rows) {
+							changed.insert(changed.end(), entities, entities + rows);
+						}
+					);
+			}
+			if (!known) return false;
+			changed.insert(changed.end(), moved.begin(), moved.end());
+			changed.insert(changed.end(), retained.Live.begin(), retained.Live.end());
+			changed.insert(changed.end(), retained.Placed.begin(), retained.Placed.end());
+			// Past this, a walk over every row costs less than looking them up.
+			return changed.size() * 2 < retained.Base;
+		}
+
+		// Makes the named rows again where they stand. `false` when one came or
+		// went, which only a walk puts in its place.
+		bool MakeChangedRows(
+			DrawList &drawList,
+			RetainedRows &retained,
+			ReplicatedRowMaker &maker,
+			std::span<const Entity> changed,
+			bool &different
+		) {
+			ENGINE_PROFILE_CAT("make changed rows", engine::core::ProfileCategory::Simulation);
+			if (retained.RowOf.empty()) {
+				retained.RowOf.reserve(retained.Base);
+				for (size_t row = 0; row < retained.Base; row++)
+					retained.RowOf.emplace(drawList.Instances[row].Source, static_cast<uint32_t>(row));
+			}
+			retained.MadeIn.resize(retained.Base, 0);
+			if (++retained.Pass == 0) {
+				std::ranges::fill(retained.MadeIn, 0);
+				retained.Pass = 1;
+			}
+			for (const Entity entity : changed) {
+				const auto found = retained.RowOf.find(entity.Id);
+				const bool drawn = found != retained.RowOf.end();
+				if (drawn && retained.MadeIn[found->second] == retained.Pass) continue;
+				std::optional<DrawInstance> made = maker.Make(entity);
+				if (made.has_value() != drawn) return false;
+				if (!drawn) continue;
+				const uint32_t row = found->second;
+				retained.MadeIn[row] = retained.Pass;
+				if (retained.InLive[row] == 0 && maker.IsLive()) {
+					retained.InLive[row] = 1;
+					retained.Live.push_back(entity);
+				}
+				// A character that stands is made again too and comes out the same.
+				// Unset padding can only make equal rows look different.
+				static_assert(std::is_trivially_copyable_v<DrawInstance>);
+				if (std::memcmp(&drawList.Instances[row], &*made, sizeof(DrawInstance)) != 0)
+					different = true;
+				// The palette pass that follows gives a skinned row its bones.
+				drawList.Instances[row] = *made;
+				drawList.RowsMade++;
+			}
+			return true;
+		}
+
+		// Makes every row. Entity joins are required here; the capacity of the draw
+		// list survives.
+		//
+		// Only Workspace is drawn. The authority sends shared storage too
+		// (`ReplicatedStorage`, `Lighting` and their template rigs), so rows marked
+		// `scene::OutsideWorld` by `scene.world-membership.present` are left out
+		// here, and so is a row the replica hid with `Visible`. Optional appearance
+		// and tag components must not be query requirements.
+		//
+		// **Serial.** `SnapshotBuffer::Sample` counts what it answered and is not
+		// safe on several threads, and a hidden row leaves no place in the list, so
+		// a worker cannot know where its rows go. A release build took 77 ns a row,
+		// and a picture walks them all only when a row came or went.
+		void
+		MakeEveryRow(Store &store, DrawList &drawList, RetainedRows &retained, ReplicatedRowMaker &maker) {
+			ENGINE_PROFILE_CAT("make every row", engine::core::ProfileCategory::Simulation);
+			ENGINE_DELTA("client.replica.rows.build");
+			drawList.Instances.clear();
+			drawList.Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
+			retained.RowOf.clear();
+			retained.Live.clear();
+			retained.InLive.clear();
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
-				.Each(
-					[drawList, buffer, &store, reckonSeconds, &presented, &seated, &optional, &columnsFor](
-						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
-					) {
-						if (!visual.Visible) {
-							return;
-						}
-						columnsFor(entity);
+				.Each([&](Entity entity,
+						  const Transform &transform,
+						  const Bounds &bounds,
+						  const Visual &visual) {
+					const std::optional<DrawInstance> made = maker.Make(entity, transform, bounds, visual);
+					if (!made) return;
+					drawList.Instances.push_back(*made);
+					retained.InLive.push_back(maker.IsLive());
+					if (maker.IsLive()) retained.Live.push_back(entity);
+				});
+			retained.Base = drawList.Instances.size();
+			retained.MadeIn.assign(retained.Base, 0);
+			retained.Pass = 0;
+			drawList.RowsMade += retained.Base;
+		}
 
-						const auto *limb =
-							optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
-						std::optional<CFrame> interpolated;
-						if (limb != nullptr) {
-							interpolated = buffer->Sample(limb->Root);
-							if (interpolated.has_value()) {
-								interpolated =
-									*interpolated * engine::scene::CharacterLimbFrame(store, *limb);
-							}
-						} else {
-							interpolated = buffer->Sample(entity);
-						}
-						std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
-						// What this client steps is drawn as its last step left it.
-						if (optional.Owned && SteppedHere(store, entity)) predicted = transform.Frame;
-						if (seated && entity == seated->first) predicted = seated->second;
-						if (seated && limb != nullptr && limb->Root == seated->first)
-							predicted = seated->second * engine::scene::CharacterLimbFrame(store, *limb);
-						if (predicted.has_value()) {
-							interpolated = predicted;
-						}
+		void CollectReplicated(Store &store) {
+			auto *drawList = store.ResourceMutable<DrawList>();
+			auto *buffer = store.ResourceMutable<SnapshotBuffer>();
+			auto *retained = store.ResourceMutable<RetainedRows>();
+			if (drawList == nullptr || buffer == nullptr || retained == nullptr) {
+				return;
+			}
 
-						// **Only a pose the buffer produced is guessed forward.**
-						// Falling back to the live row already means this client has
-						// no history for the entity - a row that arrived this frame,
-						// or the predicted range - and neither is something to
-						// extrapolate.
-						if (reckonSeconds > 0.0 && !predicted.has_value() && interpolated.has_value()) {
-							interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
-						}
+			// Advance with the world's frame delta so stalls remain testable.
+			buffer->Advance(store.Time().FrameDelta);
+			const double reckonSeconds = buffer->DeadReckonSeconds();
 
-						const SurfaceAppearance *appearance =
-							optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
-						const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
+			ReplicatedRowMaker maker(store, *buffer);
+			std::vector<Entity> changed;
+			bool different = false;
+			bool kept = ListChangedRows(store, *buffer, *retained, changed);
+			maker.ListPlaced(retained->Placed);
+			if (kept) {
+				changed.insert(changed.end(), retained->Placed.begin(), retained->Placed.end());
+				// What the last collection appended is made anew below.
+				drawList->Instances.resize(retained->Base);
+				kept = MakeChangedRows(*drawList, *retained, maker, changed, different);
+			}
+			if (!kept) MakeEveryRow(store, *drawList, *retained, maker);
 
-						// **Local, and never over the wire.** A replica's own copy
-						// of `scene::LocalTransparency` is this machine's alone -
-						// nothing arrived to fill the row, and nothing sends what a
-						// script or a camera pass writes into it later. `Get`
-						// rather than a required column, for the reason `appearance`
-						// and `tags` already are here: an optional join is exactly
-						// what a plain `Each` can express and a batched parallel
-						// walk cannot.
-						const LocalTransparency *local =
-							optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
+			store.Observe<engine::scene::Skeleton>();
+			const uint64_t skeletons = store.ComponentMembershipVersion<engine::scene::Skeleton>();
+			const bool sameSkinned = kept && skeletons == retained->Skeletons;
+			retained->Skeletons = skeletons;
+			engine::render::CollectSkinPalettes(store, *drawList, store.Time().Alpha, sameSkinned);
 
-						// Every replicated visual field, through the builder both
-						// collectors share. Fully transparent rows stop here, before
-						// residency, sorting, shadows or portal cloning can charge for
-						// geometry that contributes no pixel.
-						const engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
-							interpolated.value_or(transform.Frame),
-							bounds,
-							visual,
-							appearance,
-							tags,
-							entity.Id,
-							local,
-							// Which rig this row belongs to, so a portal cuts a
-							// replicated character in one piece. Optional like
-							// the two above it, and for the same reason: most
-							// rows are not a limb of anything.
-							limb,
-							optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
-							optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
-							optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
-							optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
-						);
-						if (!(instance.Transparency >= 1.0f)) {
-							drawList->Instances.push_back(instance);
-						}
-					}
-				);
-
-			engine::render::CollectSkinPalettes(store, *drawList);
+			// A held camera body takes rows out of the list and puts its own in.
+			retained->Ready = !store.HasResource<engine::scene::CameraCharacterHold>();
 			const bool continuedBody = engine::scene::ContinueCameraBodyPose(
-				store, presented, drawList->Instances, drawList->JointFrames
+				store, maker.Presented, drawList->Instances, drawList->JointFrames
 			);
 			if (!continuedBody) engine::core::Metrics::Count("replica.body-pose.refused", 1);
 			engine::core::Metrics::Count(
 				"replica.instances", static_cast<double>(drawList->Instances.size())
 			);
 
+			const size_t bodies = drawList->Instances.size();
 			engine::scene::AppendPhysicalParticleRows(store, drawList->Instances);
+			// Particles move in every picture, and so may a palette. A picture that
+			// made no row and shows neither keeps its revision, and the renderer keeps
+			// what it built from the rows.
+			const bool particles = drawList->Instances.size() != bodies || retained->Particles;
+			retained->Particles = drawList->Instances.size() != bodies;
+			if (!kept || different || particles || !drawList->SkinnedRows.empty())
+				drawList->RowsRevision = engine::render::NextDrawRowsRevision();
 
 			engine::core::Metrics::Count("replica.behind.ticks", buffer->Behind());
 			engine::core::Metrics::Count("replica.stalls", static_cast<double>(buffer->Stats().Stalls));
@@ -825,10 +1276,15 @@ namespace client {
 			auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
 			if (prediction == nullptr) return;
 			prediction->Frame.Position = prediction->Frame.Position + delta;
+			prediction->Trail.clear();
 			prediction->PendingTransit = engine::world::ShiftedMap(prediction->PendingTransit, 1.0f, delta);
 			engine::core::CFrame &entry = prediction->Throat.Rider.Entry;
 			entry.Position = entry.Position + delta;
 		}
+	}
+
+	void RebuildReplicatedRows(Store &store) {
+		if (auto *retained = store.ResourceMutable<RetainedRows>()) retained->Ready = false;
 	}
 
 	void RegisterClientPredictionComponents() {
@@ -844,6 +1300,9 @@ namespace client {
 		);
 		engine::ecs::Components::Register<engine::physics::OwnedStep>(
 			"client.OwnedStep", WriteOwnedSteps, ReadOwnedSteps
+		);
+		engine::ecs::Components::Register<RetainedRows>(
+			"client.RetainedRows", WriteRetainedRows, ReadRetainedRows
 		);
 	}
 
@@ -915,6 +1374,7 @@ namespace client {
 		engine::replication::RegisterReplicationComponents();
 
 		store.SetResource(DrawList{});
+		store.SetResource(RetainedRows{});
 
 		// Per-world state belongs in the store.
 		store.SetResource(SnapshotBuffer{interpolation});
@@ -929,6 +1389,15 @@ namespace client {
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		// Notes what is in the water, for the picture and for scripts. The
+		// authority does the pushing.
+		engine::water::RegisterWaterSystem(scheduler);
+		// Ground and plants never cross, only their recipes: this machine makes both
+		// round its own viewer, to draw and for the body it predicts to stand on.
+		engine::scene::RegisterTerrainSystem(scheduler);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Presented
+		);
 		// **Cloth, soft bodies and strands are secondary motion every presenting
 		// machine steps for itself.** The authority steps them only for its own
 		// queries and publishes no mesh, so without these a replica would draw
@@ -1212,18 +1681,90 @@ namespace client {
 
 		if (updateFallbackLens) {
 			if (const auto *current = store.Get<engine::scene::Camera>(camera);
-				current == nullptr || current->FieldOfViewRadians != lens.FieldOfViewRadians ||
-				current->NearPlane != lens.NearPlane || current->FarPlane != lens.FarPlane ||
-				current->MaxImageWidth != lens.MaxImageWidth ||
-				current->MaxImageHeight != lens.MaxImageHeight || current->ImageWidth != lens.ImageWidth ||
-				current->ImageHeight != lens.ImageHeight ||
-				current->RenderFeatures.Enable != lens.RenderFeatures.Enable ||
-				current->RenderFeatures.Disable != lens.RenderFeatures.Disable) {
+				current == nullptr || !engine::scene::SameLens(*current, lens)) {
 				store.Set(camera, lens);
 			}
 		}
 
 		return camera;
+	}
+
+	namespace {
+		// Lists the bodies whose pose or collider was written, came or went since the
+		// last recorded tick, or answers `false` when that is not known.
+		bool ListRecordedChanges(Store &store, std::vector<Entity> &changed) {
+			static const Name READER("client.RecordedPoses");
+			const std::array writes{
+				engine::ecs::Components::Of<Transform>(),
+				engine::ecs::Components::Of<engine::scene::PortalTransit>(),
+				engine::ecs::Components::Of<engine::scene::Collider>()
+			};
+			for (const engine::ecs::ComponentId id : writes)
+				store.Observe(id);
+			if (!engine::ecs::TakeMembership(store, READER, writes, changed, writes)) return false;
+			for (const engine::ecs::ComponentId id : writes)
+				store.EachConstChangedRuns(id, [&changed](const Entity *entities, const void *, size_t rows) {
+					changed.insert(changed.end(), entities, entities + rows);
+				});
+			// A body that moved is under more than one of them.
+			std::ranges::sort(changed, {}, &Entity::Id);
+			const auto repeated = std::ranges::unique(changed);
+			changed.erase(repeated.begin(), repeated.end());
+			return true;
+		}
+
+		// Past this many changed bodies, looking for one near the predicted character
+		// costs as much as walking its moves again.
+		constexpr size_t MAXIMUM_NEAR_CHECKS = 256;
+
+		// Whether one of `changed` stood or stands where the predicted character may
+		// touch it before its pending moves are spent. Called before the tick is
+		// recorded, while `buffer` still has where each body came from.
+		bool ChangedNearPrediction(
+			const Store &store,
+			const SnapshotBuffer &buffer,
+			const LocalPlayerPrediction &prediction,
+			std::span<const Entity> changed
+		) {
+			if (changed.size() > MAXIMUM_NEAR_CHECKS) return true;
+			// A second at its speed is about twice the replay window.
+			const float speed = std::max(prediction.Humanoid.WalkSpeed, prediction.Linear.Magnitude());
+			const float reach = 2.0f * engine::scene::CHARACTER_HEIGHT + speed;
+			// Written so that a number that is none counts as in reach.
+			const auto inReach = [&](const CFrame &frame, float radius) {
+				return !((frame.Position - prediction.Frame.Position).Magnitude() > reach + radius);
+			};
+			for (const Entity entity : changed) {
+				if (entity == prediction.Root) continue;
+				// A body that is gone cannot say what it was.
+				if (!store.Alive(entity)) return true;
+				const auto before = buffer.Latest(entity);
+				const auto *collider = store.Get<engine::scene::Collider>(entity);
+				const auto *transform = store.Get<Transform>(entity);
+				if (collider == nullptr || transform == nullptr) {
+					if (before && inReach(*before, 0.0f)) return true;
+					continue;
+				}
+				const auto *limb = store.Get<engine::scene::CharacterLimb>(entity);
+				if (limb != nullptr && limb->Root == prediction.Root) continue;
+				const engine::core::Vector3 &extent = collider->Extent;
+				const float radius = std::abs(extent.X) + std::abs(extent.Y) + std::abs(extent.Z);
+				if (inReach(transform->Frame, radius) || (before && inReach(*before, radius))) return true;
+			}
+			return false;
+		}
+
+		void RecordPose(const Store &store, SnapshotBuffer &buffer, uint64_t tick, Entity entity) {
+			const auto *transform = store.Alive(entity) ? store.Get<Transform>(entity) : nullptr;
+			if (transform == nullptr) {
+				buffer.Forget(entity);
+				return;
+			}
+			std::optional<SnapshotBuffer::Chart> chart;
+			if (const auto *transit = store.Get<engine::scene::PortalTransit>(entity))
+				chart = SnapshotBuffer::Chart{transit->Frame, transit->Scale, transit->Serial};
+			buffer.Record(tick, entity, transform->Frame, chart);
+		}
 	}
 
 	void RecordReplicatedTick(Store &store, uint64_t tick, uint64_t publication) {
@@ -1232,24 +1773,46 @@ namespace client {
 		if (buffer == nullptr || tick == 0 || buffer->Holds(tick, publication)) {
 			return;
 		}
+		std::vector<Entity> changed;
+		const bool known = ListRecordedChanges(store, changed);
+		// The first list makes a resource, which may move the others.
+		buffer = store.ResourceMutable<SnapshotBuffer>();
+		auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
+		if (prediction != nullptr && prediction->Active) {
+			prediction->Watched = true;
+			if (!known || ChangedNearPrediction(store, *buffer, *prediction, changed))
+				prediction->Disturbed = true;
+		}
 		buffer->RecordTick(tick, publication);
 
-		using engine::scene::PortalTransit;
-		store.Query<const Transform>().Without<PortalTransit>().Each(
-			[buffer, tick](Entity entity, const Transform &transform) {
-				buffer->Record(tick, entity, transform.Frame);
-			}
-		);
-		store.Each<const Transform, const PortalTransit>(
-			[buffer, tick](Entity entity, const Transform &transform, const PortalTransit &transit) {
-				buffer->Record(
-					tick,
-					entity,
-					transform.Frame,
-					SnapshotBuffer::Chart{transit.Frame, transit.Scale, transit.Serial}
-				);
-			}
-		);
+		// Past a half of them, a walk over every body costs less than looking them up.
+		if (known && buffer->KeepsStanding() && changed.size() * 2 < store.CountMatching<Transform>()) {
+			ENGINE_PROFILE_CAT("record changed poses", engine::core::ProfileCategory::Network);
+			// arch-waiver delta-name: the list holds only bodies whose pose changed
+			ENGINE_DELTA_ROWS("client.replica.poses.changed", changed.size(), changed.size());
+			for (const Entity entity : changed)
+				RecordPose(store, *buffer, tick, entity);
+		} else {
+			ENGINE_PROFILE_CAT("record poses", engine::core::ProfileCategory::Network);
+			ENGINE_DELTA("client.replica.poses.record");
+			using engine::scene::PortalTransit;
+			store.Query<const Transform>().Without<PortalTransit>().Each(
+				[buffer, tick](Entity entity, const Transform &transform) {
+					buffer->Record(tick, entity, transform.Frame);
+				}
+			);
+			store.Each<const Transform, const PortalTransit>(
+				[buffer, tick](Entity entity, const Transform &transform, const PortalTransit &transit) {
+					buffer->Record(
+						tick,
+						entity,
+						transform.Frame,
+						SnapshotBuffer::Chart{transit.Frame, transit.Scale, transit.Serial}
+					);
+				}
+			);
+			buffer->KeepStanding();
+		}
 
 		// The rows now hold one complete received tick. Index them once here,
 		// rather than rebuilding moving colliders at the presentation frame rate,
@@ -1258,6 +1821,11 @@ namespace client {
 		// them, have their shapes built first.
 		engine::physics::SyncMeshCollision(store);
 		engine::physics::SyncQueryIndex(store);
+		if (prediction = store.ResourceMutable<LocalPlayerPrediction>(); prediction != nullptr) {
+			const auto *shapes = engine::scene::CollisionShapesOf(store);
+			const uint64_t edition = shapes != nullptr ? shapes->Edition() : 0;
+			if (edition != std::exchange(prediction->ShapesEdition, edition)) prediction->Disturbed = true;
+		}
 	}
 
 	void ForgetReplicatedRows(Store &store, std::span<const Entity> forgotten) {
@@ -1295,14 +1863,14 @@ namespace client {
 		LocalPlayerPrediction &prediction = *store.ResourceMutable<LocalPlayerPrediction>();
 		const auto *local = store.Resource<engine::scene::LocalPlayer>();
 		if (local == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 
 		const Entity character = engine::scene::CharacterOf(store, local->Instance);
 		const auto *rig = store.Get<engine::scene::Character>(character);
 		if (rig == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 		if (const auto *held = store.Resource<engine::scene::CameraCharacterHold>();
@@ -1311,14 +1879,14 @@ namespace client {
 		const auto *frame = store.Get<Transform>(rig->Root);
 		const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
 		if (frame == nullptr || humanoid == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 		if (Carried(store, *rig)) {
 			if (prediction.Active)
 				if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
 					buffer->Predict(engine::ecs::NULL_ENTITY);
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 
@@ -1327,20 +1895,40 @@ namespace client {
 			return;
 		}
 
+		const bool replays = unconfirmed.size() <= engine::script::PREDICTION_REPLAY_WINDOW;
+		const std::vector<PendingStep> pending =
+			replays ? StepsOf(unconfirmed, store.Time().Delta) : std::vector<PendingStep>{};
+		if (prediction.Active && prediction.Player == local->Instance && prediction.Root == rig->Root &&
+			ConfirmsPrediction(store, prediction, *rig, *humanoid, pending, tick)) {
+			prediction.AuthorityTick = tick;
+			prediction.Humanoid.Health = humanoid->Health;
+			prediction.Humanoid.MaxHealth = humanoid->MaxHealth;
+			prediction.Trail.erase(
+				prediction.Trail.begin(), prediction.Trail.end() - static_cast<ptrdiff_t>(pending.size())
+			);
+			prediction.Watched = prediction.Disturbed = false;
+			prediction.Totals.Reconciles++;
+			prediction.Confirmed++;
+			return;
+		}
+
+		prediction.Trail.clear();
 		const auto previousPrediction = prediction;
 		const double presentationOffset =
 			prediction.Active && prediction.Player == local->Instance && prediction.Root == rig->Root
 				? prediction.PresentationOffsetSeconds
 				: 0;
-		prediction = {};
+		ForgetPrediction(prediction);
 		prediction.PresentationOffsetSeconds = presentationOffset;
+		if (previousPrediction.Player == local->Instance && previousPrediction.Root == rig->Root)
+			prediction.Held = previousPrediction.Held;
 		prediction.Player = local->Instance;
 		prediction.Root = rig->Root;
 		prediction.Frame = frame->Frame;
 		prediction.Humanoid = *humanoid;
 		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
 			prediction.State = *state;
-		prediction.AuthorityTick = tick;
+		prediction.AuthorityTick = prediction.WaterTick = tick;
 		prediction.Active = true;
 		if (const auto *motion = store.Get<engine::scene::Motion>(rig->Root); motion != nullptr) {
 			prediction.Linear = motion->Linear;
@@ -1355,18 +1943,16 @@ namespace client {
 
 		// Past the replay window the client takes the authority's pose rather
 		// than replaying a long run of inputs in one frame.
-		if (unconfirmed.size() > engine::script::PREDICTION_REPLAY_WINDOW) {
+		if (!replays) {
 			RetainPositionCorrection(previousPrediction, prediction);
 			return;
 		}
-		const float delta = store.Time().Delta;
-		for (const engine::replication::Input &input : unconfirmed) {
-			engine::game::MoveInput move;
-			if (engine::game::DecodeMoveInput(input.Bytes, move)) {
-				(void)ReplayLocalPlayerInput(prediction, move, delta, &store);
-			}
+		for (const PendingStep &step : pending) {
+			NoteStep(store, prediction, step.Move, step.Seconds);
+			AdvanceLocalPlayerPrediction(prediction, step.Move, step.Seconds, &store);
 		}
 		KeepAgreeingThroat(store, previousPrediction, prediction);
+		KeepAgreeingPosition(previousPrediction, prediction);
 		RetainPositionCorrection(previousPrediction, prediction);
 	}
 
@@ -1428,12 +2014,28 @@ namespace client {
 		}
 	}
 
-	void PredictLocalPlayerMove(Store &store, const engine::game::MoveInput &move, float delta) {
+	void StandPredictionAt(Store &store, uint64_t tick) {
+		if (auto *prediction = store.ResourceMutable<LocalPlayerPrediction>())
+			prediction->StandsForTick = tick;
+	}
+
+	void
+	PredictLocalPlayerMove(Store &store, const engine::game::MoveInput &move, float delta, uint64_t ticks) {
+		ticks = std::clamp<uint64_t>(ticks, 1, MAXIMUM_HELD_TICKS);
+		const float elapsed = delta * static_cast<float>(ticks);
 		auto *prediction = store.ResourceMutable<LocalPlayerPrediction>();
 		if (prediction == nullptr || !prediction->Active) {
-			AnimateHeldLocalPlayer(store, delta);
+			AnimateHeldLocalPlayer(store, elapsed);
 			return;
 		}
+		engine::game::MoveInput held = prediction->Held;
+		held.Jump = false;
+		prediction->Held = move;
+		for (uint64_t tick = 1; tick < ticks; ++tick) {
+			NoteStep(store, *prediction, held, delta);
+			(void)AdvanceLocalPlayerPrediction(*prediction, held, delta, &store);
+		}
+		NoteStep(store, *prediction, move, delta);
 		if (!AdvanceLocalPlayerPrediction(*prediction, move, delta, &store)) return;
 		// `Animate` once, on the newest predicted state: replays never animate,
 		// so a correction reaches the tracks as this state's crossfade.
@@ -1447,7 +2049,7 @@ namespace client {
 			prediction->Humanoid,
 			prediction->State
 		};
-		(void)engine::script::AnimatePredictedCharacter(store, rig->Humanoid, newest, delta);
+		(void)engine::script::AnimatePredictedCharacter(store, rig->Humanoid, newest, elapsed);
 	}
 	bool BeginPortalInputHistory(
 		Store &store,
@@ -1553,6 +2155,7 @@ namespace client {
 		prediction.Linear = continuation.Motion.Linear;
 		prediction.Angular = continuation.Motion.Angular;
 		prediction.AuthorityTick = continuation.Motion.DestinationTick;
+		prediction.WaterTick = 0;
 		prediction.Humanoid = *humanoid;
 		prediction.Humanoid.MoveDirection = continuation.MoveDirection;
 		prediction.Humanoid.WalkSpeed = continuation.Motion.WalkSpeed;
@@ -1579,7 +2182,7 @@ namespace client {
 		const auto *local = store.Resource<engine::scene::LocalPlayer>();
 		static size_t diagnosticCount = 0;
 		const auto trace = [&](std::string_view status) {
-			if (native == nullptr || std::getenv("PORTAL_NATIVE_PREDICTION_DIAGNOSTIC") == nullptr ||
+			if (native == nullptr || !engine::world::Traced(engine::world::PortalTrace::NativeMotion) ||
 				diagnosticCount++ >= 64)
 				return;
 			ENGINE_WARN(
@@ -1637,7 +2240,7 @@ namespace client {
 		const auto &sample = *native->Sample;
 		static size_t diagnosticCount = 0;
 		const auto trace = [&](std::string_view status) {
-			if (std::getenv("PORTAL_NATIVE_PREDICTION_DIAGNOSTIC") == nullptr || diagnosticCount++ >= 64)
+			if (!engine::world::Traced(engine::world::PortalTrace::NativeMotion) || diagnosticCount++ >= 64)
 				return;
 			ENGINE_WARN(
 				"native reconcile {} input={} covered={} destination_tick={} applied_pose={}",
@@ -1666,8 +2269,10 @@ namespace client {
 		ENGINE_PROFILE("native player prediction replay");
 		LocalPlayerPrediction prediction;
 		if (const auto *current = store.Resource<LocalPlayerPrediction>();
-			current && current->Active && current->Player == sample.Player && current->Root == sample.Root)
+			current && current->Active && current->Player == sample.Player && current->Root == sample.Root) {
 			prediction.PresentationOffsetSeconds = current->PresentationOffsetSeconds;
+			prediction.Held = current->Held;
+		}
 		prediction.Player = sample.Player;
 		prediction.Root = sample.Root;
 		prediction.Frame = sample.Motion.Frame;
@@ -1680,6 +2285,7 @@ namespace client {
 		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
 			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
+		prediction.WaterTick = 0;
 		prediction.Resting = RestingThere(store, *rig);
 		prediction.Active = true;
 		SeedPredictedThroat(store, prediction);
@@ -1768,9 +2374,12 @@ namespace client {
 			motion.InputTick < history->CoveredThrough || motion.InputTick > history->LastRecordedTick)
 			return false;
 		ENGINE_PROFILE_CAT("portal input replay", engine::core::ProfileCategory::Portals);
+		// These steps are not walked in this world, and prove nothing later.
+		prediction->Trail.clear();
 		auto replayed = *prediction;
 		replayed.Frame = motion.Frame;
 		replayed.AuthorityTick = motion.DestinationTick;
+		replayed.WaterTick = 0;
 		replayed.Linear = motion.Linear;
 		replayed.Angular = motion.Angular;
 		// With no remaining inputs, the held direction still needs the same

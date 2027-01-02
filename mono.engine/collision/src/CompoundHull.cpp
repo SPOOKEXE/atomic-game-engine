@@ -101,6 +101,14 @@ namespace engine::collision {
 			return mass;
 		}
 
+		MassProperties Weigh(const CompoundHull &compound) {
+			Integrals sum;
+			const core::Vector3 origin = (compound.Bounds.Minimum + compound.Bounds.Maximum) * 0.5f;
+			for (const ConvexHull &hull : compound.Hulls)
+				AddHull(sum, hull, origin);
+			return Resolve(sum, origin);
+		}
+
 		// Splits `order` at the median along the widest spread of hull centres,
 		// and appends the hulls to `sorted` leaf by leaf.
 		uint32_t BuildNode(
@@ -176,14 +184,26 @@ namespace engine::collision {
 		compound.Nodes.reserve(hulls.size() * 2 - 1);
 		BuildNode(order, hulls, compound.Hulls, compound.Nodes);
 		compound.Bounds = compound.Nodes[0].Bounds;
-
-		Integrals sum;
-		const core::Vector3 origin = (compound.Bounds.Minimum + compound.Bounds.Maximum) * 0.5f;
-		for (const ConvexHull &hull : compound.Hulls) {
-			AddHull(sum, hull, origin);
-		}
-		compound.Mass = Resolve(sum, origin);
+		compound.Mass = Weigh(compound);
 		return compound;
+	}
+
+	CompoundHull
+	RefitCompound(const CompoundHull &compound, const core::Vector3 &centre, const core::Vector3 &stretch) {
+		CompoundHull fitted;
+		fitted.Hulls.reserve(compound.Hulls.size());
+		for (const ConvexHull &hull : compound.Hulls)
+			fitted.Hulls.push_back(RefitHull(hull, centre, stretch));
+		const auto refit = [&](const core::AABB &box) {
+			return core::AABB{(box.Minimum - centre) * stretch, (box.Maximum - centre) * stretch};
+		};
+		fitted.Nodes = compound.Nodes;
+		for (CompoundNode &node : fitted.Nodes)
+			node.Bounds = refit(node.Bounds);
+		fitted.Bounds = refit(compound.Bounds);
+		fitted.Mass = Weigh(fitted);
+		fitted.Error = compound.Error * std::max({stretch.X, stretch.Y, stretch.Z});
+		return fitted;
 	}
 
 	size_t OverlapHulls(const CompoundHull &compound, const core::AABB &box, std::span<uint32_t> out) {

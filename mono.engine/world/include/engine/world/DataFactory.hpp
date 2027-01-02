@@ -576,8 +576,6 @@ namespace engine::world {
 		bool OwnsFork(std::string_view branchId) const;
 		// Returns the mutable isolated universe for a session-owned fork.
 		Universe *ForkUniverse(std::string_view branchId);
-		// Returns the isolated universe for a session-owned fork.
-		const Universe *ForkUniverse(std::string_view branchId) const;
 		// Product hosts use this to distinguish an MCP-owned world from a compatibility world.
 		bool OwnsWorld(std::string_view instanceId) const;
 		// Control adapters enter a verified lifecycle world through this one owner.

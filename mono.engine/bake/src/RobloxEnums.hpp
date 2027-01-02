@@ -179,7 +179,14 @@ namespace engine::bake {
 			{3, "Random"},
 		}};
 
-		constexpr std::array<RobloxEnumProperty, 40> PROPERTIES{{
+		constexpr std::array<RobloxEnumMember, 4> RUN_CONTEXT{{
+			{0, "Legacy"},
+			{1, "Server"},
+			{2, "Client"},
+			{3, "Plugin"},
+		}};
+
+		constexpr std::array<RobloxEnumProperty, 41> PROPERTIES{{
 			{"Part", "Shape", PART_TYPE},
 			{"SurfaceAppearance", "AlphaMode", ALPHA_MODE},
 			{"SpecialMesh", "MeshType", MESH_TYPE},
@@ -214,6 +221,7 @@ namespace engine::bake {
 			{"", "VerticalScrollBarInset", SCROLL_BAR_INSET},
 			{"", "VerticalScrollBarPosition", VERTICAL_SCROLL_BAR_POSITION},
 			{"", "ResampleMode", RESAMPLER_MODE},
+			{"", "RunContext", RUN_CONTEXT},
 			{"ParticleEmitter", "Orientation", PARTICLE_ORIENTATION},
 			{"ParticleEmitter", "Shape", PARTICLE_SHAPE},
 			{"ParticleEmitter", "ShapeInOut", PARTICLE_SHAPE_IN_OUT},
@@ -223,21 +231,13 @@ namespace engine::bake {
 		}};
 	}
 
-	// The member name Roblox gives `value` for this class's property, or empty
-	// when the property or the value is not in the table above.
-	inline std::string_view
-	RobloxEnumName(std::string_view className, std::string_view propertyName, uint32_t value) {
-		for (const RobloxEnumProperty &property : roblox_enums::PROPERTIES) {
-			if (property.PropertyName != propertyName ||
-				(!property.ClassName.empty() && property.ClassName != className)) {
-				continue;
+	// The member name Roblox gives `value` in one of the lists above, or empty
+	// when the list does not have it.
+	inline std::string_view RobloxEnumName(std::span<const RobloxEnumMember> members, uint32_t value) {
+		for (const RobloxEnumMember &member : members) {
+			if (member.Value == value) {
+				return member.Name;
 			}
-			for (const RobloxEnumMember &member : property.Members) {
-				if (member.Value == value) {
-					return member.Name;
-				}
-			}
-			return {};
 		}
 		return {};
 	}

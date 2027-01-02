@@ -235,7 +235,6 @@ namespace engine::scene::meshdeform {
 	// along each edge, welded along shared edges, each fine vertex attached to
 	// a coarse triangle by barycentric weights.
 	struct WrinkleTopology {
-		uint32_t CoarseVertexCount = 0;
 		// The coarse mesh's triangles, three corners each, that `BaseTriangle` indexes.
 		std::vector<uint32_t> CoarseTriangles;
 		std::vector<uint32_t> BaseTriangle;

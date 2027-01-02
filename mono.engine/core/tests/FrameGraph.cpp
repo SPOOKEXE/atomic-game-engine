@@ -1,7 +1,10 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameReaders.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -306,6 +309,230 @@ TEST_CASE("nesting past the depth budget is dropped and the depth recovers", "[f
 	REQUIRE(sibling != spans.end());
 	REQUIRE(sibling->Depth == 1);
 	REQUIRE(sibling->Parent == 0);
+}
+
+TEST_CASE("the time of dropped scopes stays with the span they opened in", "[framegraph]") {
+	Collecting collecting;
+
+	// Opens the innermost of `levels` scopes, runs `inside` there, and closes them.
+	const auto within = [](auto &self, uint32_t levels, const auto &inside) -> void {
+		if (levels == 0) {
+			inside();
+			return;
+		}
+		ENGINE_PROFILE("level");
+		self(self, levels - 1, inside);
+	};
+	FrameGraph::BeginFrame();
+	within(within, FrameGraph::MAXIMUM_DEPTH, [] {
+		{
+			// Counted once, though both of them are lost.
+			ENGINE_PROFILE("lost");
+			ENGINE_PROFILE("lost inside");
+			BurnMilliseconds(2.0);
+		}
+		BurnMilliseconds(1.0);
+		FrameGraph::RecordNamed("lost call", {}, ProfileCategory::Script, 0.25f);
+	});
+	FrameGraph::EndFrame();
+
+	CHECK(FrameGraph::OwnerDropped() == 3);
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == FrameGraph::MAXIMUM_DEPTH);
+	const auto &deepest = spans.back();
+	CHECK(deepest.DroppedMilliseconds >= 2.25f);
+	CHECK(deepest.DroppedMilliseconds <= deepest.SelfMilliseconds - 0.7f);
+	for (size_t index = 0; index + 1 < spans.size(); index++)
+		CHECK(spans[index].DroppedMilliseconds == 0.0f);
+
+	// Nothing of it is left for the next frame.
+	FrameGraph::BeginFrame();
+	{ ENGINE_PROFILE("clean"); }
+	FrameGraph::EndFrame();
+	CHECK(FrameGraph::Spans().front().DroppedMilliseconds == 0.0f);
+}
+
+TEST_CASE("a scope that lost its core says for how long", "[framegraph]") {
+	using engine::core::CORE_WAIT_SPAN;
+	Collecting collecting;
+	struct Recorded {
+		Recorded() {
+			engine::core::SetCoreWaitsRecorded(true);
+		}
+		~Recorded() {
+			engine::core::SetCoreWaitsRecorded(false);
+		}
+	} recorded;
+
+	// Twice as many busy threads as cores, so every one of them has to wait.
+	std::atomic<bool> stop{false};
+	std::vector<std::thread> others;
+	for (unsigned index = 0; index < std::max(std::thread::hardware_concurrency(), 1u) * 2; index++)
+		others.emplace_back([&stop] {
+			while (!stop.load(std::memory_order_relaxed)) {}
+		});
+	size_t waits = 0;
+	for (int frame = 0; frame < 200 && waits < 3; frame++) {
+		FrameGraph::BeginFrame();
+		{
+			ENGINE_PROFILE("work");
+			BurnMilliseconds(5.0);
+			{ ENGINE_PROFILE("short"); }
+			FrameGraph::Report("reported", ProfileCategory::Render, 1.0f);
+			FrameGraph::RecordNamed("call", {}, ProfileCategory::Script, 0.01f);
+		}
+		FrameGraph::EndFrame();
+		const auto &spans = FrameGraph::Spans();
+		for (size_t index = 0; index < spans.size(); index++) {
+			if (spans[index].Name != CORE_WAIT_SPAN) continue;
+			waits++;
+			const auto &wait = spans[index];
+			// Under the scope that did the work, and never under a time told by others.
+			REQUIRE(wait.Parent < index);
+			const auto &work = spans[wait.Parent];
+			CHECK(work.Name == "work");
+			CHECK(wait.Depth == work.Depth + 1);
+			CHECK(wait.Category == ProfileCategory::Idle);
+			// Inside it, and out of what it cost.
+			CHECK(wait.Milliseconds > 0.0f);
+			CHECK(wait.StartMilliseconds >= work.StartMilliseconds);
+			CHECK(
+				wait.StartMilliseconds + wait.Milliseconds <=
+				work.StartMilliseconds + work.Milliseconds + 0.001f
+			);
+			CHECK(work.IdleMilliseconds == wait.Milliseconds);
+			CHECK(work.SelfMilliseconds <= work.Milliseconds - wait.Milliseconds + 0.001f);
+		}
+	}
+	stop = true;
+	for (std::thread &other : others)
+		other.join();
+	if (engine::core::CoreWaitNanoseconds() == 0)
+		SKIP("this system does not say how long a thread waited for a core");
+	CHECK(waits > 0);
+
+	// Off, a frame holds its scopes and nothing else.
+	engine::core::SetCoreWaitsRecorded(false);
+	FrameGraph::BeginFrame();
+	{
+		ENGINE_PROFILE("work");
+		BurnMilliseconds(1.0);
+	}
+	FrameGraph::EndFrame();
+	CHECK(FrameGraph::Spans().size() == 1);
+}
+
+TEST_CASE("workers' lanes stand at the times they ran, beside the wait that joined them", "[framegraph]") {
+	using engine::core::Clock;
+	Collecting collecting;
+
+	struct Lane {
+		FrameGraph::Trace Trace;
+		uint64_t Started = 0;
+		uint64_t Ended = 0;
+	};
+	std::array<Lane, 2> lanes;
+	FrameGraph::BeginFrame();
+	{
+		ENGINE_PROFILE("before");
+		BurnMilliseconds(1.0);
+	}
+	{
+		ENGINE_PROFILE("dispatch");
+		std::vector<std::thread> workers;
+		for (size_t at = 0; at < lanes.size(); at++) {
+			workers.emplace_back([&lane = lanes[at], at] {
+				lane.Started = Clock::Nanoseconds();
+				{
+					const FrameGraph::TraceRecording recording(lane.Trace);
+					{
+						ENGINE_PROFILE_CAT("first", ProfileCategory::Cloth);
+						BurnMilliseconds(1.0);
+					}
+					BurnMilliseconds(1.0);
+					{
+						ENGINE_PROFILE_CAT("second", ProfileCategory::Cloth);
+						BurnMilliseconds(at == 0 ? 1.0 : 3.0);
+						FrameGraph::Report("jobs.helpers", ProfileCategory::Cloth, 50.0f);
+					}
+				}
+				lane.Ended = Clock::Nanoseconds();
+			});
+		}
+		{
+			ENGINE_PROFILE_CAT("join", ProfileCategory::Idle);
+			for (std::thread &worker : workers)
+				worker.join();
+		}
+		engine::core::SpliceLane(0, lanes[0].Started, lanes[0].Ended, lanes[0].Trace);
+		engine::core::SpliceLane(3, lanes[1].Started, lanes[1].Ended, lanes[1].Trace);
+		CHECK(lanes[0].Trace.IsEmpty());
+	}
+	FrameGraph::EndFrame();
+
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == 11);
+	CHECK(spans[3].Name == "worker 0");
+	CHECK(spans[7].Name == "worker 3");
+	std::vector<uint8_t> inLane;
+	engine::core::MarkLaneSpans(spans, inLane);
+	const auto end = [&](size_t index) { return spans[index].StartMilliseconds + spans[index].Milliseconds; };
+	constexpr float ROUNDING = 0.01f;
+	for (const size_t lane : {size_t{3}, size_t{7}}) {
+		INFO(lane);
+		CHECK(spans[lane].Reported);
+		CHECK(spans[lane].Parent == 1);
+		CHECK(spans[lane].StartMilliseconds >= spans[1].StartMilliseconds - ROUNDING);
+		CHECK(end(lane) <= end(2) + ROUNDING);
+		// The stretch between them is the lane's own, and stays where it was.
+		CHECK(spans[lane + 1].StartMilliseconds >= spans[lane].StartMilliseconds - ROUNDING);
+		CHECK(spans[lane + 2].StartMilliseconds >= end(lane + 1) + 1.0f - ROUNDING);
+		CHECK(end(lane + 2) <= end(lane) + ROUNDING);
+		CHECK(spans[lane].SelfMilliseconds >= 1.0f - ROUNDING);
+		CHECK(spans[lane].SelfMilliseconds < spans[lane].Milliseconds - 1.0f);
+		CHECK((inLane[lane] != 0 && inLane[lane + 1] != 0 && inLane[lane + 2] != 0));
+		// A third thread's report has a length only.
+		CHECK(spans[lane + 3].Concurrent);
+		CHECK(inLane[lane + 3] == 0);
+	}
+	// None of it is time of the thread that waited.
+	CHECK(spans[1].SelfMilliseconds < 1.0f + spans[1].Milliseconds - spans[2].Milliseconds);
+	CHECK((inLane[0] == 0 && inLane[1] == 0 && inLane[2] == 0));
+
+	CHECK(engine::core::IsWorkerLane("worker 12"));
+	CHECK_FALSE(engine::core::IsWorkerLane("worker "));
+	CHECK_FALSE(engine::core::IsWorkerLane("worker threads"));
+}
+
+TEST_CASE("a worker's spans too deep to join leave their time with the last that did", "[framegraph]") {
+	Collecting collecting;
+	FrameGraph::Trace trace;
+	FrameGraph::BeginFrame();
+	const auto within = [&](auto &self, uint32_t levels) -> void {
+		ENGINE_PROFILE("level");
+		if (levels > 1) {
+			self(self, levels - 1);
+			return;
+		}
+		std::thread worker([&] {
+			FrameGraph::TraceRecording recording(trace);
+			ENGINE_PROFILE("kept");
+			ENGINE_PROFILE("lost");
+			BurnMilliseconds(1.0);
+		});
+		worker.join();
+		FrameGraph::Splice(trace);
+	};
+	within(within, FrameGraph::MAXIMUM_DEPTH - 1);
+	FrameGraph::EndFrame();
+
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == FrameGraph::MAXIMUM_DEPTH);
+	CHECK(spans.back().Name == "kept");
+	CHECK(spans.back().DroppedMilliseconds >= 1.0f);
+	CHECK(spans.back().DroppedMilliseconds <= spans.back().SelfMilliseconds);
+	CHECK(FrameGraph::OwnerDropped() == 1);
+	CHECK(FrameGraph::OffThreadDropped() == 0);
 }
 
 TEST_CASE("a copied name outlives its string, falls back when empty and never goes stale", "[framegraph]") {
@@ -702,15 +929,16 @@ TEST_CASE("device time is its own category and does not inflate render", "[frame
 	{
 		ENGINE_PROFILE_CAT("record", ProfileCategory::Render);
 		BurnMilliseconds(0.5);
-		// What `render::Renderer::CollectTimings` does once a query resolves.
-		FrameGraph::Report("opaque", ProfileCategory::Gpu, 9.0f);
+		// What `render::Renderer::CollectTimings` does once a query resolves. Far more than the
+		// half millisecond above can become on a busy machine.
+		FrameGraph::Report("opaque", ProfileCategory::Gpu, 60'000.0f);
 	}
 	FrameGraph::EndFrame();
 
-	REQUIRE(FrameGraph::CategoryMilliseconds(ProfileCategory::Gpu) == 9.0f);
+	REQUIRE(FrameGraph::CategoryMilliseconds(ProfileCategory::Gpu) == 60'000.0f);
 	const float render = FrameGraph::CategoryMilliseconds(ProfileCategory::Render);
 	REQUIRE(render >= 0.5f);
-	REQUIRE(render < 9.0f);
+	REQUIRE(render < 60'000.0f);
 }
 
 TEST_CASE("names and domains cover every category and owner", "[framegraph]") {
@@ -867,6 +1095,30 @@ TEST_CASE("a frame the analysis has no room for is skipped without holding the f
 	CHECK(skipped > 0);
 	CHECK(analysed + skipped == FRAMES);
 	CHECK(elsewhere);
+}
+
+TEST_CASE(
+	"a panel and a second reader see the same frames, and one leaves without the other", "[framegraph]"
+) {
+	Collecting collecting;
+	size_t panel = 0;
+	size_t beside = 0;
+	const auto frame = [] {
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("work"); }
+		FrameGraph::EndFrame();
+	};
+	FrameGraph::SetSink([&](const engine::core::AnalysedFrame &seen) { panel += seen.Spans.size(); });
+	engine::core::SetFrameReader([&](const engine::core::AnalysedFrame &seen) {
+		beside += seen.Spans.size();
+	});
+	frame();
+	FrameGraph::SetSink({});
+	frame();
+	engine::core::SetFrameReader({});
+	frame();
+	CHECK(panel == 1);
+	CHECK(beside == 2);
 }
 
 TEST_CASE("a rule met in the background keeps the frame that met it", "[framegraph]") {

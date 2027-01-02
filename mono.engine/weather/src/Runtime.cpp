@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -10,6 +11,7 @@
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -396,12 +398,17 @@ namespace engine::weather {
 			!cache.Ready || writes != cache.DefinitionWrites || membership != cache.DefinitionMembership ||
 			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() ||
 			acceptedChanges;
+		// A name or a parent is read only for the path of a layer. Every provider has a layer here, so
+		// a world without one has no path to go stale, whatever is renamed in it.
+		const bool paths =
+			!cache.Layers.empty() && (names != cache.NameWrites || hierarchy != cache.HierarchyWrites);
 		const bool full =
 			!cache.Ready || membership != cache.DefinitionMembership ||
-			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() ||
-			names != cache.NameWrites || hierarchy != cache.HierarchyWrites || acceptedChanges;
+			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() || paths ||
+			acceptedChanges;
 		if (full) {
 			ENGINE_PROFILE_CAT("weather definition membership", core::ProfileCategory::Weather);
+			ENGINE_DELTA("weather.layers.all.compile");
 			std::erase_if(cache.Layers, [&](const auto &layer) {
 				return !store.Has<scene::WeatherCompute>(layer.Provider);
 			});
@@ -435,6 +442,7 @@ namespace engine::weather {
 
 		} else if (writes != cache.DefinitionWrites) {
 			ENGINE_PROFILE_CAT("weather changed definitions", core::ProfileCategory::Weather);
+			ENGINE_DELTA("weather.layers.changed.compile");
 			store.EachChangedBatch<scene::WeatherCompute>([&](const ecs::Entity *providers,
 															  const auto *controls,
 															  size_t count) {
@@ -558,6 +566,7 @@ namespace engine::weather {
 		core::FrameGraph::Count(
 			"weather layers", core::ProfileCategory::Weather, static_cast<double>(cache->Layers.size())
 		);
+		if (!cache->Layers.empty()) ENGINE_DELTA("weather.storms.step");
 		for (const auto &layer : cache->Layers) {
 			const auto *controlsPointer = scene::WeatherControlsOf(store, layer.Provider);
 			const auto *clockPointer = store.Get<scene::WeatherClock>(layer.Provider);
@@ -780,5 +789,9 @@ namespace engine::weather {
 			"weather.volumes", ecs::Phase::Animation, UpdateWeatherVolumes, {{}, {}, {}, {"weather.runtime"}}
 		);
 		scheduler.SetCategory("weather.volumes", core::ProfileCategory::Weather);
+		scheduler.Add("weather.cloud-shadows", ecs::Phase::Animation, [](ecs::Store &store) {
+			scene::FoldCloudShadows(store);
+		});
+		scheduler.SetCategory("weather.cloud-shadows", core::ProfileCategory::Weather);
 	}
 }

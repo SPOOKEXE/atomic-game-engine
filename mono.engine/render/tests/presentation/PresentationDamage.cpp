@@ -283,7 +283,7 @@ TEST_CASE("an invisible resident particle layer keeps its retained image", "[ren
 	PresentationDamage simulationOnly;
 	simulationOnly.Scene = true;
 	simulationOnly.Particles = true;
-	visibility.Refine(simulationOnly, true, false, 41);
+	visibility.Refine(simulationOnly, true, false, false, 41);
 	CHECK_FALSE(simulationOnly.Particles);
 	CHECK_FALSE(simulationOnly.Scene);
 	CHECK(visibility.RequiresImage(true, false, 42));
@@ -293,6 +293,30 @@ TEST_CASE("an invisible resident particle layer keeps its retained image", "[ren
 	CHECK(visibility.RequiresImage(true, false, 42));
 	visibility.Reset();
 	CHECK(visibility.RequiresImage(true, false, 42));
+}
+
+TEST_CASE("ribbons that stand still keep the retained image", "[render][presentation][cache]") {
+	ParticleLayerVisibility visibility;
+	visibility.Commit(41, false);
+	// What the layer's signature says, and whether the picture is made again for it.
+	const auto drawn = [&](bool signedAnew, bool particles, bool ribbons, bool moving, uint64_t candidate) {
+		PresentationDamage damage;
+		damage.Scene = damage.Particles = signedAnew;
+		visibility.Refine(damage, particles, ribbons, moving, candidate);
+		CHECK(damage.Scene == damage.Particles);
+		return damage.Scene;
+	};
+	CHECK_FALSE(drawn(false, false, true, false, 41));
+	// A moved eye is told by the objects' signature, and moves no ribbon that lies on a face.
+	CHECK_FALSE(drawn(false, false, true, false, 42));
+	CHECK(drawn(true, false, true, false, 41));
+	CHECK(drawn(false, false, true, true, 41));
+	// Beside particles that nobody saw, and beside some that were seen.
+	CHECK_FALSE(drawn(false, true, true, false, 41));
+	CHECK(drawn(true, true, true, false, 41));
+	CHECK(drawn(false, true, true, false, 42));
+	visibility.Commit(41, true);
+	CHECK(drawn(false, true, true, false, 41));
 }
 
 TEST_CASE(

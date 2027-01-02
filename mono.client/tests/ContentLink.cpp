@@ -1,6 +1,7 @@
 #include <engine/delivery/Relay.hpp>
 #include <engine/delivery/Source.hpp>
 #include <engine/game/Content.hpp>
+#include <engine/net/Endpoint.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -8,6 +9,7 @@
 #include <client/ContentLink.hpp>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,8 +36,12 @@ using engine::game::ContentRouteRequest;
 using engine::game::DecodeContentRequest;
 using engine::game::EncodeContentChunk;
 using engine::game::EncodeContentRefusal;
+using engine::net::Endpoint;
 
 namespace {
+	// A game server on this network, which is what every LAN game has.
+	const Endpoint NEIGHBOUR = Endpoint::FromIPv4({10, 0, 0, 1}, 7777);
+
 	std::vector<std::byte> Bytes(std::string_view text) {
 		std::vector<std::byte> data(text.size());
 		std::memcpy(data.data(), text.data(), text.size());
@@ -180,13 +186,13 @@ TEST_CASE("a server-named origin passes the allow-list before it is used", "[cli
 	);
 
 	SECTION("an empty list restricts nothing, which is what an unset one means") {
-		const OfferedContent accepted = AcceptOfferedContent(directory, {});
+		const OfferedContent accepted = AcceptOfferedContent(directory, {}, NEIGHBOUR);
 		CHECK(accepted.Permitted.size() == 2);
 		CHECK(accepted.RefusedByAllowList == 0);
 	}
 
 	SECTION("a configured list refuses everything it does not name") {
-		const OfferedContent accepted = AcceptOfferedContent(directory, {"10.0.0.4"});
+		const OfferedContent accepted = AcceptOfferedContent(directory, {"10.0.0.4"}, NEIGHBOUR);
 		REQUIRE(accepted.Permitted.size() == 1);
 		CHECK(accepted.Permitted.front().Name == "permitted");
 		CHECK(accepted.RefusedByAllowList == 1);
@@ -209,7 +215,7 @@ TEST_CASE("a server-named host name is skipped rather than fetched from", "[clie
 	// blocks on a network service and nothing on the fetch path may block - so
 	// these are dropped at the door and counted once, rather than producing a
 	// stream of individually plausible fetch failures later.
-	const OfferedContent accepted = AcceptOfferedContent(directory, {});
+	const OfferedContent accepted = AcceptOfferedContent(directory, {}, NEIGHBOUR);
 	REQUIRE(accepted.Permitted.size() == 1);
 	CHECK(accepted.Permitted.front().Name == "by-address");
 	CHECK(accepted.UnresolvedNames == 2);
@@ -218,13 +224,43 @@ TEST_CASE("a server-named host name is skipped rather than fetched from", "[clie
 TEST_CASE("a kind this build has no row for costs nothing else", "[client][content]") {
 	ContentDirectory directory;
 	directory.Endpoints.push_back(ContentEndpoint{.Name = "future", .Kind = "s3", .Location = "bucket"});
-	directory.Endpoints.push_back(ContentEndpoint{.Name = "known", .Kind = "dir", .Location = "/srv/store"});
-	directory.Endpoints.push_back(ContentEndpoint{.Name = "", .Kind = "dir", .Location = "/srv/other"});
+	directory.Endpoints.push_back(
+		ContentEndpoint{.Name = "known", .Kind = "http", .Location = "10.0.0.4:9080"}
+	);
+	directory.Endpoints.push_back(ContentEndpoint{.Name = "", .Kind = "http", .Location = "10.0.0.5:9080"});
+	// Opened on this machine, so not a server's to name. On Windows it may be
+	// a share on somebody else's, which hands them this user's credentials.
+	directory.Endpoints.push_back(
+		ContentEndpoint{.Name = "here", .Kind = "dir", .Location = "\\\\203.0.113.9\\share"}
+	);
 
-	const OfferedContent accepted = AcceptOfferedContent(directory, {});
+	const OfferedContent accepted = AcceptOfferedContent(directory, {}, NEIGHBOUR);
 	REQUIRE(accepted.Permitted.size() == 1);
-	CHECK(accepted.Permitted.front().Kind == SourceKind::Directory);
-	CHECK(accepted.UnknownKinds == 2);
+	CHECK(accepted.Permitted.front().Name == "known");
+	CHECK(accepted.UnknownKinds == 3);
+}
+
+TEST_CASE("a server on the internet cannot aim a client at its own network", "[client][content][security]") {
+	ContentDirectory directory;
+	for (const char *const inside :
+		 {"127.0.0.1:8738", "192.168.1.1:80", "169.254.169.254:80", "[::1]:9080", "[::ffff:10.0.0.1]:80"}) {
+		directory.Endpoints.push_back(ContentEndpoint{.Name = "inside", .Kind = "http", .Location = inside});
+	}
+	directory.Endpoints.push_back(
+		ContentEndpoint{.Name = "edge", .Kind = "http", .Location = "8.8.4.4:9080"}
+	);
+
+	const std::optional<Endpoint> outside = Endpoint::Parse("8.8.8.8:7777");
+	REQUIRE(outside.has_value());
+	const OfferedContent refused = AcceptOfferedContent(directory, {}, *outside);
+	REQUIRE(refused.Permitted.size() == 1);
+	CHECK(refused.Permitted.front().Name == "edge");
+	CHECK(refused.RefusedAsPrivate == 5);
+
+	// The person running the client may still say yes, and a server on the same
+	// network needs no permission to name its neighbours.
+	CHECK(AcceptOfferedContent(directory, {"192.168.1.1"}, *outside).Permitted.size() == 1);
+	CHECK(AcceptOfferedContent(directory, {}, NEIGHBOUR).Permitted.size() == 6);
 }
 
 TEST_CASE("this client's own sources come first and a read-only link comes last", "[client][content]") {

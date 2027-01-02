@@ -88,6 +88,27 @@ namespace replication_test {
 	uint64_t RevisedPayloadRevision(const void *value) {
 		return static_cast<const RevisedPayload *>(value)->Revision;
 	}
+	// A long value that counts the words its writer was asked for, as a mesh is
+	// written vertex by vertex.
+	struct LongPayload {
+		uint32_t Value = 0;
+	};
+	constexpr size_t LONG_WORDS = 20000;
+	size_t LongWritten = 0;
+	void WriteLongPayload(engine::core::ByteWriter &writer, const void *source, size_t count) {
+		const auto *rows = static_cast<const LongPayload *>(source);
+		for (size_t word = 0; word < count * LONG_WORDS; ++word) {
+			LongWritten++;
+			writer.WriteUInt32(rows[word / LONG_WORDS].Value + static_cast<uint32_t>(word));
+		}
+	}
+	void ReadLongPayload(engine::core::ByteReader &reader, void *destination, size_t count) {
+		auto *rows = static_cast<LongPayload *>(destination);
+		for (size_t word = 0; word < count * LONG_WORDS; ++word) {
+			const uint32_t value = reader.ReadUInt32();
+			if (word % LONG_WORDS == 0) rows[word / LONG_WORDS].Value = value;
+		}
+	}
 	struct CountedResource {
 		uint32_t Value = 0;
 	};
@@ -119,6 +140,9 @@ namespace replication_test {
 			engine::ecs::Components::Register<Tag>("replication_test.Tag");
 			engine::ecs::Components::Register<SnapshotPayload>(
 				"replication_test.SnapshotPayload", WriteSnapshotPayload, ReadSnapshotPayload
+			);
+			engine::ecs::Components::Register<LongPayload>(
+				"replication_test.LongPayload", WriteLongPayload, ReadLongPayload
 			);
 			engine::ecs::Components::Register<CountedResource>(
 				"replication_test.CountedResource", WriteCountedResource, ReadCountedResource
@@ -421,6 +445,25 @@ TEST_CASE(
 													: std::vector<Entity>{before, source, after, local};
 	CHECK(children == expected);
 	if (moveParent) CHECK(pair.Client.FindFirstChild(target, "LargeProgram") == source);
+}
+
+TEST_CASE("a value too long for a message is written once, for the message it goes in", "[replication]") {
+	Pair pair;
+	pair.Authority_.Replicate(Name("replication_test.LongPayload"), ChangeDetection::Observed);
+	const Entity entity = pair.Server.Create();
+	pair.Server.Set(entity, LongPayload{1});
+	REQUIRE(pair.Join(400));
+	for (int tick = 0; tick < 4; ++tick)
+		pair.Tick();
+
+	LongWritten = 0;
+	pair.Server.Set(entity, LongPayload{2});
+	for (int tick = 0; tick < 200 && pair.Client.Get<LongPayload>(entity)->Value != 2; ++tick)
+		pair.Tick();
+	REQUIRE(pair.Client.Get<LongPayload>(entity)->Value == 2);
+	// Finding out that it is too long takes no more of it than a message holds.
+	CHECK(LongWritten >= LONG_WORDS);
+	CHECK(LongWritten < LONG_WORDS + engine::net::Packet::MAXIMUM_MESSAGE_BYTES);
 }
 
 // --- joining -----------------------------------------------------------------
@@ -1437,7 +1480,7 @@ TEST_CASE("a message limit past what a part number can carry is capped", "[repli
 	// One entity per message, which is the cheapest way to a world that wants
 	// more parts than the numbering allows.
 	AuthoritySettings settings;
-	settings.ChunkBytes = 196;
+	settings.ChunkBytes = 208;
 	settings.ChunksPerTick = 64;
 	settings.MessagesPerTick = 4096;
 	settings.BytesPerTick = 4 * 1024 * 1024;
@@ -2278,8 +2321,8 @@ TEST_CASE("a spawned entity is not put in the tree until its tick is whole", "[r
 // a script acts on an instance the moment it sees one.
 TEST_CASE("a spawned entity is not put in the tree before all of its rows", "[replication]") {
 	AuthoritySettings settings;
-	settings.BytesPerTick = 400;
-	settings.ChunkBytes = 200;
+	settings.BytesPerTick = 424;
+	settings.ChunkBytes = 212;
 	Pair pair;
 	pair.Authority_ = Authority(settings);
 	pair.Handle = pair.Authority_.Admit();
@@ -2563,6 +2606,76 @@ TEST_CASE(
 	CHECK(pair.Client.Get<Spot>(entity)->X == 9);
 }
 
+TEST_CASE(
+	"a column somebody holds a pointer to sends the rows that moved, whatever becomes of its rows",
+	"[replication][signature]"
+) {
+	const auto detection = GENERATE(ChangeDetection::Observed, ChangeDetection::Signature);
+	Pair pair;
+	pair.Authority_.Replicate(Name("replication_test.Spot"), detection);
+	pair.Authority_.Replicate(Name("replication_test.Marked"));
+	std::vector<Entity> rows;
+	const auto add = [&](float x) {
+		rows.push_back(pair.Server.Create());
+		pair.Server.Set(rows.back(), Spot{x, 0});
+	};
+	for (int row = 0; row < 300; ++row)
+		add(float(row));
+	// From here on a write may come without a word, so every row is read in every tick.
+	pair.Server.Each<Spot>([](Entity, Spot &) {});
+	REQUIRE(pair.Join());
+
+	uint32_t turn = 1;
+	const auto random = [&](size_t below) {
+		turn = turn * 1664525u + 1013904223u;
+		return size_t(turn >> 8) % below;
+	};
+	size_t moves = 0;
+	for (int tick = 0; tick < 240; ++tick) {
+		// Quiet ticks between the others, and now and then one where rows change places.
+		const int kind = tick % 6;
+		if (kind == 1 || kind == 2 || kind == 4) {
+			const size_t from = random(rows.size()), step = 1 + random(40);
+			size_t at = 0;
+			pair.Server.Each<Spot>([&](Entity, Spot &spot) {
+				if (at++ >= from && at % step == 0) spot.Y += 1;
+			});
+		}
+		if (kind == 2) {
+			// A row may go back to what it was two ticks ago.
+			pair.Server.Set(rows[random(rows.size())], Spot{1, 0});
+			pair.Server.Set(rows[random(rows.size())], Spot{1, 0});
+		}
+		if (kind == 4 && tick % 4 == 0) {
+			// Changed and moved to another table in the same tick, with nothing said of the value.
+			const Entity mover = rows[random(rows.size())];
+			pair.Server.GetMutable<Spot>(mover)->X += 0.5f;
+			if (pair.Server.Has<Marked>(mover))
+				pair.Server.Remove<Marked>(mover);
+			else
+				pair.Server.Set(mover, Marked{uint8_t(tick)});
+			++moves;
+		}
+		if (kind == 5 && tick % 4 == 1) {
+			const size_t gone = random(rows.size());
+			pair.Server.Destroy(rows[gone]);
+			rows.erase(rows.begin() + ptrdiff_t(gone));
+			add(float(tick));
+			++moves;
+		}
+		pair.Tick();
+		size_t wrong = 0;
+		for (const Entity row : rows) {
+			const Spot *here = pair.Server.Get<Spot>(row), *there = pair.Client.Get<Spot>(row);
+			wrong += there == nullptr || here->X != there->X || here->Y != there->Y;
+		}
+		INFO("tick " << tick);
+		REQUIRE(wrong == 0);
+		if (kind == 0) CHECK(pair.Authority_.Stats().SignedRows == rows.size());
+	}
+	CHECK(moves > 20);
+}
+
 TEST_CASE("observed publication recovers writes cleared before survey", "[replication][observed]") {
 	Pair pair;
 	const Entity entity = pair.Server.Create();
@@ -2816,6 +2929,22 @@ TEST_CASE(
 	CHECK(first.Authority_.Stats().SignedRows + second.Authority_.Stats().SignedRows == 1);
 	CHECK(first.Client.Get<Spot>(entity)->X == 4);
 	CHECK(second.Client.Get<Spot>(entity)->X == 4);
+
+	// The second one reads the column itself, then takes a value from the first, then reads
+	// again what it had read before.
+	Spot *const held = first.Server.GetMutable<Spot>(entity);
+	const auto alone = [&](float x) {
+		held->X = x;
+		second.Authority_.Publish(first.Server, ++tick);
+		deliver(second);
+		CHECK(second.Client.Get<Spot>(entity)->X == x);
+	};
+	alone(5);
+	alone(5);
+	held->X = 6;
+	publish();
+	CHECK(second.Client.Get<Spot>(entity)->X == 6);
+	alone(5);
 }
 
 TEST_CASE(
@@ -2956,6 +3085,54 @@ TEST_CASE(
 	REQUIRE(late.Joined());
 	REQUIRE(lateWorld.Resource<CountedResource>());
 	CHECK(lateWorld.Resource<CountedResource>()->Value == 9);
+}
+
+TEST_CASE("rows tagged for the world's own use are not surveyed again", "[replication][survey]") {
+	Pair pair;
+	std::vector<Entity> spots;
+	for (int at = 0; at < 40; at++) {
+		spots.push_back(pair.Server.Create());
+		pair.Server.Set(spots.back(), Spot{static_cast<float>(at), 0});
+	}
+	REQUIRE(pair.Join());
+	pair.Tick();
+
+	// `Secret` is nobody's business here, so rows that move between tables over
+	// it are the rows of last time, and what they hold still goes out.
+	for (int round = 1; round <= 3; round++) {
+		const uint64_t layout = pair.Server.LayoutRevision();
+		for (size_t at = 0; at < spots.size(); at += 2) {
+			if (round % 2 != 0)
+				pair.Server.Set(spots[at], Secret{round});
+			else
+				pair.Server.Remove<Secret>(spots[at]);
+		}
+		pair.Server.Set(spots[1], Spot{100.0f + static_cast<float>(round), 0});
+		REQUIRE(pair.Server.LayoutRevision() != layout);
+		pair.Tick();
+		CHECK(pair.Authority_.Stats().BearingRows == 0);
+		REQUIRE(pair.Client.Get<Spot>(spots[1]) != nullptr);
+		CHECK(pair.Client.Get<Spot>(spots[1])->X == 100.0f + static_cast<float>(round));
+	}
+
+	// A row that comes, one that goes and one that stops carrying it are seen.
+	const Entity late = pair.Server.Create();
+	pair.Server.Set(late, Spot{7, 0});
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 41);
+	CHECK(pair.Client.Get<Spot>(late) != nullptr);
+	pair.Server.Destroy(late);
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 40);
+	CHECK_FALSE(pair.Client.Alive(late));
+	pair.Server.Remove<Spot>(spots[0]);
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 39);
+	CHECK(pair.Authority_.Stats().Forgotten == 1);
+	pair.Server.Set(spots[3], engine::ecs::ClientLocal{});
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 39);
+	CHECK(pair.Authority_.Stats().Forgotten == 1);
 }
 
 TEST_CASE(

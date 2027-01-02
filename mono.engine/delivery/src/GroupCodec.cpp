@@ -153,6 +153,13 @@ namespace engine::delivery {
 			// classic decompression bomb. The manifest already records what this
 			// bundle weighs and the manifest is signed, so that is the number
 			// worth believing.
+			//
+			// The frame's own claim is still read first: every publisher writes
+			// it, so one that disagrees with the manifest is refused before the
+			// buffer exists rather than after it was filled.
+			if (ZSTD_getFrameContentSize(frame.data(), frame.size()) != expectedBytes) {
+				return refuse();
+			}
 			std::vector<std::byte> payload(static_cast<size_t>(expectedBytes));
 
 			DecompressContext context(ZSTD_createDCtx());
@@ -294,5 +301,74 @@ namespace engine::delivery {
 	) {
 		ENGINE_PROFILE_CAT("GroupCodec::Decompress", core::ProfileCategory::Assets);
 		return DecompressWith(frame, dictionary.Prepared->Decompress, expectedBytes);
+	}
+
+	struct GroupExpander::State {
+		DecompressContext Context{ZSTD_createDCtx()};
+		// Keeps the tables alive for as long as the context refers to them.
+		std::optional<Dictionary> Codebook;
+		Sink Into;
+		std::vector<std::byte> Room = std::vector<std::byte>(ZSTD_DStreamOutSize());
+		uint64_t Remaining = 0;
+		bool Ended = false;
+		bool Failed = false;
+	};
+
+	GroupExpander::GroupExpander(const Dictionary *dictionary, uint64_t expectedBytes, Sink sink)
+		: Data(std::make_unique<State>()) {
+		// The most history a frame may ask this end to keep, 32 MiB. Every
+		// level below the "ultra" ones asks for 8 MiB or less, and the library's
+		// own limit of 128 MiB is the frame's to claim.
+		constexpr int MAXIMUM_WINDOW_LOG = 25;
+
+		State &state = *Data;
+		state.Into = std::move(sink);
+		state.Remaining = expectedBytes;
+		if (dictionary != nullptr) {
+			state.Codebook = *dictionary;
+		}
+		state.Failed =
+			!state.Context || expectedBytes == 0 || expectedBytes > GroupCodec::MAXIMUM_PAYLOAD_BYTES ||
+			ZSTD_isError(
+				ZSTD_DCtx_setParameter(state.Context.Get(), ZSTD_d_windowLogMax, MAXIMUM_WINDOW_LOG)
+			) ||
+			(dictionary != nullptr &&
+			 ZSTD_isError(ZSTD_DCtx_refDDict(state.Context.Get(), dictionary->Prepared->Decompress)));
+	}
+
+	GroupExpander::~GroupExpander() = default;
+
+	bool GroupExpander::Append(std::span<const std::byte> frame) {
+		ENGINE_PROFILE_CAT("GroupExpander::Append", core::ProfileCategory::Assets);
+		State &state = *Data;
+		ZSTD_inBuffer in{frame.data(), frame.size(), 0};
+		bool draining = false;
+		while (!state.Failed && (in.pos < in.size || draining)) {
+			if (state.Ended) {
+				// Bytes after the frame are nothing a publisher writes.
+				state.Failed = in.pos < in.size;
+				break;
+			}
+			ZSTD_outBuffer out{state.Room.data(), state.Room.size(), 0};
+			const size_t left = ZSTD_decompressStream(state.Context.Get(), &out, &in);
+			if (ZSTD_isError(left) || out.pos > state.Remaining) {
+				state.Failed = true;
+				break;
+			}
+			state.Remaining -= out.pos;
+			state.Ended = left == 0;
+			draining = out.pos == out.size;
+			if (out.pos != 0 && !state.Into(std::span<const std::byte>(state.Room.data(), out.pos))) {
+				state.Failed = true;
+			}
+		}
+		if (state.Failed) {
+			core::Metrics::Count("cdn.codec.decompress.refused", 1.0);
+		}
+		return !state.Failed;
+	}
+
+	bool GroupExpander::Finished() const {
+		return !Data->Failed && Data->Ended && Data->Remaining == 0;
 	}
 }

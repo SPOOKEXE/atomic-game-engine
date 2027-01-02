@@ -795,7 +795,6 @@ namespace engine::world {
 		status.Name = entry.Plan.Name;
 		status.State = entry.State;
 		status.Restarts = entry.Restarts;
-		status.SinceHeartbeat = entry.EverBeat ? entry.LastHeartbeat : 0.0;
 		status.Tick = entry.Tick;
 		status.Milliseconds = entry.Milliseconds;
 		status.Port = entry.Port;

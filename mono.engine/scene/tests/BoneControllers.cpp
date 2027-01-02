@@ -6,9 +6,13 @@
 // rig's own, also under an editor's animation preview. On its fixed clock it
 // swings alike at 30 and 144 frames a second, is carried through a teleport,
 // feels its root's motion only up to the speed limit, and stays out of a
-// DeformCollider leg of its group.
+// DeformCollider leg of its group. Through `scene.ik` it swings alike however
+// many frames are drawn to a tick, and holds between two frames of no time.
+
+#include "deform/ChainFrames.hpp"
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -30,7 +34,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.bonecontrollers")
-TEST_DEPENDS("engine.core.kinematics")
+TEST_DEPENDS("engine.core.math.kinematics")
 
 using namespace engine;
 using Catch::Approx;
@@ -149,6 +153,21 @@ TEST_CASE("weight 0 leaves the pose and every solve records before and after", "
 	CHECK(scene::SolveBoneControllers(arm.Store) == 1);
 }
 
+TEST_CASE("a destroyed controller leaves no solve behind once another solves", "[ik]") {
+	Arm arm;
+	const ecs::Entity gone = arm.Hierarchy(scene::IKSolver::Fabrik);
+	REQUIRE(scene::SolveBoneController(arm.Store, gone));
+	REQUIRE(scene::BoneControllerError(arm.Store, gone));
+	arm.Store.Destroy(gone);
+
+	const ecs::Entity kept = arm.Hierarchy(scene::IKSolver::Fabrik);
+	REQUIRE(scene::SolveBoneController(arm.Store, kept));
+	CHECK_FALSE(scene::BoneControllerError(arm.Store, gone));
+	CHECK(scene::BoneInterpolations(arm.Store, gone).empty());
+	CHECK(scene::BoneControllerError(arm.Store, kept));
+	CHECK(scene::BoneInterpolations(arm.Store, kept).size() == 3);
+}
+
 TEST_CASE("a spring chain trails its moving root, keeps its lengths and settles", "[ik]") {
 	Arm arm;
 	const ecs::Entity spring = arm.Store.CreateInstance(scene::SpringBoneControllerClass());
@@ -171,6 +190,60 @@ TEST_CASE("a spring chain trails its moving root, keeps its lengths and settles"
 	for (int i = 0; i < 400; ++i)
 		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
 	CHECK(Distance(arm.Tip(), Vector3(1, 2, 0)) < 0.02f);
+}
+
+// What is drawn lies between two steps of the spring clock. A body that whips
+// round within a frame must not draw its bones across the arc, and so short.
+TEST_CASE("a spring chain keeps its lengths on a body that spins, at uneven frame rates", "[ik]") {
+	Arm arm;
+	const ecs::Entity spring = arm.Store.CreateInstance(scene::SpringBoneControllerClass());
+	arm.Store.GetMutable<scene::IKHierarchyChain>(spring)->RootBone = arm.Bones[0];
+	auto *row = arm.Store.GetMutable<scene::SpringBoneChain>(spring);
+	row->Gravity = Vector3();
+	row->Stiffness = 0.3f;
+	float longest = 0.0f, angle = 0.0f, farthest = 0.0f;
+	for (int frame = 0; frame < 240; ++frame) {
+		const float dt = frame % 7 == 0 ? 1.0f / 15.0f : frame % 2 == 0 ? 1.0f / 120.0f : 1.0f / 50.0f;
+		// Half round in one frame now and then, and a fast spin between.
+		angle += frame % 40 == 20 ? 3.1f : 9.0f * dt;
+		arm.Store.GetMutable<scene::Transform>(arm.Rig)->Frame =
+			CFrame::FromAxisAngle(Vector3(0, 0, 1), angle);
+		scene::StepSpringBones(arm.Store, dt);
+		for (size_t bone = 1; bone < 3; ++bone) {
+			const float length = Distance(
+				scene::ResolveBone(arm.Store, arm.Bones[bone]).Position,
+				scene::ResolveBone(arm.Store, arm.Bones[bone - 1]).Position
+			);
+			longest = std::max(longest, std::abs(length - 1.0f));
+		}
+		farthest =
+			std::max(farthest, Distance(arm.Tip(), Vector3(-2 * std::sin(angle), 2 * std::cos(angle), 0)));
+	}
+	CHECK(longest < 1e-3f);
+	// It does swing: the tip is well off its animated place at times.
+	CHECK(farthest > 0.3f);
+}
+
+TEST_CASE("a spring chain carried by its body never leaves its pose, however the body turns", "[ik]") {
+	Arm arm;
+	const ecs::Entity spring = arm.Store.CreateInstance(scene::SpringBoneControllerClass());
+	arm.Store.GetMutable<scene::IKHierarchyChain>(spring)->RootBone = arm.Bones[0];
+	arm.Store.GetMutable<scene::SpringBoneChain>(spring)->Gravity = Vector3();
+	arm.Store.GetMutable<scene::SpringBoneChain>(spring)->Stiffness = 0.3f;
+	scene::DeformInertia inertia;
+	inertia.WorldInertia = 0.0f;
+	arm.Store.Set(spring, inertia);
+	float farthest = 0.0f, angle = 0.0f;
+	for (int frame = 0; frame < 120; ++frame) {
+		// Two substeps to a frame, so the pose between two frames counts.
+		angle += frame % 20 == 10 ? 1.5f : 0.1f;
+		arm.Store.GetMutable<scene::Transform>(arm.Rig)->Frame =
+			CFrame::FromAxisAngle(Vector3(0, 0, 1), angle);
+		scene::StepSpringBones(arm.Store, 1.0f / 60.0f);
+		farthest =
+			std::max(farthest, Distance(arm.Tip(), Vector3(-2 * std::sin(angle), 2 * std::cos(angle), 0)));
+	}
+	CHECK(farthest < 1e-3f);
 }
 
 TEST_CASE("an angle limit holds a spring chain near its animated direction", "[ik]") {
@@ -474,6 +547,91 @@ TEST_CASE("a spring chain driven alike at 30 and 144 frames a second swings alik
 	// Within 2% of the chain's length of each other at every joint.
 	for (size_t i = 0; i < slow.size(); ++i)
 		CHECK(Distance(slow[i], fast[i]) < 0.02f * 4.0f);
+}
+
+TEST_CASE("scene.ik swings a spring chain alike at 1 and at 8 frames to a tick", "[ik]") {
+	constexpr int TICKS = 180;
+	constexpr float TICK = 1.0f / 60.0f;
+	float swing = 0.0f;
+	const auto run = [&](int frames) {
+		Hanging chain(5);
+		chain.Row().Stiffness = 0.005f;
+		chain.Row().Damping = 0.05f;
+		// Carried half way with its root, which a frame that runs no substep
+		// must not lose.
+		chain.Inertia().WorldInertia = 0.5f;
+		ecs::Scheduler scheduler;
+		scene::RegisterBoneControllerSystem(scheduler);
+		for (int tick = 0; tick < TICKS; ++tick) {
+			chain.Store.AdvanceTick(TICK);
+			for (int frame = 1; frame <= frames; ++frame) {
+				const float alpha = float(frame) / float(frames);
+				const double t = (double(tick) + double(alpha)) * double(TICK);
+				chain.Store.SetFrame(TICK / float(frames), alpha);
+				chain.Place(CFrame(Vector3(float(1.5 * std::sin(2.0 * 3.14159265 * 0.7 * t)), 0, 0)));
+				scheduler.RunPhases(chain.Store, ecs::Phase::PreRender, ecs::Phase::PreRender);
+			}
+			const std::vector<Vector3> joints = chain.Joints();
+			swing = std::max(swing, Distance(joints[4], joints[0] + Vector3(0, -4, 0)));
+		}
+		return chain.Joints();
+	};
+	const std::vector<Vector3> once = run(1), often = run(8);
+	CHECK(swing > 0.15f);
+	for (size_t i = 0; i < once.size(); ++i)
+		CHECK(Distance(once[i], often[i]) < 0.02f * 4.0f);
+}
+
+TEST_CASE("a spring chain hangs as it did when no time has passed", "[ik]") {
+	Hanging chain(4);
+	chain.Row().Stiffness = 0.01f;
+	for (int frame = 1; frame <= 20; ++frame) {
+		chain.Place(CFrame(Vector3(float(std::sin(frame * 0.2)), 0, 0)));
+		scene::StepSpringBones(chain.Store, 1.0f / 60.0f);
+	}
+	const std::vector<Vector3> hung = chain.Joints();
+	REQUIRE(Distance(hung[3], hung[0] + Vector3(0, -3, 0)) > 0.1f);
+	for (int frame = 0; frame < 3; ++frame) {
+		// As the animation does on every frame between two ticks.
+		for (const ecs::Entity bone : chain.Bones)
+			chain.Store.GetMutable<scene::Bone>(bone)->Transform = CFrame();
+		CHECK(scene::StepSpringBones(chain.Store, 0.0f) == 1);
+		const std::vector<Vector3> now = chain.Joints();
+		for (size_t i = 0; i < now.size(); ++i)
+			CHECK(Distance(now[i], hung[i]) < 1e-5f);
+	}
+}
+
+// The solvers read a chain once and turn it there. What they read has to be
+// what `ResolveBone` finds in the store, to the last bit.
+TEST_CASE("a chain read once gives every bone the frame the store resolves", "[ik]") {
+	Hanging chain(6);
+	chain.Place(CFrame(Vector3(3, 1, -2)) * CFrame::FromAxisAngle(Vector3(0, 1, 0), 0.7f));
+	for (size_t i = 0; i < chain.Bones.size(); ++i)
+		chain.Store.GetMutable<scene::Bone>(chain.Bones[i])->Transform =
+			CFrame(Vector3(0.1f * float(i), 0, 0.05f)) *
+			CFrame::FromAxisAngle(Vector3(1, 0, 0), 0.2f + 0.1f * float(i));
+	// A bone apart from the rest, on no rig.
+	const ecs::Entity loose = chain.Store.CreateInstance(scene::BoneClass());
+	chain.Store.GetMutable<scene::Bone>(loose)->Rest = CFrame(Vector3(7, 8, 9));
+	// Out of order, one named twice, and none of them the root.
+	const std::vector<ecs::Entity> bones{
+		chain.Bones[4], chain.Bones[2], loose, chain.Bones[5], chain.Bones[2]
+	};
+	scene::ChainFrames frames(chain.Store, bones, nullptr);
+	const auto same = [&] {
+		for (size_t i = 0; i < bones.size(); ++i) {
+			const CFrame wanted = scene::ResolveBone(chain.Store, bones[i]), got = frames.World(i);
+			INFO("bone " << i);
+			CHECK(got.Position == wanted.Position);
+			CHECK(got.Rotation() == wanted.Rotation());
+		}
+	};
+	same();
+	const CFrame turned = CFrame::FromAxisAngle(Vector3(0, 0, 1), 1.1f);
+	frames.SetPose(1, turned);
+	chain.Store.GetMutable<scene::Bone>(chain.Bones[2])->Transform = turned;
+	same();
 }
 
 TEST_CASE("TeleportMode Keep carries a spring chain through a jump, Reset hangs it again", "[ik]") {

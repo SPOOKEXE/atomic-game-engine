@@ -40,6 +40,7 @@
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/HttpRequests.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/LuauTags.hpp>
@@ -56,8 +57,12 @@
 #include <engine/script/Tasks.hpp>
 #include <engine/script/Traceback.hpp>
 #include <engine/script/Tweens.hpp>
+#include <engine/script/WebSockets.hpp>
 
 #include <algorithm>
+#include <exception>
+#include <functional>
+#include <initializer_list>
 #include <lua.h>
 #include <lualib.h>
 #include <memory>
@@ -67,11 +72,13 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::script {
 	class DataScriptPackageContext;
 	struct RaycastParams;
+	class LuauBreakpoints;
 
 	// Everything one Luau runtime needs, hung off the state rather than a
 	// static.
@@ -133,6 +140,14 @@ namespace engine::script {
 		std::shared_ptr<ComputeBridge> Compute{};
 		std::shared_ptr<ProceduralEndpoint> Procedural{};
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle;
+
+		// The sockets this VM's scripts opened. They close with it.
+		WebSockets Sockets;
+
+		// The requests this VM's scripts wait for, and the thread behind each. They
+		// are cancelled with it.
+		HttpRequests Requests;
+		std::unordered_map<uint64_t, lua_State *> AwaitedRequests;
 
 		// Connections, and the ordering rules both VMs share.
 		SignalTable Signals;
@@ -226,6 +241,15 @@ namespace engine::script {
 		// second answer to what is armed.
 		Debugger *Breakpoints = nullptr;
 
+		// The editor `BreakpointService` also works on, read on each call.
+		BreakpointHost *const *BreakHost = nullptr;
+
+		// The breakpoints placed in this VM's code, made with the first one.
+		std::unique_ptr<LuauBreakpoints> Breaks;
+
+		// Whether an iteration is being measured, so a binding reports its call.
+		bool Measuring = false;
+
 		// one registry value per module and execution side. a combined host must
 		// keep client factories separate from callbacks compiled for the server.
 		// entity ids distinguish two module instances sharing one source file.
@@ -276,6 +300,12 @@ namespace engine::script {
 		const void *SoundServiceHandle = nullptr;
 		int InstanceMethodsRef = LUA_NOREF;
 
+		// The registry ref of the weak table that holds the userdata of each
+		// instance, and the class `PushInstance` saw last that is no Workspace.
+		int InstanceCacheRef = LUA_NOREF;
+		ecs::ClassId PlainClass;
+		uint64_t PlainClassRevision = 0;
+
 		// Instance methods by `MethodAtom`: a registry ref to each closure in
 		// that table, filled as first asked for. And per class, by atom, what
 		// `__index` and `__newindex` answer when it is a method or a property,
@@ -285,8 +315,12 @@ namespace engine::script {
 			const ecs::PropertyDescriptor *Property = nullptr;
 			int Method = -1;
 			uint8_t Kind = 0;
+			// The one instance of the class this answers for, or null for all:
+			// the Workspace has methods of its own.
+			ecs::Entity Only = ecs::NULL_ENTITY;
 		};
 		std::vector<int> InstanceMethodRefs;
+		std::vector<int> WorkspaceMethodRefs;
 		std::vector<std::vector<InstanceRoute>> InstanceRoutes;
 		uint64_t InstanceRoutesRevision = 0;
 
@@ -386,12 +420,14 @@ namespace engine::script {
 		// client chunk.
 		bool FixedRole = false;
 
-		// A plugin runtime: chunks compile for the native backend (level 2,
-		// type info, `vector` builtins). `NativeCode` is whether the backend
-		// is actually there; a machine `luau_codegen_supported` refuses keeps
-		// the options and runs bytecode.
-		bool NativeEligible = false;
+		// A plugin runtime: chunks compile at level 2, with type information and
+		// the `vector` builtins.
+		bool PluginChunks = false;
+
+		// Whether a chunk that asks for native code gets it (`MayRunNative`), and
+		// whether one has, which made the backend.
 		bool NativeCode = false;
+		bool NativeStarted = false;
 
 		// A plugin runtime: `os.clock()` reads the monotonic clock on every call.
 		// A plugin never runs in a replayed world, so wall time here cannot
@@ -506,6 +542,17 @@ namespace engine::script {
 		// supplies only the resume. See `ChildWaiters.hpp`.
 		ChildWaiters Waiters;
 
+		// The device callbacks of this VM and how far it has read the world's
+		// device transitions. See `VirtualDeviceService.hpp`.
+		VirtualDeviceHost Devices;
+
+		// How many times this VM has been told that the host stopped automation.
+		uint64_t AutomationStops = 0;
+
+		// The handler thread that may not wait, while one of its kind runs. See
+		// `AnswersAtOnce`.
+		const lua_State *AnswersNow = nullptr;
+
 		// The bound character controller: registry refs to its functions and
 		// to the reused `ctx` tables, and the step frame `ctx`'s methods act on
 		// while a `Step` runs. See `LuauCharacterController.cpp`.
@@ -515,6 +562,7 @@ namespace engine::script {
 			int Context = LUA_NOREF;
 			int Intent = LUA_NOREF;
 			int Tuning = LUA_NOREF;
+			int Water = LUA_NOREF;
 			int Requests = LUA_NOREF;
 			int Disabled = LUA_NOREF;
 			int Graphs = LUA_NOREF;
@@ -654,6 +702,28 @@ namespace engine::script {
 		return status;
 	}
 
+	// Runs work the host does on the main state, outside any protected call.
+	//
+	// Pushing a value allocates, and a VM a script has filled refuses that by
+	// throwing. Uncaught here it would fault the world, or end a client whose
+	// frame has nothing above it to catch it.
+	//
+	// @return What was thrown, or nothing.
+	template <class Work> std::string GuardLuauHost(lua_State *state, Work &&work) {
+		const int top = lua_gettop(state);
+		try {
+			work();
+			return {};
+		} catch (const std::exception &failure) {
+			// Copied before the stack it may point into is put back.
+			std::string message = failure.what();
+			lua_settop(state, top);
+			// The next entry starts with whatever this one's garbage held.
+			lua_gc(state, LUA_GCCOLLECT, 0);
+			return message.empty() ? "the script host call failed" : message;
+		}
+	}
+
 	// Pushes a profiler wrapper around `function` while preserving its existing
 	// upvalues after the wrapper's record at index one. `resumed` answers a
 	// binding that yielded, when resuming it takes more than its arguments.
@@ -702,6 +772,27 @@ namespace engine::script {
 	inline void PushUnprofiledFunction(lua_State *state, lua_CFunction function, const char *name) {
 		lua_pushcclosurek(state, function, name, 0, nullptr);
 	}
+
+	// Pushes a metamethod or constructor of the value type `type`, with the direct
+	// form `LuauDirect.cpp` has for that name, if any: the VM then runs it with no
+	// call frame. `function` answers what the direct form declines, so the two have
+	// to agree.
+	//
+	// @param profiled Whether calls of `function` are timed. A direct call never is.
+	void PushValueFunction(
+		lua_State *state, const char *type, lua_CFunction function, const char *name, bool profiled = false
+	);
+
+	// Fills the table on top of the stack with the constructors of a value type.
+	inline void RegisterValueConstructors(lua_State *state, const char *type, const luaL_Reg *functions) {
+		for (const luaL_Reg *entry = functions; entry->name != nullptr; entry++) {
+			PushValueFunction(state, type, entry->func, entry->name, true);
+			lua_setfield(state, -2, entry->name);
+		}
+	}
+
+	// The methods and fields that have a direct form, which `MethodAtom` numbers.
+	std::vector<std::string_view> DirectMemberNames();
 
 	// Installs a `luaL_Reg` array through the profiler rather than
 	// `luaL_register`, whose implementation creates raw closures inside the VM.
@@ -795,6 +886,70 @@ namespace engine::script {
 	// How many names have an atom: every atom is below this.
 	size_t MethodAtomCount();
 
+	// The methods of the value types held as tagged userdata, by tag. Each list
+	// ends with a null name. `MethodAtom` numbers them, so all are listed here
+	// and not registered as a VM opens.
+	struct ValueMethods {
+		int Tag;
+		const luaL_Reg *Methods;
+	};
+	std::span<const ValueMethods> DatatypeMethods();
+
+	// What a script's `Random` holds. The seed is the salt of `core::Random` and
+	// the draw number its index, so a sequence depends only on its seed and on how
+	// many values were taken.
+	struct RandomStream {
+		uint32_t Seed = 0;
+		uint32_t Drawn = 0;
+
+		// The next number from 0 up to 1.
+		float Number() {
+			return core::Random::Float(Drawn++, Seed);
+		}
+		float Number(float minimum, float maximum) {
+			return minimum + Number() * (maximum - minimum);
+		}
+		// Both ends are possible, as in Roblox. `maximum` is not below `minimum`.
+		int Integer(int64_t minimum, int64_t maximum) {
+			// `Number` is below one, so an offset is below the span but for rounding.
+			const uint64_t span = static_cast<uint64_t>(maximum - minimum) + 1;
+			const auto offset =
+				static_cast<uint64_t>(static_cast<double>(Number()) * static_cast<double>(span));
+			return static_cast<int>(minimum + static_cast<int64_t>(offset < span ? offset : span - 1));
+		}
+		core::Vector2 UnitVector2();
+		core::Vector3 UnitVector3();
+	};
+	const luaL_Reg *SplineMethods();
+	const luaL_Reg *DateTimeMethods();
+
+	// Fields of a value type the VM reads with no call at all.
+	using DirectFields = std::initializer_list<std::pair<const char *, lua_UserdataDirectFieldGet>>;
+
+	// A `DirectFields` entry for a number: a member, or a method without
+	// arguments that works it out.
+	template <class T, auto GET> void DirectNumber(void *data, void *result) {
+		lua_userdatadirectfield_setnumber(
+			result, static_cast<double>(std::invoke(GET, *static_cast<const T *>(data)))
+		);
+	}
+
+	// The same for a `Vector3`.
+	template <class T, auto GET> void DirectVector(void *data, void *result) {
+		const core::Vector3 value = std::invoke(GET, *static_cast<const T *>(data));
+		lua_userdatadirectfield_setvector(result, value.X, value.Y, value.Z);
+	}
+
+	// Gives the value type `tag`, whose metatable is registered as `name`, its
+	// `__namecall` and the entries that reach methods and `fields` without
+	// `__index`. **A field must answer exactly what `__index` answers for the
+	// same name**, since the VM asks here first.
+	void InstallDirectAccess(lua_State *state, const char *name, int tag, DirectFields fields);
+
+	// What a value type's `__index` ends with: the method named by argument two
+	// of the userdata at argument one, or an error that names `type`.
+	int PushValueMethod(lua_State *state, const char *type);
+
 	// Runs the C function on top of the stack in place of the running one:
 	// it takes over this call's frame, arguments and results, so it may yield
 	// as if the script had called it. Pops it, and returns what it returns.
@@ -814,6 +969,9 @@ namespace engine::script {
 	// instance binding uses these to hand a property's bytes back to a script.
 	core::Color3 *PushColor3(lua_State *state);
 	core::CFrame *PushCFrame(lua_State *state);
+
+	// `CFrame.lookAlong`. Turned at zero, since far out `at + way` is `at`.
+	core::CFrame LookingAlong(const core::Vector3 &at, const core::Vector3 &way, const core::Vector3 &up);
 
 	// Reads a value of each type, raising a Luau type error when the argument
 	// is something else. A `Vector3` is a native vector and is returned by
@@ -946,6 +1104,12 @@ namespace engine::script {
 	//
 	// @return The failure of the resumed thread, or empty.
 	std::string ResumeLuauAnswer(lua_State *state, const RemoteEventArrival &answer);
+
+	// Resumes whoever waits for a request with its response, or raises why there
+	// is none there.
+	//
+	// @return The failure of the resumed thread, or empty.
+	std::string ResumeLuauRequest(lua_State *state, const HttpDelivery &delivery);
 
 	// Ends a waiting callback whose thread will not run again.
 	void DropLuauInvocation(LuauContext &context, lua_State *thread);
@@ -1142,6 +1306,22 @@ namespace engine::script {
 	// Installs `game`, whose `GetService` is how a Roblox script reaches one.
 	void OpenGame(lua_State *state);
 
+	// Installs the metatables of the device and definition handles.
+	//
+	// @param state The VM.
+	// @since v0.28
+	void OpenVirtualDeviceHandles(lua_State *state);
+
+	// Runs this VM's share of the tick's device work, and of its emulated input. See
+	// `PumpVirtualDevices` and `PumpAutomation`.
+	//
+	// @param state The VM.
+	// @return An error message when a handler raised, or empty.
+	std::string PumpLuauDevices(lua_State *state);
+
+	// Ends the devices of a script that stopped, and lets go of the input it holds.
+	void StopLuauDevices(lua_State *state, ecs::Entity script);
+
 	// Installs the `Tween` metatable and the three methods on a tween handle.
 	//
 	// **The handle and not the service**, which is a `ServiceSurface` -
@@ -1226,9 +1406,9 @@ namespace engine::script {
 	// Installs `BreakpointService`, when this runtime is a studio's.
 	//
 	// **Absent outside a studio**, so `game:GetService("BreakpointService")`
-	// fails the way it does for any service this engine does not provide. Arming
-	// a breakpoint switches Luau's step mode on and costs the whole runtime its
-	// speed, which a shipped server has no business letting a game script do.
+	// fails the way it does for any service this engine does not provide. A
+	// capture copies every local it finds, which a shipped server has no
+	// business letting a game script do to another one.
 	//
 	// @param state The VM.
 	// @since v0.12
@@ -1289,6 +1469,30 @@ namespace engine::script {
 
 	// Installs `Enum`, over the sets `ecs::EnumTable` holds.
 	void OpenEnums(lua_State *state);
+
+	// The value under 64 bits in the table at `table`, left on the stack as `lua_rawget` leaves it.
+	// A pointer holds such a key, and where one is only 32 bits wide a string of the bytes does.
+	inline int GetWideKey(lua_State *state, int table, uint64_t bits) {
+		if constexpr (sizeof(void *) >= sizeof(bits)) {
+			return lua_rawgetptagged(state, table, reinterpret_cast<void *>(static_cast<uintptr_t>(bits)), 0);
+		} else {
+			table = lua_absindex(state, table);
+			lua_pushlstring(state, reinterpret_cast<const char *>(&bits), sizeof(bits));
+			return lua_rawget(state, table);
+		}
+	}
+
+	// Puts the value on top of the stack under such a key, and takes it off the stack.
+	inline void SetWideKey(lua_State *state, int table, uint64_t bits) {
+		if constexpr (sizeof(void *) >= sizeof(bits)) {
+			lua_rawsetptagged(state, table, reinterpret_cast<void *>(static_cast<uintptr_t>(bits)), 0);
+		} else {
+			table = lua_absindex(state, table);
+			lua_pushlstring(state, reinterpret_cast<const char *>(&bits), sizeof(bits));
+			lua_insert(state, -2);
+			lua_rawset(state, table);
+		}
+	}
 
 	// Pushes one member of one enum as an `EnumItem`.
 	//
@@ -1428,6 +1632,11 @@ namespace engine::script {
 	//
 	// @return The first handler's error, or empty.
 	std::string PumpStreamingEvents(lua_State *state, scene::StreamingEventCursor &cursor);
+
+	// Fires `Terrain.RegionChanged` for the regions edited since `cursor`.
+	//
+	// @return The first handler's error, or empty.
+	std::string PumpTerrainRegions(lua_State *state, uint64_t &cursor);
 
 	// Delivers what a pointer did to the 2D tree since the last beat.
 	//
@@ -1580,6 +1789,14 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenBaseExtras(lua_State *state);
+
+	// Takes `steps` from the budget of the call now running, for native work the
+	// interrupt cannot see. Raises when that spends it.
+	void SpendLuauSteps(lua_State *state, uint64_t steps);
+
+	// Makes the library functions that work through a whole table, buffer or
+	// string spend steps in proportion. Before `luaL_sandbox`, which freezes them.
+	void ChargeLuauBulkFunctions(lua_State *state);
 
 	// Adds the engine's groups (`math.raycast`, `math.mesh` and the rest,
 	// `script/MathLibrary.hpp`) to Luau's own `math`. Before `luaL_sandbox`,

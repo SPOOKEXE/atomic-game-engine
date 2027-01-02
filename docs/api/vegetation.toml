@@ -1,0 +1,194 @@
+title = "Vegetation and scatter"
+order = 11
+summary = "Instanced plants, grown vegetation and scatter stacks on parts."
+
+[classes.VegetationService]
+summary = "The service that grows, asks about, fells and tramples vegetation."
+details = """
+Changes to the world's plants run on the server: `Harvest`, `Clear` and `Restore`. A layer remembers 1024 clearings.
+
+Queries answer the same way on a headless server. Where a layer is optional, leaving it out means every layer.
+"""
+example = '''
+--!strict
+local vegetation = game:GetService("VegetationService")
+local masks = game:GetService("MaskService")
+
+local ground = Instance.new("Part")
+ground.Anchored = true
+ground.Size = Vector3.new(60, 1, 60)
+ground.Parent = workspace
+masks:Fill(ground, "Wood", 1, Vector3.yAxis)
+
+local layer = Instance.new("VegetationLayer")
+layer.Mask = "Wood"
+layer.Species = "Oak, Fern"
+layer.Parent = workspace
+
+local oaks = vegetation:GetPlantsNear(Vector3.zero, 30, layer, { Species = "Oak" })
+if #oaks > 0 then
+	vegetation:Harvest(oaks[1].Position, 2, layer, { Species = "Oak", MaxPlants = 1 })
+end
+'''
+guides = ["skills/atomic-vegetation-scatter/SKILL.md", "docs/engine/VEGETATION.md"]
+[classes.VegetationService.members]
+GetTrample = "Returns how trodden a place is now, from 0 to 1."
+Trample = "Presses the plants in a disc down. `radius` is in metres and `strength` goes from 0 to 1. On a server its clients see it too."
+Clear = "Clears the plants in a circle. `radius` is in metres, at most 256. Returns `false` when a layer remembers no more clearings. Server only."
+CreatePlant = "Returns one plant as a `Model` with four levels of detail. Raises for an unknown species or option."
+CreatePlantMesh = "Returns the mesh of one plant at one level of detail, 0 the finest and 3 the coarsest. Raises for an unknown species or level."
+GetBiomes = "Returns the species of each built-in biome, keyed by biome name."
+GetGroundColor = "Returns the colour of the ground cover at a position, to tint the ground below it. `normal` is up when left out."
+GetPlantsNear = "Returns the plants with roots within `radius`, at most 64 m, nearest first. It works out what grows there, so it answers far from any viewer and takes milliseconds. With `Standing` it reads only what this machine has grown, which costs little."
+GetRecipe = "Returns the recipe of a species. Raises for an unknown species."
+GetSpecies = "Returns every species name that this world knows, built in and stored."
+GetStats = "Returns counts, bytes and times for one layer. `Undrawn` above 0 means there are too many plants. `NearestMissing` is the metres from a viewer to the nearest far trees that are not drawn yet, 0 when all are."
+Harvest = "Removes the plants that `GetPlantsNear` finds and returns them. They stay gone until `Restore`. With options that choose plants, it takes at most 32 at once. Server only."
+InventRecipe = "Makes up a species for one of the biomes of `GetBiomes` and returns its recipe with a `Name`. The options are `Seed`, `Number` and `Strangeness`. The same seed, biome and number give the same species on every machine. A seed gives each biome a set of six numbers, 0 to 5: trees first, then shrubs, then ground cover. Higher numbers give more of them. `Strangeness` goes from 0, plants as on Earth, to 1. Nothing is stored: pass the recipe to `SetRecipe`. Raises for an unknown biome and for one where nothing grows."
+LayerGrown = "Fires when a layer has grown everything near its viewers."
+PlantsCleared = "Fires when plants are cleared, with the layer, position and radius."
+PlantsRestored = "Fires when cleared plants grow back."
+Refresh = "Grows a layer again, or all layers. Use it after a script moves the ground."
+Restore = "Forgets the clearings, so plants grow back. Returns how many it forgot. Server only."
+SampleClimate = "Returns temperature, moisture, fertility, slope and water distance at a position of a layer."
+SetRecipe = "Creates or changes a species and returns its `VegetationSpecies`. Fields you leave out keep their values. Layers that grow it change at once. A client can store only species of its own. Raises for unknown fields or a recipe over 64 KiB."
+
+[classes.VegetationLayer]
+summary = "A stand of trees, shrubs and ground cover grown from recipes by climate."
+details = """
+It needs a `Mask` painted on a part, or generated terrain. `Species` or `Biome` says what grows, and the climate properties say where. It grows only near viewers.
+
+On a planet, `Biome = "Planet"` grows every biome where the planet has it. The planet then gives the temperature, the moisture and the sea, so those properties of the layer do nothing there.
+
+`Invented` gives a share of each biome's species to new ones, and `Strangeness` says how far those are from Earth's. They come from the planet's `Seed`, on flat ground from the layer's, and are the same on every machine. Listed `Species` stay as they are.
+
+Trunks collide near a viewer. A felled tree vanishes, so use `VegetationService:CreatePlant` to animate a fall.
+"""
+guides = ["docs/engine/VEGETATION.md"]
+
+[classes.VegetationSpecies]
+summary = "A stored plant recipe, as JSON in `Recipe`."
+details = "`VegetationService:SetRecipe` makes it."
+
+[classes.VegetationMesh]
+summary = "A generated mesh of a plant under a layer."
+details = "The engine makes it on each machine. A script cannot create it."
+
+[classes.VegetationKind]
+summary = "A `FoliageSpecies` that the engine makes for a layer."
+details = "A script cannot create it."
+
+[classes.VegetationField]
+summary = "A `FoliageField` that the engine makes to draw a layer."
+details = "A script cannot create it."
+
+[classes.VegetationTrunk]
+summary = "A solid trunk that the engine makes near viewers."
+details = "A raycast hits it. Pass the hit position to `VegetationService:Harvest` to fell the tree."
+
+[classes.FoliageField]
+summary = "A field of your own meshes drawn by the thousand, with wind and levels of detail."
+details = """
+Add `FoliageSpecies` children for the kinds of plant. The plants do not collide.
+
+A plant is 32 bytes in the field's frame: x, y, z and scale as float32, the rotation x, y, z, w as int16, tint as RGBA8, then wind weight and phase as uint16. A client may change only fields it made itself, and a server only shared fields.
+"""
+example = '''
+--!strict
+local field = Instance.new("FoliageField")
+
+local tuft = Instance.new("FoliageSpecies")
+tuft.Name = "Tuft"
+tuft.MeshId = "engine.Cube"
+tuft.Parent = field
+field.Parent = workspace
+
+local plants = buffer.create(32)
+buffer.writef32(plants, 12, 0.3)
+buffer.writei16(plants, 22, 32767)
+buffer.writeu32(plants, 24, 0xFF40C040)
+buffer.writeu16(plants, 28, 65535)
+
+field:AddPlants("Tuft", plants)
+print(field:GetPlantCount())
+'''
+guides = ["docs/engine/FOLIAGE.md"]
+[classes.FoliageField.members]
+AddPlants = "Adds plants of a species from a buffer of 32 byte records. Returns `false` when the data or species is refused."
+ErasePlants = "Removes the plants within `radius` metres of a world position, of one species or of all. Returns how many it removed."
+GetPlantCount = "Returns the number of plants in the field."
+GetPlants = "Returns the plants of one species, or of all, as 32 byte records."
+
+[classes.FoliageSpecies]
+summary = "One kind of plant for a `FoliageField`: its meshes, distances and look."
+details = "A field looks for the species in its own children first, then anywhere."
+guides = ["docs/engine/FOLIAGE.md"]
+
+[classes.ScatterService]
+summary = "The service that builds stacks of grass, flowers, pebbles and scales for a part."
+details = """
+A stack holds biomes (noise regions), pieces (shapes) and masks. Each method takes a preset name, stack text or a table.
+
+A stack does nothing until a `Material` with the shader `engine.Scatter` carries its text. A bad stack raises. A stack holds at most 12 biomes, 16 pieces and 8 masks.
+"""
+example = '''
+--!strict
+local ScatterService = game:GetService("ScatterService")
+
+local part = Instance.new("Part")
+part.Anchored = true
+part.Size = Vector3.new(8, 1, 8)
+part.Parent = workspace
+
+local coat = Instance.new("Material")
+coat.Shader = "engine.Scatter"
+coat:SetMaterialParameter("size", 1)
+coat:SetMaterialParameter("height", 0.3)
+coat:SetMaterialTexture("scatter", ScatterService:Write("Meadow"))
+coat.Parent = game:GetService("ReplicatedStorage")
+part.MaterialInstance = coat
+'''
+guides = ["docs/engine/SCATTER.md", "docs/engine/SHELLS.md"]
+[classes.ScatterService.members]
+Add = "Returns a new stack with `other` put into `stack` as one biome. `In` names the biome that holds it, `Name` names it, `Scale` is 0.05 to 10 and `Amount` is 0 to 1."
+CreateMask = "Returns a shape for the `Masks` of a stack. `solid` is asked once for each cell, with x and y from -1 to 1 and z from 0 at the foot to 1 at the top. `cells` is 2 to 64, default 24, and `layers` is 1 to 32, default 12. Raises when `solid` fails."
+GetBiomesAt = "Returns how much of each biome is at a world position on a part, keyed by biome name. Returns nil for a part with no stack."
+GetPresets = "Returns the built-in stacks, each with its name, size and height."
+Read = "Returns the stack as a table with every field filled in."
+Sample = "Returns how much of each biome is at a place, 0 to 1. `place` is measured in stack sizes. `up` is how far the surface faces up, default 1."
+Take = "Returns one biome, with all that it holds, as a stack. Raises when the stack has no such biome."
+Write = "Returns the text of a stack, for `Material:SetMaterialTexture(\"scatter\", text)`."
+
+[enums.ShellMix]
+summary = "How a biome combines with the biome that holds it."
+
+[enums.ShellNoise]
+summary = "The noise that places a biome."
+
+[enums.ShellShape]
+summary = "The shape of a scattered piece."
+[enums.ShellShape.items]
+Custom = "Uses a mask of your own."
+
+[types]
+ScatterAddOptions = "Options of `ScatterService:Add`."
+ScatterBiome = "One biome of a stack, with every field."
+ScatterBiomeInput = "One biome as you write it. Fields left out keep their defaults."
+ScatterDrawing = "A mask drawn as layers of text rows."
+ScatterMask = "A shape made of cells, as `CreateMask` returns it."
+ScatterMaskInput = "A mask as you write it, with cells or a drawing."
+ScatterPiece = "One piece of a stack, with every field."
+ScatterPieceInput = "One piece as you write it. Fields left out keep their defaults."
+ScatterPreset = "The name, size and height of a built-in stack."
+ScatterStack = "A whole stack, with every field."
+ScatterStackInput = "A stack as you write it."
+VegetationArea = "The layer, position and radius of a clearing."
+VegetationClimate = "The climate at one place."
+VegetationInventOptions = "Options of `InventRecipe`."
+VegetationMeshOptions = "Options of `CreatePlantMesh`."
+VegetationNearOptions = "Options of `GetPlantsNear`."
+VegetationPlant = "One plant that a query found."
+VegetationPlantOptions = "Options of `CreatePlant`."
+VegetationQueryOptions = "Options of `Harvest`."
+VegetationRecipe = "The recipe of a species as a table."
+VegetationStats = "Counts, bytes and times of one layer."

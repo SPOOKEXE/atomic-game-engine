@@ -11,6 +11,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,10 @@ namespace engine::render {
 		core::CFrame CameraFrame;
 		core::CFrame VisibilityCameraFrame;
 		scene::Camera Camera;
+		// Where `CameraFrame` and `VisibilityCameraFrame` see the picture from: what a
+		// distance or an angle to a surface is measured from.
+		scene::Viewer Viewer;
+		scene::Viewer VisibilityViewer;
 		std::span<const scene::DrawInstance> Instances;
 		std::span<const core::CFrame> JointFrames;
 		OverlayImage *Overlay = nullptr;

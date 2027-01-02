@@ -1,9 +1,9 @@
 #include "../RenderFixture.hpp"
+#include "resources/BuiltInShaders.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
 
-#include <engine/resources/Shaders.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -29,11 +29,10 @@ namespace {
 
 	SDL_GPUComputePipeline *Pipeline(SDL_GPUDevice *device, const char *name) {
 		const auto binary = ShaderBinaryFor(device);
-		std::ifstream file(resources::Shader(name, binary.Form), std::ios::binary);
-		const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		const std::vector<uint8_t> bytes = BuiltInShaderCode(name);
 		REQUIRE(!bytes.empty());
 		SDL_GPUComputePipelineCreateInfo info{};
-		info.code = reinterpret_cast<const Uint8 *>(bytes.data());
+		info.code = bytes.data();
 		info.code_size = bytes.size();
 		info.entrypoint = binary.EntryPoint;
 		info.format = binary.Format;
@@ -264,7 +263,7 @@ static void CheckKeepsOpacityRejectsDepth(test::FixtureDevice &fixture) {
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
 		REQUIRE(command);
 		Clear(command, source.get(), {.75f, .5f, .25f, 1});
-		Clear(command, depth.get(), {1, 0, 0, 1});
+		Clear(command, depth.get(), {SceneDepth::EMPTY, 0, 0, 1});
 		Clear(command, clouds.get(), {.125f, .25f, .375f, .5f});
 		Clear(command, cloudDepth.get(), {matchingDepth ? 1.0f : 0.0f, 1000, 500, 1});
 		REQUIRE(RecordWeatherReconstruction(
@@ -291,7 +290,7 @@ static void CheckKeepsOpacityRejectsDepth(test::FixtureDevice &fixture) {
 			CHECK(pixel[channel] == Catch::Approx(expected[channel]).margin(.001));
 	}
 	uniforms.PreviousViewProjection = glm::perspectiveLH_ZO(1.0f, 1.0f, 1.0f, 5000.0f);
-	uniforms.ClipToEye = glm::inverse(uniforms.PreviousViewProjection);
+	uniforms.ClipToEye = PassUnclip::OfScene(uniforms.PreviousViewProjection);
 	uniforms.Limits.x = .85f;
 	for (const bool disoccluded : {false, true}) {
 		auto *command = SDL_AcquireGPUCommandBuffer(device);
@@ -396,7 +395,7 @@ namespace {
 			auto *command = SDL_AcquireGPUCommandBuffer(Device);
 			REQUIRE(command);
 			Clear(command, Source(), {0, 0, 1, 1});
-			Clear(command, Depth(), {1, 0, 0, 1});
+			Clear(command, Depth(), {SceneDepth::EMPTY, 0, 0, 1});
 			Upload(Device, command, Clouds(), low, low, clouds);
 			Upload(Device, command, CloudDepth(), low, low, media);
 			History.Ready = withHistory;
@@ -450,7 +449,7 @@ static void CheckAccumulatesJitter(test::FixtureDevice &fixture) {
 	REQUIRE(EnsureWeatherTemporalHistory(gpu.Device, gpu.History, 4, 4));
 	WeatherReconstructionUniforms uniforms;
 	uniforms.PreviousViewProjection = glm::perspectiveLH_ZO(1.0f, 1.0f, 1.0f, 5000.0f);
-	uniforms.ClipToEye = glm::inverse(uniforms.PreviousViewProjection);
+	uniforms.ClipToEye = PassUnclip::OfScene(uniforms.PreviousViewProjection);
 	uniforms.Extents = {4, 4, 4, 4};
 	// The left two columns met a cloud this frame, the right two met none.
 	const glm::vec4 cloud{.5f, .5f, .5f, .5f}, clear{0, 0, 0, 1};

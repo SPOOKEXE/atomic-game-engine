@@ -367,6 +367,7 @@ namespace studio {
 		case BuiltinStudioTool::MoveMode:
 		case BuiltinStudioTool::RotateMode:
 		case BuiltinStudioTool::ScaleMode:
+		case BuiltinStudioTool::PaintMaskMode:
 			return "transform";
 		case BuiltinStudioTool::SnapToggle:
 		case BuiltinStudioTool::SnapDistance:
@@ -968,6 +969,7 @@ namespace studio {
 					{"move", "Move", BuiltinStudioTool::MoveMode},
 					{"rotate", "Rotate", BuiltinStudioTool::RotateMode},
 					{"scale", "Scale", BuiltinStudioTool::ScaleMode},
+					{"paint-mask", "Paint", BuiltinStudioTool::PaintMaskMode},
 					{"snap-toggle", "Snap", BuiltinStudioTool::SnapToggle},
 					{"snap-distance", "Stud Amount", BuiltinStudioTool::SnapDistance},
 					{"snap-degrees", "Rotate Amount", BuiltinStudioTool::SnapDegrees},
@@ -1572,6 +1574,9 @@ namespace studio {
 			}
 
 			beaten++;
+			ENGINE_PROFILE_DYNAMIC(
+				"plugin beat", std::string_view(plugin.Manifest.Name), engine::core::ProfileCategory::Script
+			);
 			if (plugin.Vm->Heartbeat(delta)) {
 				continue;
 			}
@@ -1676,6 +1681,9 @@ namespace studio {
 				continue;
 			}
 			beaten++;
+			ENGINE_PROFILE_DYNAMIC(
+				"plugin beat", std::string_view(plugin.Manifest.Name), engine::core::ProfileCategory::Script
+			);
 			bool ok = false;
 			try {
 				ok = plugin.Definition.Heartbeat(plugin.Context, delta, plugin.Error);
@@ -1744,6 +1752,24 @@ namespace studio {
 		}
 	}
 
+	void Editor::DetachStudioPlugins(WorldId world) {
+		const bool held =
+			std::any_of(
+				ScriptPlugins.begin(),
+				ScriptPlugins.end(),
+				[world](const LoadedPlugin &plugin) { return plugin.World == world; }
+			) ||
+			std::any_of(CppPlugins.begin(), CppPlugins.end(), [world](const LoadedCppPlugin &plugin) {
+				return plugin.Context.World == world;
+			});
+		if (!held) return;
+		StudioPluginBindings.OnChanged({});
+		Plugins.clear();
+		UnloadPlugins(ScriptPlugins);
+		StopCppPlugins(CppPlugins);
+		if (Active.IsValid() && Active != world) LoadPlugins(true);
+	}
+
 	void Editor::StopAllPlaytestPlugins() {
 		PluginUseScope usingPlugins(this);
 		for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
@@ -1791,7 +1817,10 @@ namespace studio {
 			StartPlugins(
 				runtimeSet->Scripts,
 				store,
-				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
+				[this, &store](LoadedPlugin &plugin) {
+					plugin.Vm->SetBreakpointHost(&BreakpointsHost());
+					return MakePluginSurface(*this, plugin, store);
+				},
 				target,
 				world,
 				&runtimeSet->Bindings,
@@ -1981,7 +2010,10 @@ namespace studio {
 			StartPlugins(
 				ScriptPlugins,
 				store,
-				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
+				[this, &store](LoadedPlugin &plugin) {
+					plugin.Vm->SetBreakpointHost(&BreakpointsHost());
+					return MakePluginSurface(*this, plugin, store);
+				},
 				PluginRunTarget::Studio,
 				Active,
 				&StudioPluginBindings,
@@ -2913,6 +2945,7 @@ namespace studio {
 		case BuiltinStudioTool::MoveMode:
 		case BuiltinStudioTool::RotateMode:
 		case BuiltinStudioTool::ScaleMode:
+		case BuiltinStudioTool::PaintMaskMode:
 		case BuiltinStudioTool::SnapToggle:
 		case BuiltinStudioTool::SnapDistance:
 		case BuiltinStudioTool::SnapDegrees:

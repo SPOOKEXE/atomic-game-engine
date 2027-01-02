@@ -17,6 +17,8 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
@@ -61,6 +63,7 @@ namespace engine::script {
 		constexpr const char *ENVELOPE_DATA = "Data";
 		constexpr const char *ENVELOPE_SPAWN = "Spawn";
 		constexpr const char *ENVELOPE_GROUP = "Group";
+		// Where the players came from before another shard of this world sent them on.
 
 		// How long a group waits for a destination in this process, in simulated
 		// seconds. It answers on its next tick, so only a suspended world is slow.
@@ -242,7 +245,15 @@ namespace engine::script {
 			if (refusal.empty()) {
 				for (const ScriptValue &member : group->Items) {
 					const std::string_view name = TextEntry(member, "Name");
-					admitted.push_back(scene::AddPlayer(store, name.empty() ? "Player" : name));
+					const ScriptValue *known = Entry(member, "UserId", ValueTag::Number);
+					admitted.push_back(
+						scene::AddPlayer(
+							store,
+							name.empty() ? "Player" : name,
+							false,
+							known == nullptr ? 0 : static_cast<int64_t>(known->Number)
+						)
+					);
 				}
 			}
 
@@ -360,7 +371,7 @@ namespace engine::script {
 				server.Instance = target.Place;
 			}
 
-			if (server.Instance == store.Name())
+			if (server.Instance == store.Name() || server.Instance == ServerInstanceOf(store))
 				return Refuse(refusal, TeleportOutcome::Failure, "the players are already here");
 
 			// A host knows every place it can reach, so a wrong name is refused
@@ -464,8 +475,13 @@ namespace engine::script {
 
 	std::string_view ServerInstanceOf(const ecs::Store &store) {
 		const auto *replica = store.Resource<world::Replica>();
-		return replica != nullptr && replica->Active && replica->Of.IsValid() ? replica->Of.Text()
-																			  : store.Name();
+		const std::string_view name = replica != nullptr && replica->Active && replica->Of.IsValid()
+										  ? replica->Of.Text()
+										  : store.Name();
+		// A script is told the world and not which shard of it runs the script. The
+		// place is the split world's own, also on a client.
+		const std::string_view whole = world::ShardedWorldOf(name);
+		return whole != name && scene::StreamedPlaceOf(store) == whole ? whole : name;
 	}
 
 	std::string PrivateServerIdOf(std::string_view accessCode) {
@@ -544,6 +560,10 @@ namespace engine::script {
 			const core::Name name = store.InstanceNameOf(players[index]);
 			ScriptValue member{ValueTag::Map};
 			member.Entries.emplace_back("Name", TextValue(name.IsValid() ? name.Text() : "Player"));
+			// A guest's number means nothing to another world, which has its own.
+			if (const auto *identity = store.Get<scene::PlayerIdentity>(players[index]);
+				identity != nullptr && identity->UserId >= scene::FIRST_PROVED_USER_ID)
+				member.Entries.emplace_back("UserId", NumberValue(static_cast<double>(identity->UserId)));
 			if (handoffs != nullptr) {
 				tokens[index] = DrawTeleportSecret();
 				member.Entries.emplace_back("Token", TextValue(tokens[index]));

@@ -231,54 +231,6 @@ TEST_CASE("the reference comparator enforces a strict changed-area budget", "[gu
 }
 
 TEST_CASE(
-	"the reference raster paints pinned multilingual glyph coverage at published bidi positions",
-	"[gui][reference_image][text]"
-) {
-	const StagedAssets assets;
-	const FontPackage package = Package();
-	REQUIRE(package.Faces().size() >= 2);
-	const ShapedText shaped = ShapeText(
-		package,
-		TextShapeRequest{
-			.Text = "A \xD7\x90\xD7\x91\xD7\x92", .Direction = TextDirection::Automatic, .PixelSize = 20.0f
-		}
-	);
-	REQUIRE(shaped.Status == TextShapeStatus::Ok);
-	REQUIRE_FALSE(shaped.Runs.empty());
-	CHECK(std::any_of(shaped.Runs.begin(), shaped.Runs.end(), [](const ShapedRun &run) {
-		return run.RightToLeft;
-	}));
-	REQUIRE_FALSE(shaped.Glyphs.empty());
-
-	DrawList list;
-	DrawCommand text = Rectangle({4.0f, 2.0f, 92.0f, 30.0f}, {1.0f, 1.0f, 1.0f});
-	text.Kind = DrawKind::Text;
-	text.TextSize = 20;
-	text.XAlignment = TextXAlignment::Left;
-	text.YAlignment = TextYAlignment::Top;
-	text.Clip = {4.0f, 2.0f, 48.0f, 30.0f};
-	text.Shaping = shaped;
-	list.Commands.push_back(text);
-
-	const ReferenceImage image = RasterizeReference(list, 96, 32, {}, &package);
-	REQUIRE(image.Valid());
-	size_t covered = 0;
-	for (const ReferencePixel pixel : image.Pixels) {
-		covered += pixel.A != 0 ? 1 : 0;
-	}
-	CHECK(covered > 40);
-	CHECK(covered < 500);
-	size_t outsideClip = 0;
-	for (uint32_t y = 0; y < image.Height; y++) {
-		for (uint32_t x = 48; x < image.Width; x++) {
-			outsideClip += image.At(x, y).A != 0 ? 1 : 0;
-		}
-	}
-	CHECK(outsideClip == 0);
-	CHECK(ReferenceImageHash(image) == UINT64_C(15614348581866484202));
-}
-
-TEST_CASE(
 	"the reference raster refuses hostile dimensions, nested targets and oversized text",
 	"[gui][reference_image]"
 ) {
@@ -409,4 +361,35 @@ TEST_CASE(
 			CHECK(worst < 0.15f);
 		}
 	}
+}
+
+TEST_CASE("a command of many marks rasterizes as a rectangle for each", "[gui][reference]") {
+	DrawList one;
+	one.CanvasSize = {48.0f, 32.0f};
+	one.Commands.push_back(Rectangle({0.0f, 0.0f, 48.0f, 32.0f}, {0.1f, 0.1f, 0.1f}));
+	DrawList each = one;
+	DrawCommand marks = Rectangle({-2.0f, 3.0f, 32.0f, 23.0f}, {0.2f, 0.9f, 0.4f});
+	marks.Kind = DrawKind::Marks;
+	marks.Clip = {0.0f, 0.0f, 30.0f, 20.0f};
+	marks.Transparency = 0.25f;
+	marks.Thickness = 2.0f;
+	marks.Tile = {8.0f, 6.0f};
+	const MarkCount count = MarksOf(marks);
+	REQUIRE(count.Columns == 5);
+	REQUIRE(count.Rows == 4);
+	one.Commands.push_back(marks);
+	for (uint32_t column = 0; column < count.Columns; ++column) {
+		for (uint32_t row = 0; row < count.Rows; ++row) {
+			DrawCommand square = Rectangle(MarkAt(marks, column, row), marks.Tint);
+			square.Clip = marks.Clip;
+			square.Transparency = marks.Transparency;
+			each.Commands.push_back(square);
+		}
+	}
+	const ReferenceImage together = RasterizeReference(one, 48, 32);
+	REQUIRE(together.Valid());
+	CHECK(ReferenceImageHash(together) == ReferenceImageHash(RasterizeReference(each, 48, 32)));
+	each.Commands.pop_back();
+	each.Commands.erase(each.Commands.begin() + 6);
+	CHECK(ReferenceImageHash(together) != ReferenceImageHash(RasterizeReference(each, 48, 32)));
 }

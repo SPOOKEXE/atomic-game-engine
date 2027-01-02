@@ -35,6 +35,10 @@ mono_add_library(render
 		# Weather reference arithmetic and residency policy stay device-free at L8.
 		Engine::weather
 
+		# The surface drawn is the one bodies float on, so the renderer packs the
+		# same compiled waves physics asked. L9, downward.
+		Engine::water
+
 		# `render::ParticleBatch` names the effects block, spawn state and runtime
 		# rows. The renderer owns the particle pool and steps it, so those layouts
 		# have to be the ones simulation writes. That makes it a public dependency
@@ -99,7 +103,7 @@ add_custom_command(
 	COMMAND "${CMAKE_COMMAND}"
 		"-DSOURCE_DIR=${embedded_shader_dir}"
 		"-DOUTPUT=${embedded_shaders}"
-		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_LOOK_GLSL=engine-look.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
+		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_LOOK_GLSL=engine-look.glsl,ENGINE_GROUND_GLSL=engine-ground.glsl,ENGINE_SCATTER_GLSL=engine-scatter.glsl,ENGINE_SHELL_GLSL=engine-shell.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,IMAGEGRAPH_KINDS_GLSL=imagegraph-kinds.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,VELOCITY_VERTEX_GLSL=velocity.vert,PACKED_VELOCITY_VERTEX_GLSL=packed-velocity.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
 		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	DEPENDS ${embedded_shader_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	COMMENT "Embedding authored surface GLSL"
@@ -107,6 +111,16 @@ add_custom_command(
 )
 if(TARGET engine_render)
 	target_sources(engine_render PRIVATE "${embedded_shaders}")
+endif()
+
+# Trees and poses for rays are worked out four floats at a time and are the same to the
+# byte as a plain loop. Compilers for targets with an FMA fuse `a * b + c` by default and
+# would round the two differently.
+if(NOT MSVC)
+	set(ray_sources src/raytrace/Bvh.cpp src/raytrace/RayMesh.cpp tests/raytrace/BvhBuild.cpp
+		benchmarks/RayBuild.cpp)
+	list(TRANSFORM ray_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+	set_source_files_properties(${ray_sources} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 foreach(queue_target engine_render test_render bench_render)
@@ -117,6 +131,41 @@ foreach(queue_target engine_render test_render bench_render)
 		)
 	endif()
 endforeach()
+
+# NVIDIA's DLSS SDK is theirs and stays out of this repository: name a copy of
+# github.com/NVIDIA/DLSS to build with it. Only their loader is linked. The library with the
+# network is found when the program runs, and whoever ships it beside a program has their
+# licence to keep.
+set(MONO_DLSS_SDK "" CACHE PATH "A copy of NVIDIA's DLSS SDK, to build the dlss upscaler")
+if(MONO_DLSS_SDK AND TARGET engine_render)
+	if(NOT MONO_SDL_VULKAN_QUEUES)
+		message(FATAL_ERROR "MONO_DLSS_SDK needs MONO_SDL_VULKAN_QUEUES, which hands it the device.")
+	endif()
+	if(WIN32)
+		set(dlss_libraries "${MONO_DLSS_SDK}/lib/Windows_x86_64/rel")
+		set(dlss_loader "${MONO_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d$<$<CONFIG:Debug>:_dbg>.lib")
+		set(dlss_found "${MONO_DLSS_SDK}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+	elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+		set(dlss_libraries "${MONO_DLSS_SDK}/lib/Linux_x86_64/rel")
+		set(dlss_loader "${MONO_DLSS_SDK}/lib/Linux_x86_64/libnvsdk_ngx.a")
+		set(dlss_found "${dlss_loader}")
+	else()
+		message(FATAL_ERROR "NVIDIA has no DLSS for this system. Leave MONO_DLSS_SDK empty.")
+	endif()
+	if(NOT EXISTS "${dlss_found}" OR NOT EXISTS "${MONO_DLSS_SDK}/include/nvsdk_ngx_vk.h")
+		message(FATAL_ERROR "MONO_DLSS_SDK is no copy of the DLSS SDK: ${MONO_DLSS_SDK}")
+	endif()
+	set_source_files_properties(src/upscale/Dlss.cpp PROPERTIES
+		COMPILE_DEFINITIONS "MONO_DLSS_SDK_LIBRARIES=\"${dlss_libraries}\"")
+	target_include_directories(engine_render SYSTEM PRIVATE "${MONO_DLSS_SDK}/include")
+	target_link_libraries(engine_render PRIVATE "${dlss_loader}" ${CMAKE_DL_LIBS})
+endif()
+
+# On a 32-bit target Vulkan's handles are integers unless asked otherwise, and the
+# diagnostics keep them as pointers. A page has no Vulkan, so no driver reads them.
+if(EMSCRIPTEN)
+	target_compile_definitions(engine_render PRIVATE VK_USE_64_BIT_PTR_DEFINES=1)
+endif()
 
 # Compile the extension example as part of the render suite. It stays out of
 # the shipped library while every API call in it remains build-checked.
@@ -135,6 +184,8 @@ if(TARGET test_render)
 	# selected ShaderScript through ShaderLibrary. This is test-only: the renderer
 	# does not need example content to ship.
 	target_link_libraries(test_render PRIVATE Engine::examples)
+	# Crowns are measured on plants the engine grows.
+	target_link_libraries(test_render PRIVATE Engine::vegetation)
 	# Typed compute bridge cases run both installed script VMs on the real device.
 	target_link_libraries(test_render PRIVATE Engine::scripthost)
 endif()
@@ -171,4 +222,17 @@ if(MONO_FUZZ_PORTAL_EXCHANGE)
 		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
 	target_link_options(fuzz_portal_exchange PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_portal_exchange PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()
+
+if(MONO_FUZZ_SCENE)
+	# The admission sources are compiled in: instrumenting the whole renderer for
+	# four files would take as long as building it again.
+	mono_add_fuzzer(fuzz_baked_programs
+		SOURCES fuzz/BakedPrograms.cpp src/resources/ShaderBake.cpp src/resources/ShaderAdmission.cpp
+			src/resources/MaterialSamplerAdmission.cpp src/resources/ShaderCompiler.cpp
+		INSTRUMENT engine_core engine_assets
+		LINK Engine::render ${render_vendor}
+	)
+	target_include_directories(fuzz_baked_programs PRIVATE include src
+		${CMAKE_SOURCE_DIR}/mono.vendor/sdl/src/video/khronos)
 endif()

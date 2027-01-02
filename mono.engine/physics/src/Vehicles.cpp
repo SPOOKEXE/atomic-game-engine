@@ -4,6 +4,7 @@
 #include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
@@ -273,6 +274,7 @@ namespace engine::physics {
 			});
 		if (wheels.empty()) return;
 		ENGINE_PROFILE_CAT("physics.vehicles", core::ProfileCategory::Physics);
+		ENGINE_DELTA("physics.vehicles.wheels");
 		std::sort(wheels.begin(), wheels.end(), [](const WheelRun &a, const WheelRun &b) {
 			return a.Owner.Id < b.Owner.Id;
 		});

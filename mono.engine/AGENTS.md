@@ -40,6 +40,8 @@ Names that are easy to confuse:
   `just components-check` fails.
 - A vendor type in a public header widens what the whole engine can see. Use
   `VENDOR_PUBLIC` only when the type has to propagate, and say why beside it.
+- Give whoever draws a module's data a revision or a content number to compare. Without one it
+  has to send all of it to the card in every frame, or compare every row.
 - Below a crossover, parallel work is slower. Measure in `release` or `bench`
   and put the number in a comment: `dev` is `-O0`, so its timings mean nothing.
 

@@ -174,7 +174,7 @@ TEST_CASE("[client] repeated disconnects release the session each time", "[clien
 	// moves hundreds of parts by script, and its physics index and script heap
 	// keep growing to their high-water marks for several cycles, which would be
 	// measured here as heap the session failed to release.
-	options.ScriptPath = (core::Paths::Base().parent_path() / "assets/examples/scripts/Empty.luau").string();
+	options.ScriptPath = (core::Paths::Base().parent_path() / "assets/examples/Empty/Empty.luau").string();
 	REQUIRE(player.Initialise(options));
 
 	const auto joined = [&] { return player.Server() != nullptr && player.Server()->Joined(); };
@@ -240,7 +240,7 @@ TEST_CASE("[client] a lost teleport destination sends the client home", "[client
 	options.ConnectAddress = home.Address();
 	options.ServerKey = home.Identity->Public().ToHex();
 	options.ReconnectAttempts = 1;
-	options.ScriptPath = (core::Paths::Base().parent_path() / "assets/examples/scripts/Empty.luau").string();
+	options.ScriptPath = (core::Paths::Base().parent_path() / "assets/examples/Empty/Empty.luau").string();
 	REQUIRE(player.Initialise(options));
 
 	// A dead server is noticed by timeouts, so these waits are wall clock. The

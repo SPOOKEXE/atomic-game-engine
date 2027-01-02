@@ -360,6 +360,8 @@ namespace engine::gui {
 		double Number = 0.0;
 		// UTC timestamp payload when Type is Date.
 		int64_t UnixSeconds = 0;
+
+		bool operator==(const LabelLocalizationArgument &) const = default;
 	};
 
 	// Optional authored arguments for LabelPresentation::LocalizationKey.
@@ -376,6 +378,8 @@ namespace engine::gui {
 		std::array<LabelLocalizationArgument, MAXIMUM_ARGUMENTS> Values{};
 		// Number of active entries in Values.
 		uint8_t Count = 0;
+
+		bool operator==(const LabelLocalizationArguments &) const = default;
 	};
 
 	// The image an element shows.
@@ -1968,6 +1972,17 @@ namespace engine::gui {
 		//
 		// @since v0.27
 		int32_t ZIndex = 0;
+	};
+
+	// Marks a child that paints particles over its parent, and says in what order.
+	//
+	// The compile leaves one `DrawKind::Particles` command where they go. What the
+	// particles are is not this module's to know.
+	//
+	// @since v0.28
+	struct ParticleLayer {
+		// Compared with the `ZIndex` of the elements that share the parent.
+		int32_t ZIndex = 1;
 	};
 
 	// Multiplies a ramp of colour and transparency into what the parent draws.

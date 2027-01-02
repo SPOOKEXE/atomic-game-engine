@@ -365,6 +365,19 @@ namespace engine::script {
 		JS_FreeValue(context, value);
 	}
 
+	void ResumeJsRequest(JSContext *context, const HttpDelivery &delivery) {
+		JsContext &bound = JsOf(context);
+		const auto waiting = bound.AwaitedRequests.find(delivery.Request);
+		if (waiting == bound.AwaitedRequests.end()) return;
+		const JsContext::HostAwait await = waiting->second;
+		bound.AwaitedRequests.erase(waiting);
+
+		const bool ok = delivery.Failure.empty();
+		JSValue value = ok ? FromScriptValue(context, delivery.Value) : ErrorOf(context, delivery.Failure);
+		SettlePromise(context, await, ok, value);
+		JS_FreeValue(context, value);
+	}
+
 	void DropJsInvocations(JSContext *context, ecs::Entity source) {
 		JsContext &bound = JsOf(context);
 		std::vector<uint64_t> lost;

@@ -145,10 +145,7 @@ namespace engine::scene {
 					(target == instance || store.Get<Wormhole>(target) == nullptr ||
 					 store.Get<Transform>(target) == nullptr))
 					return false;
-				Wormhole *mouth = store.GetMutable<Wormhole>(instance);
-				if (mouth == nullptr) return false;
-				mouth->Destination = target;
-				return true;
+				return ecs::WriteField<&Wormhole::Destination>(store, instance, target);
 			};
 			return property;
 		}
@@ -170,10 +167,9 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Wormhole *mouth = store.GetMutable<Wormhole>(instance);
-				if (mouth == nullptr) return false;
-				mouth->DestinationWorld = *static_cast<const core::Name *>(value);
-				return true;
+				return ecs::WriteField<&Wormhole::DestinationWorld>(
+					store, instance, *static_cast<const core::Name *>(value)
+				);
 			};
 			return property;
 		}
@@ -199,10 +195,7 @@ namespace engine::scene {
 				for (const float component : {size.X, size.Y, size.Z})
 					if (!std::isfinite(component) || component <= 0.0f || component > MAXIMUM_SIZE)
 						return false;
-				Wormhole *mouth = store.GetMutable<Wormhole>(instance);
-				if (mouth == nullptr) return false;
-				mouth->Size = size;
-				return true;
+				return ecs::WriteField<&Wormhole::Size>(store, instance, size);
 			};
 			return property;
 		}

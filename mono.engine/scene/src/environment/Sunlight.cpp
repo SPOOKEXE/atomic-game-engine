@@ -37,29 +37,45 @@ namespace engine::scene {
 			);
 		}
 
-		// Capture lighting requires a finite, strictly positive fog interval.
-		// The next representable float preserves Start except at the largest float.
-		// Clamps every authored star value into its property range; NaN reads as the low end.
+		// `value` inside its property's range; NaN reads as the low end.
+		float Bounded(float value, float low, float high) {
+			return std::isnan(value) ? low : std::clamp(value, low, high);
+		}
+
+		core::Color3 Bounded(const core::Color3 &colour) {
+			return {
+				Bounded(colour.R, 0.0f, 1000.0f),
+				Bounded(colour.G, 0.0f, 1000.0f),
+				Bounded(colour.B, 0.0f, 1000.0f)
+			};
+		}
+
+		AuroraEffect ResolveAurora(const AuroraEffect &authored) {
+			AuroraEffect aurora = authored;
+			aurora.Brightness = Bounded(authored.Brightness, 0.0f, 20.0f);
+			aurora.Cover = Bounded(authored.Cover, 0.0f, 1.0f);
+			aurora.Speed = Bounded(authored.Speed, 0.0f, 100.0f);
+			aurora.Color = Bounded(authored.Color);
+			aurora.CrownColor = Bounded(authored.CrownColor);
+			aurora.Enabled = aurora.Brightness > 0.0f && aurora.Cover > 0.0f;
+			return aurora;
+		}
+
 		StarsEffect ResolveStars(const StarsEffect &authored) {
-			const auto bounded = [](float value, float low, float high) {
-				return std::isnan(value) ? low : std::clamp(value, low, high);
-			};
 			StarsEffect stars = authored;
-			stars.Density = bounded(authored.Density, 0.0f, 1.0f);
-			stars.Size = bounded(authored.Size, 0.5f, 8.0f);
-			stars.Brightness = bounded(authored.Brightness, 0.0f, 20.0f);
-			stars.Color = {
-				bounded(authored.Color.R, 0.0f, 1000.0f),
-				bounded(authored.Color.G, 0.0f, 1000.0f),
-				bounded(authored.Color.B, 0.0f, 1000.0f),
-			};
-			stars.ColorVariation = bounded(authored.ColorVariation, 0.0f, 1.0f);
-			stars.Twinkle = bounded(authored.Twinkle, 0.0f, 1.0f);
-			stars.HorizonFade = bounded(authored.HorizonFade, 0.0f, 0.5f);
+			stars.Density = Bounded(authored.Density, 0.0f, 1.0f);
+			stars.Size = Bounded(authored.Size, 0.5f, 8.0f);
+			stars.Brightness = Bounded(authored.Brightness, 0.0f, 20.0f);
+			stars.Color = Bounded(authored.Color);
+			stars.ColorVariation = Bounded(authored.ColorVariation, 0.0f, 1.0f);
+			stars.Twinkle = Bounded(authored.Twinkle, 0.0f, 1.0f);
+			stars.HorizonFade = Bounded(authored.HorizonFade, 0.0f, 0.5f);
 			stars.Enabled = stars.Density > 0.0f && stars.Brightness > 0.0f;
 			return stars;
 		}
 
+		// Capture lighting requires a finite, strictly positive fog interval.
+		// The next representable float preserves Start except at the largest float.
 		void ResolveFogRange(float authoredStart, float authoredEnd, float &start, float &end) {
 			const float maximum = std::numeric_limits<float>::max();
 			const float largestStart = std::nextafter(maximum, 0.0f);
@@ -74,7 +90,7 @@ namespace engine::scene {
 
 		const ecs::ClassId lightingClass = ecs::Classes::Find(core::Name("Lighting"));
 		const ecs::Entity service = ServiceOf(store, lightingClass);
-		if (const LightingServiceComponent *authored = store.Get<LightingServiceComponent>(service)) {
+		if (const auto authored = LightingShownOn(store, service)) {
 			lighting.Direction = SolarDirection(authored->ClockTime, authored->GeographicLatitude);
 			lighting.Ambient = authored->Ambient;
 			lighting.OutdoorAmbient = authored->OutdoorAmbient;
@@ -82,9 +98,16 @@ namespace engine::scene {
 			// The equinox altitude is the only daylight signal the two authored
 			// solar properties provide. Below the horizon the directional term is
 			// zero rather than an upward light from beneath the world.
-			const float daylight = std::clamp(-lighting.Direction.Y, 0.0f, 1.0f);
+			// Round a planet the sun has a height of its own at every place, and the air and the
+			// ground take from it there: see `engine-air.glsl`.
+			const float daylight =
+				PlanetsOf(store).Any() ? 1.0f : std::clamp(-lighting.Direction.Y, 0.0f, 1.0f);
 			const float direct = std::max(authored->Brightness, 0.0f) * daylight;
 			lighting.Direct = core::Color3{direct, direct, direct};
+			if (const auto *sun = store.Get<SunTintSettings>(service)) {
+				const core::Color3 tint = ClampedSunColor(sun->Color);
+				lighting.Direct = {direct * tint.R, direct * tint.G, direct * tint.B};
+			}
 
 			lighting.RenderFeatures = authored->RenderFeatures;
 		}
@@ -95,6 +118,9 @@ namespace engine::scene {
 		}
 		if (const auto *reflections = store.Get<ScreenSpaceReflectionSettings>(service))
 			lighting.ScreenSpaceReflections = reflections->Quality;
+		if (service != ecs::NULL_ENTITY) lighting.BouncedLight = BouncedLightOn(store, service);
+		if (const auto *shadows = store.Get<SunShadowSettings>(service))
+			lighting.SunShadows = ClampedSunShadows(*shadows);
 
 		if (service != ecs::NULL_ENTITY) {
 			const ecs::ClassId bloomClass = ecs::Classes::Find(core::Name("BloomEffect"));
@@ -102,7 +128,9 @@ namespace engine::scene {
 			const ecs::ClassId raysClass = ecs::Classes::Find(core::Name("GodRaysEffect"));
 			const ecs::ClassId fogClass = ecs::Classes::Find(core::Name("FogEffect"));
 			const ecs::ClassId starsClass = ecs::Classes::Find(core::Name("StarsEffect"));
+			const ecs::ClassId auroraClass = ecs::Classes::Find(core::Name("AuroraEffect"));
 			bool hasStars = false;
+			bool hasAurora = false;
 			bool hasBloom = false;
 			bool hasDepthOfField = false;
 			bool hasGodRays = false;
@@ -143,6 +171,12 @@ namespace engine::scene {
 						}
 					}
 				}
+				if (!hasAurora && store.IsA(descendant, auroraClass)) {
+					if (const AuroraEffect *effect = store.Get<AuroraEffect>(descendant)) {
+						hasAurora = true;
+						if (effect->Enabled) lighting.Aurora = ResolveAurora(*effect);
+					}
+				}
 				if (!hasStars && store.IsA(descendant, starsClass)) {
 					if (const StarsEffect *effect = store.Get<StarsEffect>(descendant)) {
 						hasStars = true;
@@ -155,10 +189,16 @@ namespace engine::scene {
 						if (effect->Enabled) {
 							lighting.FogColor = effect->Color;
 							ResolveFogRange(effect->Start, effect->End, lighting.FogStart, lighting.FogEnd);
+							lighting.HazeDistance =
+								effect->HazeDistance > 0.0f
+									? std::min(effect->HazeDistance, MAXIMUM_HAZE_DISTANCE)
+									: 0.0f;
 						}
 					}
 				}
 			});
+			// The sky of a planet has stars, unless a `StarsEffect` says otherwise.
+			if (!hasStars && PlanetsOf(store).Any()) lighting.Stars = ResolveStars(StarsEffect{});
 		}
 
 		// **Resolved here rather than left to whoever draws**, for the reason
@@ -168,6 +208,8 @@ namespace engine::scene {
 		// `Atmosphere` twice and could disagree about which one.
 		lighting.EnvironmentState = EnvironmentOf(store);
 		lighting.VolumeCount = ResolveVolumes(store, lighting.Volumes);
+		lighting.LightProbeCount = ResolveLightProbes(store, lighting.LightProbes);
+		lighting.ReflectionProbeCount = ResolveReflectionProbes(store, lighting.ReflectionProbes);
 		lighting.ShaderLensCount = ResolveShaderLenses(store, lighting.ShaderLenses);
 		lighting.WormholeCount = ResolveWormholes(store, lighting.Wormholes);
 		lighting.WormholeRiderCount = ResolveWormholeRiders(
@@ -184,14 +226,5 @@ namespace engine::scene {
 
 		lighting.Direction = Normalised(lighting.Direction);
 		return lighting;
-	}
-
-	Sun SunOf(const ecs::Store &store) {
-		const WorldLighting lighting = LightingOf(store);
-		Sun sun;
-		sun.Direction = lighting.Direction;
-		sun.Ambient = lighting.Ambient;
-
-		return sun;
 	}
 }

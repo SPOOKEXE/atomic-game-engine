@@ -296,6 +296,16 @@ TEST_CASE("a malformed or unsupported format is refused", "[audio][wav]") {
 		noRate.Payload = Signed16({1000});
 		CHECK_FALSE(DecodeWav(noRate.Build()).has_value());
 
+		// A rate nothing records at is a multiplier for the resampler.
+		for (const uint32_t rate : {1u, 999u, 768001u, 0xFFFFFFFFu}) {
+			noRate.SampleRate = rate;
+			INFO("rate " << rate);
+			CHECK_FALSE(DecodeWav(noRate.Build()).has_value());
+			CHECK_FALSE(engine::audio::InspectWav(noRate.Build()).has_value());
+		}
+		noRate.SampleRate = 1000;
+		CHECK(DecodeWav(noRate.Build()).has_value());
+
 		WavBuilder noChannels;
 		noChannels.Channels = 0;
 		noChannels.Payload = Signed16({1000});

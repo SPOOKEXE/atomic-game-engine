@@ -6,6 +6,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "weather/DomeCloudShadows.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -43,6 +44,23 @@ namespace engine::render {
 		  private:
 			graph::NodeRunner &Inner;
 		};
+
+		// Runs only the shadow maps out of a world's shared work, for a further view of
+		// the world: that of the clouds, whose lighting may ask for another one, and those
+		// of the sun if the ones drawn before are not what this view reads.
+		class SharedShadowRunner final : public graph::NodeRunner {
+		  public:
+			SharedShadowRunner(graph::NodeRunner &inner, bool sun) : Inner(inner), Sun(sun) {}
+
+			bool Run(const graph::RunContext &context) override {
+				static const core::Name CLOUDS("weather-shadow-map"), SUN("shadow");
+				return (context.Kind != CLOUDS && !(Sun && context.Kind == SUN)) || Inner.Run(context);
+			}
+
+		  private:
+			graph::NodeRunner &Inner;
+			bool Sun = false;
+		};
 	}
 
 	const ContextNodeTable<ViewRecording> &ViewRecording::BuiltInNodes() {
@@ -60,6 +78,10 @@ namespace engine::render {
 			RegisterAuthoredNodes(table);
 			table.SelectFamily(RetainedGeometry);
 			RegisterGeometryNodes(table);
+			RegisterFoliageNodes(table);
+			RegisterTerrainNodes(table);
+			RegisterImpostorNodes(table);
+			RegisterParticleMeshNodes(table);
 			table.SelectFamily(RetainedShading);
 			RegisterShadingNodes(table);
 			RegisterWormholeNodes(table);
@@ -144,8 +166,7 @@ namespace engine::render {
 			Live.Activity.DepthOfField = GraphEnabled(core::Name("dof")) &&
 										 State->DepthOfFieldIntensity > 0.0f &&
 										 State->DepthOfFieldRadius > 0.0f;
-			Live.Activity.Bloom = GraphEnabled(core::Name("bloom")) && State->BloomIntensity > 0.0f &&
-								  State->BloomRadius > 0.0f;
+			Live.Activity.Bloom = GraphEnabled(core::Name("bloom")) && BloomStrength() > 0.0f;
 			for (size_t index = 0; index < scene::MAX_SURFACES; ++index) {
 				const auto &run = Prepared.CameraRuns[index];
 				if (!Prepared.HaveInstances || (run.OpaqueCount == 0 && run.BlendedCount == 0)) continue;
@@ -157,6 +178,7 @@ namespace engine::render {
 			Live.Activity.Highlights = GraphEnabled(core::Name("highlights")) && Prepared.HaveInstances &&
 									   !Input.Source->Highlights.empty() &&
 									   !Input.Source->HighlightSources.empty();
+			Live.Activity.Decals = ShowsDecals();
 			const bool worldInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
 										Input.GameInterfaceHook->AffectsScene();
 			Live.Activity.Transparent =
@@ -173,15 +195,21 @@ namespace engine::render {
 			// Project at the view's far distance so an ordinary short camera still sees its sun.
 			const float distance =
 				std::max(Prepared.DrawCamera.NearPlane * 2.0f, Prepared.DrawCamera.FarPlane * 0.99f);
-			Live.GodRayClip = Prepared.Matrices.ViewProjection * glm::vec4{
-																	 eye.X - State->Sun.x * distance,
-																	 eye.Y - State->Sun.y * distance,
-																	 eye.Z - State->Sun.z * distance,
-																	 1.0f
-																 };
-			Live.Activity.GodRays = Live.GodRayClip.w > 0.0f &&
-									std::abs(Live.GodRayClip.x) <= Live.GodRayClip.w &&
-									std::abs(Live.GodRayClip.y) <= Live.GodRayClip.w &&
+			const glm::mat4 &sky = Input.Viewer.Back > 0.0f ? Prepared.SkyViewProjection
+															: Prepared.OutputMatrices.ViewProjection;
+			Live.GodRayClip = sky * glm::vec4{
+										eye.X - State->Sun.x * distance,
+										eye.Y - State->Sun.y * distance,
+										eye.Z - State->Sun.z * distance,
+										1.0f
+									};
+			// The sky beside a sun just outside the frame still throws shafts into it. They fade out
+			// over the next quarter of the picture, so a turning eye never sees them go at once.
+			const float outside = std::max(std::abs(Live.GodRayClip.x), std::abs(Live.GodRayClip.y)) /
+									  std::max(Live.GodRayClip.w, 1e-6f) -
+								  1.0f;
+			Live.GodRayShare = 1.0f - glm::smoothstep(0.0f, 0.5f, outside);
+			Live.Activity.GodRays = Live.GodRayClip.w > 0.0f && Live.GodRayShare > 0.0f &&
 									Live.GodRayClip.z >= 0.0f && Live.GodRayClip.z <= Live.GodRayClip.w;
 		}
 
@@ -366,10 +394,8 @@ namespace engine::render {
 								output = first;
 							else if (kind == core::Name("adornments"))
 								output = first;
-							else if (kind == core::Name("tonemap") && State->BloomIntensity == 0.0f &&
-									 State->PostProcessPipelines.find(
-										 State->ShaderOwnerOf(*Input.Source, {}).Id()
-									 ) == State->PostProcessPipelines.end())
+							else if (kind == core::Name("tonemap") && BloomStrength() == 0.0f &&
+									 GradeOfWorld() == nullptr)
 								output = first;
 							if (kind == core::Name("output-image") && Live.SnapshotOutputValid) {
 								const uint8_t wanted = (Input.Source->CaptureSpatialDepth ? 4 : 0) |
@@ -430,9 +456,8 @@ namespace engine::render {
 							 << ",\"view_slot\":" << Input.TargetSlot
 							 << ",\"eye_handle\":" << Input.Source->EyeImage
 							 << ",\"stage_ran\":" << (Result.Ran(context.Name) ? "true" : "false")
-							 << ",\"camera_position\":[" << Input.Source->CameraFrame.Position.X << ","
-							 << Input.Source->CameraFrame.Position.Y << ","
-							 << Input.Source->CameraFrame.Position.Z << "]"
+							 << ",\"camera_position\":[" << Input.CameraFrame.Position.X << ","
+							 << Input.CameraFrame.Position.Y << "," << Input.CameraFrame.Position.Z << "]"
 							 << ",\"before\":" << (before ? "true" : "false")
 							 << ",\"node_accepted\":" << (accepted ? "true" : "false");
 					if (State->StageProbe.TransitionMode())
@@ -489,15 +514,37 @@ namespace engine::render {
 			const bool worldSetup = Prepared.Damage.Scene
 										? State->PreparedScopes.NeedsWorld(Prepared.Pipeline, Input.World)
 										: State->BatchShared;
-			dispatched = graph::ExecuteRenderView(
-				Prepared.Pipeline->Graph,
-				Prepared.Pipeline->Projection,
-				runner,
-				State->BatchViewIndex,
-				State->BatchWorldIndex,
-				worldSetup,
-				frameSetup
-			);
+			const bool readsSun = !worldSetup && Prepared.Damage.Scene && Prepared.HaveShadow &&
+								  !Prepared.Refuses(scene::RenderFeature::Shadows);
+			const bool sunOwed = readsSun && State->BatchSun != SunMaps();
+			if (readsSun && !sunOwed) {
+				State->Beams = State->BatchSunBeams;
+				State->UsePlace(Prepared.Place);
+			}
+			bool ownShadows = true;
+			if (!worldSetup && Prepared.Damage.Scene &&
+				(sunOwed || CloudCastsShadow(Prepared.CurrentLighting.EnvironmentState))) {
+				// The world is ready, but another view's lighting may have planned its map.
+				SharedShadowRunner shadows(runner, sunOwed);
+				ownShadows = graph::ExecuteRenderView(
+					Prepared.Pipeline->Graph,
+					Prepared.Pipeline->Projection,
+					shadows,
+					graph::RunContext::WHOLE_FRAME,
+					State->BatchWorldIndex,
+					true,
+					false
+				);
+			}
+			dispatched = ownShadows && graph::ExecuteRenderView(
+										   Prepared.Pipeline->Graph,
+										   Prepared.Pipeline->Projection,
+										   runner,
+										   State->BatchViewIndex,
+										   State->BatchWorldIndex,
+										   worldSetup,
+										   frameSetup
+									   );
 			State->PreparedScopes.Complete(
 				Prepared.Pipeline, Input.World, dispatched && Prepared.Damage.Scene
 			);
@@ -624,7 +671,7 @@ namespace engine::render {
 				(owned.Request.ExpectedSnapshotId &&
 				 *owned.Request.ExpectedSnapshotId != Input.Source->SnapshotId))
 				continue;
-			const uint64_t bytes = static_cast<uint64_t>(Prepared.SceneWidth) * Prepared.SceneHeight * 4;
+			const uint64_t bytes = static_cast<uint64_t>(Prepared.OutputWidth) * Prepared.OutputHeight * 4;
 			size_t retainedBytes = 0;
 			for (const auto &held : State->SceneCaptures) {
 				retainedBytes += held.Transfer != nullptr
@@ -643,11 +690,11 @@ namespace engine::render {
 			owned.Result.ViewSlot = Input.TargetSlot;
 			owned.Result.CameraFrame = Input.CameraFrame;
 			owned.Result.Camera = Prepared.DrawCamera;
-			owned.Result.Projection = Prepared.Matrices.Projection;
+			owned.Result.Projection = Prepared.OutputMatrices.Projection;
 			owned.Result.Pipeline = Prepared.Pipeline->Name;
 			owned.Result.PipelineRevision = Prepared.Pipeline->Revision;
-			owned.Result.Width = Prepared.SceneWidth;
-			owned.Result.Height = Prepared.SceneHeight;
+			owned.Result.Width = Prepared.OutputWidth;
+			owned.Result.Height = Prepared.OutputHeight;
 			owned.Format = State->ColourFormat();
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -662,13 +709,13 @@ namespace engine::render {
 			}
 			SDL_GPUTextureRegion source{};
 			source.texture = State->SlotAt(Input.TargetSlot).Texture;
-			source.w = Prepared.SceneWidth;
-			source.h = Prepared.SceneHeight;
+			source.w = Prepared.OutputWidth;
+			source.h = Prepared.OutputHeight;
 			source.d = 1;
 			SDL_GPUTextureTransferInfo destination{};
 			destination.transfer_buffer = owned.Transfer;
-			destination.pixels_per_row = Prepared.SceneWidth;
-			destination.rows_per_layer = Prepared.SceneHeight;
+			destination.pixels_per_row = Prepared.OutputWidth;
+			destination.rows_per_layer = Prepared.OutputHeight;
 			gpu::DownloadTexture(copy, &source, &destination, bytes, "scene capture readback");
 			SDL_EndGPUCopyPass(copy);
 			Count(RenderCounter::SceneCaptureDownloadBytes, bytes);
@@ -692,7 +739,9 @@ namespace engine::render {
 		std::filesystem::path capturePath = Live.AuthoredCapturePath;
 		if (!captureSource.IsValid() && explicitSceneCapture) {
 			const Impl::SceneSlot &scene = State->SlotAt(Input.TargetSlot);
-			captureSource = {scene.Texture, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()};
+			captureSource = {
+				scene.Texture, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()
+			};
 			capturePath = State->CapturePath;
 		} else if (!captureSource.IsValid() && explicitWindowCapture) {
 			captureSource = {
@@ -795,7 +844,7 @@ namespace engine::render {
 		if (Prepared.Damage.SceneImage() || Prepared.UploadOverlay) target.RetainedTargetSequence = 0;
 		if (Prepared.Offscreen) {
 			if (target.RetainedTargetSequence == 0 &&
-				!State->RetainSceneFrame(Live.Command, Input.TargetSlot, Result)) {
+				!State->RetainSceneFrame(Live.Command, Input.TargetSlot, Result, Live.TimingSlot)) {
 				Result.SpatialDepth = {};
 				Result.SpatialDepthProjection.reset();
 				Result.SpatialSnapshotSequence = 0;
@@ -816,9 +865,12 @@ namespace engine::render {
 		// and rendering profiles contain only the game image and game interface.
 		if (Prepared.DrawHostOverlay) {
 			ENGINE_PROFILE_CAT("host overlay pass", core::ProfileCategory::Render);
-			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
-			Input.HostOverlayHook->Record(Live.Command, pass);
-			SDL_EndGPURenderPass(pass);
+			State->TimeDeviceWork("host-overlay", Live.Command, Live.TimingSlot, [&] {
+				SDL_GPURenderPass *pass =
+					SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
+				Input.HostOverlayHook->Record(Live.Command, pass);
+				SDL_EndGPURenderPass(pass);
+			});
 			Live.WindowTarget.load_op = SDL_GPU_LOADOP_LOAD;
 			Result.DrawCalls++;
 		}
@@ -833,7 +885,9 @@ namespace engine::render {
 			blit.destination.h = Prepared.Height;
 			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
 			blit.filter = SDL_GPU_FILTER_NEAREST;
-			SDL_BlitGPUTexture(Live.Command, &blit);
+			State->TimeDeviceWork("window-copy", Live.Command, Live.TimingSlot, [&] {
+				SDL_BlitGPUTexture(Live.Command, &blit);
+			});
 		}
 
 		// **The window, when nothing else touched it.** With the world drawn
@@ -842,8 +896,11 @@ namespace engine::render {
 		// back without writing to it shows last frame's image or uninitialised
 		// memory. One clear costs nothing and removes the whole case.
 		if (swapchain != nullptr && Live.WindowTarget.load_op == SDL_GPU_LOADOP_CLEAR) {
-			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
-			SDL_EndGPURenderPass(pass);
+			State->TimeDeviceWork("final-clear", Live.Command, Live.TimingSlot, [&] {
+				SDL_GPURenderPass *pass =
+					SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
+				SDL_EndGPURenderPass(pass);
+			});
 		}
 
 		// Every earlier view leaves command ownership with FrameBatch. The last
@@ -923,6 +980,8 @@ namespace engine::render {
 			if (SDL_GPUCommandBuffer *downloads = State->DownloadCommand; downloads != nullptr) {
 				ENGINE_PROFILE_CAT("submit.downloads", core::ProfileCategory::Render);
 				State->DownloadCommand = nullptr;
+				State->DownloadTiming->End();
+				State->DownloadTiming.reset();
 				Result.DownloadCommandBuffers++;
 				if (capture != nullptr || State->HasSceneCaptureTransfers()) {
 					// **A fence, and the stall is the point.** The pixels are

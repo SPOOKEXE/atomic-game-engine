@@ -205,17 +205,6 @@ namespace engine::gui {
 		std::vector<ecs::Entity> *themes = nullptr
 	);
 
-	// Reads and validates a document before passing it to the Store import
-	// transaction. A decoding failure leaves roots and store untouched.
-	bool DecodeAndImportDocument(
-		ecs::Store &store,
-		core::ByteReader &reader,
-		std::vector<ecs::Entity> &roots,
-		DocumentReport &report,
-		const DocumentLimits &limits = {},
-		std::vector<ecs::Entity> *themes = nullptr
-	);
-
 	// Exports one GUI subtree with stable class and property names. Generated node
 	// ids and references are stable within this one exported document only.
 	// ThemeBinding targets become document theme resources; any other reference

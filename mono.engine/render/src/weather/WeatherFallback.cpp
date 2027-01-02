@@ -175,8 +175,14 @@ namespace engine::render {
 			if (texture && names[index].IsValid()) faceMask |= 1u << index;
 			bindings[index + 3] = {texture ? texture : State->Textures.Missing(), Live.Sampler};
 		}
-		auto fallback =
-			WeatherFallbackOf(lighting, environment.IsValid(), drawSky, drawClouds, linearDepth, faceMask);
+		auto fallback = WeatherFallbackOf(
+			LightingHere(lighting, State->Place),
+			environment.IsValid(),
+			drawSky,
+			drawClouds,
+			linearDepth,
+			faceMask
+		);
 		// Captures crop depth independently while colour retains its target's backing size.
 		if (captureUniforms) fallback.Modes.x |= 128u;
 		EnterNamedPass(context.Name);
@@ -202,8 +208,9 @@ namespace engine::render {
 				? *captureUniforms
 				: SkyUniformsOf(
 					  Prepared.Uniforms,
-					  ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+					  PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 					  scene::StarsEffect{.Enabled = false},
+					  scene::AuroraEffect{.Enabled = false},
 					  0
 				  );
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));

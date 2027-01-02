@@ -289,7 +289,6 @@ TEST_CASE("project paths have one shared classification", "[game][project]") {
 	CHECK(engine::game::ClassifyProject("game.auniverse") == ProjectKind::UniverseFolder);
 	CHECK(engine::game::ClassifyProject("game.zip") == ProjectKind::ProjectZip);
 	CHECK(engine::game::ClassifyProject("game.ZIP") == ProjectKind::SceneScript);
-	CHECK(std::string(engine::game::Describe(ProjectKind::WorldFile)) == "world file");
 	CHECK(std::string(engine::game::ExtensionOf(engine::game::ExportProduct::WorldFile)) == ".aworld");
 	CHECK(
 		std::string(engine::game::ExtensionOf(engine::game::ExportProduct::UniverseFolder)) == ".auniverse"

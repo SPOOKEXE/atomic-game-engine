@@ -103,6 +103,10 @@ namespace engine::scene {
 			instance.TransmissionFactor = appearance->TransmissionFactor;
 			instance.IndexOfRefraction = appearance->IndexOfRefraction;
 			instance.Thickness = appearance->Thickness;
+			instance.ScatterMap = appearance->ScatterMap;
+			instance.Scattering = appearance->Scattering;
+			instance.Sparkle = appearance->Sparkle;
+			instance.SparkleGrains = appearance->SparkleGrains;
 			// The part's own values over what its material set.
 			instance.MaterialTexture0 = appearance->MaterialTexture0.IsValid() ? appearance->MaterialTexture0
 																			   : appearance->SharedTexture0;

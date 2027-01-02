@@ -126,24 +126,14 @@ namespace engine::game {
 		// Bundle fetches started, and those that were a retry.
 		uint64_t Requests = 0;
 		uint64_t Retries = 0;
-		// Fetches and staged work dropped because nobody wanted the cell.
-		uint64_t Cancelled = 0;
-		// Results dropped because the cell's bundle had changed meanwhile.
-		uint64_t Stale = 0;
-		// Cells checked, published, let go and failed.
+		// Cells checked, published and failed.
 		uint64_t Prepared = 0;
 		uint64_t Published = 0;
-		uint64_t Evicted = 0;
 		uint64_t Failed = 0;
 		// Cooling cells wanted again before they were let go.
 		uint64_t Reactivated = 0;
 		// Cells replaced by a newer bundle while they were live.
 		uint64_t Replaced = 0;
-		// Bundle bytes fetched, and bundle bytes let go.
-		uint64_t FetchedBytes = 0;
-		uint64_t EvictedBytes = 0;
-		// Instances published.
-		uint64_t Instances = 0;
 	};
 
 	// What is live and waiting right now.
@@ -362,6 +352,27 @@ namespace engine::game {
 			bool IsWanted = false;
 			bool IsAdmitted = false;
 			bool PlaceholderHidden = false;
+			// The placeholder the three below are about, which the row may no longer
+			// name.
+			ecs::Entity StandInPart;
+			// How much of the placeholder's hidden parts the cell itself asks for,
+			// and what they were last told, which a far placeholder has a say in.
+			float StandIn = 0.0f;
+			float StandInShown = 0.0f;
+		};
+
+		// One far placeholder and the cells that share it.
+		struct FarStandIn {
+			ecs::Entity Instance;
+			// Around all of its cells.
+			core::AABB Box;
+			std::vector<uint32_t> Cells;
+			// Whether it is far enough and nothing of it is loaded, and how much of
+			// it is drawn.
+			bool Wanted = false;
+			float Shown = 0.0f;
+			// Whether the part has been told so.
+			bool Told = false;
 		};
 
 		// A reference from one cell, or from the always-loaded part, to something
@@ -394,7 +405,7 @@ namespace engine::game {
 		void RemoveCell(ecs::Store &store, Cell &cell);
 		void Resolve(ecs::Store &store, const std::string &target, ecs::Entity found);
 		void ResolveWaiting(ecs::Store &store);
-		void ShowPlaceholders(ecs::Store &store);
+		void ShowPlaceholders(ecs::Store &store, std::span<const world::InterestSource> sources);
 		void WriteRows(ecs::Store &store);
 		void Lease(const std::vector<core::Name> &names, int step);
 
@@ -406,6 +417,12 @@ namespace engine::game {
 		// arch-waiver ecs-copy: the declarations `Index` was built from, in its order,
 		// taken again when the declared version moves.
 		std::vector<scene::StreamingCellDeclaration> Declared;
+		std::vector<FarStandIn> Far;
+		// Which of them each cell shares, or `NEVER_FAR`.
+		static constexpr uint32_t NEVER_FAR = ~0u;
+		std::vector<uint32_t> FarOf;
+		// Whether what stands in has been shown once, which it is at once.
+		bool Standing = false;
 		uint64_t DeclaredVersion = 0;
 		bool HasIndex = false;
 		uint64_t MemberVersion = 0;

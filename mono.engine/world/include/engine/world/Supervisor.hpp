@@ -166,9 +166,6 @@ namespace engine::world {
 		// How many times it has been restarted.
 		uint32_t Restarts = 0;
 
-		// Seconds since its last heartbeat, or zero if it has never sent one.
-		double SinceHeartbeat = 0.0;
-
 		// The tick its last heartbeat reported.
 		//
 		// A heartbeat says the link is being serviced; this says the simulation
@@ -422,6 +419,9 @@ namespace engine::world {
 		// @param world The world.
 		// @return The tick, or zero when none is kept.
 		uint64_t CheckpointTick(core::Name world) const;
+
+		// `Checkpoint::Applied` of that checkpoint, or zero when none is kept.
+		uint64_t CheckpointApplied(core::Name world) const;
 
 		// Gives a host a link, in place of the one a spawn would have made.
 		//

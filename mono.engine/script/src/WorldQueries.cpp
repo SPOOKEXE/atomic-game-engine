@@ -1,5 +1,7 @@
 // The world queries a script asks `workspace`, and the filter they share.
 
+#include "WaterMethods.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionGroups.hpp>
@@ -112,21 +114,9 @@ namespace engine::script {
 			return surface == nullptr ? std::string_view{} : surface->Material.Text();
 		}
 
-		ScriptHit Reported(const ecs::Store &store, const std::optional<ColliderHit> &hit) {
-			if (!hit) return ScriptHit{};
-			return ScriptHit{
-				hit->Owner,
-				hit->Position,
-				hit->Normal,
-				hit->Distance,
-				MaterialOf(store, hit->Owner),
-				hit->StartsInside
-			};
-		}
-
 		void AnswerOne(ScriptCall &call, const Asked &asked, const std::optional<ColliderHit> &hit) {
 			asked.Truncate(false);
-			call.ReturnHit(Reported(call.World(), hit));
+			call.ReturnHit(ReportedHit(call.World(), hit));
 		}
 
 		void AnswerAll(
@@ -138,7 +128,7 @@ namespace engine::script {
 			std::vector<ScriptHit> reported;
 			reported.reserve(result.Written);
 			for (const ColliderHit &hit : hits.first(result.Written))
-				reported.push_back(Reported(call.World(), hit));
+				reported.push_back(ReportedHit(call.World(), hit));
 			asked.Truncate(result.Overflowed);
 			call.ReturnHits(reported);
 		}
@@ -239,7 +229,7 @@ namespace engine::script {
 		) {
 			const Vector3 travel = VectorAt(call, motion, "the direction");
 			const Asked asked(call, motion + 1, self);
-			AnswerOne(call, asked, physics::ShapeCast(call.World(), shape, from, travel, asked.Params));
+			AnswerOne(call, asked, physics::ShapeCast(call.World(), shape, from, travel, asked.Params, self));
 		}
 
 		// `workspace:Blockcast(cframe, size, direction, params)`: where a moving
@@ -303,7 +293,7 @@ namespace engine::script {
 			const Asked asked(call, params, self);
 			std::vector<Entity> found;
 			const auto result = AskGrowing(asked, found, [&](std::span<Entity> room) {
-				return physics::OverlapShape(call.World(), shape, frame, asked.Params, room);
+				return physics::OverlapShape(call.World(), shape, frame, asked.Params, room, self);
 			});
 			asked.Truncate(result.Overflowed);
 			call.ReturnInstances(std::span<const Entity>{found}.first(result.Written));
@@ -375,12 +365,24 @@ namespace engine::script {
 			return count;
 		}
 
+		// Holds what was read to the count the results are sized by. Reading an
+		// argument can run the script's own getters, which can resize the lists.
+		void RequireBatch(
+			ScriptCall &call,
+			size_t count,
+			const std::vector<Vector3> &first,
+			const std::vector<Vector3> &second
+		) {
+			if (first.size() != count || second.size() != count)
+				call.Raise("a batch's lists changed while they were read");
+		}
+
 		void
 		AnswerBatch(ScriptCall &call, const Asked &asked, std::span<const std::optional<ColliderHit>> hits) {
 			std::vector<ScriptHit> reported;
 			reported.reserve(hits.size());
 			for (const std::optional<ColliderHit> &hit : hits)
-				reported.push_back(Reported(call.World(), hit));
+				reported.push_back(ReportedHit(call.World(), hit));
 			asked.Truncate(false);
 			call.ReturnHits(reported);
 		}
@@ -394,6 +396,7 @@ namespace engine::script {
 			std::vector<Vector3> origins, directions;
 			call.ReadVectors(0, origins);
 			call.ReadVectors(1, directions);
+			RequireBatch(call, count, origins, directions);
 			std::vector<physics::RaycastRequest> rays;
 			rays.reserve(count);
 			for (size_t at = 0; at < count; at++)
@@ -411,6 +414,7 @@ namespace engine::script {
 			std::vector<Vector3> positions, directions;
 			call.ReadVectors(0, positions);
 			call.ReadVectors(2, directions);
+			RequireBatch(call, count, positions, directions);
 			std::vector<physics::ShapeCastRequest> casts;
 			casts.reserve(count);
 			for (size_t at = 0; at < count; at++)
@@ -435,6 +439,7 @@ namespace engine::script {
 				call.Raise("a batch of overlaps reports at most 65536 parts; lower params.MaxParts");
 			std::vector<Vector3> centres;
 			call.ReadVectors(0, centres);
+			RequireBatch(call, count, centres, centres);
 			std::vector<physics::OverlapRequest> volumes;
 			volumes.reserve(count);
 			for (const Vector3 &centre : centres)
@@ -503,8 +508,20 @@ namespace engine::script {
 		return "RaycastParams has no member '" + std::string(field) + "'";
 	}
 
+	ScriptHit ReportedHit(const ecs::Store &store, const std::optional<physics::ColliderHit> &hit) {
+		if (!hit) return ScriptHit{};
+		return ScriptHit{
+			hit->Owner,
+			hit->Position,
+			hit->Normal,
+			hit->Distance,
+			MaterialOf(store, hit->Owner),
+			hit->StartsInside
+		};
+	}
+
 	std::span<const ServiceMethod> WorkspaceQueryMethods() {
-		static constexpr std::array<ServiceMethod, 20> METHODS{{
+		static constexpr std::array<ServiceMethod, 21> METHODS{{
 			{"Raycast", Raycast, true},
 			// Kept for scripts written against planar portals, which the engine
 			// no longer has: the same straight cast.
@@ -527,6 +544,7 @@ namespace engine::script {
 			{"GetPartsInPart", GetPartsInPart, true},
 			{"GetClosestPoint", GetClosestPoint, true},
 			{"GetMaterialAt", GetMaterialAt, true},
+			{"GetWaterAt", WorkspaceGetWaterAt, true},
 		}};
 		return METHODS;
 	}

@@ -15,6 +15,7 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeWeatherShadowMap(const graph::RunContext &context) {
 		if (context.Reads.size() != 2 || context.Writes.size() != 1) return false;
 		const auto &environment = Prepared.CurrentLighting.EnvironmentState;
+		if (PlanetCloudsHere()) return RecordPlanetCloudShadow(context);
 		const auto &controls = environment.Weather;
 		const float effectiveDensity =
 			environment.CloudLayer.Density * std::clamp(environment.CloudLayer.Cover, 0.0f, 1.0f);
@@ -26,12 +27,39 @@ namespace engine::render {
 			found->Pipeline = Prepared.Pipeline->Name;
 		}
 		if (found == nullptr) return true;
+		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
+		const CloudShadowRequest request = CloudShadowRequestOf(environment, sun, Input.TargetSlot);
+		// This view reads no map, and another view of the world may still use one.
+		if (request.Settings == 0) {
+			LeaveCloudShadowMaps(found->Shadows, found->OtherShadows, request.Slot);
+			return true;
+		}
+		const auto *description = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes.front());
+		const ShownCloudShadow shown =
+			ShowCloudShadowMap(found->Shadows, found->OtherShadows, request, State->FrameCounter);
+		for (SDL_GPUTexture *dropped : shown.Dropped)
+			State->ReleaseGraphTarget(dropped);
+		if (!found->OtherShadows.empty() && description != nullptr) {
+			State->ShowGraphTarget(
+				*Prepared.Pipeline,
+				description->Name,
+				graph::NodeScope::World,
+				Input.World,
+				found->Shadows.Texture
+			);
+		}
+		if (shown.Borrowed) {
+			Count(RenderCounter::WeatherShadowBorrowed, 1);
+			if (found->Shadows.LightingFor(Live.Command) != nullptr)
+				StageHistoryWrites(context, Live.Command);
+			return true;
+		}
 		const auto *inputs = painted ? nullptr : found->InputsFor(Live.Command);
 		const bool resident = environment.HasWeatherCompute && controls.Enabled && controls.ShadowsEnabled &&
 							  effectiveDensity > 0 && inputs && inputs->Uniforms.Phase.z != UINT32_MAX &&
 							  (inputs->Stateful || found->FieldWords != 0);
 		if (!State->Caps.HasCompute || (!painted && !resident)) {
-			found->Shadows = {};
+			found->Shadows.Forget();
 			return true;
 		}
 		std::array<WeatherResidencyView, weather::MAXIMUM_RESIDENCY_VIEWS> views{};
@@ -48,7 +76,6 @@ namespace engine::render {
 			view.View.CameraPositionMetres = Input.CameraFrame.Position;
 			views[viewCount++] = view;
 		}
-		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
 		const auto receivers = std::span(views).first(viewCount);
 		const DomeCloudShadowPlan dome = BuildDomeCloudShadowPlan(environment, sun, receivers);
 		const auto weatherPlan = [&](core::Vector3 planSun, float planDensity) {
@@ -74,13 +101,12 @@ namespace engine::render {
 			if (held.Enabled && found->Shadows.Contents.Matches(held.Signature, Live.Command)) plan = held;
 		}
 		if (!plan.Enabled) {
-			found->Shadows = {};
+			found->Shadows.Forget();
 			return true;
 		}
-		const auto *description = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes.front());
 		if (!description || description->Kind != graph::ResourceKind::Storage ||
 			description->Format != graph::ResourceFormat::RGBA16F) {
-			found->Shadows = {};
+			found->Shadows.Forget();
 			Count(RenderCounter::WeatherShadowResourceRefusals, 1);
 			return true;
 		}
@@ -94,7 +120,7 @@ namespace engine::render {
 				StageHistoryWrites(context, Live.Command);
 				return true;
 			}
-			found->Shadows = {};
+			found->Shadows.Forget();
 			return true;
 		};
 		const auto retained = State->FindGraphTarget(
@@ -120,7 +146,7 @@ namespace engine::render {
 										retained.Height == plan.Resolution * plan.Cascades;
 		const bool deferringThisFrame =
 			found->Shadows.Deferred && found->Shadows.DeferredFrame == State->FrameCounter;
-		if (readyAndCompatible && (deferringThisFrame || !found->Shadows.Deferred)) {
+		if (readyAndCompatible && shown.MayBeStale && (deferringThisFrame || !found->Shadows.Deferred)) {
 			found->Shadows.Deferred = true;
 			found->Shadows.DeferredFrame = State->FrameCounter;
 			Count(RenderCounter::WeatherShadowStaggered, 1);
@@ -172,7 +198,7 @@ namespace engine::render {
 										);
 		if (!recorded) {
 			// A refused pass may have cycled the target. Never certify that backing as the old map.
-			found->Shadows = {};
+			found->Shadows.Forget();
 			Count(RenderCounter::WeatherShadowRecordRefusals, 1);
 			return true;
 		}

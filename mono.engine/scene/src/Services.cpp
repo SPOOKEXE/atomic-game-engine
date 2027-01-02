@@ -1,5 +1,6 @@
 #include "PropertyTags.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
@@ -17,7 +18,9 @@
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Teams.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
@@ -26,13 +29,23 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -44,6 +57,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -97,12 +111,13 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				LightingServiceComponent *lighting = store.GetMutable<LightingServiceComponent>(instance);
-				if (lighting == nullptr) {
-					return false;
-				}
-				lighting->RenderFeatures.*Mask = *static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
-				return true;
+				return ecs::EditComponent<LightingServiceComponent>(
+					store, instance, [&](LightingServiceComponent &lighting) {
+						lighting.RenderFeatures.*Mask =
+							*static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -340,7 +355,9 @@ namespace engine::scene {
 			};
 
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				store.Set(instance, CharacterOutfit{*static_cast<const core::Name *>(value)});
+				ecs::WriteComponent(
+					store, instance, CharacterOutfit{*static_cast<const core::Name *>(value)}
+				);
 				return true;
 			};
 			return property;
@@ -410,12 +427,9 @@ namespace engine::scene {
 			};
 
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
-				ServiceComponent *service = store.GetMutable<ServiceComponent>(instance);
-				if (service == nullptr) {
-					return false;
-				}
-				service->Scope = ScopeOf(*static_cast<const core::Name *>(value));
-				return true;
+				return ecs::WriteField<&ServiceComponent::Scope>(
+					store, instance, ScopeOf(*static_cast<const core::Name *>(value))
+				);
 			};
 			return property;
 		}
@@ -868,14 +882,14 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const float authored = *static_cast<const float *>(value);
 				if (!(authored >= 0.0f)) return false;
-				Terrain *terrain = store.GetMutable<Terrain>(instance);
-				if (terrain == nullptr) return false;
-				if constexpr (Member == &Terrain::ChunkExtent) {
-					terrain->*Member = std::min(authored, MAX_CHUNK_EXTENT);
-				} else {
-					terrain->*Member = authored;
-				}
-				return true;
+				return ecs::EditComponent<Terrain>(store, instance, [&](Terrain &terrain) {
+					if constexpr (Member == &Terrain::ChunkExtent) {
+						terrain.*Member = std::min(authored, MAX_CHUNK_EXTENT);
+					} else {
+						terrain.*Member = authored;
+					}
+					return true;
+				});
 			};
 			return property;
 		}
@@ -898,11 +912,11 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
 				const int32_t authored = *static_cast<const int32_t *>(value);
 				if (authored < 0) return false;
-				Terrain *terrain = store.GetMutable<Terrain>(instance);
-				if (terrain == nullptr) return false;
-				terrain->ChunkResolution =
-					static_cast<uint16_t>(std::min<int32_t>(authored, MAX_CHUNK_RESOLUTION));
-				return true;
+				return ecs::EditComponent<Terrain>(store, instance, [&](Terrain &terrain) {
+					terrain.ChunkResolution =
+						static_cast<uint16_t>(std::min<int32_t>(authored, MAX_CHUNK_RESOLUTION));
+					return true;
+				});
 			};
 			return property;
 		}
@@ -934,9 +948,9 @@ namespace engine::scene {
 						core::Name("CameraMode"), *static_cast<const core::Name *>(value), ordinal
 					))
 					return false;
-				store.GetMutable<PlayerCameraSettings>(instance)->CameraMode =
-					static_cast<PlayerCameraMode>(ordinal);
-				return true;
+				return ecs::WriteField<&PlayerCameraSettings::CameraMode>(
+					store, instance, static_cast<PlayerCameraMode>(ordinal)
+				);
 			};
 			return property;
 		}
@@ -972,8 +986,7 @@ namespace engine::scene {
 						core::Name(Spelling), *static_cast<const core::Name *>(value), ordinal
 					))
 					return false;
-				store.GetMutable<PlayerCameraSettings>(instance)->*Field = static_cast<Mode>(ordinal);
-				return true;
+				return ecs::WriteField<Field>(store, instance, static_cast<Mode>(ordinal));
 			};
 			return property;
 		}
@@ -1004,11 +1017,7 @@ namespace engine::scene {
 				for (size_t index = 0; index < AMBIENT_OCCLUSION_QUALITIES.size(); index++) {
 					if (named != core::Name(AMBIENT_OCCLUSION_QUALITIES[index])) continue;
 					const auto quality = static_cast<AmbientOcclusionQuality>(index);
-					if (auto *settings = store.GetMutable<AmbientOcclusionSettings>(instance)) {
-						settings->Quality = quality;
-					} else {
-						store.Set(instance, AmbientOcclusionSettings{quality});
-					}
+					ecs::WriteComponent(store, instance, AmbientOcclusionSettings{quality});
 					return true;
 				}
 				return false;
@@ -1043,14 +1052,108 @@ namespace engine::scene {
 				for (size_t index = 0; index < SCREEN_SPACE_REFLECTION_QUALITIES.size(); index++) {
 					if (named != core::Name(SCREEN_SPACE_REFLECTION_QUALITIES[index])) continue;
 					const auto quality = static_cast<ScreenSpaceReflectionsQuality>(index);
-					if (auto *settings = store.GetMutable<ScreenSpaceReflectionSettings>(instance)) {
-						settings->Quality = quality;
-					} else {
-						store.Set(instance, ScreenSpaceReflectionSettings{quality});
-					}
+					ecs::WriteComponent(store, instance, ScreenSpaceReflectionSettings{quality});
 					return true;
 				}
 				return false;
+			};
+			return property;
+		}
+
+		core::Name ProfileOn(const Store &store, Entity lighting) {
+			if (const auto *own = store.Resource<LocalRenderingProfile>(); own && own->Profile.IsValid())
+				return own->Profile;
+			const auto *settings = store.Get<RenderingProfileSettings>(lighting);
+			return settings == nullptr ? core::Name{} : settings->Profile;
+		}
+
+		// The light and the hour a client's script may set for its own player.
+		template <class Body> void EachLocalLightingField(Body &&body) {
+			body(&LightingServiceComponent::Ambient);
+			body(&LightingServiceComponent::OutdoorAmbient);
+			body(&LightingServiceComponent::Brightness);
+			body(&LightingServiceComponent::ClockTime);
+			body(&LightingServiceComponent::GeographicLatitude);
+		}
+
+		// A client's own light over the server's row, less what the server has moved since.
+		LocalLighting LocalLightingOn(const Store &store, const LightingServiceComponent &row) {
+			const auto *held = store.Resource<LocalLighting>();
+			LocalLighting local = held != nullptr ? *held : LocalLighting{row, row};
+			EachLocalLightingField([&](auto member) {
+				if (row.*member == local.Authored.*member) return;
+				local.Authored.*member = row.*member;
+				local.Value.*member = row.*member;
+			});
+			return local;
+		}
+
+		// A field of `Lighting` that a client may change for its own player, whose bounds
+		// are read for a number only.
+		template <auto Member, ecs::Bound Low = 0.0f, ecs::Bound High = 0.0f>
+		PropertyDescriptor LocalLightingProperty(const char *name) {
+			using Value = std::remove_cvref_t<decltype(std::declval<LightingServiceComponent>().*Member)>;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = std::is_same_v<Value, float> ? PropertyType::Float : PropertyType::Color3;
+			static_assert(std::is_same_v<Value, float> || std::is_same_v<Value, core::Color3>);
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Field;
+			property.ReplicaLocalWrite = true;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LightingServiceComponent>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto shown = LightingShownOn(store, instance);
+				if (!shown) return false;
+				*static_cast<Value *>(out) = (*shown).*Member;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const auto *row = store.Get<LightingServiceComponent>(instance);
+				if (row == nullptr) return false;
+				Value wanted = *static_cast<const Value *>(value);
+				if constexpr (std::is_same_v<Value, float>) {
+					if (std::isnan(wanted)) return false;
+					wanted = std::clamp(wanted, Low.Value(), High.Value());
+				}
+				if (store.AdoptOnly()) {
+					LocalLighting local = LocalLightingOn(store, *row);
+					local.Value.*Member = wanted;
+					store.SetResource(local);
+					return true;
+				}
+				return ecs::WriteField<Member>(store, instance, wanted);
+			};
+			return property;
+		}
+
+		// `Lighting.RenderingProfile`, a member of a set that a game's own frames join when
+		// it loads. A joined machine may pick
+		// its own, as a graphics menu does, which leaves the server's row alone.
+		PropertyDescriptor RenderingProfileProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("RenderingProfile");
+			property.Type = PropertyType::Enum;
+			property.EnumName = world::RenderingProfileEnum();
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<RenderingProfileSettings>()});
+			property.Writes = property.Reads;
+			property.ReplicaLocalWrite = true;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				*static_cast<core::Name *>(out) = world::MemberOfFrame(ProfileOn(store, instance));
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const RenderingProfileSettings chosen{
+					world::FrameOfMember(*static_cast<const core::Name *>(value))
+				};
+				if (store.AdoptOnly()) {
+					store.SetResource(LocalRenderingProfile{chosen.Profile});
+					return true;
+				}
+				ecs::WriteComponent(store, instance, chosen);
+				return true;
 			};
 			return property;
 		}
@@ -1106,7 +1209,7 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {
 			{"Seed", "Seed that makes two runs generate the same ground."},
 			{"Generator",
-			 "The height function by name, such as Flat, Hills or Ridges; unknown names give none."},
+			 "The height function by name, such as Flat, Hills, Ridges or Island; unknown names give none."},
 			{"Enabled", "Whether the world has generated terrain; off keeps the other settings."},
 			{"ChunkExtent", "Width of one chunk, in metres, at most 1024."},
 			{"VerticalExtent", "How far above and below the origin the ground may reach, in metres."},
@@ -1130,7 +1233,9 @@ namespace engine::scene {
 			 "Read-only: this player's PlayerScripts, filled from StarterPlayerScripts on join."},
 			{"Backpack", "Read-only: this player's Backpack, refilled from StarterGear on every respawn."},
 			{"StarterGear", "Read-only: tools copied into Backpack on every respawn."},
-			{"UserId", "Read-only: the stable number a game keys saved data by."},
+			{"UserId",
+			 "Read-only: the number a game keys saved data by. From 2^52 up it is the same person on every "
+			 "server and after a restart; a smaller one is a guest's and only lasts for this run."},
 			{"DisplayName", "Name shown for this player instead of Name."},
 			{"RespawnTime", "Seconds this player waits for a new character after losing one."},
 			{"LocalSimulatedNetworkLatency",
@@ -1183,12 +1288,19 @@ namespace engine::scene {
 			{"ClockTime", "Time of day in hours, 0 to 24, which places the sun."},
 			{"GeographicLatitude", "Latitude the sun's arc is computed for, in degrees."},
 			{"RenderFeatureEnableMask",
-			 "Render feature bits the world requests; cameras and parts may override."},
-			{"RenderFeatureDisableMask", "Render feature bits the world refuses; these win over requests."},
+			 "Render feature bits the world requests; all are on unless something refuses them."},
+			{"RenderFeatureDisableMask",
+			 "Render feature bits the world is drawn without, unless a camera or a part requests them. A "
+			 "refusal beats a request of the same object. MotionVectors, RayTracing, OcclusionCulling and "
+			 "TwoSided are not used."},
 			{"PostProcessShader", "Shader that draws the final frame; empty uses the engine's tonemap."},
 			{"AmbientOcclusionQuality",
 			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
 			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
+			{"RenderingProfile",
+			 "Frame this world is drawn with, such as RayTracedQuality; WorldSetting uses the world's own. "
+			 "The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes "
+			 "first."},
 		};
 
 		ClassId RegisterServiceTree() {
@@ -1350,11 +1462,15 @@ namespace engine::scene {
 			Classes::Computed(workspace, GravityProperty());
 			Classes::Computed(workspace, FallHeightProperty());
 			RegisterRainWorkspaceProperties(workspace);
+			RegisterWindWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 
-			const ClassId terrain =
-				Classes::Register("Terrain", instance, std::array{ecs::Components::Of<Terrain>()});
+			const ClassId terrain = Classes::Register(
+				"Terrain",
+				instance,
+				std::array{ecs::Components::Of<Terrain>(), ecs::Components::Of<SmoothTerrain>()}
+			);
 			Classes::SetCreatable(terrain, false);
 			Classes::Property<&Terrain::Seed>(terrain, "Seed");
 			Classes::Property<&Terrain::Generator>(terrain, "Generator");
@@ -1372,7 +1488,8 @@ namespace engine::scene {
 				std::array{
 					ecs::Components::Of<EditableMesh>(),
 					ecs::Components::Of<EditableMeshFit>(),
-					ecs::Components::Of<TerrainChunk>()
+					ecs::Components::Of<TerrainChunk>(),
+					ecs::Components::Of<HostDerived>()
 				}
 			);
 			Classes::SetCreatable(terrainChunk, false);
@@ -1425,16 +1542,23 @@ namespace engine::scene {
 			Classes::Computed(soundService, MasterVolumeProperty());
 
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
-			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
-			Classes::Property<&LightingServiceComponent::OutdoorAmbient>(lighting, "OutdoorAmbient");
-			Classes::ClampedProperty<&LightingServiceComponent::Brightness, 0.0f, 10000.0f>(
-				lighting, "Brightness"
+			Classes::Computed(lighting, LocalLightingProperty<&LightingServiceComponent::Ambient>("Ambient"));
+			Classes::Computed(
+				lighting, LocalLightingProperty<&LightingServiceComponent::OutdoorAmbient>("OutdoorAmbient")
 			);
-			Classes::ClampedProperty<&LightingServiceComponent::ClockTime, 0.0f, 24.0f>(
-				lighting, "ClockTime"
+			Classes::Computed(
+				lighting,
+				LocalLightingProperty<&LightingServiceComponent::Brightness, 0.0f, 10000.0f>("Brightness")
 			);
-			Classes::ClampedProperty<&LightingServiceComponent::GeographicLatitude, -90.0f, 90.0f>(
-				lighting, "GeographicLatitude"
+			Classes::Computed(
+				lighting,
+				LocalLightingProperty<&LightingServiceComponent::ClockTime, 0.0f, 24.0f>("ClockTime")
+			);
+			Classes::Computed(
+				lighting,
+				LocalLightingProperty<&LightingServiceComponent::GeographicLatitude, -90.0f, 90.0f>(
+					"GeographicLatitude"
+				)
 			);
 			Classes::Computed(
 				lighting,
@@ -1445,6 +1569,8 @@ namespace engine::scene {
 				LightingRenderFeatureMaskProperty<&RenderFeaturePolicy::Disable>("RenderFeatureDisableMask")
 			);
 			Classes::Computed(lighting, PostProcessShaderProperty());
+			world::RegisterRenderingProfiles();
+			Classes::Computed(lighting, RenderingProfileProperty());
 			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
 			Classes::Computed(lighting, AmbientOcclusionQualityProperty());
 			ecs::EnumTable::Register("ScreenSpaceReflectionsQuality", SCREEN_SPACE_REFLECTION_QUALITIES);
@@ -1487,17 +1613,24 @@ namespace engine::scene {
 				  "RenderFeatureDisableMask",
 				  "PostProcessShader",
 				  "AmbientOcclusionQuality",
-				  "ScreenSpaceReflections"})
+				  "ScreenSpaceReflections",
+				  "RenderingProfile"})
 				TagProperty(lighting, property, "Rendering");
+			RegisterRaytraceLightingProperties(lighting);
+			RegisterUpscaleLightingProperties(lighting);
+			RegisterSunProperties(lighting);
+			RegisterBouncedLightProperties(lighting);
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			RegisterLocalizationProperties(player);
+			RegisterSurfaceMaskProperties(Classes::Find(core::Name("BasePart")), terrain, workspace);
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 			RegisterVehicleClasses();
 			RegisterSeatClass();
 			RegisterRagdollClasses();
+			RegisterGravityControllerClass();
 			RegisterGpuBodyFieldClass();
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);
@@ -1513,6 +1646,8 @@ namespace engine::scene {
 			Classes::Document(chatMember, CHAT_MEMBER_PROPERTY_DOCS);
 			Classes::Document(lighting, LIGHTING_PROPERTY_DOCS);
 			Classes::Document(soundService, SOUND_SERVICE_PROPERTY_DOCS);
+			// Appended to keep existing class ids.
+			RegisterTerrainClasses(instance, terrain);
 
 			return service;
 		}
@@ -1636,6 +1771,20 @@ namespace engine::scene {
 
 	Entity StarterPlayerOf(const Store &store) {
 		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
+	}
+
+	std::optional<LightingServiceComponent> LightingShownOn(const Store &store, Entity lighting) {
+		const auto *row = store.Get<LightingServiceComponent>(lighting);
+		if (row == nullptr) return std::nullopt;
+		if (store.Resource<LocalLighting>() == nullptr) return *row;
+		LightingServiceComponent shown = LocalLightingOn(store, *row).Value;
+		shown.RenderFeatures = row->RenderFeatures;
+		return shown;
+	}
+
+	core::Name RenderingProfileOf(const Store &store) {
+		static const core::Name LIGHTING("Lighting");
+		return ProfileOn(store, ServiceOf(store, Classes::Find(LIGHTING)));
 	}
 
 	Entity SoundServiceOf(const Store &store) {
@@ -1794,6 +1943,43 @@ namespace engine::scene {
 			return parentReplicated;
 		}
 
+		// What the instances above a row say to it, worked out once for each parent.
+		// The rows of a table that stand beside each other mostly share theirs, so a
+		// walk over the columns hardly ever leaves them.
+		//
+		// `Down(instance, above)` turns what is said to an instance into what it says
+		// to its own children. `Answer{}` is what a root is told.
+		template <class Answer, class Down> class FromAbove {
+		  public:
+			FromAbove(const Store &store, Down down) : Tree(store), Pass(std::move(down)) {}
+
+			const Answer &Under(Entity parent) {
+				if (parent == Last) return Said;
+				Last = parent;
+				Path.clear();
+				Entity at = parent;
+				auto known = Answers.end();
+				while (at != NULL_ENTITY && (known = Answers.find(at.Id)) == Answers.end()) {
+					Path.push_back(at);
+					at = Tree.ParentOf(at);
+				}
+				Said = at == NULL_ENTITY ? Answer{} : known->second;
+				for (size_t left = Path.size(); left > 0; left--) {
+					Said = Pass(Path[left - 1], Said);
+					Answers.emplace(Path[left - 1].Id, Said);
+				}
+				return Said;
+			}
+
+		  private:
+			const Store &Tree;
+			Down Pass;
+			std::unordered_map<uint64_t, Answer> Answers;
+			std::vector<Entity> Path;
+			Entity Last = NULL_ENTITY;
+			Answer Said{};
+		};
+
 		// Whether an instance carries `Replicate` and every `Replicate` on
 		// its way to the root says yes.
 		bool ReplicatesWithAncestors(const Store &store, Entity instance) {
@@ -1842,37 +2028,68 @@ namespace engine::scene {
 
 		const auto allowed = ClientVisibleServiceClasses();
 
-		// One walk down from every root. Each instance's answer is its own
-		// rows and its parent's answer, so nothing is visited twice and no
-		// ancestor is walked again for each descendant.
-		struct Visit {
-			Entity At;
-			Entity Parent;
-			bool ParentReplicated = false;
+		// Whether what is under an instance may replicate. A withheld subtree is placed
+		// like one outside every service, so its rows go and replication forgets it for
+		// every client.
+		const ClassId guiService = allowed.back();
+		FromAbove<bool, std::function<bool(Entity, bool)>> shown(store, [&](Entity at, bool above) {
+			const Entity parent = store.ParentOf(at);
+			if (parent == NULL_ENTITY && guiService.IsValid() && store.ClassOf(at) == guiService)
+				return false;
+			return ReplicatedLocation(store, at, parent, above, allowed) &&
+				   !store.Has<ecs::WithholdDescendants>(at);
+		});
+
+		// `ReplicatedLocation` for the rows of most tables, which only their class and
+		// their parent decide.
+		const ClassId camera = WorldCameraClass();
+		std::optional<ClassId> asked;
+		bool allows = false;
+		const auto placed = [&](const ecs::Hierarchy &node, ClassId klass) {
+			if (klass != asked) {
+				const ecs::ClassInfo &described = Classes::Describe(klass);
+				allows = !described.RuntimeLocal && !described.AuthorityOnly && klass != camera;
+				asked = klass;
+			}
+			if (!allows) return false;
+			if (node.Parent == NULL_ENTITY) return guiService.IsValid() && klass == guiService;
+			return shown.Under(node.Parent);
 		};
-		static thread_local std::vector<Visit> stack;
-		static thread_local std::vector<Entity> attach;
-		static thread_local std::vector<Entity> detach;
-		stack.clear();
-		attach.clear();
-		detach.clear();
-		store.EachRoot([&](Entity root) { stack.push_back({root, NULL_ENTITY, false}); });
-		while (!stack.empty()) {
-			const Visit visit = stack.back();
-			stack.pop_back();
-			const bool replicated =
-				ReplicatedLocation(store, visit.At, visit.Parent, visit.ParentReplicated, allowed);
-			const ecs::Replicate *row = store.Get<ecs::Replicate>(visit.At);
-			// An author's false is kept wherever the instance goes.
+
+		std::vector<Entity> attach;
+		std::vector<Entity> detach;
+		store.Query<const ecs::Hierarchy, const ecs::InstanceClass>()
+			.Without<ecs::Replicate, ecs::ClientLocal, ServiceComponent>()
+			.Each([&](Entity at, const ecs::Hierarchy &node, const ecs::InstanceClass &klass) {
+				if (placed(node, klass.Class)) attach.push_back(at);
+			});
+		// An author's false is kept wherever the instance goes.
+		store.Query<const ecs::Hierarchy, const ecs::InstanceClass, const ecs::Replicate>()
+			.Without<ecs::ClientLocal, ServiceComponent>()
+			.Each([&](Entity at,
+					  const ecs::Hierarchy &node,
+					  const ecs::InstanceClass &klass,
+					  const ecs::Replicate &row) {
+				if (row.Replicates && !placed(node, klass.Class)) detach.push_back(at);
+			});
+		const auto alone = [&](Entity at, const ecs::Hierarchy &node) {
+			const bool above = shown.Under(node.Parent);
+			const bool replicated = ReplicatedLocation(store, at, node.Parent, above, allowed);
+			const ecs::Replicate *row = store.Get<ecs::Replicate>(at);
 			if (replicated && row == nullptr)
-				attach.push_back(visit.At);
+				attach.push_back(at);
 			else if (!replicated && row != nullptr && row->Replicates)
-				detach.push_back(visit.At);
-			// A withheld subtree is placed like one outside every service, so
-			// its rows go and replication forgets it for every client.
-			const bool shown = replicated && !store.Has<ecs::WithholdDescendants>(visit.At);
-			store.EachChild(visit.At, [&](Entity child) { stack.push_back({child, visit.At, shown}); });
-		}
+				detach.push_back(at);
+		};
+		store.Query<const ecs::Hierarchy>().With<ServiceComponent>().Each(alone);
+		store.Query<const ecs::Hierarchy>().With<ecs::ClientLocal>().Without<ServiceComponent>().Each(alone);
+		// Where a row stands in its table hangs on what happened to the scene, and the
+		// order of these moves shows in every walk after them.
+		std::ranges::sort(attach, {}, &Entity::Id);
+		std::ranges::sort(detach, {}, &Entity::Id);
+		ENGINE_DELTA_ROWS(
+			"scene.replicate.sync", store.CountMatching<ecs::Hierarchy>(), attach.size() + detach.size()
+		);
 
 		// Structural changes after the walk, never during it.
 		for (const Entity entity : attach)
@@ -2153,6 +2370,13 @@ namespace engine::scene {
 		return PrivatePlayerOwningWithClass(store, instance, Classes::Find(core::Name("Player")));
 	}
 
+	namespace {
+		// Whether the world holds entities that are no instance and stand in no tree.
+		bool HasLooseEntities(Store &store) {
+			return store.EntityCount() != store.CountMatching<ecs::Hierarchy>();
+		}
+	}
+
 	void CollectClientVisibilityExceptions(Store &store, std::vector<ClientVisibilityException> &out) {
 		out.clear();
 		if (store.CountMatching<ServiceComponent>() == 0) return;
@@ -2160,44 +2384,92 @@ namespace engine::scene {
 		// Current before it is read: what was reparented, created or retagged
 		// since the last survey is placed by this, not by a stale row.
 		(void)SyncReplicate(store);
-		store.EachEntity([&](Entity entity) {
-			if (!ReplicatesWithAncestors(store, entity)) {
-				out.push_back({entity.Id, ClientVisibilityExceptionKind::Hidden, {}});
-				return;
-			}
 
-			const Entity owner = PlayerOwning(store, entity);
-			if (owner == NULL_ENTITY || entity == owner) return;
-			const Entity privateOwner = PrivatePlayerOwning(store, entity);
-			const auto kind = privateOwner == NULL_ENTITY ? ClientVisibilityExceptionKind::RequirePlayer
-														  : ClientVisibilityExceptionKind::OwnerOnly;
-			out.push_back({entity.Id, kind, privateOwner});
+		const std::array<core::Name, 4> containers{
+			core::Name(PLAYER_GUI_NAME),
+			core::Name(PLAYER_SCRIPTS_NAME),
+			core::Name(BACKPACK_NAME),
+			core::Name(STARTER_GEAR_NAME),
+		};
+		const ClassId player = PlayerClass();
+		struct Above {
+			// Somebody up there says it does not replicate.
+			bool Withheld = false;
+			bool UnderPlayer = false;
+			// The nearest player, and the one whose private container this is in.
+			Entity Owner{};
+			Entity Private{};
+		};
+		const auto privateOwner = [&](Entity at, const Above &above) {
+			const bool container =
+				above.UnderPlayer &&
+				std::ranges::find(containers, store.InstanceNameOf(at)) != containers.end();
+			return container ? above.Owner : above.Private;
+		};
+		FromAbove<Above, std::function<Above(Entity, const Above &)>> tree(
+			store, [&](Entity at, const Above &above) {
+				const ecs::Replicate *row = store.Get<ecs::Replicate>(at);
+				Above below;
+				below.Withheld = above.Withheld || (row != nullptr && !row->Replicates);
+				below.UnderPlayer = store.IsA(at, player);
+				below.Owner = below.UnderPlayer ? at : above.Owner;
+				below.Private = privateOwner(at, above);
+				return below;
+			}
+		);
+		store.Query<const ecs::Hierarchy>().Without<ecs::Replicate>().Each([&](Entity at,
+																			   const ecs::Hierarchy &) {
+			out.push_back({at.Id, ClientVisibilityExceptionKind::Hidden, {}});
 		});
+		store.Each<const ecs::Hierarchy, const ecs::Replicate>(
+			[&](Entity at, const ecs::Hierarchy &node, const ecs::Replicate &row) {
+				const Above &above = tree.Under(node.Parent);
+				if (above.Withheld || !row.Replicates) {
+					out.push_back({at.Id, ClientVisibilityExceptionKind::Hidden, {}});
+				} else if (above.Owner != NULL_ENTITY && !store.IsA(at, player)) {
+					const Entity owner = privateOwner(at, above);
+					const auto kind = owner == NULL_ENTITY ? ClientVisibilityExceptionKind::RequirePlayer
+														   : ClientVisibilityExceptionKind::OwnerOnly;
+					out.push_back({at.Id, kind, owner});
+				}
+			}
+		);
+		// What is no instance replicates nowhere.
+		if (HasLooseEntities(store))
+			store.EachEntity([&](Entity entity) {
+				if (!store.Has<ecs::Hierarchy>(entity))
+					out.push_back({entity.Id, ClientVisibilityExceptionKind::Hidden, {}});
+			});
+		ENGINE_DELTA_ROWS("scene.visibility.collect", store.CountMatching<ecs::Hierarchy>(), out.size());
 		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
 			return left.EntityId < right.EntityId;
 		});
 	}
 
 	namespace {
-		ClientVisibilitySurvey::Key SurveyKey(const Store &store, bool &escaped) {
+		ClientVisibilitySurvey::Key SurveyKey(Store &store, bool &escaped) {
 			const ecs::ComponentId watched[] = {
 				ecs::Components::Of<ecs::Hierarchy>(),
 				ecs::Components::Of<ecs::InstanceClass>(),
 				ecs::Components::Of<ecs::InstanceName>(),
 				ecs::Components::Of<ecs::Replicate>(),
 				ecs::Components::Of<ServiceComponent>(),
+				ecs::Components::Of<ecs::ClientLocal>(),
+				ecs::Components::Of<ecs::WithholdDescendants>(),
 			};
 			escaped = false;
 			for (const ecs::ComponentId id : watched)
 				escaped = escaped || store.ComponentMutationEscaped(id);
 			return {
 				.Identity = store.Identity(),
-				.Layout = store.LayoutRevision(),
+				.Loose = HasLooseEntities(store) ? store.LayoutRevision() : 0,
 				.Parents = store.ComponentMutationVersion(watched[0]),
 				.Classes = store.ComponentMutationVersion(watched[1]),
 				.Names = store.ComponentMutationVersion(watched[2]),
 				.Replicates = store.ComponentMutationVersion(watched[3]),
 				.Services = store.ComponentMutationVersion(watched[4]),
+				.Local = store.ComponentMutationVersion(watched[5]),
+				.Withheld = store.ComponentMutationVersion(watched[6]),
 				.ClassRevision = Classes::Revision(),
 			};
 		}
@@ -2215,14 +2487,6 @@ namespace engine::scene {
 		survey.Taken = SurveyKey(store, escaped);
 		survey.Valid = !escaped;
 		return true;
-	}
-
-	bool InPlayerGui(const Store &store, Entity instance, Entity player) {
-		if (!store.Alive(instance) || !store.Alive(player) || !store.IsA(player, PlayerClass())) {
-			return false;
-		}
-		const Entity container = store.FindFirstChild(player, PLAYER_GUI_NAME);
-		return container != NULL_ENTITY && instance != container && store.IsDescendantOf(instance, container);
 	}
 
 	ecs::ClassId PlayerClass() {
@@ -2295,6 +2559,19 @@ namespace engine::scene {
 		return found;
 	}
 
+	namespace {
+		// Whether a player of this world has a number. The copy a neighbouring
+		// shard sent does not count: its person may be on the way here.
+		bool HoldsUserId(const Store &store, Entity players, int64_t userId) {
+			bool held = false;
+			store.EachChild(players, [&](Entity child) {
+				const PlayerIdentity *identity = store.Get<PlayerIdentity>(child);
+				held = held || (identity != nullptr && identity->UserId == userId && IsHere(store, child));
+			});
+			return held;
+		}
+	}
+
 	Entity AddPlayer(Store &store, std::string_view name, bool local, int64_t userId) {
 		const Entity players = PlayersOf(store);
 		if (players == NULL_ENTITY) {
@@ -2335,13 +2612,19 @@ namespace engine::scene {
 		identity.RespawnTime = settings != nullptr ? settings->RespawnTime : 5.0f;
 
 		// **Zero means "take the next one", and the counter is on the world.**
-		// A host with an account system behind it passes the real number; one
-		// without gets identities that are stable across two runs of the same
-		// recording, which a clock or a random draw would not be.
+		// That is the same in two runs of one recording, which a clock or a
+		// random draw would not be.
+		if (userId != 0 && HoldsUserId(store, players, userId)) {
+			ENGINE_WARN("player '{}' is a guest: somebody here has user id {} already", name, userId);
+			userId = 0;
+		}
 		if (userId != 0) {
 			identity.UserId = userId;
 		} else if (settings != nullptr) {
 			identity.UserId = settings->NextUserId++;
+			// Each shard counts for itself, in numbers no other one gives.
+			if (const auto *shard = store.Resource<WorldShard>())
+				identity.UserId += static_cast<int64_t>(shard->Shard) << 40;
 		}
 		store.Set(player, identity);
 
@@ -2483,10 +2766,10 @@ namespace engine::scene {
 			// Read-only, so a const term: a mutable one marks the parent column
 			// escaped for the store's lifetime, which turns off the locality
 			// memo every script read relies on (`ecs::IsClientLocalInstance`).
-			store.Each<const ecs::Hierarchy>([&](Entity entity, const ecs::Hierarchy &) {
+			store.Each<const ecs::Hierarchy>([&](Entity entity, const ecs::Hierarchy &node) {
 				if (store.IsA(entity, terrainClass)) {
 					terrains.push_back(entity);
-				} else if (store.ParentOf(entity) == workspace &&
+				} else if (node.Parent == workspace &&
 						   store.InstanceNameOf(entity) == core::Name("Terrain")) {
 					namedLegacyContent.push_back(entity);
 				}

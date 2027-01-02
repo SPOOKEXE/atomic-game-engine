@@ -10,6 +10,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <launcher/Plan.hpp>
 #include <set>
@@ -471,4 +473,60 @@ TEST_CASE("the displayed line is one a person can paste back", "[launcher]") {
 	form.Options = {FieldState{.Option = "session-name", .Enabled = true, .Value = "declan's game"}};
 	const std::string quoted = DisplayCommandLine("/stage/client/client", form, description);
 	CHECK(quoted.find(R"('declan'\''s game')") != std::string::npos);
+}
+
+TEST_CASE("opening on a game fills the play form's game row", "[launcher]") {
+	const Description description = Client();
+	Mode mode;
+	mode.Id = "play";
+	mode.Program = "client";
+	Form form = NewForm(mode, description);
+
+	REQUIRE(ApplyGame(form, "/games/my game.agame"));
+
+	const FieldState *row = Row(form, "game");
+	REQUIRE(row != nullptr);
+	CHECK(row->Enabled);
+	CHECK(row->Value == "/games/my game.agame");
+
+	const auto line = CommandLine(form, description);
+	REQUIRE(line.size() == 2);
+	CHECK(line[0] == "--game");
+	CHECK(line[1] == "/games/my game.agame");
+
+	// A form the program has no `game` option for takes nothing.
+	Form bare;
+	CHECK_FALSE(ApplyGame(bare, "/games/my game.agame"));
+}
+
+TEST_CASE("a game file resolves to itself and a folder to its one game", "[launcher]") {
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / "launcher-resolve-game";
+	std::filesystem::remove_all(root);
+	std::filesystem::create_directories(root / "one");
+	std::filesystem::create_directories(root / "two");
+	std::filesystem::create_directories(root / "empty");
+	{
+		std::ofstream(root / "one" / "world.aworld") << "world";
+		std::ofstream(root / "one" / "notes.txt") << "not a game";
+		std::ofstream(root / "two" / "a.agame") << "a";
+		std::ofstream(root / "two" / "b.aworld") << "b";
+		std::ofstream(root / "loose.agame") << "loose";
+		std::ofstream(root / "readme.txt") << "no";
+	}
+
+	const auto loose = ResolveGamePath(root / "loose.agame");
+	REQUIRE(loose.has_value());
+	CHECK(*loose == root / "loose.agame");
+
+	const auto one = ResolveGamePath(root / "one");
+	REQUIRE(one.has_value());
+	CHECK(*one == root / "one" / "world.aworld");
+
+	// Two games in one folder is a choice, and choosing is the person's job.
+	CHECK_FALSE(ResolveGamePath(root / "two").has_value());
+	CHECK_FALSE(ResolveGamePath(root / "empty").has_value());
+	CHECK_FALSE(ResolveGamePath(root / "readme.txt").has_value());
+	CHECK_FALSE(ResolveGamePath(root / "missing.agame").has_value());
+
+	std::filesystem::remove_all(root);
 }

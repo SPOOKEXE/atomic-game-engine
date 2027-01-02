@@ -1,10 +1,12 @@
 #include "EditorState.hpp"
 #include "GraphParams.hpp"
 #include "RenderPipelinePrecision.hpp"
+#include "RenderPipelineRecursion.hpp"
 
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Precision.hpp>
+#include <engine/render/upscale/Upscaler.hpp>
 #include <engine/ui/Metrics.hpp>
 
 #include <algorithm>
@@ -124,6 +126,63 @@ namespace studio {
 			}
 			ImGui::PopID();
 		}
+		ImGui::SeparatorText("Parameters");
+		const std::vector<RenderPipelineWorkspace::Exposed> parameters = pipelines.Parameters();
+		if (parameters.empty()) ImGui::TextDisabled("Expose a setting from a pass to add one.");
+		for (size_t index = 0; index < parameters.size(); index++) {
+			const RenderPipelineWorkspace::Exposed &parameter = parameters[index];
+			ImGui::PushID(static_cast<int>(index));
+			std::string text(parameter.Name.Text());
+			ImGui::SetNextItemWidth(
+				std::max(80.0f, ImGui::GetContentRegionAvail().x - engine::ui::Scaled(70.0f))
+			);
+			EditText("##name", text, false);
+			const bool renamed = ImGui::IsItemDeactivatedAfterEdit() && text != parameter.Name.Text();
+			ImGui::SameLine();
+			const bool removed = ImGui::SmallButton("Remove");
+			ImGui::TextDisabled(
+				"%s  %s",
+				std::string(parameter.Node.Text()).c_str(),
+				std::string(parameter.Setting.Text()).c_str()
+			);
+			ImGui::PopID();
+			if (removed)
+				pipelines.RemoveParameter(parameter.Name);
+			else if (renamed)
+				pipelines.RenameParameter(parameter.Name, engine::core::Name(text));
+			if (removed || renamed) break;
+		}
+
+		ImGui::SeparatorText("Asset");
+		const engine::core::Name shown = pipelines.Shown();
+		for (const RenderPipelineSubgraph &graph : pipelines.Catalogue().Subgraphs())
+			if (graph.Graph == shown)
+				ImGui::Text(
+					"version %u  %s", graph.Version, engine::graph::RevisionText(graph.Revision).c_str()
+				);
+		const bool published = engine::graph::IsPublishedName(shown);
+		ImGui::BeginDisabled(published);
+		if (ImGui::Button("Next Version")) pipelines.RaiseVersion();
+		ImGui::SameLine();
+		// What is published is what the set holds, not what a refusal held back.
+		ImGui::BeginDisabled(pipelines.Refused() || pipelines.Changed());
+		if (ImGui::Button("Publish")) {
+			engine::core::Name made;
+			if (PublishRenderPipeline(shown, made, pipelines.Status))
+				pipelines.Status = "published " + std::string(made.Text());
+		}
+		ImGui::EndDisabled();
+		ImGui::EndDisabled();
+		if (published) ImGui::TextDisabled("Published. It never changes.");
+
+		ImGui::SeparatorText("Used By");
+		if (pipelines.Users().empty()) ImGui::TextDisabled("no frame");
+		for (const engine::graph::SubgraphInstance &instance : pipelines.Users())
+			ImGui::BulletText(
+				"%s  %s",
+				std::string(instance.Document.Text()).c_str(),
+				std::string(instance.Path.Text()).c_str()
+			);
 		if (pipelines.ShowsCopy()) {
 			ImGui::Spacing();
 			if (ImGui::Button("Revert to Built-in")) RevertRenderPipeline(pipelines.Shown());
@@ -170,6 +229,22 @@ namespace studio {
 			ImGui::EndCombo();
 		};
 
+		// Every upscaler an author may know, with why some cannot be picked.
+		if (type.Pass != nullptr && type.Pass->Kind == engine::core::Name("upscale")) {
+			ImGui::SeparatorText("Upscalers");
+			for (const engine::render::UpscaleMethod method : engine::render::UpscaleMethods()) {
+				const engine::render::UpscalerCapability can =
+					engine::render::UpscalerCapabilityOf(Renderer, method);
+				ImGui::BeginDisabled(!can.Available);
+				ImGui::BulletText(
+					"%s  %s", engine::render::Describe(method), can.Available ? "" : "unavailable"
+				);
+				ImGui::EndDisabled();
+				if (!can.Available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					ImGui::SetTooltip("%s", can.Reason.c_str());
+			}
+		}
+
 		ImGui::SeparatorText("Outputs");
 		size_t adjustable = 0;
 		for (const engine::graph::PortSpec &port : type.Outputs) {
@@ -198,6 +273,126 @@ namespace studio {
 			choose(std::string(engine::graph::PRECISION_SETTING), RenderPrecisionChoices(*type.Pass, device));
 		}
 		if (picked.has_value()) ApplyRenderPipelineEdit(*picked);
+	}
+
+	void Editor::DrawRenderPipelineRecursion(const std::string &id) {
+		using engine::graph::RecursionSettingName;
+		using engine::graph::RecursionSource;
+		const RenderPipelineWorkspace &pipelines = State->RenderPipelines;
+		const engine::ang::NodeInstance *node = pipelines.Canvas().FindNode(id);
+		if (node == nullptr) return;
+		const RenderPipelineNodeType type = pipelines.Catalogue().TypeOf(*node);
+		const std::vector<RenderRecursionEdge> inside = pipelines.Trace() == nullptr
+															? std::vector<RenderRecursionEdge>{}
+															: RenderRecursionEdges(*pipelines.Trace(), id);
+		const auto sources = type.Pass == nullptr ? std::span<const RecursionSource>{}
+												  : engine::graph::RecursionSourcesOf(type.Pass->Kind);
+		if (sources.empty() && inside.empty()) return;
+		ImGui::SeparatorText("Inner Views");
+
+		const auto commit = [&](const std::string &field, engine::ang::Value value) {
+			const std::string editing = id + "\n" + field;
+			const bool amend = RenderPipelineEditing == editing;
+			if (ApplyRenderPipelineEdit(engine::ang::edit::SetParam{id, field, std::move(value)}, amend))
+				RenderPipelineEditing = editing;
+		};
+		const auto finished = [&] {
+			if (ImGui::IsItemDeactivated()) RenderPipelineEditing.clear();
+		};
+		const float width = std::max(80.0f, ImGui::GetContentRegionAvail().x - engine::ui::Scaled(110.0f));
+		for (const RecursionSource source : sources) {
+			const uint32_t deepest = engine::graph::MAX_RECURSION_DEPTH[static_cast<size_t>(source)];
+			const auto held = [&](const char *part) {
+				return RenderPipelineParam(*node, RecursionSettingName(source, part));
+			};
+			ImGui::PushID(static_cast<int>(source));
+			ImGui::TextUnformatted(engine::graph::Describe(source));
+			if (deepest != 0) {
+				int depth = static_cast<int>(held("depth").AsNumber());
+				const char *unset = source == RecursionSource::Mirror ? "the world's" : "no limit";
+				ImGui::SetNextItemWidth(width);
+				if (ImGui::SliderInt(
+						"Depth", &depth, 0, static_cast<int>(deepest), depth == 0 ? unset : "%d"
+					))
+					commit(RecursionSettingName(source, "depth"), engine::ang::Value(double(depth)));
+				finished();
+			}
+			float scale = static_cast<float>(held("scale").AsNumber());
+			ImGui::SetNextItemWidth(width);
+			if (ImGui::SliderFloat(
+					"Scale per level", &scale, engine::graph::LEAST_RECURSION_SCALE, 1.0f, "%.3g"
+				))
+				commit(RecursionSettingName(source, "scale"), engine::ang::Value(double(scale)));
+			finished();
+			float budget = static_cast<float>(held("budget").AsNumber());
+			ImGui::SetNextItemWidth(width);
+			if (ImGui::DragFloat(
+					"Budget, MP", &budget, 0.05f, 0.0f, 1000.0f, budget > 0.0f ? "%.2f" : "no limit"
+				))
+				commit(
+					RecursionSettingName(source, "budget"),
+					engine::ang::Value(double(std::clamp(budget, 0.0f, 1000.0f)))
+				);
+			finished();
+			if (engine::graph::TakesRecursionGraph(source)) {
+				const engine::ang::Value value = held("graph");
+				const std::string *inner = value.Get<std::string>();
+				const bool own = inner == nullptr || inner->empty();
+				ImGui::SetNextItemWidth(width);
+				if (ImGui::BeginCombo("Frame", own ? "the usual" : inner->c_str())) {
+					std::optional<std::string> picked;
+					if (ImGui::Selectable("the usual", own)) picked.emplace();
+					for (const engine::core::Name frame : engine::graph::FrameNames(pipelines.Documents())) {
+						const std::string name(frame.Text());
+						if (ImGui::Selectable(name.c_str(), !own && name == *inner)) picked = name;
+					}
+					ImGui::EndCombo();
+					if (picked.has_value())
+						ApplyRenderPipelineEdit(
+							engine::ang::edit::SetParam{
+								id, RecursionSettingName(source, "graph"), engine::ang::Value(*picked)
+							}
+						);
+				}
+			}
+			ImGui::PopID();
+			node = pipelines.Canvas().FindNode(id);
+			if (node == nullptr) return;
+		}
+		if (type.Pass == nullptr)
+			for (const RenderRecursionEdge &edge : inside)
+				ImGui::BulletText("%s", RenderRecursionLabel(edge).c_str());
+
+		const auto capture = std::find_if(inside.begin(), inside.end(), [](const RenderRecursionEdge &edge) {
+			return edge.Source == RecursionSource::Mirror;
+		});
+		if (capture == inside.end()) return;
+		const RenderPipelineFrames::CaptureDepths depths =
+			State->RenderPipelineFrames.Captures(capture->Node);
+		if (depths.front().Views == 0) {
+			ImGui::TextDisabled("no mirror drawn in the last frame");
+			return;
+		}
+		if (!ImGui::BeginTable("##depths", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame))
+			return;
+		for (const char *heading : {"Depth", "Views", "Pixels", "GPU ms"})
+			ImGui::TableSetupColumn(heading);
+		ImGui::TableHeadersRow();
+		for (size_t level = 0; level < depths.size() && depths[level].Views != 0; level++) {
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::Text("%zu", level + 1);
+			ImGui::TableNextColumn();
+			ImGui::Text("%llu", static_cast<unsigned long long>(depths[level].Views));
+			ImGui::TableNextColumn();
+			ImGui::Text("%llu", static_cast<unsigned long long>(depths[level].Pixels));
+			ImGui::TableNextColumn();
+			if (depths[level].Gpu > 0.0)
+				ImGui::Text("%.3f", depths[level].Gpu);
+			else
+				ImGui::TextDisabled("unmeasured");
+		}
+		ImGui::EndTable();
 	}
 
 	void Editor::DrawRenderPipelineInspector() {
@@ -261,6 +456,29 @@ namespace studio {
 					return;
 				}
 			}
+			if (const std::vector<engine::core::Name> revisions = pipelines.RevisionsOf(composite);
+				revisions.size() > 1) {
+				ImGui::SetNextItemWidth(
+					std::max(80.0f, ImGui::GetContentRegionAvail().x - engine::ui::Scaled(110.0f))
+				);
+				engine::core::Name picked;
+				if (ImGui::BeginCombo("Revision", std::string(composite.Text()).c_str())) {
+					for (const engine::core::Name revision : revisions)
+						if (ImGui::Selectable(std::string(revision.Text()).c_str(), revision == composite))
+							picked = revision;
+					ImGui::EndCombo();
+				}
+				if (picked.IsValid() && picked != composite) {
+					pipelines.UseRevision(id, picked);
+					return;
+				}
+			}
+			if (kind.Subgraph != nullptr)
+				ImGui::TextDisabled(
+					"version %u  %s",
+					kind.Subgraph->Version,
+					engine::graph::RevisionText(kind.Subgraph->Revision).c_str()
+				);
 			if (kind.Subgraph != nullptr && !kind.Subgraph->Error.empty())
 				ImGui::TextWrapped("%s", kind.Subgraph->Error.c_str());
 		}
@@ -290,7 +508,11 @@ namespace studio {
 				if (param.Name == engine::graph::PRECISION_SETTING ||
 					param.Name.starts_with(engine::graph::PRECISION_PORT_SETTING))
 					continue;
-				engine::ang::Value value = RenderPipelineParam(*node, param.Name);
+				// A pass has a section of its own for these; a composite shows what it exposes.
+				if (kind.Pass != nullptr && param.Name.starts_with(engine::graph::RECURSION_SETTING))
+					continue;
+				const auto held = node->Params.find(param.Name);
+				engine::ang::Value value = held == node->Params.end() ? param.Default : held->second;
 				ImGui::PushID(param.Name.c_str());
 				ImGui::SetNextItemWidth(
 					std::max(80.0f, ImGui::GetContentRegionAvail().x - engine::ui::Scaled(110.0f))
@@ -299,6 +521,51 @@ namespace studio {
 					commit(param.Name, std::move(value));
 				finished();
 				ImGui::PopID();
+			}
+
+			// Inside a subgraph a setting can be handed to whoever places it.
+			if (canvas.FindNode(RENDER_INPUTS) != nullptr) {
+				const std::string own = RenderPipelineLabel(*node);
+				std::string exposed;
+				ImGui::SetNextItemWidth(-1.0f);
+				if (ImGui::BeginCombo("##expose", "Expose as parameter")) {
+					for (const engine::ang::ParamDef &param : type->Params) {
+						// These are the node's own and no line of a subgraph sets them.
+						if (param.Name == "enabled" || param.Name == "scope" ||
+							param.Name.starts_with("resource."))
+							continue;
+						const std::vector<RenderPipelineWorkspace::Exposed> parameters =
+							pipelines.Parameters();
+						const bool taken = std::any_of(
+							parameters.begin(),
+							parameters.end(),
+							[&](const RenderPipelineWorkspace::Exposed &parameter) {
+								return parameter.Node.Text() == own && parameter.Setting.Text() == param.Name;
+							}
+						);
+						ImGui::BeginDisabled(taken);
+						if (ImGui::Selectable(param.Name.c_str())) exposed = param.Name;
+						ImGui::EndDisabled();
+					}
+					ImGui::EndCombo();
+				}
+				if (!exposed.empty()) {
+					// A second node with the same setting gets a name of its own.
+					const std::vector<RenderPipelineWorkspace::Exposed> parameters = pipelines.Parameters();
+					const bool taken = std::any_of(
+						parameters.begin(),
+						parameters.end(),
+						[&](const RenderPipelineWorkspace::Exposed &parameter) {
+							return parameter.Name.Text() == exposed;
+						}
+					);
+					pipelines.Expose(
+						id,
+						engine::core::Name(exposed),
+						engine::core::Name(taken ? own + "." + exposed : exposed)
+					);
+					return;
+				}
 			}
 
 			ImGui::SeparatorText("Inputs");
@@ -311,6 +578,7 @@ namespace studio {
 				ImGui::BulletText("%s  %s", port.Name.c_str(), linked ? "connected" : "unwired");
 			}
 		}
+		DrawRenderPipelineRecursion(id);
 		DrawRenderPipelineOutputs(id);
 
 		const RenderPipelineTrace *trace = pipelines.Trace();

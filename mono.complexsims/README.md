@@ -6,7 +6,8 @@ modules. They run against the engine's own solvers:
 ```
 just sims-test                     # both suites, without [slow] cases
 just sims-test deform "[tear]"     # one suite, any Catch2 filter
-just sims-bench deform --suite engine.deform.bench.cloth-solvers
+just sims-test deform "[sims]"     # the long cloth cases, which no `dev` test runs
+just bench suite.engine.deform.bench.cloth-solvers --preset sims-bench
 ```
 
 The rest of this file is about the lab, which steps a copy.
@@ -74,7 +75,9 @@ The hit window is the engine's: Rate + 1 steps from the first step that tells
 the ball something.
 
 Rigid gravity is 9.81 (the engine's `scene::Gravity` for parts) and cloth
-gravity is 196.2. The mismatch is the engine's own.
+gravity is 196.2, which was the engine's default when the lab was made. The
+engine gives new cloth 9.81 since v0.28. The numbers here, and the suites through
+`suites/deform/tests/HeavyCloth.hpp`, stay at 196.2.
 
 ## Coupling modes (`--coupling`)
 
@@ -90,7 +93,7 @@ gravity is 196.2. The mismatch is the engine's own.
 
 ## Pieces (`lab/Pieces.cpp`)
 
-PS1 of `docs/system-plans/cloth-pieces.md`. A piece is a set of particles that
+See "Pieces" in `docs/engine/CLOTH.md`. A piece is a set of particles that
 whole links still join, named by its lowest particle index. `FindPieces` is a
 union-find over the links in link order that keeps the lower root, then one
 pass that gives each particle its root, so the labels depend only on which
@@ -222,7 +225,7 @@ been checked.
 
 ## Weight ladder (`lab/Ladder.cpp`)
 
-PS2 of `docs/system-plans/cloth-pieces.md`. `complexsims_lab ladder` prints
+See "The weight ladder" in `docs/engine/CLOTH.md`. `complexsims_lab ladder` prints
 the ladder's table under XPBD and VBD at 60 and 30 ticks (about a minute);
 `complexsims_lab ladder --ball-mass 16` runs one rung and prints its row. The
 ladder takes the carried coupling unless `--coupling` says otherwise (P7 is
@@ -267,7 +270,7 @@ hook is a `Cloth::Mend` in `lab/Cloth.cpp`.
 ## Elastic cap (S20)
 
 `ParticleSystem::LinkCaps`, as in the engine, where a Spring lattice's
-`MaxStretch` sets it with `K` 0.5 and `R` 0.03 (cloth-remake.md S20): with
+`MaxStretch` sets it with `K` 0.5 and `R` 0.03: with
 `--max-stretch M` above 1, each Stretch, Shear and Bend link of a Spring
 lattice stiffens past a knee `K` of the way from rest to `M` by a second
 spring of `R` times its compliance that only pulls (a tether with a
@@ -313,8 +316,9 @@ brick K tick by tick and substep by substep (the cell under its centre, the
 particles inside it); `--stages FROM TO` prints, after each stage of each
 substep (links, faces, edges, particles, carry), the face cutting deepest
 into it. `--fast-share`, `--contact-bounce`, `--rest-speed` and the three
-`--face-*` flags switch S19's tries (`ClothSettings`, `deform::Settings`,
-lab only). Readings are in `docs/system-plans/cloth-remake.md`, S19.
+`--face-*` flags switch what was tried against it (`ClothSettings`,
+`deform::Settings`, lab only). What came of it is in `docs/engine/CLOTH.md`,
+"Fast parts on a stiff sheet" and "Tried and refused".
 
 ## Tests
 
@@ -385,10 +389,9 @@ or `RestSpeed` 1 back as without them, to the bit.
 ## Measured
 
 All numbers here are measured with this lab at commit `b3b649242` (Release with
-debug info). "Engine" columns are quoted from
-`docs/system-plans/cloth-remake.md` at `e5eed33a9`, not run here. Back is the
-ball's speed out over its speed in. R and the other shares are of the ball's
-kinetic energy at entry, summed over the hit window.
+debug info). "Engine" columns are the engine's readings at `e5eed33a9`, not run
+here. Back is the ball's speed out over its speed in. R and the other shares are
+of the ball's kinetic energy at entry, summed over the hit window.
 
 ### Catch rebound
 

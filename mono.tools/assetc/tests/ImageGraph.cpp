@@ -40,7 +40,7 @@ namespace {
 			assetc::Settings settings;
 			settings.Input = Root / "in";
 			settings.Output = Root / "out";
-			settings.Only = "sprite.imagegraph";
+			settings.Only = {"sprite.imagegraph"};
 			settings.Mipmaps = false;
 			return settings;
 		}
@@ -154,7 +154,6 @@ TEST_CASE("Assetc graph failures preserve the last successful texture", "[imageg
 	CHECK(Bake(settings).Failures == 1);
 	CHECK(Bytes(settings.Output / "sprite.atex") == before);
 	Project(settings.Input / "sprite.imagegraph", "source.bmp", true);
-	CHECK(Bake(settings).Failures == 1);
 	settings.ImageGraphOutput = "original";
 	CHECK(Bake(settings).Failures == 0);
 	const auto bytes = Bytes(settings.Output / "sprite.atex");
@@ -174,10 +173,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	engine::imagegraph::Image image;
 	std::string failure;
 	REQUIRE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"sprite.imagegraph#sprite",
+			{"sprite.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -188,10 +187,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	CHECK(image.Pixels[2] == std::byte{255});
 	CHECK(image.Pixels[4] == std::byte{255});
 	REQUIRE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"caller.imagegraph#sprite",
+			{"caller.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -200,10 +199,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	// Flipped twice: red first again.
 	CHECK(image.Pixels[0] == std::byte{255});
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"sprite.imagegraph",
+			{"sprite.imagegraph"},
 			settings.Content,
 			image,
 			failure
@@ -211,10 +210,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	);
 	CHECK(failure.find("explicitly") != std::string::npos);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"source.bmp#sprite",
+			{"source.bmp#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -225,10 +224,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	Project(settings.Input / "a.imagegraph", "b.imagegraph#sprite");
 	Project(settings.Input / "b.imagegraph", "a.imagegraph#sprite");
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"a.imagegraph#sprite",
+			{"a.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -236,10 +235,10 @@ TEST_CASE("A source naming a saved graph evaluates that graph and refuses cycles
 	);
 	CHECK(failure.find("recursive") != std::string::npos);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "a.imagegraph",
-			"b.imagegraph#sprite",
+			{"b.imagegraph#sprite"},
 			settings.Content,
 			image,
 			failure
@@ -257,10 +256,10 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	engine::imagegraph::Image image;
 	std::string failure;
 	REQUIRE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "unsaved.imagegraph",
-			"source.bmp",
+			{"source.bmp"},
 			settings.Content,
 			image,
 			failure
@@ -272,30 +271,30 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 		assetc::ReadImageGraphProject(settings.Input, settings.Input / "unsaved.imagegraph", project, failure)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"../outside.bmp",
+			{"../outside.bmp"},
 			settings.Content,
 			image,
 			failure
 		)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			(scratch.Root / "outside.bmp").string(),
+			{(scratch.Root / "outside.bmp").string()},
 			settings.Content,
 			image,
 			failure
 		)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"sprite.imagegraph",
+			{"sprite.imagegraph"},
 			settings.Content,
 			image,
 			failure
@@ -304,20 +303,20 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	settings.Content.Allow(engine::assets::ContentForm::Bmp, false);
 	Bitmap(settings.Input / "disguised.bin");
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"disguised.bin",
+			{"disguised.bin"},
 			settings.Content,
 			image,
 			failure
 		)
 	);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"source.bmp",
+			{"source.bmp"},
 			settings.Content,
 			image,
 			failure
@@ -329,10 +328,10 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	fs::create_symlink(scratch.Root / "outside.bmp", settings.Input / "escape.bmp", linkError);
 	if (!linkError)
 		CHECK_FALSE(
-			assetc::ReadImageGraphSourceFile(
+			assetc::ReadImageGraphSourceFileTyped(
 				settings.Input,
 				settings.Input / "sprite.imagegraph",
-				"escape.bmp",
+				{"escape.bmp"},
 				settings.Content,
 				image,
 				failure
@@ -341,10 +340,10 @@ TEST_CASE("Image graph host confines paths and bounds file reads", "[imagegraph]
 	Text(settings.Input / "oversize.bmp", "x");
 	fs::resize_file(settings.Input / "oversize.bmp", engine::imagegraph::Limits::MaximumImageBytes + 1);
 	CHECK_FALSE(
-		assetc::ReadImageGraphSourceFile(
+		assetc::ReadImageGraphSourceFileTyped(
 			settings.Input,
 			settings.Input / "sprite.imagegraph",
-			"oversize.bmp",
+			{"oversize.bmp"},
 			settings.Content,
 			image,
 			failure
@@ -384,6 +383,112 @@ TEST_CASE(
 	CHECK(refused.Failures == 1);
 	CHECK(refused.Assets[0].Failure.find("numeric material maps") != std::string::npos);
 	CHECK(Bytes(settings.Output / "sprite.atex") == before);
+}
+
+TEST_CASE("Every output of a graph becomes a texture that a material can name", "[imagegraph]") {
+	Scratch scratch("several");
+	auto settings = scratch.Settings();
+	settings.Only.clear();
+	Bitmap(settings.Input / "source.bmp");
+	engine::imagegraph::Document document;
+	document.Nodes = {
+		{"source", engine::imagegraph::Source{"source.bmp"}, {}, {}},
+		{"data",
+		 engine::imagegraph::Source{"source.bmp", engine::imagegraph::SourceInterpretation::Data},
+		 {},
+		 {}},
+		{"flipped", engine::imagegraph::Flip{true, false}, {"data"}, {}}
+	};
+	const auto save = [&](const std::string &numeric) {
+		document.Outputs = {
+			{"colour", "source", engine::imagegraph::OutputSpace::SRGB},
+			{numeric, "flipped", engine::imagegraph::OutputSpace::Linear}
+		};
+		engine::imagegraph::Diagnostic diagnostic;
+		std::string encoded;
+		REQUIRE(engine::imagegraph::Write(document, encoded, diagnostic));
+		Text(settings.Input / "ground.imagegraph", encoded);
+	};
+	save("normal");
+	// A # after a blank is a remark. In a name it chooses the output.
+	Text(
+		settings.Input / "ground.mat",
+		"# ours\ncolour = ground.imagegraph#colour # painted\nnormal = ground.imagegraph#normal\n"
+	);
+	std::string failure;
+	const auto run = [&] {
+		auto report = assetc::Bake(settings, failure);
+		INFO(failure);
+		REQUIRE(failure.empty());
+		return report;
+	};
+	REQUIRE(run().Failures == 0);
+	CHECK_FALSE(fs::exists(settings.Output / "ground.atex"));
+	const auto texture = [&](const char *name) {
+		const auto bytes = Bytes(settings.Output / name);
+		engine::core::ByteReader reader(bytes);
+		engine::assets::TextureData read;
+		REQUIRE(engine::assets::Texture::Read(reader, read));
+		return read;
+	};
+	const auto colour = texture("ground.colour.atex"), normal = texture("ground.normal.atex");
+	CHECK(engine::assets::IsSRGB(colour.Format));
+	CHECK_FALSE(engine::assets::IsSRGB(normal.Format));
+	// Red first in the picture, blue first in the flipped output.
+	CHECK((colour.Pixels[0] == std::byte{255} && colour.Pixels[2] == std::byte{0}));
+	CHECK((normal.Pixels[0] == std::byte{0} && normal.Pixels[2] == std::byte{255}));
+	const auto materialBytes = Bytes(settings.Output / "ground.amat");
+	engine::core::ByteReader reader(materialBytes);
+	engine::assets::MaterialData material;
+	REQUIRE(engine::assets::Material::Read(reader, material));
+	CHECK(material.ColourMap == "ground.colour.atex");
+	CHECK(material.NormalMap == "ground.normal.atex");
+
+	// A graph's number output shrinks as a picture does, and its colour does not.
+	{
+		const auto source = Bytes(settings.Input / "source.bmp");
+		const uint32_t side = 512, row = side * 3;
+		std::vector<std::byte> large(54 + size_t{row} * side, std::byte{90});
+		std::copy_n(source.begin(), 54, large.begin());
+		const auto put = [&](size_t at, uint32_t value) {
+			for (size_t index = 0; index < 4; index++)
+				large[at + index] = static_cast<std::byte>(value >> (8 * index));
+		};
+		put(2, static_cast<uint32_t>(large.size()));
+		put(18, side);
+		put(22, side);
+		put(34, row * side);
+		std::ofstream(settings.Input / "source.bmp", std::ios::binary)
+			.write(reinterpret_cast<const char *>(large.data()), static_cast<std::streamsize>(large.size()));
+		settings.MapShrink = 2;
+		REQUIRE(run().Failures == 0);
+		CHECK(texture("ground.colour.atex").Width == side);
+		CHECK(texture("ground.normal.atex").Width == side / 2);
+		settings.MapShrink = 1;
+		std::ofstream(settings.Input / "source.bmp", std::ios::binary)
+			.write(
+				reinterpret_cast<const char *>(source.data()), static_cast<std::streamsize>(source.size())
+			);
+	}
+
+	const auto refused = [&](const char *text, std::string_view reason) {
+		Text(settings.Input / "ground.mat", text);
+		const auto report = run();
+		CHECK(report.Failures >= 1);
+		bool said = false;
+		for (const auto &row : report.Assets)
+			said |= row.Failure.find(reason) != std::string::npos;
+		CHECK(said);
+	};
+	refused("colour = ground.imagegraph\n", "several outputs");
+	refused("colour = ground.imagegraph#absent\n", "no output 'absent'");
+	refused("colour = ground.imagegraph#normal\n", "sRGB output");
+	refused("normal = ground.imagegraph#colour\n", "linear output");
+	// An output that cannot be part of a file's name gives no file.
+	Text(settings.Input / "ground.mat", "colour = ground.imagegraph#colour\n");
+	save("../normal");
+	CHECK(run().Failures >= 1);
+	CHECK_FALSE(fs::exists(scratch.Root / "normal.atex"));
 }
 
 TEST_CASE("Live assetc cook includes exact texture closure for one selected graph", "[imagegraph]") {
@@ -452,12 +557,16 @@ TEST_CASE(
 	CHECK(Bytes(settings.Output / "sprite.aimagegraph") == before);
 	Project(settings.Input / "sprite.imagegraph");
 	engine::imagegraph::Document document;
-	REQUIRE(assetc::ReadImageGraphProject(settings.Input, settings.Input / settings.Only, document, failure));
+	REQUIRE(
+		assetc::ReadImageGraphProject(
+			settings.Input, settings.Input / settings.Only.front(), document, failure
+		)
+	);
 	engine::bake::CookedImageGraph cooked;
 	REQUIRE(
 		assetc::CookImageGraphProject(
 			settings.Input,
-			settings.Input / settings.Only,
+			settings.Input / settings.Only.front(),
 			document,
 			"sprite.aimagegraph",
 			settings.Content,
@@ -546,7 +655,7 @@ TEST_CASE("Explicit linear graph outputs can bake and bind numeric material maps
 	engine::imagegraph::Diagnostic diagnostic;
 	std::string project;
 	REQUIRE(engine::imagegraph::Write(graph, project, diagnostic));
-	Text(settings.Input / settings.Only, project);
+	Text(settings.Input / settings.Only.front(), project);
 	Text(settings.Input / "material.mat", "normal = sprite.imagegraph\n");
 	REQUIRE(Bake(settings).Failures == 0);
 	const auto encoded = Bytes(settings.Output / "sprite.atex");

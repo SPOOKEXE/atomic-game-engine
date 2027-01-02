@@ -26,9 +26,11 @@ namespace engine::assets {
 		// current directory rather than `/`, so the store lands somewhere writable
 		// instead of failing at the first import.
 		std::filesystem::path HomeDirectory() {
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("HOME"); home != nullptr && *home != '\0') {
 				return std::filesystem::path(home);
 			}
+			// arch-waiver environment-read: the user's home folder
 			if (const char *profile = std::getenv("USERPROFILE"); profile != nullptr && *profile != '\0') {
 				return std::filesystem::path(profile);
 			}
@@ -46,6 +48,10 @@ namespace engine::assets {
 
 	LocalPaths DefaultLocalPaths() {
 		return LocalPathsUnder(HomeDirectory() / "Documents" / "atomic-game-engine" / "cdn");
+	}
+
+	std::filesystem::path ProfileDirectory() {
+		return DefaultLocalPaths().Root.parent_path() / "profiles";
 	}
 
 	LocalPaths LocalPathsUnder(const std::filesystem::path &root) {
@@ -230,13 +236,19 @@ namespace engine::assets {
 	}
 
 	std::filesystem::path FindInStore(const LocalPaths &paths, std::string_view name) {
-		if (name.empty()) {
+		if (name.empty() || name.find('\0') != std::string_view::npos) {
+			return {};
+		}
+		// The name is usually a game's, and Studio opens what this returns. A root
+		// or a `..` would replace the folder it is joined to.
+		const std::filesystem::path relative(name);
+		if (relative.has_root_path() || std::ranges::find(relative, "..") != relative.end()) {
 			return {};
 		}
 
 		std::error_code failure;
 		for (const std::filesystem::path &folder : {paths.Baked, paths.Raw}) {
-			const std::filesystem::path candidate = folder / name;
+			const std::filesystem::path candidate = folder / relative;
 			if (std::filesystem::is_regular_file(candidate, failure)) {
 				return candidate;
 			}

@@ -31,6 +31,7 @@
 #include <engine/physics/ContactResponse.hpp>
 #include <engine/physics/QueryParams.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/spatial/Query.hpp>
 
@@ -386,12 +387,16 @@ namespace engine::physics {
 	// The same against any solid shape: a capsule, a cylinder, or the baked hull
 	// or compound `collider` names. Only its shape is read. A triangle mesh has
 	// no inside and finds nothing.
+	//
+	// @param part Whose collider it is, when it is a part's: baked geometry is
+	//             then placed as that part draws it, and as authored otherwise.
 	spatial::QueryResult OverlapShape(
 		const ecs::Store &store,
 		const scene::Collider &collider,
 		const core::CFrame &frame,
 		const PhysicsQueryParams &params,
-		std::span<ecs::Entity> found
+		std::span<ecs::Entity> found,
+		ecs::Entity part = {}
 	);
 
 	// Finds the first collider a moving shape meets.
@@ -409,13 +414,15 @@ namespace engine::physics {
 	// @param motion   How far and which way it travels, in metres. None at all
 	//                 reports what it already touches, at distance zero.
 	// @param params   Which colliders may stop it.
+	// @param part     Whose collider it is, per `OverlapShape`.
 	// @threadsafe
 	std::optional<ColliderHit> ShapeCast(
 		const ecs::Store &store,
 		const scene::Collider &collider,
 		const core::CFrame &from,
 		const core::Vector3 &motion,
-		const PhysicsQueryParams &params = {}
+		const PhysicsQueryParams &params = {},
+		ecs::Entity part = {}
 	);
 
 	// Finds every collider a moving shape passes through, nearest first and by
@@ -427,7 +434,8 @@ namespace engine::physics {
 		const core::CFrame &from,
 		const core::Vector3 &motion,
 		const PhysicsQueryParams &params,
-		std::span<ColliderHit> hits
+		std::span<ColliderHit> hits,
+		ecs::Entity part = {}
 	);
 
 	// One shape cast of a batch.
@@ -435,6 +443,8 @@ namespace engine::physics {
 		scene::Collider Shape;
 		core::CFrame From;
 		core::Vector3 Motion;
+		// Whose collider it is, per `OverlapShape`.
+		ecs::Entity Part{};
 	};
 
 	// `ShapeCast` for many shapes, one answer each, split across the job pool as
@@ -451,6 +461,8 @@ namespace engine::physics {
 	struct OverlapRequest {
 		scene::Collider Shape;
 		core::CFrame Frame;
+		// Whose collider it is, per `OverlapShape`.
+		ecs::Entity Part{};
 	};
 
 	// `OverlapShape` for many volumes. Each owns an equal slice of `found`.
@@ -573,9 +585,14 @@ namespace engine::physics {
 	// Uses collision masks and triggers, including solid non-queryable colliders.
 	// A missing index or exhausted candidate bound is incomplete, never a clear path.
 	// blockingOnly skips separating/tangent translation contacts when sliding.
+	//
+	// @param geometry The baked shape the collider names, placed for its part:
+	//                 `scene::ColliderShapes`, or one fitted by hand for a part
+	//                 that is not in this world yet.
 	PlacementSweep SweepPlacement(
 		const ecs::Store &store,
 		const scene::Collider &collider,
+		const scene::ColliderGeometry &geometry,
 		const core::CFrame &from,
 		const core::Vector3 &displacement,
 		const core::Vector3 &angularDisplacement,

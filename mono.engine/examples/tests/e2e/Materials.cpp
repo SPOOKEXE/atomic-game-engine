@@ -3,6 +3,7 @@
 // by the client's `MaterialsRender` case; this suite checks the inputs every
 // exhibit hands the renderer and that the scene keeps moving them.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -22,6 +23,7 @@
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -66,16 +68,24 @@ namespace {
 		return store.FindFirstChild(engine::scene::WorkspaceOf(store), name);
 	}
 
-	// Points the asset root at the staged examples rather than the test binary.
+	// Points the asset root at the staged examples rather than the test binary, and asks for the
+	// hall without the rooms behind its doorways, which have materials of their own.
 	struct StagedAssets {
 		std::filesystem::path Previous = engine::core::Paths::Assets();
 
 		StagedAssets() {
 			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+			Ask("Stage=false");
 		}
 
 		~StagedAssets() {
+			Ask("");
 			engine::core::Paths::SetAssetsOverride(Previous);
+		}
+
+		static void Ask(std::string_view attributes) {
+			engine::examples::DeclareFlags();
+			engine::core::Flags::Set("demo.attributes", attributes, engine::core::FlagSource::CommandLine);
 		}
 	};
 
@@ -194,8 +204,23 @@ TEST_CASE(
 		// The renderer owns material resolution, so the generic scene loader leaves
 		// it unscheduled. Resolve once here to inspect the same derived draw inputs
 		// the client's pre-render phase consumes. The four orbs share one
-		// Material; the triangle, the tablet and two shader exhibits have their own.
-		REQUIRE(engine::scene::ResolveMaterials(store) == 8);
+		// Material; the triangle, the tablet, two shader exhibits and two crates have their own.
+		REQUIRE(engine::scene::ResolveMaterials(store) == 10);
+
+		// One graph, two materials: each keeps its own values, and only the two keyword
+		// sets in use are shaders to build.
+		const Entity dissolve = InScene(store, "Dissolve");
+		const auto permutations = engine::scene::GraphPermutationsOf(store, dissolve);
+		REQUIRE(permutations.Materials.size() == 2);
+		CHECK(permutations.Declared == 2);
+		CHECK(permutations.Used.size() == 2);
+		const auto *ember = store.Get<engine::scene::MaterialRef>(permutations.Materials[0]);
+		const auto *frost = store.Get<engine::scene::MaterialRef>(permutations.Materials[1]);
+		REQUIRE(ember != nullptr);
+		REQUIRE(frost != nullptr);
+		CHECK(ember->Shader == frost->Shader);
+		CHECK(ember->Keywords == Name("GLOW"));
+		CHECK_FALSE(std::ranges::equal(ember->Parameters, frost->Parameters));
 
 		const Entity sharedAssets =
 			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
@@ -267,12 +292,15 @@ TEST_CASE(
 		}
 	}
 	Store &store = hall.World;
-	REQUIRE(engine::scene::ResolveMaterials(store) == 8);
+	REQUIRE(engine::scene::ResolveMaterials(store) == 10);
 
-	// Each exhibit wears all four outputs of its own script-authored graph.
+	// Each exhibit wears all four outputs of its own script-authored graph, which the server
+	// keeps where no client is sent it.
+	const Entity storage = store.FindFirstRoot("ServerStorage");
+	REQUIRE(storage != engine::ecs::NULL_ENTITY);
 	const auto wears = [&](const char *partName, const char *graphName, float emissive) {
 		INFO(partName);
-		const Entity graph = InScene(store, graphName);
+		const Entity graph = store.FindFirstChild(storage, graphName);
 		REQUIRE(graph != engine::ecs::NULL_ENTITY);
 		const auto *row = store.Get<engine::scene::ImageGraph>(graph);
 		REQUIRE(row != nullptr);
@@ -402,7 +430,7 @@ TEST_CASE(
 	REQUIRE(templateCamera != engine::ecs::NULL_ENTITY);
 	CHECK(
 		engine::script::ActiveSourceOf(store, templateCamera) ==
-		Name("examples/scripts/client/DemoCameras/Materials.client.luau")
+		Name("examples/Materials/Materials.client.luau")
 	);
 
 	// The shader sphere bobs and turns on the heartbeat.

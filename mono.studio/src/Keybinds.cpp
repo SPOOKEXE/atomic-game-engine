@@ -130,6 +130,12 @@ namespace studio {
 			 "Drag an axis to resize the selection",
 			 Scope::Viewport,
 			 {}},
+			{Action::ToolPaintMask,
+			 "tool.paintMask",
+			 "Paint Mask Tool",
+			 "Drag over a surface to paint a named mask",
+			 Scope::Viewport,
+			 {}},
 
 			{Action::ShowStatistics,
 			 "panel.statistics",
@@ -183,6 +189,14 @@ namespace studio {
 			 "Save a 1920x1080 image of the selected viewport",
 			 Scope::Global,
 			 {ImGuiKey_F2, false, false, false}},
+			// F11 as in the shipped client: a script that plays must be stoppable
+			// without looking for how.
+			{Action::ToggleScriptInput,
+			 "run.script_input",
+			 "Script Input",
+			 "Stop scripts from controlling the played world's input, or allow them again",
+			 Scope::Global,
+			 {ImGuiKey_F11, false, false, false}},
 		}};
 
 		// The live table: one row per `DEFAULTS` entry in that order, then the

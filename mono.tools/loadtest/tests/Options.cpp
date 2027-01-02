@@ -5,13 +5,16 @@
 // with `--clients 200` that silently opened eight is a measurement of the wrong
 // thing, and nothing about the run says so.
 
+#include <engine/core/Arguments.hpp>
 #include <engine/core/Flags.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <loadtest/Options.hpp>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("tools.loadtest.options")
 
@@ -116,4 +119,33 @@ TEST_CASE("declared or not, the defaults are the header's defaults", "[loadtest]
 	CHECK(declared.Address == defaults.Address);
 
 	Flags::Reset();
+}
+
+TEST_CASE("each --net-profile is one more network for the clients to share", "[loadtest]") {
+	const auto read = [](std::vector<std::string> words, loadtest::Options &into, std::string &error) {
+		engine::core::Arguments arguments("loadtest", "");
+		engine::net::DeclareConditionOptions(arguments);
+		words.insert(words.begin(), "loadtest");
+		std::vector<char *> raw;
+		for (std::string &word : words)
+			raw.push_back(word.data());
+		REQUIRE(arguments.Parse(static_cast<int>(raw.size()), raw.data()).Ok);
+		return loadtest::ReadNetworks(arguments, into, error);
+	};
+
+	loadtest::Options options;
+	std::string error;
+	REQUIRE(read({}, options, error));
+	CHECK(options.Networks.empty());
+	REQUIRE(read(
+		{"--net-profile", "wifi", "--net-profile", "poor,latency-ms=300", "--net-seed", "9"}, options, error
+	));
+	REQUIRE(options.Networks.size() == 2);
+	CHECK(options.Networks[0].Name == "wifi");
+	CHECK(options.Networks[1].Down.LatencySeconds == 0.3);
+	CHECK(options.NetworkSeed == 9);
+
+	CHECK_FALSE(read({"--net-profile", "wifi", "--net-profile", "nowhere"}, options, error));
+	CHECK(error.starts_with("--net-profile: "));
+	CHECK(options.Networks.size() == 2);
 }

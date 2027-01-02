@@ -1,0 +1,79 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Last pass of the engine's own network, see `neural-common.glsl`. Each output pixel is
+// a mean of its history and of the nine drawn samples around it. The network only gives
+// the weights, so it can blur or alias and never paints a colour that was not drawn.
+
+#include "neural-common.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D historyImage;
+layout(set = 0, binding = 1) uniform sampler2D featureA;
+layout(set = 0, binding = 2) uniform sampler2D lowImage;
+layout(set = 0, binding = 3) uniform sampler2D highImage;
+// The images it answers from, and `Answer`.
+#include "neural-last.glsl"
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D resultImage;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D keptStateA;
+layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D keptStateB;
+layout(set = 1, binding = 3, rgba16f) uniform writeonly image2D keptStateC;
+
+// What the network answers for each of the four output pixels: a weight for each drawn
+// sample, one for the history, and how much of that is trimmed to the colours lately. For
+// the drawn pixel it answers what to keep, and in `stateB.z` how fast the box closes.
+const int ANSWERS = 11;
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy), last = neural.Drawn.xy - 1;
+	if (any(greaterThan(cell, last))) return;
+	float answers[4 * ANSWERS];
+	vec4 stateA, stateB;
+	Answer(cell, answers, stateA, stateB);
+
+	vec3 sums[4] = vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+	vec4 weights = vec4(0.0);
+	vec3 darkest = vec3(1e9), lightest = vec3(-1e9);
+	for (int tap = 0; tap < 9; ++tap) {
+		ivec2 to = ivec2(tap % 3, tap / 3) - 1;
+		vec3 colour = texelFetch(featureA, clamp(cell + to, ivec2(0), last), 0).rgb;
+		colour *= colour;
+		vec3 split = ToYCoCg(colour);
+		darkest = min(darkest, split);
+		lightest = max(lightest, split);
+		for (int spot = 0; spot < 4; ++spot) {
+			// Near samples count for more before the network has said anything.
+			vec2 away = vec2(to) - neural.Jitter.xy - (vec2(spot & 1, spot >> 1) * 0.5 - 0.25);
+			float weight = exp(-9.16 * dot(away, away) + clamp(answers[ANSWERS * spot + tap], -8.0, 4.0));
+			sums[spot] += colour * weight;
+			weights[spot] += weight;
+		}
+	}
+	// A wire thinner than a drawn pixel is missed by most frames, so the colours of one frame
+	// alone would trim it away. The box of the frames before closes on this one's bit by bit.
+	// While nothing moves it may only do so slowly, unless both of its ends went the same
+	// way, for then the light changed: a wire hit or missed moves one of them.
+	vec4 low4 = texelFetch(lowImage, cell, 0), high4 = texelFetch(highImage, cell, 0);
+	vec3 low = low4.rgb, high = high4.rgb;
+	float brighter = min(darkest.x - low.x, lightest.x - high.x);
+	float dimmer = min(low.x - darkest.x, high.x - lightest.x);
+	float relit = max(brighter, dimmer) / (lightest.x - darkest.x + 0.02);
+	float closes = mix(high4.a, 1.0, smoothstep(0.2, 0.6, relit));
+	closes = 1.0 - low4.a * (1.0 - closes / (1.0 + exp(-0.5 - stateB.z)));
+	low = min(mix(low, darkest, closes), darkest);
+	high = max(mix(high, lightest, closes), lightest);
+	for (int spot = 0; spot < 4; ++spot) {
+		ivec2 pixel = PixelOf(cell, spot);
+		vec4 history = texelFetch(historyImage, pixel, 0);
+		vec3 held = history.rgb * history.rgb;
+		vec3 trimmed = FromYCoCg(clamp(ToYCoCg(held), low, high));
+		held = mix(held, trimmed, 1.0 / (1.0 + exp(1.0 - answers[ANSWERS * spot + 10])));
+		float kept = history.a * MOST_KEPT / (1.0 + exp(-3.0 - answers[ANSWERS * spot + 9]));
+		float total = weights[spot] + kept;
+		vec3 mean = (sums[spot] + held * kept) / total;
+		imageStore(resultImage, pixel, vec4(Unweighed(mean), min(total, MOST_KEPT)));
+	}
+	imageStore(keptStateA, cell, tanh(stateA));
+	imageStore(keptStateB, cell, vec4(tanh(stateB.xy), low.xy));
+	imageStore(keptStateC, cell, vec4(low.z, high));
+}

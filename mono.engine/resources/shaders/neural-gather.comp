@@ -1,0 +1,127 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// First pass of the engine's own network, see `neural-common.glsl`.
+
+#include "projection.glsl"
+#include "neural-common.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D sourceImage;
+layout(set = 0, binding = 1) uniform sampler2D hintsImage;
+layout(set = 0, binding = 2) uniform sampler2D surfaceImage;
+layout(set = 0, binding = 3) uniform sampler2D lastImage;
+layout(set = 0, binding = 4) uniform sampler2D stateImageA;
+layout(set = 0, binding = 5) uniform sampler2D stateImageB;
+layout(set = 0, binding = 6) uniform sampler2D stateImageC;
+// The history where each output pixel was: the root of its colour, and how much has
+// been added up, 1 at the most.
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D historyImage;
+// rgb the root of the drawn colour, a whether something else stood here last frame.
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D featureA;
+// x how translucent or marked, y how far the pixel moved, z how far its surface moved
+// by itself, w that of late.
+layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D featureB;
+// What the network left for itself: four values, and two more in xy. zw the root of the
+// darkest and of the lightest it was around here lately.
+layout(set = 1, binding = 3, rgba16f) uniform writeonly image2D featureC;
+layout(set = 1, binding = 4, rgba16f) uniform writeonly image2D featureD;
+// What the eye did since the last frame, see `CameraMotion`.
+layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D featureE;
+// The box of the colours lately. In w how much of it is from this very place, and in the
+// other's how far it may close on this frame's.
+layout(set = 1, binding = 6, rgba16f) uniform writeonly image2D lowImage;
+layout(set = 1, binding = 7, rgba16f) uniform writeonly image2D highImage;
+
+// The history by Catmull-Rom in five bilinear taps, as in `temporal-upscale.comp`.
+vec4 History(vec2 uv, vec2 size) {
+	vec2 position = uv * size;
+	vec2 centre = floor(position - 0.5) + 0.5;
+	vec2 f = position - centre;
+	vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	vec2 w3 = f * f * (-0.5 + 0.5 * f);
+	vec2 w12 = w1 + w2;
+	vec2 near = (centre - 1.0) / size;
+	vec2 middle = (centre + w2 / w12) / size;
+	vec2 far = (centre + 2.0) / size;
+	vec4 centreTap = textureLod(lastImage, middle, 0.0);
+	vec3 sum = Weighed(centreTap.rgb) * w12.x * w12.y;
+	sum += Weighed(textureLod(lastImage, vec2(middle.x, near.y), 0.0).rgb) * w12.x * w0.y;
+	sum += Weighed(textureLod(lastImage, vec2(near.x, middle.y), 0.0).rgb) * w0.x * w12.y;
+	sum += Weighed(textureLod(lastImage, vec2(far.x, middle.y), 0.0).rgb) * w3.x * w12.y;
+	sum += Weighed(textureLod(lastImage, vec2(middle.x, far.y), 0.0).rgb) * w12.x * w3.y;
+	float weight = w12.x * (w12.y + w0.y + w3.y) + (w0.x + w3.x) * w12.y;
+	return vec4(max(sum / weight, vec3(0.0)), centreTap.a);
+}
+
+vec3 Root(vec3 colour) {
+	return sqrt(max(colour, vec3(1e-8)));
+}
+
+// Where the eye is, how it is turned and how wide it sees, now and in the frame before, as a
+// drawn pixel feels it. x how much the picture grew here, as when the eye comes nearer or zooms
+// in, y how far a point far off moved, as when it turns, z how much more this surface did, as
+// when it slides past, w how many metres of the surface are in the pixel. Each is squeezed into
+// what a network reads well. Places in the world would say nothing: a pixel cannot tell which
+// demo it is in.
+vec4 CameraMotion(ivec2 cell, vec4 surface) {
+	vec2 size = vec2(neural.Drawn.xy);
+	vec2 ndc = ClipCoordinates((vec2(cell) + 0.5 - neural.Jitter.xy) / size);
+	float metres = clamp((log2(surface.r * neural.Eye.x) + 9.0) / 11.0, 0.0, 1.0);
+	vec4 before = neural.Reprojection * vec4(ndc, surface.b, 1.0);
+	if (neural.Jitter.z < 0.5 || before.w <= 0.0) return vec4(0.0, 0.0, 0.0, metres);
+	vec2 here = before.xy / before.w;
+	vec4 far = neural.Reprojection * vec4(ndc, DEPTH_FAR, 1.0);
+	vec2 turned = (ndc - far.xy / max(far.w, 1e-9)) * 0.5 * size;
+	vec2 moved = (ndc - here) * 0.5 * size;
+	// How a small square facing the eye here was drawn in the last frame.
+	vec2 across = neural.Reprojection[0].xy - here * neural.Reprojection[0].w;
+	vec2 up = neural.Reprojection[1].xy - here * neural.Reprojection[1].w;
+	float area = abs(across.x * up.y - across.y * up.x) / (before.w * before.w);
+	float grew = -0.5 * log2(max(area, 1e-6));
+	vec2 motion = vec2(length(turned), length(moved - turned));
+	return vec4(grew / (0.02 + abs(grew)), motion / (1.0 + motion), metres);
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy), last = neural.Drawn.xy - 1;
+	if (any(greaterThan(cell, last))) return;
+	vec2 drawn = vec2(neural.Drawn.xy), size = 2.0 * drawn;
+	for (int spot = 0; spot < 4; ++spot) {
+		ivec2 pixel = PixelOf(cell, spot);
+		vec2 middle = vec2(pixel) + 0.5;
+		// The drawn sample that fell nearest to it.
+		ivec2 nearest = clamp(ivec2(floor(0.5 * middle + neural.Jitter.xy)), ivec2(0), last);
+		vec3 hint = texelFetch(hintsImage, nearest, 0).xyz;
+		vec2 before = middle / size - hint.xy;
+		float kept = OnPicture(before) ? 1.0 - hint.z : 0.0;
+		vec4 history = vec4(Root(vec3(0.0)), 0.0);
+		if (kept > 0.0) {
+			history = History(before, size);
+			history = vec4(Root(history.rgb), history.a * kept / MOST_KEPT);
+		}
+		imageStore(historyImage, pixel, history);
+	}
+	vec4 hint = texelFetch(hintsImage, cell, 0);
+	hint.w = max(hint.w, 0.0);
+	vec4 surface = texelFetch(surfaceImage, cell, 0);
+	imageStore(featureA, cell, vec4(Root(Weighed(texelFetch(sourceImage, cell, 0).rgb)), hint.z));
+	vec3 motion = vec3(length(hint.xy * drawn), surface.g, surface.a);
+	imageStore(featureB, cell, vec4(0.5 * hint.w, motion / (1.0 + motion)));
+	imageStore(featureE, cell, CameraMotion(cell, surface));
+	vec2 before = (vec2(cell) + 0.5) / drawn - hint.xy;
+	float kept = OnPicture(before) ? 1.0 - hint.z : 0.0;
+	vec4 stateA = vec4(0.0), stateB = vec4(0.0), stateC = vec4(0.0);
+	if (kept > 0.0) {
+		stateA = textureLod(stateImageA, before, 0.0);
+		stateB = textureLod(stateImageB, before, 0.0);
+		stateC = textureLod(stateImageC, before, 0.0);
+	}
+	vec3 low = vec3(stateB.zw, stateC.x), high = stateC.yzw;
+	imageStore(featureC, cell, kept * stateA);
+	imageStore(featureD, cell, kept * vec4(stateB.xy, sqrt(max(vec2(low.x, high.x), vec2(1e-8)))));
+	imageStore(lowImage, cell, vec4(low, kept));
+	float closes = mix(CLOSES_STILL, CLOSES_MOVING, smoothstep(0.02, 1.0, 2.0 * motion.x));
+	imageStore(highImage, cell, vec4(high, mix(closes, 1.0, min(hint.w, 1.0))));
+}

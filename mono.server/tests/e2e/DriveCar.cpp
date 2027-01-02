@@ -43,7 +43,7 @@ using engine::core::Vector3;
 namespace {
 	std::filesystem::path WriteRange() {
 		const std::filesystem::path demo =
-			engine::core::Paths::Base().parent_path() / "assets/examples/scripts/DrivingRange.luau";
+			engine::core::Paths::Base().parent_path() / "assets/examples/DrivingRange/DrivingRange.luau";
 		std::ifstream built(demo);
 		REQUIRE(built);
 		const std::string text{std::istreambuf_iterator<char>(built), std::istreambuf_iterator<char>()};
@@ -108,10 +108,10 @@ TEST_CASE("a remote player drives a car, cannot teleport it, and falls limp", "[
 	// This player's machine steps what it owns, as `client::Client` does.
 	engine::physics::PreparePhysicsWorld(first.World);
 	scene::PrepareGravity(first.World);
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	const auto pressing = [&](const Vector3 &move, bool jump, auto &&done) {
 		return first.Wait(
 			[&] {

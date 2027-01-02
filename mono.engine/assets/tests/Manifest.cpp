@@ -448,6 +448,25 @@ TEST_CASE("malformed manifest bytes are refused and mark the reader failed", "[a
 		}
 	}
 
+	// One chunk named over and over is refused once it adds up past the ceiling.
+	{
+		// The totals and the root are both honest, so nothing but the ceiling stops
+		// a manifest this small from describing terabytes.
+		const ChunkEntry repeated{.Hash = Hasher::Of({}), .Bytes = 0xFFFFFFFFu};
+		Manifest within;
+		within.AddAsset("big", AssetKind::Audio, {{.Hash = repeated.Hash, .Bytes = 1u << 30}});
+		auto bytes = Serialise(within);
+		ByteReader accepted(bytes);
+		CHECK(Manifest::Read(accepted).has_value());
+
+		Manifest past;
+		past.AddAsset("big", AssetKind::Audio, std::vector<ChunkEntry>(1024, repeated));
+		bytes = Serialise(past);
+		ByteReader refused(bytes);
+		CHECK_FALSE(Manifest::Read(refused).has_value());
+		CHECK(refused.Failed());
+	}
+
 	// Short manifest rows are refused before their counts reserve.
 	{
 		// These are each within the parser's explicit numeric ceiling. Their only

@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 struct SDL_Window;
 union SDL_Event;
@@ -213,6 +214,12 @@ namespace engine::ui {
 		//         camera.
 		bool WantsKeyboard() const;
 
+		// Whether somebody is writing in one of its text fields. `WantsKeyboard`
+		// is also true for a panel that only has the focus.
+		//
+		// @return `true` when a letter is text.
+		bool WantsText() const;
+
 		// --- render::FrameOverlayHook ---------------------------------------
 
 		// Uploads this frame's vertices and indices. See `FrameOverlayHook`.
@@ -231,6 +238,8 @@ namespace engine::ui {
 		) override;
 
 		// Records the world interface and reports its completion.
+		std::optional<uint64_t> WorldContent(const render::InterfaceSight *sight) override;
+		uint64_t CameraPictures(const render::InterfaceSight *sight) override;
 		render::OverlayRecordStatus RecordWorldChecked(
 			const render::WorldInterfaceCapture &capture,
 			bool alwaysOnTop,

@@ -62,7 +62,7 @@ namespace {
 		projection.Eye = eye;
 		projection.ImageMin = origin;
 		projection.ImageSize = size;
-		projection.Near = camera.NearPlane;
+		projection.Lens = camera;
 		return projection;
 	}
 }
@@ -233,7 +233,7 @@ TEST_CASE("a world point projects into the image rect the renderer drew", "[stud
 		panel.ImageMin = {100.0f, 60.0f};
 		panel.ImageSize = {720.0f, 540.0f};
 		panel.RenderSize = {1920.0f, 1080.0f};
-		panel.Near = camera.NearPlane;
+		panel.Lens = camera;
 
 		const Vector3 object{5.0f, 1.5f, -12.0f};
 		glm::vec2 screen{};
@@ -484,5 +484,18 @@ TEST_CASE("placement and selection shapes follow a part's orientation", "[studio
 		glm::vec2 behind{};
 		float behindRadius = 0.0f;
 		CHECK_FALSE(panel.ProjectSphere(Vector3{0.0f, 0.0f, 10.0f}, 1.0f, behind, behindRadius));
+	}
+}
+
+TEST_CASE("a flat camera measures one distance wherever it stands", "[studio][projection]") {
+	for (const float stand : {50.0f, 2000.0f}) {
+		INFO("camera " << stand << " metres away");
+		PanelProjection panel = Panel(Vector3{0.0f, 0.0f, stand});
+		panel.CameraFrame = CFrame(Vector3{0.0f, 0.0f, stand});
+		CHECK(panel.DistanceTo(Vector3{}) == stand);
+		panel.Lens.Projection = engine::scene::CameraProjection::Orthographic;
+		panel.Lens.OrthographicSize = 24.0f;
+		CHECK_THAT(panel.DistanceTo(Vector3{}), WithinAbs(17.1378f, TIGHT));
+		CHECK_THAT(panel.DistanceTo(Vector3{9.0f, 3.0f, -20.0f}), WithinAbs(17.1378f, TIGHT));
 	}
 }

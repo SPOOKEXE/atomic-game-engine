@@ -321,9 +321,61 @@ TEST_CASE("RFC 8439 section 2.8.2 opens to the published plaintext", "[net][ciph
 
 	// The same vector with one bit of the tag moved. The vector proves the
 	// keystream; this proves the tag is checked rather than carried.
+	// A fresh opener, because a counter that has opened is refused either way.
 	auto forged = sealed;
 	forged.back() ^= std::byte{0x80};
-	CHECK_FALSE(opener->Open(counter, forged, associatedData).has_value());
+	auto untouched = Cipher::Opener::FromKey(key, noncePrefix);
+	REQUIRE(untouched.has_value());
+	CHECK_FALSE(untouched->Open(counter, forged, associatedData).has_value());
+}
+
+TEST_CASE("a captured frame opens once, however late it is replayed", "[net][cipher]") {
+	auto ends = Agree(21, 22);
+	auto &opener = ends.Responder.Receiving;
+
+	struct Captured {
+		uint64_t Counter;
+		std::vector<std::byte> Bytes;
+	};
+	const auto capture = [&ends](std::string_view text) {
+		const auto sealed = ends.Initiator.Sending.Seal(Bytes(text), {});
+		REQUIRE(sealed.has_value());
+		return Captured{sealed->Counter, Copy(sealed->Bytes)};
+	};
+	const auto open = [&opener](const Captured &frame) {
+		return opener.Open(frame.Counter, frame.Bytes, {}).has_value();
+	};
+
+	// Reordering inside the window is ordinary, and each frame still opens once.
+	const Captured first = capture("first");
+	const Captured second = capture("second");
+	const Captured third = capture("third");
+	CHECK(open(third));
+	CHECK(open(first));
+	CHECK_FALSE(open(third));
+	CHECK_FALSE(open(first));
+
+	// A forged frame far ahead does not move the window, or anybody could shut
+	// out what the real sender has in flight.
+	Captured forged = second;
+	forged.Counter = uint64_t{1} << 40;
+	CHECK_FALSE(open(forged));
+	CHECK(open(second));
+
+	// The attack this closes: past one lap of the 16-bit packet sequence the
+	// header of a captured frame reads as new again.
+	const Captured held = capture("held back");
+	for (int lap = 0; lap < 70000; ++lap) {
+		REQUIRE(open(capture("traffic")));
+	}
+	CHECK_FALSE(open(first));
+	CHECK_FALSE(open(held));
+
+	// The window moves with the key, so it does not restart.
+	const Captured last = capture("last");
+	CHECK(open(last));
+	Cipher::Opener moved = std::move(ends.Responder.Receiving);
+	CHECK_FALSE(moved.Open(last.Counter, last.Bytes, {}).has_value());
 }
 
 TEST_CASE("frames are counted", "[net][cipher][metrics]") {
@@ -335,8 +387,10 @@ TEST_CASE("frames are counted", "[net][cipher][metrics]") {
 	auto frame = Copy(sealed->Bytes);
 
 	Metrics::Clear();
+	auto forged = frame;
+	forged[0] ^= std::byte{0xFF};
+	CHECK_FALSE(ends.Responder.Receiving.Open(sealed->Counter, forged, {}).has_value());
 	CHECK(ends.Responder.Receiving.Open(sealed->Counter, frame, {}).has_value());
-	frame[0] ^= std::byte{0xFF};
 	CHECK_FALSE(ends.Responder.Receiving.Open(sealed->Counter, frame, {}).has_value());
 
 	const auto counters = Metrics::Drain();
@@ -355,4 +409,5 @@ TEST_CASE("frames are counted", "[net][cipher][metrics]") {
 	// neither reads anything like a lossy network.
 	CHECK(total("net.cipher.opened") == 1.0);
 	CHECK(total("net.cipher.refused") == 1.0);
+	CHECK(total("net.cipher.repeated") == 1.0);
 }

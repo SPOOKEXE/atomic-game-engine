@@ -14,12 +14,13 @@
 // exits are geometry alone (camera, mouth, shape), so a still camera on a
 // still mouth keeps last frame's and skips the march.
 //
-// A cube is six 90 degree faces of the world in the mouth's local axes, in
+// A cube is six 90 degree faces of the world in the mouth's local axes, seen
+// from where the view's rays leave a ball (`CubeStands`), in
 // one 2D strip texture, drawn with the surface-capture machinery (one scene
 // pass, a viewport per face, `CullCaptureSlots` per face). It holds the opaque
 // and transparent world, cleared to alpha 0 so the lens shows the world's
-// environment (the sky pass's image) wherever a face saw nothing; no other
-// wormhole is drawn into it. Throat riders are left out of every cube:
+// environment (the sky pass's image) wherever a face saw nothing. The balls of
+// planned pairs are drawn into level 0 last; no doorway is. Throat riders are left out of every cube:
 // the main pass draws a rider once, at its apparent place (`PlaceWormholeRiders`:
 // shrunk toward the centre of the mouth on its side), so no view shows it
 // twice, and the lens leaves pixels inside a rider's sphere to the main pass.
@@ -44,12 +45,22 @@
 // mouth or its own partner, is lit as the view lights it. The mips keep the
 // raw capture, so no cube's light feeds back into itself.
 //
+// The far side may lie outside the view's near map of the sun, where a texel is wider than
+// what the picture shows. The nearest mouth that shows such a place gets a map of the sun
+// about its partner, as fine as that near one (`WormholeSun`). Its cube, body layer or far world is drawn
+// with that map in the near one's place (`BorrowedSun`). It is drawn in the frames that draw one of those, so
+// a view without such a doorway pays nothing.
+//
 // Cube captures are timed as their own pass, `wormholes.cubes`, so a profile
-// separates cube updates from the lens pass.
+// separates cube updates from the lens pass, what the eye sees through a mouth as
+// `wormholes.far`, and that map as `wormholes.sun`.
 //
 // When the camera is itself a rider (`WorldLighting::WormholeEye`), its pair
 // is drawn as one full-screen march from the eye's surface point instead of
 // per mouth, so an eye walking through a throat never switches route.
+//
+// A cube no lens shows, that of a flat doorway or of a pair off screen, only lights the ground
+// with its lowest mips. It is refreshed one face a frame, and level 0 is never lit.
 //
 // A flat doorway (`IsFlatDoorway`) bends nothing, so it is drawn as a hole: the
 // world past its partner is drawn again from the eye into a layer of the view's
@@ -57,7 +68,9 @@
 // wormhole-doorway.frag shows it inside the opening, with the eye riding the
 // throat too. One to another world shows that world's `DoorwayPicture`, drawn
 // before this view, or stands closed in the fog's colour while there is none.
-// Nothing it shows comes from a cube, which would lack every side the mouth's
+// Balls that stand there are drawn over that layer with their own cubes
+// (`drawBalls`); no doorway is seen through another.
+// Nothing else it shows comes from a cube, which would lack every side the mouth's
 // centre cannot see; its cubes stay at the smallest face and only light the
 // ground. What follows is for a doorway that does bend rays.
 //
@@ -69,20 +82,36 @@
 // front of the cube wherever a ray went through. A part halfway through a
 // doorway is such a body at both mouths: it and its twin
 // (`AppendDoorwayTwins`).
+//
+// World-space signs, `SurfaceGui` and `BillboardGui`, are in every cube, layer and far world too. In a
+// cube a billboard faces the cube's eye (`InterfaceAround`). The cubes of a ball have none: the lens
+// moves what a cube shows by its depth and tears letters that hang in the air, so billboards beyond a
+// ball are drawn from the eye into a layer of the view's size, each where the lens puts its middle
+// (`SignThroughBall`). One over a body goes where that body goes. Those of the view itself that stand
+// before a mouth have no depth to keep the lens off them, so they are drawn after it
+// (`ViewRecording::SignsBeforeMouths`).
 
 #include "../RendererTestHooks.hpp"
+#include "ContentHash.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
+#include "nodes/EyeTint.hpp"
+#include "nodes/SunCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "presentation/IdentityForwarding.hpp"
 #include "resources/GpuHeap.hpp"
+#include "sky/PictureFrom.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/graph/Shadow.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/wormhole/LensTable.hpp>
 
@@ -90,6 +119,7 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <span>
 #include <utility>
@@ -114,9 +144,15 @@ namespace engine::render {
 		constexpr uint64_t IDLE_FRAMES = 120;
 		// Cube near plane, in studs. Nothing is drawn inside the mouth itself.
 		constexpr float CUBE_NEAR = 0.05f;
+		// Metres the place a cube is seen from has to move before it does.
+		constexpr float CUBE_STEP = 0.01f;
 
 		// Cube captures are timed apart from the lens pass, under this name.
 		const core::Name CUBE_PASS("wormholes.cubes");
+		// What is drawn past a mouth from the eye, at the view's own size.
+		const core::Name FAR_PASS("wormholes.far");
+		// And the sun's map about a far side under this one.
+		const core::Name SUN_PASS("wormholes.sun");
 
 		WormholeLensKey KeyOf(const wormhole::WormholeShape &shape, double lens) {
 			return {shape.Size.X, shape.Depth, shape.Squash, shape.Softness, lens};
@@ -130,12 +166,19 @@ namespace engine::render {
 		uint32_t Face = 0;
 		SDL_GPUTexture *Colour = nullptr;
 		SDL_GPUTexture *Depth = nullptr;
+		// The mouth it belongs to, and where it was seen from, in that mouth's axes.
+		core::CFrame Mouth;
+		glm::vec3 Stand{0.0f};
+		// The two together: its six cameras.
 		core::CFrame Frame;
 		uint64_t UsedFrame = 0;
 		bool Captured = false;
 		// Captured here, so Depth holds what each texel saw; a far world's
 		// faces arrive without it.
 		bool HasDepth = false;
+		// Only its light falls anywhere: no lens shows it. Its level 0 then stays as it was
+		// drawn, and it is refreshed a face at a time.
+		bool LightOnly = false;
 		// A far world's faces only: each texel's distance along its face
 		// camera's forward axis (0 where it saw nothing), copied from the
 		// faces' linear depth as they land, for the mouth light.
@@ -150,6 +193,9 @@ namespace engine::render {
 		// A copy of Colour for the mouth light, which writes Colour as it reads
 		// it. Made only for a far world a mouth lights.
 		SDL_GPUTexture *Unlit = nullptr;
+		// A copy of Depth for water, which mirrors what stands there as it writes Depth. Made only
+		// for a far world with water in sight, and `Unlit` with it.
+		SDL_GPUTexture *Stood = nullptr;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 	};
@@ -185,6 +231,14 @@ namespace engine::render {
 		bool Failed = false;
 	};
 
+	// What the sun's map about a far side is made of. One view's is used up before the
+	// next view draws its own.
+	struct WormholeSun {
+		RendererAccess::Impl::ShadowMaps Maps;
+		SunCasters Casters;
+		uint64_t UsedFrame = 0;
+	};
+
 	struct WormholeResources {
 		SDL_GPUDevice *Device = nullptr;
 		SDL_GPUSampler *Nearest = nullptr;
@@ -197,6 +251,11 @@ namespace engine::render {
 		// The far world of the flat doorway being drawn. One is enough: each
 		// doorway's is drawn, then composed, before the next.
 		WormholeLayer FarWorld;
+		// The frame with the mouths drawn so far, for the ball the eye is in.
+		WormholeLayer Drawn;
+		// The face of a cube that only lights being drawn, before it is copied into its strip.
+		WormholeLayer LightFace;
+		WormholeSun Sun;
 		// Copies of a cube strip's level 0, by face side, which the mouth
 		// light draws read while they write the strip.
 		std::vector<std::pair<uint32_t, SDL_GPUTexture *>> LightSources;
@@ -212,6 +271,9 @@ namespace engine::render {
 			for (WormholeLayer &layer : Bodies)
 				Release(layer);
 			Release(FarWorld);
+			Release(Drawn);
+			Release(LightFace);
+			Sun.Maps.Release(Device);
 			for (auto &[face, texture] : LightSources)
 				gpu::ReleaseTexture(Device, texture);
 			for (WormholeCube &cube : Cubes)
@@ -235,6 +297,7 @@ namespace engine::render {
 			if (layer.Colour) gpu::ReleaseTexture(Device, layer.Colour);
 			if (layer.Depth) gpu::ReleaseTexture(Device, layer.Depth);
 			if (layer.Unlit) gpu::ReleaseTexture(Device, layer.Unlit);
+			if (layer.Stood) gpu::ReleaseTexture(Device, layer.Stood);
 			layer = {};
 		}
 
@@ -248,6 +311,7 @@ namespace engine::render {
 		// kept until its bake lands.
 		void Evict(uint64_t frame) {
 			Bakes.Poll();
+			if (Sun.UsedFrame + IDLE_FRAMES < frame) Sun.Maps.Release(Device);
 			std::erase_if(Cubes, [&](WormholeCube &cube) {
 				if (cube.UsedFrame + IDLE_FRAMES >= frame) return false;
 				Release(cube);
@@ -509,6 +573,8 @@ namespace engine::render {
 		// shape, and the other mouth's cube, whose lowest mips are the light.
 		struct MouthLight {
 			uint64_t Entity = 0;
+			// Of the snapshot's pairs.
+			size_t Pair = 0;
 			core::CFrame Frame;
 			wormhole::WormholeShape Shape;
 			double Lens = 0.0;
@@ -536,6 +602,24 @@ namespace engine::render {
 			}
 			resources.LightSources.emplace_back(face, texture);
 			return texture;
+		}
+
+		// Level 0 of a cube in an image that can be read while the cube is drawn into, or null.
+		SDL_GPUTexture *
+		CopyCube(SDL_GPUCommandBuffer *command, WormholeResources &resources, const WormholeCube &cube) {
+			SDL_GPUTexture *source = LightSourceFor(resources, cube.Face);
+			if (!source) return nullptr;
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+			if (!copy) return nullptr;
+			SDL_GPUTextureLocation from{};
+			from.texture = cube.Colour;
+			SDL_GPUTextureLocation to{};
+			to.texture = source;
+			SDL_CopyGPUTextureToTexture(
+				copy, &from, &to, cube.Face * uint32_t(CUBE_FACES), cube.Face, 1, false
+			);
+			SDL_EndGPUCopyPass(copy);
+			return source;
 		}
 
 		// One camera's picture that mouths light: the view, a cube's face, or the
@@ -569,7 +653,8 @@ namespace engine::render {
 			const Keeps &keeps
 		) {
 			WormholeUniforms uniforms;
-			uniforms.InverseViewProjection = glm::inverse(picture.ViewProjection);
+			uniforms.InverseViewProjection = PassUnclip::OfScene(picture.ViewProjection);
+			uniforms.Lens = glm::vec4(LensMiddle(picture.ViewProjection), 0.0f, 0.0f);
 			uniforms.Eye = glm::vec4(picture.Eye, 1.0f);
 			uniforms.CameraDepth = glm::vec4(picture.Forward, -glm::dot(picture.Forward, picture.Eye));
 			const PixelRect &whole = picture.Viewport;
@@ -638,18 +723,8 @@ namespace engine::render {
 		) {
 			const bool far = !cube.HasDepth;
 			if (far && !cube.Distance) return true;
-			SDL_GPUTexture *source = LightSourceFor(resources, cube.Face);
+			SDL_GPUTexture *source = CopyCube(command, resources, cube);
 			if (!source) return false;
-			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-			if (!copy) return false;
-			SDL_GPUTextureLocation from{};
-			from.texture = cube.Colour;
-			SDL_GPUTextureLocation to{};
-			to.texture = source;
-			SDL_CopyGPUTextureToTexture(
-				copy, &from, &to, cube.Face * uint32_t(CUBE_FACES), cube.Face, 1, false
-			);
-			SDL_EndGPUCopyPass(copy);
 
 			SDL_GPUColorTargetInfo target{};
 			target.texture = cube.Colour;
@@ -683,6 +758,130 @@ namespace engine::render {
 			return true;
 		}
 
+		// Copies the pixels in `rect` of an image of `layer` to `kept`, which is made for it where it is
+		// null, to read while the layer is drawn into.
+		bool KeepPixels(
+			SDL_GPUCommandBuffer *command,
+			const WormholeResources &resources,
+			const WormholeLayer &layer,
+			const PixelRect &rect,
+			SDL_GPUTexture *image,
+			SDL_GPUTextureFormat format,
+			SDL_GPUTexture *&kept
+		) {
+			if (!kept) {
+				SDL_GPUTextureCreateInfo info{};
+				info.type = SDL_GPU_TEXTURETYPE_2D;
+				info.format = format;
+				info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+				info.width = layer.Width;
+				info.height = layer.Height;
+				info.layer_count_or_depth = 1;
+				info.num_levels = 1;
+				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+				kept = gpu::CreateTexture(resources.Device, &info);
+				if (!kept) {
+					ENGINE_ERROR("wormhole layer copy {}x{}: {}", info.width, info.height, SDL_GetError());
+					return false;
+				}
+			}
+			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+			if (!copy) return false;
+			SDL_GPUTextureLocation from{};
+			from.texture = image;
+			from.x = uint32_t(rect.X);
+			from.y = uint32_t(rect.Y);
+			SDL_GPUTextureLocation to = from;
+			to.texture = kept;
+			SDL_CopyGPUTextureToTexture(
+				copy, &from, &to, uint32_t(rect.Width), uint32_t(rect.Height), 1, false
+			);
+			SDL_EndGPUCopyPass(copy);
+			return true;
+		}
+
+		// The same of its colour, to its `Unlit`.
+		bool KeepUnlit(
+			SDL_GPUCommandBuffer *command,
+			const WormholeResources &resources,
+			WormholeLayer &layer,
+			const PixelRect &rect
+		) {
+			return KeepPixels(
+				command,
+				resources,
+				layer,
+				rect,
+				layer.Colour,
+				SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+				layer.Unlit
+			);
+		}
+
+		// A picture of the world that balls are drawn into: what a flat doorway shows, or one face of a cube.
+		struct BallPicture {
+			glm::mat4 ViewProjection{1.0f};
+			// The same with the near plane its depth was drawn with.
+			glm::mat4 Clipped{1.0f};
+			glm::vec3 Eye{0.0f};
+			glm::vec3 Forward{0.0f, 0.0f, -1.0f};
+			// Its pixels in the target, and of them those to draw.
+			PixelRect Viewport;
+			PixelRect Shown;
+			// What lies before it does not show, see `StandsPast`.
+			glm::vec4 Plane{0.0f};
+			// `Ambient.z` of wormhole.frag.
+			float Kind = 0.0f;
+		};
+
+		// A mouth of a ball in one of them.
+		struct BallDraw {
+			size_t Picture = 0, Plan = 0, Mouth = 0;
+			SDL_Rect Pixels{};
+			float Distance = 0.0f;
+		};
+
+		// Whether the lens of a ball at mouth `side` of `pair` shows in `picture`, and where.
+		std::optional<BallDraw>
+		BallIn(const BallPicture &picture, const scene::WormholeState &pair, size_t side) {
+			if (pair.Shape != scene::WormholeShape::Sphere || pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR)
+				return std::nullopt;
+			const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
+			const MouthFootprint place = FootprintOf(
+				mouth,
+				float(EffectiveLensRadius(pair, LibraryShape(pair))),
+				picture.ViewProjection,
+				{picture.Eye.x, picture.Eye.y, picture.Eye.z},
+				uint32_t(picture.Viewport.Width),
+				uint32_t(picture.Viewport.Height)
+			);
+			if (!place.Visible || !StandsPast(picture.Plane, mouth.Position)) return std::nullopt;
+			BallDraw ball{.Mouth = side, .Distance = place.Distance};
+			const SDL_Rect lens{
+				picture.Viewport.X + place.Rect.X,
+				picture.Viewport.Y + place.Rect.Y,
+				place.Rect.Width,
+				place.Rect.Height
+			};
+			const SDL_Rect shown{picture.Shown.X, picture.Shown.Y, picture.Shown.Width, picture.Shown.Height};
+			if (!SDL_GetRectIntersection(&lens, &shown, &ball.Pixels)) return std::nullopt;
+			return ball;
+		}
+
+		// The picture a flat doorway shows, an image of the view's size.
+		BallPicture PictureOf(const DoorwayView &view, uint32_t width, uint32_t height) {
+			return {
+				.ViewProjection = view.ViewProjection,
+				.Clipped = view.Clipped,
+				.Eye = view.Eye,
+				.Forward = view.Forward,
+				.Viewport = {0, 0, int32_t(width), int32_t(height)},
+				.Shown = view.Rect,
+				.Plane = view.Plane,
+				.Kind = -1.0f,
+			};
+		}
+
 		// Lights the layer of a flat doorway's far world, over the opening's pixels,
 		// as LightCube lights a cube: what stands beside the far mouth shows the
 		// near world's light coming out of it.
@@ -696,34 +895,7 @@ namespace engine::render {
 			const DoorwayView &view,
 			std::span<const MouthLight> lights
 		) {
-			if (!layer.Unlit) {
-				SDL_GPUTextureCreateInfo info{};
-				info.type = SDL_GPU_TEXTURETYPE_2D;
-				info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-				info.width = layer.Width;
-				info.height = layer.Height;
-				info.layer_count_or_depth = 1;
-				info.num_levels = 1;
-				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-				layer.Unlit = gpu::CreateTexture(resources.Device, &info);
-				if (!layer.Unlit) {
-					ENGINE_ERROR("wormhole unlit layer {}x{}: {}", info.width, info.height, SDL_GetError());
-					return false;
-				}
-			}
-			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-			if (!copy) return false;
-			SDL_GPUTextureLocation from{};
-			from.texture = layer.Colour;
-			from.x = uint32_t(view.Rect.X);
-			from.y = uint32_t(view.Rect.Y);
-			SDL_GPUTextureLocation to = from;
-			to.texture = layer.Unlit;
-			SDL_CopyGPUTextureToTexture(
-				copy, &from, &to, uint32_t(view.Rect.Width), uint32_t(view.Rect.Height), 1, false
-			);
-			SDL_EndGPUCopyPass(copy);
+			if (!KeepUnlit(command, resources, layer, view.Rect)) return false;
 
 			SDL_GPUColorTargetInfo target{};
 			target.texture = layer.Colour;
@@ -757,8 +929,119 @@ namespace engine::render {
 		};
 	}
 
+	namespace {
+		// The far side that has a map of the sun of its own this frame.
+		struct FarSun {
+			size_t Plan = MAX_LIVE_WORMHOLE_PAIRS, Mouth = 0;
+			float Distance = 0.0f;
+			bool Tried = false;
+			SDL_GPUTexture *Map = nullptr;
+			glm::mat4 Light{1.0f};
+		};
+
+		// Whether a place lies outside the camera's near map of the sun, and in the map it
+		// gets instead a texel is at least twice as wide as a pixel that shows the place.
+		//
+		// @param away  Metres from the eye to the mouth that shows it.
+		// @param height Of the picture, in pixels.
+		bool LacksFineSun(
+			const PreparedView &view, const core::Vector3 &at, float away, bool parallel, uint32_t height
+		) {
+			if (!view.HaveShadow || !view.SunCascade) return false;
+			const auto holds = [&](const glm::mat4 &light) {
+				const glm::vec4 seen = light * glm::vec4(at.X, at.Y, at.Z, 1.0f);
+				// Not in the band where the next map begins to show, nor close to it.
+				return std::max({std::abs(seen.x), std::abs(seen.y), std::abs(2.0f * seen.z - 1.0f)}) < 0.8f;
+			};
+			if (holds(view.LightViewProjection)) return false;
+			const glm::mat4 &wide =
+				view.SunMiddle && holds(view.MiddleLightViewProjection) ? view.MiddleLightViewProjection
+				: view.SunOuter && holds(view.OuterLightViewProjection) ? view.OuterLightViewProjection
+																		: view.FarLightViewProjection;
+			const glm::mat4 &lens = view.Matrices.ViewProjection;
+			const float across = glm::length(glm::vec3(lens[0][1], lens[1][1], lens[2][1])) * float(height);
+			const float pixel = 2.0f * (parallel ? 1.0f : away) / across;
+			const float finest = std::max(pixel, SunTexel(view.LightViewProjection, SHADOW_RESOLUTION));
+			return SunTexel(wide, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION) > 2.0f * finest;
+		}
+
+		// While it lives, every picture is shaded by a far side's map in place of the near
+		// one. The wide maps go on beyond its edge. Nothing changes without a far side.
+		class BorrowedSun {
+		  public:
+			BorrowedSun(RendererAccess::Impl &state, const glm::mat4 *&light, const FarSun *sun)
+				: State(state), Light(light), Map(state.ShadowTexture), Before(light) {
+				if (sun == nullptr) return;
+				State.ShadowTexture = sun->Map;
+				Light = &sun->Light;
+			}
+			BorrowedSun(const BorrowedSun &) = delete;
+			BorrowedSun &operator=(const BorrowedSun &) = delete;
+			~BorrowedSun() {
+				State.ShadowTexture = Map;
+				Light = Before;
+			}
+
+		  private:
+			RendererAccess::Impl &State;
+			const glm::mat4 *&Light;
+			SDL_GPUTexture *Map;
+			const glm::mat4 *Before;
+		};
+	}
+
 	void ViewRecording::RegisterWormholeNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		frameNodes.Set(core::Name("wormholes"), &ViewRecording::RecordNodeWormholes);
+	}
+
+	std::function<std::optional<size_t>(const core::Vector3 &middle, float reach)>
+	ViewRecording::SignsBeforeMouths() {
+		const auto &lighting = Prepared.CurrentLighting;
+		if (!Prepared.DrawInterface || Input.GameInterfaceHook == nullptr || Input.Source == nullptr ||
+			!Input.GameInterfaceHook->AffectsScene() || !GraphEnabled(core::Name("wormholes")) ||
+			lighting.WormholeCount == 0 || lighting.WormholeEye.Inside ||
+			Input.Source->SpatialSnapshotSequence != 0 || State->WormholePipeline == nullptr)
+			return nullptr;
+		const core::Vector3 eye{
+			Prepared.LensPassData.Eye.x, Prepared.LensPassData.Eye.y, Prepared.LensPassData.Eye.z
+		};
+		if (!Live.SignsAtMouths) {
+			auto &signs = Live.SignsAtMouths.emplace();
+			signs.Mouths = MouthsInWay(
+				std::span(lighting.Wormholes)
+					.first(std::min(lighting.WormholeCount, lighting.Wormholes.size()))
+			);
+			const graph::Frustum shown = graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+			std::erase_if(signs.Mouths, [&](const MouthInWay &mouth) {
+				return !shown.Intersects(mouth.Centre, mouth.Radius);
+			});
+			// As `RecordNodeWormholes` sorts them.
+			std::ranges::stable_sort(signs.Mouths, std::greater{}, [&](const MouthInWay &mouth) {
+				return (mouth.Centre - eye).Magnitude() / mouth.Radius;
+			});
+			signs.Waiting.assign(signs.Mouths.size() + 1, 0);
+			if (!signs.Mouths.empty()) signs.Riders = RiderParts();
+		}
+		if (Live.SignsAtMouths->Mouths.empty()) return nullptr;
+		return [eye, &signs = *Live.SignsAtMouths](const core::Vector3 &middle, float reach) {
+			return SignOver(signs.Riders, middle) ? std::optional(signs.Mouths.size())
+												  : PlaceAmongMouths(signs.Mouths, eye, middle, reach);
+		};
+	}
+
+	std::vector<core::Vector3> ViewRecording::RiderParts() const {
+		std::vector<core::Vector3> parts;
+		const auto &lighting = Prepared.CurrentLighting;
+		const auto riders = std::span(lighting.WormholeRiders)
+								.first(std::min(lighting.WormholeRiderCount, lighting.WormholeRiders.size()));
+		for (const scene::WormholeRiderState &rider : riders) {
+			uint64_t rig = 0;
+			for (const scene::DrawInstance &row : State->SceneInstances)
+				if (row.Source != 0 && row.Source == rider.Entity) rig = row.Rig;
+			for (const scene::DrawInstance &row : State->SceneInstances)
+				if (InRiderBody(row, rider.Entity, rig)) parts.push_back(row.Frame.Position);
+		}
+		return parts;
 	}
 
 	bool ViewRecording::RecordNodeWormholes(const graph::RunContext &context) {
@@ -828,12 +1111,60 @@ namespace engine::render {
 		);
 		resources.Evict(frame);
 		Live.Activity.Wormholes = live != 0;
-		if (live == 0) return PublishIdentity(context, sourceId, targetId);
+		// Signs that `transparent` left to this pass are drawn with no mouth as well.
+		const auto placeOfSign = SignsBeforeMouths();
+		const bool waiting = placeOfSign && std::ranges::count(Live.SignsAtMouths->Waiting, uint8_t(1)) != 0;
+		Live.MouthsDrawn = true;
+		if (live == 0 && !waiting) return PublishIdentity(context, sourceId, targetId);
 		// Pairs with no mouth on screen whose light may still fall where a drawn
 		// mouth's cube looks, in the free plan slots at the smallest face. They
 		// are never drawn; their cubes only light the ground beside their mouths
 		// in the drawn cubes, so a view through one mouth shows that light too.
 		size_t planned = live;
+		// Balls that a flat doorway on screen shows beyond it, drawn into its picture as the view draws
+		// its own, or they stand there only from the frame on in which the eye is through.
+		// Most are some dozen pixels wide, where what moves in their cubes is not made out, and two cubes
+		// cost as much as the rest of the doorway.
+		constexpr uint32_t SMALL_FACE = 128, SMALL_INTERVAL = 8;
+		std::array<bool, MAX_LIVE_WORMHOLE_PAIRS> beyondDoorway{};
+		for (size_t index = 0; index < live; ++index) {
+			const scene::WormholeState &door = pairs[plans[index].Pair];
+			if (!IsFlatOpening(door) || door.RemoteSide != scene::WORMHOLE_LOCAL_PAIR) continue;
+			for (size_t mouth = 0; mouth < 2; ++mouth) {
+				if (!plans[index].Mouths[mouth].Visible) continue;
+				const DoorwayView view = ViewThroughDoorway(
+					door, mouth, Input.CameraFrame, Prepared.Matrices.Projection, output.Width, output.Height
+				);
+				if (view.Rect.Width <= 0) continue;
+				const BallPicture beyond = PictureOf(view, output.Width, output.Height);
+				std::array<WormholePairPlan, MAX_LIVE_WORMHOLE_PAIRS> seen{};
+				const size_t count = PlanWormholes(
+					{.Pairs = pairs,
+					 .ViewProjection = view.ViewProjection,
+					 .Eye = {view.Eye.x, view.Eye.y, view.Eye.z},
+					 .Width = output.Width,
+					 .Height = output.Height,
+					 .Held = std::span<const uint32_t>(held.data(), pairCount)},
+					seen
+				);
+				for (const WormholePairPlan &plan : std::span(seen).first(count)) {
+					const scene::WormholeState &pair = pairs[plan.Pair];
+					if (!BallIn(beyond, pair, 0) && !BallIn(beyond, pair, 1)) continue;
+					const auto drawn = std::span(plans).first(planned);
+					const auto same = std::ranges::find(drawn, plan.Pair, &WormholePairPlan::Pair);
+					if (same != drawn.end()) {
+						same->Face = std::max(same->Face, plan.Face);
+					} else if (planned < plans.size()) {
+						beyondDoorway[planned] = true;
+						plans[planned++] = {
+							.Pair = plan.Pair,
+							.Face = plan.Face,
+							.RefreshInterval = plan.Face <= SMALL_FACE ? SMALL_INTERVAL : plan.RefreshInterval
+						};
+					}
+				}
+			}
+		}
 		for (size_t candidate = 0; candidate < pairCount && planned < plans.size(); ++candidate) {
 			const auto planOf = [&](const WormholePairPlan &plan) { return plan.Pair == candidate; };
 			if (std::any_of(plans.begin(), plans.begin() + planned, planOf)) continue;
@@ -884,12 +1215,85 @@ namespace engine::render {
 				index < live && opens && (pictured[index] || pair.RemoteSide == scene::WORMHOLE_LOCAL_PAIR);
 		}
 
+		// The nearest mouth on screen whose far side the view's sun maps show too coarsely.
+		// A plan also holds mouths behind an eye that is close to them, which show nothing.
+		FarSun farSun;
+		const graph::Frustum shown = graph::Frustum::FromViewProjection(Prepared.Matrices.ViewProjection);
+		for (size_t index = 0; index < live; ++index) {
+			const scene::WormholeState &pair = pairs[plans[index].Pair];
+			if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR) continue;
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const float reach =
+				float(flat[index] ? wormhole::BoundingRadius(shape) : EffectiveLensRadius(pair, shape));
+			for (size_t mouth = 0; mouth < 2; ++mouth) {
+				if (!plans[index].Mouths[mouth].Visible ||
+					!shown.Intersects((mouth == 0 ? pair.FrameA : pair.FrameB).Position, reach))
+					continue;
+				const core::CFrame &here = mouth == 0 ? pair.FrameA : pair.FrameB;
+				const core::CFrame &there = mouth == 0 ? pair.FrameB : pair.FrameA;
+				const float away = (here.Position - eye).Magnitude();
+				if ((farSun.Plan == MAX_LIVE_WORMHOLE_PAIRS || away < farSun.Distance) &&
+					LacksFineSun(Prepared, there.Position, away, Input.Viewer.Back > 0.0f, output.Height))
+					farSun = {.Plan = index, .Mouth = 1 - mouth, .Distance = away};
+			}
+		}
+		const float farPlane = std::max(Prepared.DrawCamera.FarPlane, 1.0f);
+		// Its map, drawn when the first picture of that place asks. Null for every other
+		// place, which keeps the view's maps. Between passes, before the picture's plants
+		// and ground are prepared. What is timed after it needs its own name again.
+		const auto sunAbout = [&](size_t index, size_t mouth) -> const FarSun * {
+			if (index != farSun.Plan || mouth != farSun.Mouth) return nullptr;
+			if (!std::exchange(farSun.Tried, true)) {
+				const scene::WormholeState &pair = pairs[plans[index].Pair];
+				const core::Vector3 &at = (mouth == 0 ? pair.FrameA : pair.FrameB).Position;
+				farSun.Light = graph::FitDirectionalLight(
+					graph::DirectionalShadowDomain(Prepared.DirectionalShadowBounds, at),
+					{State->Sun.x, State->Sun.y, State->Sun.z},
+					SHADOW_RESOLUTION
+				);
+				resources.Sun.UsedFrame = frame;
+				const Impl::NamedTexture map = resources.Sun.Maps.Ensure(
+					State->Device, State->ShadowFormat, SHADOW_RESOLUTION, SHADOW_RESOLUTION, frame
+				);
+				// Plants cast what the picture draws of them, so they end where it ends them: seen
+				// from the eye's place beyond a doorway, and from a round mouth itself.
+				const core::CFrame &placed = mouth == 0 ? pair.FrameA : pair.FrameB;
+				const glm::vec4 beyond =
+					ThroughDoorway(pair, 1 - mouth) * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
+				const FoliageLook seen =
+					flat[index] ? FoliagePictureLook(
+									  Prepared.Matrices.ViewProjection,
+									  {beyond.x, beyond.y, beyond.z},
+									  Prepared.Matrices.Projection[1][1],
+									  output.Height
+								  )
+								: FoliagePictureLook(
+									  CubeFaceViewProjection(placed, CubeFace(0), CUBE_NEAR, farPlane),
+									  at,
+									  1.0f,
+									  plans[index].Face
+								  );
+				EnterNamedPass(SUN_PASS);
+				if (map.IsValid() &&
+					RecordPlaceSunMap(map.Texture, farSun.Light, seen, resources.Sun.Casters))
+					farSun.Map = map.Texture;
+				if (farSun.Map != nullptr)
+					Count(RenderCounter::WormholeSunMaps, 1);
+				else
+					ENGINE_ERROR("wormholes: no map of the sun beyond a doorway: {}", SDL_GetError());
+			}
+			return farSun.Map != nullptr ? &farSun : nullptr;
+		};
+
 		// Sphere tables first: the upload is a copy pass, so it has to land
 		// before any render pass opens.
 		std::array<WormholeTable *, MAX_LIVE_WORMHOLE_PAIRS> tables{};
-		for (size_t index = 0; index < live; ++index) {
+		// Reserved, so the pointers kept in `tables` survive the tables that `TableFor` adds.
+		resources.Tables.reserve(resources.Tables.size() + planned);
+		for (size_t index = 0; index < planned; ++index) {
 			const scene::WormholeState &pair = pairs[plans[index].Pair];
-			if (pair.Shape != scene::WormholeShape::Sphere) continue;
+			if (pair.Shape != scene::WormholeShape::Sphere || (index >= live && !beyondDoorway[index]))
+				continue;
 			const wormhole::WormholeShape shape = LibraryShape(pair);
 			WormholeTable *table = TableFor(resources, shape, EffectiveLensRadius(pair, shape), frame);
 			if (table && !table->Texture && !UploadTable(resources, *table, Live.Command)) table = nullptr;
@@ -904,11 +1308,18 @@ namespace engine::render {
 		if (remote && Input.Source != nullptr)
 			State->RecordPortalImports(Live.Command, *Input.Source, Input.TargetSlot);
 
+		// The water every cube and doorway below draws, uploaded here likewise.
+		PrepareWaterPictures();
+
 		// Cubes: one scene pass per stale cube, a viewport per face.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
-		const bool cullWorld =
-			worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+		// Bounded by the first picture that is drawn: a still doorway keeps its own.
+		auto cullWorld = [&, built = std::optional<bool>()]() mutable {
+			if (!built)
+				built = worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+			return *built;
+		};
 		// Riders are drawn once, by the main pass: never into a mouth's cube,
 		// where a body parked at the mouth centre would fill the whole capture.
 		static thread_local std::vector<uint8_t> riderFree;
@@ -967,45 +1378,186 @@ namespace engine::render {
 			return hasDoorway[index][mouth];
 		};
 		static thread_local std::vector<uint8_t> cubeFree;
-		static thread_local std::vector<CaptureBlendSlot> blendOrder;
-		// Draws the rows left in `blendOrder`, in that order.
-		const auto drawBlended =
-			[&](SDL_GPURenderPass *pass, const FrameUniforms &camera, const LightingUniforms &lighting) {
-				if (blendOrder.empty()) return;
-				const auto shadow = ShadowBindings();
-				State->BindPipeline(
-					pass,
-					State->HdrTransparentPipeline,
-					Impl::PipelineFamily::HdrTransparent,
-					State->ActiveFormats
-				);
-				for (size_t order = 0; order < blendOrder.size();) {
-					uint32_t count = 1;
-					while (order + count < blendOrder.size() &&
-						   blendOrder[order + count].Slot == blendOrder[order].Slot + count)
-						++count;
-					SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
-					Result.DrawCalls += State->DrawSlots(
+		// What `drawBlended` draws, and what all faces of a cube choose from.
+		static thread_local std::vector<CaptureBlendSlot> blendOrder, blends;
+		const auto colours = [&](const CaptureBlendSlot &slot) {
+			return EyeTint::Colours(*State, slot.Slot, slot.Source);
+		};
+		// Draws the particles, beams and trails as `eye` sees them in an open picture.
+		const auto drawFloating =
+			[&](SDL_GPURenderPass *pass, const glm::mat4 &viewProjection, const core::Vector3 &eye) {
+				// Quads turn to the picture's own right and up, which no clip plane moves.
+				const glm::mat4 rows = glm::transpose(viewProjection);
+				const glm::vec3 right = glm::normalize(glm::vec3(rows[0]));
+				const glm::vec3 up = glm::normalize(glm::vec3(rows[1]));
+				const core::CFrame frame =
+					core::CFrame::FromMatrix(eye, {right.x, right.y, right.z}, {up.x, up.y, up.z});
+				scene::Viewer seen = Input.VisibilityViewer;
+				seen.Position = eye;
+				if (Prepared.ParticleCount > 0)
+					Result.DrawCalls += State->DrawParticles(
 						Live.Command,
 						pass,
-						blendOrder[order].Slot,
-						count,
-						&lighting,
-						shadow.Texture,
-						shadow.Sampler,
-						nullptr,
-						State->SurfaceSampler,
-						0,
+						viewProjection,
+						frame,
+						seen,
 						Result.Triangles,
-						nullptr,
-						Impl::SlotSelection::All,
-						Impl::VisibilityPass::Secondary,
-						Prepared.Pipeline->Name
+						Result.ParticlesDrawn,
+						Result.Culled,
+						Prepared.SceneLights,
+						WorldColourTarget::Hdr
 					);
-					order += count;
-				}
+				if (Prepared.RibbonCount > 0)
+					Result.DrawCalls += State->DrawRibbons(
+						Live.Command,
+						pass,
+						viewProjection,
+						frame,
+						seen,
+						Input.RibbonRuns,
+						Input.Source->RibbonFaces,
+						Result.Triangles,
+						WorldColourTarget::Hdr
+					);
 			};
-		const float farPlane = std::max(Prepared.DrawCamera.FarPlane, 1.0f);
+		// Draws the world's signs into an open picture, those on top of all or the others, and leaves
+		// the pass ready for scene rows. `area` is what later draws are kept in.
+		const bool signs = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
+						   Input.GameInterfaceHook->AffectsScene();
+		struct SignPicture {
+			core::CFrame Camera;
+			SDL_Rect Whole;
+			SDL_Rect Area;
+			std::optional<InterfaceAround> Around;
+			std::function<bool(const core::Vector3 &, float)> Takes;
+			bool OnlySurfaces = false;
+			std::function<std::optional<BillboardImage>(const core::Vector3 &, float)> Images = {};
+		};
+		const auto drawSigns = [&](SDL_GPURenderPass *pass,
+								   const glm::mat4 &viewProjection,
+								   const SignPicture &picture,
+								   TargetFormats formats,
+								   bool onTop) {
+			Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
+				WorldInterfaceCapture{
+					Live.Command,
+					pass,
+					viewProjection,
+					picture.Camera,
+					core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z},
+					core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z},
+					uint32_t(picture.Whole.w),
+					uint32_t(picture.Whole.h),
+					uint32_t(picture.Whole.x),
+					uint32_t(picture.Whole.y),
+					formats,
+					picture.Around,
+					picture.Takes,
+					picture.OnlySurfaces,
+					picture.Images
+				},
+				onTop,
+				WorldColourTarget::Hdr
+			);
+			SDL_SetGPUScissor(pass, &picture.Area);
+			State->ActivePipeline = {};
+			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
+		};
+		const std::vector<core::Vector3> riderParts = signs ? RiderParts() : std::vector<core::Vector3>{};
+		// The parts of the bodies in the doorway of mouth `mouth`, over which signs go with them.
+		const auto doorwayParts = [&](size_t index, size_t mouth) {
+			std::vector<core::Vector3> parts;
+			const std::vector<uint8_t> &marked = doorway[index][mouth];
+			for (size_t slot = 0; slot < marked.size() && slot < State->SceneOrder.size(); ++slot)
+				if (const uint32_t row = State->SceneOrder[slot]; marked[slot] != 0 &&
+																  row < State->SceneInstances.size() &&
+																  State->SceneInstances[row].Rig != 0)
+					parts.push_back(State->SceneInstances[row].Frame.Position);
+			return parts;
+		};
+		// Draws the rows left in `blendOrder`, in that order, as `eye` sees them in an open picture
+		// of `size` pixels. None for one that lies over another, which has the sky. `shown` is how
+		// signs are seen in it, or null for a picture without them.
+		const auto drawBlended = [&](SDL_GPURenderPass *pass,
+									 const FrameUniforms &camera,
+									 const LightingUniforms &lighting,
+									 const glm::mat4 &viewProjection,
+									 const core::Vector3 &eye,
+									 const glm::uvec2 &size,
+									 const SignPicture *shown) {
+			if (!signs) shown = nullptr;
+			// A picture over another has these from the one below it.
+			const bool floating = size.x > 0 && (Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0);
+			if (blendOrder.empty() && !floating && shown == nullptr) return;
+			ENGINE_PROFILE_CAT("picture.blended", core::ProfileCategory::Portals);
+			// The lens puts the sky where a picture has nothing, and would know nothing of the
+			// glass, or of the particles and the signs, before it.
+			if (floating || (size.x > 0 && shown != nullptr) ||
+				(size.x > 0 && std::ranges::any_of(blendOrder, colours))) {
+				DrawCaptureSky(pass, environment, viewProjection, eye, size.x, size.y);
+				PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, State->ActiveFormats);
+			}
+			const TargetFormats formats = State->ActiveFormats;
+			if (shown != nullptr) drawSigns(pass, viewProjection, *shown, formats, false);
+			const auto shadow = ShadowBindings();
+			State->BindPipeline(
+				pass,
+				State->HdrTransparentPipeline,
+				Impl::PipelineFamily::HdrTransparent,
+				State->ActiveFormats
+			);
+			for (size_t order = 0; order < blendOrder.size();) {
+				uint32_t count = 1;
+				while (order + count < blendOrder.size() &&
+					   blendOrder[order + count].Slot == blendOrder[order].Slot + count &&
+					   !colours(blendOrder[order + count]))
+					++count;
+				TintBehind(pass, blendOrder[order], viewProjection, eye);
+				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
+				Result.DrawCalls += State->DrawSlots(
+					Live.Command,
+					pass,
+					blendOrder[order].Slot,
+					count,
+					&lighting,
+					shadow.Texture,
+					shadow.Sampler,
+					nullptr,
+					State->SurfaceSampler,
+					0,
+					Result.Triangles,
+					nullptr,
+					Impl::SlotSelection::All,
+					Impl::VisibilityPass::Secondary,
+					Prepared.Pipeline->Name
+				);
+				order += count;
+			}
+			if (floating) drawFloating(pass, viewProjection, eye);
+			if (shown != nullptr) drawSigns(pass, viewProjection, *shown, formats, true);
+		};
+		// Whether the billboards a pair shows are drawn from the eye and not in its cubes. An eye in
+		// its throat sees them in those.
+		const auto signsInBall = [&](size_t index) {
+			const scene::WormholeEyeState &throat = Prepared.CurrentLighting.WormholeEye;
+			return signs && index < live && tables[index] != nullptr &&
+				   Prepared.Matrices.Projection[3][3] == 0.0f &&
+				   !(throat.Inside && throat.Pair == plans[index].Pair);
+		};
+		// Where the cubes of a pair are to be seen from now.
+		const auto standsOf = [&](size_t index) -> std::array<glm::vec3, 2> {
+			const glm::mat4 &projection = Prepared.Matrices.Projection;
+			const bool parallelRays = projection[3][3] != 0.0f;
+			if (index >= live || tables[index] == nullptr || parallelRays) return {};
+			const scene::WormholeEyeState &throat = Prepared.CurrentLighting.WormholeEye;
+			return CubeStands(
+				{.Pair = &pairs[plans[index].Pair],
+				 .Table = &*tables[index]->Table,
+				 .Camera = Input.CameraFrame,
+				 .Half = {1.0f / std::abs(projection[0][0]), 1.0f / std::abs(projection[1][1])},
+				 .Throat = throat.Inside && throat.Pair == plans[index].Pair ? &throat : nullptr}
+			);
+		};
 		uint64_t capturedTexels = 0;
 		std::array<std::array<WormholeCube *, 2>, MAX_LIVE_WORMHOLE_PAIRS> cubes{};
 		std::array<WormholeCube *, MAX_LIVE_WORMHOLE_PAIRS * 2> captured{};
@@ -1018,6 +1570,7 @@ namespace engine::render {
 			if (pictured[index]) continue;
 			const WormholePairPlan &plan = plans[index];
 			const scene::WormholeState &pair = pairs[plan.Pair];
+			const std::array<glm::vec3, 2> stands = standsOf(index);
 			for (size_t mouth = 0; mouth < 2; ++mouth) {
 				const uint64_t entity = mouth == 0 ? pair.EntityA : pair.EntityB;
 				const core::CFrame &mouthFrame = mouth == 0 ? pair.FrameA : pair.FrameB;
@@ -1073,7 +1626,8 @@ namespace engine::render {
 							break;
 						}
 					}
-					cube->Frame = mouthFrame;
+					cube->Mouth = cube->Frame = mouthFrame;
+					cube->Stand = glm::vec3(0.0f);
 					cube->Captured = cube->Captured || landed == CUBE_FACES;
 					cube->HasDepth = false;
 					if (landed != 0) SDL_GenerateMipmapsForGPUTexture(Live.Command, cube->Colour);
@@ -1084,11 +1638,38 @@ namespace engine::render {
 					Count(RenderCounter::WormholeFarFaces, landed);
 					continue;
 				}
-				const bool moved = std::memcmp(&cube->Frame, &mouthFrame, sizeof(core::CFrame)) != 0;
-				const bool due = (frame + index) % plan.RefreshInterval == 0;
-				if (cube->Captured && !moved && !due) continue;
+				const bool lightOnly = (index >= live && !beyondDoorway[index]) || flat[index];
+				const bool whole = !cube->Captured || cube->LightOnly != lightOnly ||
+								   std::memcmp(&cube->Mouth, &mouthFrame, sizeof(core::CFrame)) != 0;
+				// The two mouths of a pair take turns, so that no frame draws both for nothing.
+				const uint64_t turn = frame + index + mouth * (plan.RefreshInterval / 2);
+				if (!whole && !lightOnly && turn % plan.RefreshInterval != 0) continue;
 				ENGINE_PROFILE_CAT("wormhole.cube", core::ProfileCategory::Portals);
-				cube->Frame = mouthFrame;
+				cube->Mouth = mouthFrame;
+				cube->LightOnly = lightOnly;
+				if (glm::distance(cube->Stand, stands[mouth]) > CUBE_STEP || stands[mouth] == glm::vec3(0.0f))
+					cube->Stand = stands[mouth];
+				cube->Frame = mouthFrame * core::CFrame({cube->Stand.x, cube->Stand.y, cube->Stand.z});
+				const core::CFrame &seenFrom = cube->Frame;
+				// The faces to draw, and where: into the strip, or one of them alone, which is
+				// then copied there, for a pass clears all it draws into.
+				const bool alone = lightOnly && !whole;
+				const size_t firstFace = alone ? size_t(frame + index + mouth * 3) % CUBE_FACES : 0;
+				const size_t faceCount = alone ? 1 : CUBE_FACES;
+				if (alone &&
+					!EnsureLayer(resources, resources.LightFace, cube->Face, cube->Face, State->DepthFormat))
+					return false;
+				SDL_GPUTexture *const colour = alone ? resources.LightFace.Colour : cube->Colour;
+				SDL_GPUTexture *const faceDepth = alone ? resources.LightFace.Depth : cube->Depth;
+				const uint32_t width = cube->Face * uint32_t(faceCount);
+				std::array<glm::mat4, CUBE_FACES> cameras;
+				for (size_t place = 0; place < faceCount; ++place)
+					cameras[place] =
+						CubeFaceViewProjection(seenFrom, CubeFace(firstFace + place), CUBE_NEAR, farPlane);
+				const uint64_t whose =
+					PictureOwner(CUBE_PASS, ContentHash().Add(entity).Add(alone ? firstFace + 1 : 0).Value());
+				const BorrowedSun sun(*State, FarSideSun, sunAbout(index, mouth));
+				const PictureFrom from(*State, Prepared.CurrentLighting, seenFrom.Position);
 				// Riders and this mouth's doorway rows are left out.
 				cubeFree = riderFree;
 				const bool doorwayRows = index < live && doorwayRowsOf(index, mouth);
@@ -1103,73 +1684,319 @@ namespace engine::render {
 						State->SceneOrder,
 						uint32_t(Prepared.SceneOpaque),
 						Prepared.SceneTransparent,
-						mouthFrame.Position,
-						blendOrder
+						seenFrom.Position,
+						blends
 					))
 					return false;
-				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) {
+				std::erase_if(blends, [&](const CaptureBlendSlot &slot) {
 					return (slot.Slot < cubeFree.size() && cubeFree[slot.Slot] == 0) ||
 						   (doorwayRows && doorway[index][mouth][slot.Slot] != 0);
 				});
+				// What the pictures cull and send belongs to them.
 				EnterNamedPass(CUBE_PASS);
-				const SDL_GPUViewport whole{0, 0, float(cube->Face * CUBE_FACES), float(cube->Face), 0, 1};
+				{
+					std::array<PartPictureLook, CUBE_FACES> looks;
+					for (size_t place = 0; place < faceCount; ++place)
+						looks[place] =
+							PartPictureLookOf(cameras[place], seenFrom.Position, 1.0f, cube->Face, cubeFree);
+					PreparePartPictures(std::span(looks).first(faceCount));
+				}
+				if (!Input.Source->Foliage.empty()) {
+					std::array<FoliageLook, CUBE_FACES> looks;
+					for (size_t place = 0; place < faceCount; ++place)
+						looks[place] =
+							FoliagePictureLook(cameras[place], seenFrom.Position, 1.0f, cube->Face);
+					PrepareFoliagePictures(whose, std::span(looks).first(faceCount));
+				}
+				if (Input.Source->Terrain != nullptr) {
+					std::array<TerrainLook, CUBE_FACES> looks;
+					for (size_t place = 0; place < faceCount; ++place)
+						looks[place] =
+							TerrainPictureLook(cameras[place], seenFrom.Position, 1.0f, cube->Face);
+					PrepareTerrainPictures(whose, std::span(looks).first(faceCount));
+				}
+				const SDL_GPUViewport all{0, 0, float(width), float(cube->Face), 0, 1};
 				// Alpha 0 where nothing was drawn: the lens shows the sky there.
 				const SDL_FColor clear{State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f};
 				SDL_GPURenderPass *pass = OpenScenePass(
-					cube->Colour,
-					cube->Depth,
+					colour,
+					faceDepth,
 					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
 					false,
-					&whole,
+					&all,
 					Prepared.SceneLights,
 					&clear,
 					WorldColourTarget::Hdr,
 					true
 				);
 				if (!pass) return false;
-				const LightingUniforms lighting = LightingAt(mouthFrame.Position, 0, 1);
-				for (size_t face = 0; face < CUBE_FACES; ++face) {
-					const glm::mat4 viewProjection =
-						CubeFaceViewProjection(mouthFrame, CubeFace(face), CUBE_NEAR, farPlane);
-					const SDL_GPUViewport viewportRect{
-						float(face * cube->Face), 0, float(cube->Face), float(cube->Face), 0, 1
+				const LightingUniforms lighting = LightingAt({.Position = seenFrom.Position}, 0, 1);
+				// A sign in the cube stands upright for who looks into the partner, or into this mouth
+				// when that is the one on screen. One over a body that is not in the cube is not either.
+				SignPicture sign;
+				sign.OnlySurfaces = signsInBall(index);
+				if (signs && !lightOnly) {
+					const bool through = plan.Mouths[1 - mouth].Visible;
+					const core::Vector3 up = Input.VisibilityCameraFrame.UpVector();
+					const glm::vec3 turned =
+						through
+							? glm::vec3(ThroughDoorway(pair, 1 - mouth) * glm::vec4(up.X, up.Y, up.Z, 0.0f))
+							: glm::vec3(up.X, up.Y, up.Z);
+					const core::CFrame &looked = through == (mouth == 0) ? pair.FrameB : pair.FrameA;
+					sign.Around = InterfaceAround{
+						.Up = {turned.x, turned.y, turned.z},
+						.Zoom = Prepared.Matrices.Projection[1][1],
+						.Before = (looked.Position - eye).Magnitude()
 					};
-					const SDL_Rect scissor{int(face * cube->Face), 0, int(cube->Face), int(cube->Face)};
+					if (doorwayRows || !riderParts.empty())
+						sign.Takes = [&riderParts,
+									  bodies = doorwayRows ? doorwayParts(index, mouth)
+														   : std::vector<core::Vector3>{}](
+										 const core::Vector3 &middle, float
+									 ) { return !SignOver(riderParts, middle) && !SignOver(bodies, middle); };
+				}
+				for (size_t place = 0; place < faceCount; ++place) {
+					const glm::mat4 &viewProjection = cameras[place];
+					const SDL_GPUViewport viewportRect{
+						float(place * cube->Face), 0, float(cube->Face), float(cube->Face), 0, 1
+					};
+					const SDL_Rect scissor{int(place * cube->Face), 0, int(cube->Face), int(cube->Face)};
 					SDL_SetGPUViewport(pass, &viewportRect);
 					SDL_SetGPUScissor(pass, &scissor);
-					const FrameUniforms faceFrame{viewProjection, Prepared.LightViewProjection, glm::mat4{1}};
+					const CaptureSight sight = CaptureSight::Of(viewProjection, cube->Face, cube->Face);
+					const auto faceFrame = FrameUniforms::OfScene(viewProjection, PictureSun());
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
-					if (cullWorld) {
-						CullCaptureSlots(
-							worldBounds, graph::Frustum::FromViewProjection(viewProjection), worldMask
-						);
+					if (cullWorld()) {
+						CullCaptureSlots(worldBounds, sight, worldMask);
 						for (size_t slot = 0; slot < cubeFree.size() && slot < worldMask.size(); ++slot)
 							worldMask[slot] &= cubeFree[slot];
-						State->SecondarySlotMask = worldMask;
-					} else if (!cubeFree.empty()) {
-						State->SecondarySlotMask = cubeFree;
+					} else {
+						worldMask = cubeFree;
 					}
+					HidePartPicture(place, worldMask);
+					State->SecondarySlotMask = worldMask;
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
-					if (blendOrder.empty()) continue;
-					drawBlended(pass, faceFrame, lighting);
-					// The next face's opaque draws bind their own pipelines.
-					State->ActivePipeline = {};
+					DrawTerrainPicture(pass, place, lighting, faceFrame, viewProjection);
+					DrawFoliagePicture(pass, place, lighting, faceFrame, viewProjection);
+					DrawPartPicture(pass, place, lighting, faceFrame, viewProjection);
+					const ForwardPicture picture{
+						.Rows =
+							{.Depth = {faceDepth, width, cube->Face, State->DepthFormat},
+							 .Area = scissor,
+							 .ViewProjection = viewProjection,
+							 .GroundLook = place},
+						.Colour = {colour, width, cube->Face, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+						.Viewer = {.Position = seenFrom.Position}
+					};
+					std::optional<PictureBefore> before;
+					if (!PaintCaptureDecals(picture, lighting, pass) ||
+						!KeepBeforeWater(picture, pass, before))
+						return false;
+					DrawWaterPicture(
+						pass,
+						faceFrame,
+						viewProjection,
+						lighting,
+						environment,
+						cube->Face,
+						place,
+						before ? &*before : nullptr
+					);
+					blendOrder = blends;
+					KeepSeen(State->SceneInstances, sight, blendOrder);
+					sign.Camera = WormholeCubeFaceFrame(seenFrom, uint8_t(firstFace + place));
+					sign.Whole = sign.Area = scissor;
+					drawBlended(
+						pass,
+						faceFrame,
+						lighting,
+						viewProjection,
+						seenFrom.Position,
+						glm::uvec2(cube->Face),
+						lightOnly ? nullptr : &sign
+					);
+					// The next face's opaque rows are drawn with what the pass was opened with.
+					if (place + 1 < faceCount)
+						PrimeScenePass(
+							pass, Prepared.SceneLights, WorldColourTarget::Hdr, State->ActiveFormats
+						);
 				}
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};
+				if (alone) {
+					SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(Live.Command);
+					if (copy == nullptr) return false;
+					SDL_GPUTextureLocation lit{}, to{};
+					lit.texture = colour;
+					to.texture = cube->Colour;
+					to.x = uint32_t(firstFace) * cube->Face;
+					SDL_CopyGPUTextureToTexture(copy, &lit, &to, cube->Face, cube->Face, 1, false);
+					SDL_EndGPUCopyPass(copy);
+				}
 				SDL_GenerateMipmapsForGPUTexture(Live.Command, cube->Colour);
 				cube->Captured = true;
 				cube->HasDepth = true;
-				capturedFaces[capturedCount] = (1u << CUBE_FACES) - 1;
-				captured[capturedCount++] = cube;
-				capturedTexels += uint64_t(cube->Face) * cube->Face * CUBE_FACES;
+				if (!lightOnly) {
+					capturedFaces[capturedCount] = (1u << CUBE_FACES) - 1;
+					captured[capturedCount++] = cube;
+				}
+				capturedTexels += uint64_t(cube->Face) * width;
 			}
 			cubes[index] = {
 				resources.Find(Input.TargetSlot, pair.EntityA), resources.Find(Input.TargetSlot, pair.EntityB)
 			};
 		}
 		Count(RenderCounter::WormholeCubeTexels, capturedTexels);
+
+		const auto standOf = [](const WormholeCube *cube) {
+			return cube != nullptr ? glm::vec4(cube->Stand, 0.0f) : glm::vec4(0.0f);
+		};
+		// Fills what `into` says of one mouth, looked at from `from`.
+		const auto aimLens = [&](WormholeUniforms &into,
+								 size_t planIndex,
+								 size_t mouth,
+								 const core::Vector3 &from) {
+			const scene::WormholeState &pair = pairs[plans[planIndex].Pair];
+			const wormhole::WormholeShape shape = LibraryShape(pair);
+			const bool sideB = mouth == 1;
+			FillShapeUniforms(into, shape, EffectiveLensRadius(pair, shape), sideB);
+			into.WorldToMouth = WorldToChart(sideB ? pair.FrameB : pair.FrameA, sideB, shape.Kind);
+			into.Texel.z = float(wormhole::ChartReflection(shape.Kind).X);
+			into.Mode.z = 2.0f;
+			into.Bounds = glm::vec4(into.Bounds.x, 0.0f, 0.0f, 0.0f);
+			into.EyeLens = glm::vec4(0.0f);
+			into.Table = glm::vec4(0.0f);
+			if (const WormholeTable *table = tables[planIndex]) {
+				const wormhole::LensProfile &profile = table->Table->Profile;
+				const glm::vec4 local = into.WorldToMouth * glm::vec4(from.X, from.Y, from.Z, 1.0f);
+				const EyeOnProfile eyeProfile = EyeProfile(
+					profile, shape, sideB ? wormhole::MouthSide::B : wormhole::MouthSide::A, glm::dvec3(local)
+				);
+				into.Mode.z = 1.0f;
+				into.Bounds.y = float(wormhole::ProfilePoint(profile, profile.FlatLength).X);
+				into.Bounds.z = float(profile.FlatLength);
+				into.Bounds.w = float(profile.WaistRadius);
+				into.EyeLens = glm::vec4(
+					eyeProfile.L, eyeProfile.Radius, eyeProfile.Along, eyeProfile.Inside ? 1.0f : 0.0f
+				);
+				into.Table =
+					glm::vec4(float(table->Table->LengthSamples), float(table->Table->AngleSamples), 0, 0);
+			}
+			into.OwnToWorld = CubeToWorld(pair, mouth);
+			into.OtherToWorld = CubeToWorld(pair, 1 - mouth);
+			const WormholeCube *own = cubes[planIndex][mouth];
+			const WormholeCube *other = cubes[planIndex][1 - mouth];
+			into.OwnStand = standOf(own);
+			into.OtherStand = standOf(other);
+			into.Parallax = glm::vec4(
+				own && own->HasDepth ? 1.0f : 0.0f,
+				other && other->HasDepth ? 1.0f : 0.0f,
+				CUBE_NEAR,
+				farPlane
+			);
+		};
+		// Sampler 2, 3, 4, 6 and 7 of one mouth: both its cubes, their depth and its table.
+		using LensImages = std::array<SDL_GPUTextureSamplerBinding, 10>;
+		const auto showCubes = [&](LensImages &images, size_t planIndex, size_t mouth) {
+			const WormholeCube *own = cubes[planIndex][mouth];
+			const WormholeCube *other = cubes[planIndex][1 - mouth];
+			const WormholeTable *table = tables[planIndex];
+			SDL_GPUTexture *const none = State->FallbackTexture;
+			images[2].texture = own ? own->Colour : none;
+			images[3].texture = other ? other->Colour : none;
+			images[4].texture = table ? table->Texture : none;
+			images[6].texture = own && own->HasDepth ? own->Depth : none;
+			images[7].texture = other && other->HasDepth ? other->Depth : none;
+		};
+		const bool parallax = !test_support::WormholeParallaxOff.Armed();
+		const auto lensImages = [&](SDL_GPUTexture *scene, SDL_GPUTexture *distance) {
+			SDL_GPUTexture *const none = State->FallbackTexture;
+			return LensImages{
+				SDL_GPUTextureSamplerBinding{scene, State->SurfaceSampler},
+				SDL_GPUTextureSamplerBinding{distance, resources.Nearest},
+				SDL_GPUTextureSamplerBinding{none, State->SurfaceSampler},
+				SDL_GPUTextureSamplerBinding{none, State->SurfaceSampler},
+				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
+				SDL_GPUTextureSamplerBinding{
+					environment.IsValid() ? environment.Texture : none, State->SurfaceSampler
+				},
+				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
+				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
+				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
+				SDL_GPUTextureSamplerBinding{none, resources.Nearest},
+			};
+		};
+		// Draws the balls that stand in `pictures`, all of them parts of `target`, far to near. Between
+		// passes. `copy` makes the image of `target` to read meanwhile, and is not asked without a ball.
+		// `itself` is the cube that `target` is, if one: its own mouth is not in it.
+		const auto drawBalls = [&](SDL_GPUTexture *target,
+								   SDL_GPUTexture *distance,
+								   std::span<const BallPicture> pictures,
+								   const WormholeCube *itself,
+								   const auto &copy) {
+			std::vector<BallDraw> balls;
+			for (size_t picture = 0; picture < pictures.size(); ++picture)
+				for (size_t plan = 0; plan < planned; ++plan) {
+					if (tables[plan] == nullptr) continue;
+					const scene::WormholeState &pair = pairs[plans[plan].Pair];
+					for (size_t side = 0; side < 2; ++side) {
+						if (itself && itself->Entity == (side == 0 ? pair.EntityA : pair.EntityB)) continue;
+						auto ball = BallIn(pictures[picture], pair, side);
+						// Two mouths whose lenses overlap would show each other without end.
+						if (!ball || (itself && ball->Distance < 1.0f)) continue;
+						ball->Picture = picture;
+						ball->Plan = plan;
+						balls.push_back(*ball);
+					}
+				}
+			if (balls.empty()) return true;
+			std::ranges::sort(balls, std::greater{}, &BallDraw::Distance);
+			SDL_GPUTexture *const before = copy();
+			if (!before) return false;
+			SDL_GPUColorTargetInfo over{};
+			over.texture = target;
+			over.load_op = SDL_GPU_LOADOP_LOAD;
+			over.store_op = SDL_GPU_STOREOP_STORE;
+			SDL_GPURenderPass *into = SDL_BeginGPURenderPass(Live.Command, &over, 1, nullptr);
+			if (!into) return false;
+			State->Graphics.Bind(
+				into, State->WormholePipeline, PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT)
+			);
+			LensImages images = lensImages(before, distance);
+			for (const BallDraw &ball : balls) {
+				const BallPicture &picture = pictures[ball.Picture];
+				const PixelRect &all = picture.Viewport;
+				WormholeUniforms lensed;
+				lensed.InverseViewProjection = PassUnclip::OfScene(picture.Clipped);
+				lensed.Eye = glm::vec4(picture.Eye, 1.0f);
+				lensed.CameraDepth = glm::vec4(picture.Forward, -glm::dot(picture.Forward, picture.Eye));
+				lensed.Lens = glm::vec4(LensMiddle(picture.Clipped), 0.0f, 0.0f);
+				lensed.Texel = glm::vec4(1.0f / float(all.Width), 1.0f / float(all.Height), 0.0f, 0.0f);
+				lensed.Sky = glm::vec4(environment.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+				lensed.Ambient = glm::vec4(
+					WORMHOLE_AMBIENT_GAIN,
+					WORMHOLE_AMBIENT_REACH,
+					picture.Kind,
+					parallax ? WORMHOLE_PARALLAX_REACH : 0.0f
+				);
+				aimLens(lensed, ball.Plan, ball.Mouth, {picture.Eye.x, picture.Eye.y, picture.Eye.z});
+				showCubes(images, ball.Plan, ball.Mouth);
+				for (const size_t cube : {size_t(2), size_t(3)})
+					if (images[cube].texture == target) images[cube].texture = before;
+				const SDL_GPUViewport viewport{
+					float(all.X), float(all.Y), float(all.Width), float(all.Height), 0, 1
+				};
+				SDL_SetGPUViewport(into, &viewport);
+				SDL_SetGPUScissor(into, &ball.Pixels);
+				SDL_BindGPUFragmentSamplers(into, 0, images.data(), uint32_t(images.size()));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &lensed, sizeof(lensed));
+				SDL_DrawGPUPrimitives(into, 3, 1, 0, 0);
+			}
+			SDL_EndGPURenderPass(into);
+			State->ActivePipeline = {};
+			return true;
+		};
 
 		// Every planned mouth's light, for the cubes captured this frame, once
 		// every cube is in, and for what flat doorways show.
@@ -1185,6 +2012,7 @@ namespace engine::render {
 				for (size_t mouth = 0; mouth < 2; ++mouth)
 					lights[lightCount++] = {
 						mouth == 0 ? pair.EntityA : pair.EntityB,
+						plans[index].Pair,
 						mouth == 0 ? pair.FrameA : pair.FrameB,
 						shape,
 						lens,
@@ -1207,7 +2035,47 @@ namespace engine::render {
 					))
 					return false;
 		}
+		// Then the balls beside each, or an eye in a throat sees them only from the frame on in which
+		// it is out. They stay out of the mips, which are light.
+		for (size_t index = 0; index < capturedCount; ++index) {
+			WormholeCube &cube = *captured[index];
+			if (cube.LightOnly || !cube.HasDepth || exitOutput || stepOutput) continue;
+			EnterNamedPass(CUBE_PASS);
+			const core::Vector3 &from = cube.Frame.Position;
+			const auto side = int32_t(cube.Face);
+			std::array<BallPicture, CUBE_FACES> faces;
+			for (size_t face = 0; face < CUBE_FACES; ++face) {
+				const PixelRect pixels{int32_t(face) * side, 0, side, side};
+				const glm::mat4 camera =
+					CubeFaceViewProjection(cube.Frame, CubeFace(face), CUBE_NEAR, farPlane);
+				faces[face] = {
+					.ViewProjection = camera,
+					.Clipped = camera,
+					.Eye = {from.X, from.Y, from.Z},
+					.Forward = glm::mat3_cast(cube.Frame.Rotation()) * FaceBasis(CubeFace(face)).Forward,
+					.Viewport = pixels,
+					.Shown = pixels,
+					.Kind = float(face + 1),
+				};
+			}
+			if (!drawBalls(cube.Colour, cube.Depth, faces, &cube, [&] {
+					return CopyCube(Live.Command, resources, cube);
+				}))
+				return false;
+		}
 
+		// The eye's own throat, when it is a rider: that pair draws once, full
+		// screen, marching from the eye's surface point.
+		const scene::WormholeEyeState &eyeState = Prepared.CurrentLighting.WormholeEye;
+		// A flat doorway is a hole from inside its throat as well.
+		const bool eyeRiding = eyeState.Inside && eyeState.Pair < pairCount && [&] {
+			for (size_t index = 0; index < live; ++index)
+				if (plans[index].Pair == eyeState.Pair) return !flat[index];
+			return true;
+		}();
+
+		const bool ridesBall = eyeRiding && !exitOutput && !stepOutput &&
+							   pairs[eyeState.Pair].Shape == scene::WormholeShape::Sphere;
 		// Farthest mouth first, so a nearer mouth's draw lands on top.
 		std::array<MouthDraw, MAX_LIVE_WORMHOLE_PAIRS * 2> draws{};
 		size_t drawCount = 0;
@@ -1219,14 +2087,16 @@ namespace engine::render {
 				const core::CFrame &placed = mouth == 0 ? pair.FrameA : pair.FrameB;
 				// A stand-in is a place in another world: nothing opens there here.
 				if (pictured[index] && pair.RemoteSide == mouth) continue;
+				// The mouth the eye is riding out of is drawn for itself.
+				if (ridesBall && plans[index].Pair == eyeState.Pair && footprint.EyeInside) continue;
 				if (footprint.Visible && StandsPast(lookedOut, placed.Position))
 					draws[drawCount++] = {&plans[index], mouth, footprint.Distance};
 			}
 		}
 		std::sort(
-			draws.begin(), draws.begin() + drawCount, [](const MouthDraw &left, const MouthDraw &right) {
-				return left.Distance > right.Distance;
-			}
+			draws.begin(),
+			draws.begin() + std::min(drawCount, draws.size()),
+			[](const MouthDraw &left, const MouthDraw &right) { return left.Distance > right.Distance; }
 		);
 
 		// The bodies beside each drawn mouth's partner, from the eye through
@@ -1247,7 +2117,11 @@ namespace engine::render {
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
 			const glm::vec4 beyond = ThroughDoorway(pair, draw.Mouth) * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
-			EnterNamedPass(CUBE_PASS);
+			const BorrowedSun sun(*State, FarSideSun, sunAbout(planIndex, partner));
+			EnterNamedPass(FAR_PASS);
+			const PictureFrom from(
+				*State, Prepared.CurrentLighting, (partner == 0 ? pair.FrameA : pair.FrameB).Position
+			);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
 			SDL_GPURenderPass *pass = OpenScenePass(
@@ -1262,14 +2136,11 @@ namespace engine::render {
 				false
 			);
 			if (!pass) return false;
-			const FrameUniforms through{
-				Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner),
-				Prepared.LightViewProjection,
-				glm::mat4{1}
-			};
+			const glm::mat4 view = Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner);
+			const auto through = FrameUniforms::OfScene(view, PictureSun());
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 			const std::vector<uint8_t> &marked = doorway[planIndex][partner];
-			const LightingUniforms lighting = LightingAt({beyond.x, beyond.y, beyond.z}, 0, 1);
+			const LightingUniforms lighting = LightingAt({.Position = {beyond.x, beyond.y, beyond.z}}, 0, 1);
 			State->SecondarySlotMask = marked;
 			DrawWorldInto(pass, lighting, 0);
 			State->SecondarySlotMask = {};
@@ -1300,16 +2171,96 @@ namespace engine::render {
 					glm::length(glm::vec3(row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z));
 				return eyeSide * glm::dot(centre - partnerCentre, partnerAxis) > radius;
 			});
-			drawBlended(pass, through, lighting);
+			KeepSeen(State->SceneInstances, CaptureSight::Of(view, output.Width, output.Height), blendOrder);
+			SignPicture sign;
+			const core::CFrame &looked = draw.Mouth == 0 ? pair.FrameA : pair.FrameB;
+			sign.Camera =
+				(partner == 0 ? pair.FrameA : pair.FrameB) * (looked.Inverse() * Input.VisibilityCameraFrame);
+			sign.Whole = sign.Area = {0, 0, int(output.Width), int(output.Height)};
+			if (signs)
+				sign.Takes = [bodies = doorwayParts(planIndex, partner)](const core::Vector3 &middle, float) {
+					return SignOver(bodies, middle);
+				};
+			drawBlended(pass, through, lighting, view, {beyond.x, beyond.y, beyond.z}, glm::uvec2(0), &sign);
 			SDL_EndGPURenderPass(pass);
 			State->ActivePipeline = {};
 			bodyLayers[index] = layer.Colour;
+		}
+
+		// The billboards seen through each drawn ball, where the lens puts them.
+		std::array<bool, MAX_LIVE_WORMHOLE_PAIRS * 2> signLayers{};
+		for (size_t index = 0; index < drawCount; ++index) {
+			const MouthDraw &draw = draws[index];
+			const size_t planIndex = size_t(draw.Plan - plans.data());
+			if (!signsInBall(planIndex)) continue;
+			ENGINE_PROFILE_CAT("wormhole.signs", core::ProfileCategory::Portals);
+			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
+			const BallLook look = LookIntoBall(
+				pair,
+				draw.Mouth,
+				*tables[planIndex]->Table,
+				eye,
+				float(output.Height) * 0.5f * Prepared.Matrices.Projection[1][1]
+			);
+			const PixelRect &lens = draw.Plan->Mouths[draw.Mouth].Rect;
+			SignPicture sign{
+				Input.VisibilityCameraFrame,
+				{0, 0, int(output.Width), int(output.Height)},
+				{lens.X, lens.Y, lens.Width, lens.Height},
+				InterfaceAround{
+					.Up = Input.VisibilityCameraFrame.UpVector(), .Zoom = Prepared.Matrices.Projection[1][1]
+				},
+				{}
+			};
+			// The far side's own balls are in the cube without their depth, so those before a sign there
+			// are looked for here.
+			std::vector<MouthInWay> beside = MouthsInWay(pairs);
+			std::erase_if(beside, [&](const MouthInWay &mouth) {
+				return !mouth.Ball || (mouth.Pair == draw.Plan->Pair && mouth.Side != draw.Mouth);
+			});
+			const core::Vector3 &far = (draw.Mouth == 0 ? pair.FrameB : pair.FrameA).Position;
+			bool any = false;
+			sign.Images = [&](const core::Vector3 &at, float reach) -> std::optional<BillboardImage> {
+				if (SignOver(riderParts, at)) return std::nullopt;
+				if (std::ranges::any_of(beside, [&](const MouthInWay &ball) {
+						return HiddenByBall(ball, far, at).value_or(false);
+					}))
+					return std::nullopt;
+				const std::optional<BillboardImage> image = SignThroughBall(look, at, reach);
+				any |= image.has_value();
+				return image;
+			};
+			WormholeLayer &layer = resources.Bodies[index];
+			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
+			EnterNamedPass(FAR_PASS);
+			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
+			const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
+			SDL_GPURenderPass *pass = OpenScenePass(
+				layer.Colour,
+				layer.Depth,
+				PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
+				true,
+				&whole,
+				Prepared.SceneLights,
+				&clear,
+				WorldColourTarget::Hdr,
+				true
+			);
+			if (!pass) return false;
+			const TargetFormats formats = State->ActiveFormats;
+			for (const bool onTop : {false, true})
+				drawSigns(pass, Prepared.Matrices.ViewProjection, sign, formats, onTop);
+			SDL_EndGPURenderPass(pass);
+			State->ActivePipeline = {};
+			bodyLayers[index] = layer.Colour;
+			signLayers[index] = any;
 		}
 
 		WormholeUniforms uniforms;
 		uniforms.InverseViewProjection = Prepared.LensPassData.InverseViewProjection;
 		uniforms.Eye = Prepared.LensPassData.Eye;
 		uniforms.CameraDepth = Prepared.LensPassData.CameraDepth;
+		uniforms.Lens = glm::vec4(LensMiddle(Prepared.OutputMatrices.ViewProjection), 0.0f, 0.0f);
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : (stepOutput ? 2.0f : 0.0f));
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
 		static_assert(std::tuple_size_v<decltype(State->WormholeRiderSpheres)> == MAX_WORMHOLE_RIDER_SPHERES);
@@ -1317,37 +2268,51 @@ namespace engine::render {
 		for (size_t index = 0; index < sphereCount; ++index)
 			uniforms.Riders[index] = State->WormholeRiderSpheres[index];
 		uniforms.RiderCount = glm::vec4(float(sphereCount), 0.0f, 0.0f, 0.0f);
-		// The eye's own throat, when it is a rider: that pair draws once, full
-		// screen, marching from the eye's surface point.
-		const scene::WormholeEyeState &eyeState = Prepared.CurrentLighting.WormholeEye;
-		// A flat doorway is a hole from inside its throat as well.
-		const bool eyeRiding = eyeState.Inside && eyeState.Pair < pairCount && [&] {
-			for (size_t index = 0; index < live; ++index)
-				if (plans[index].Pair == eyeState.Pair) return !flat[index];
-			return true;
-		}();
-
 		// Draws the world past a flat doorway's partner into `layer`, from the
 		// eye, over the opening's pixels: everything beyond the partner's
 		// plane, far blended rows first, lit by the mouths. Then, over it, the
 		// limbs of a character on its way out that are still behind the plane.
-		const auto drawFarWorld = [&](size_t planIndex, size_t mouth, const DoorwayView &view) {
+		//
+		// Where rays saw that world `rays` draws what they found, which takes its place. They go
+		// by those limbs and by what floats there, so those are drawn over it. `drawn` is false
+		// when there are none, and the layer holds nothing.
+		const auto drawFarWorld = [&](size_t planIndex,
+									  size_t mouth,
+									  const DoorwayView &view,
+									  const std::function<void(SDL_GPURenderPass *)> &rays,
+									  bool &drawn) {
 			ENGINE_PROFILE_CAT("wormhole.far-world", core::ProfileCategory::Portals);
 			WormholeLayer &layer = resources.FarWorld;
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
+			const BorrowedSun sun(*State, FarSideSun, sunAbout(planIndex, 1 - mouth));
+			EnterNamedPass(FAR_PASS);
+			const scene::WormholeState &joined = pairs[plans[planIndex].Pair];
+			const PictureFrom from(
+				*State, Prepared.CurrentLighting, (mouth == 0 ? joined.FrameB : joined.FrameA).Position
+			);
+			const uint64_t whose =
+				PictureOwner(core::Name("wormholes.far"), mouth == 0 ? joined.EntityB : joined.EntityA);
 			static thread_local std::vector<uint8_t> trailing;
 			const bool partnerRows = doorwayRowsOf(planIndex, 1 - mouth);
 			trailing = doorway[planIndex][1 - mouth];
 			const bool trails =
 				partnerRows &&
 				KeepTrailingLimbs(State->SceneInstances, State->SceneOrder, view.Plane, trailing) != 0;
+			// Rays go by signs as they do by particles.
+			const InterfaceSight signSight{view.Clipped, view.Camera, output.Height};
+			const bool floating = Prepared.ParticleCount > 0 || Prepared.RibbonCount > 0 ||
+								  (rays && signs && Input.GameInterfaceHook->WorldContent(&signSight) != 0);
+			drawn = !rays || trails || floating;
+			if (!drawn) return true;
 
-			graph::Frustum frustum = graph::Frustum::FromViewProjection(view.Opening);
-			frustum.Planes[graph::Frustum::Near] = {
+			// What is small is so in the whole picture, of which the opening is a part.
+			CaptureSight sight = CaptureSight::Of(view.ViewProjection, output.Width, output.Height);
+			sight.Frustum = graph::Frustum::FromViewProjection(view.Opening);
+			sight.Frustum.Planes[graph::Frustum::Near] = {
 				.Normal = {view.Plane.x, view.Plane.y, view.Plane.z}, .Distance = view.Plane.w
 			};
-			if (cullWorld)
-				CullCaptureSlots(worldBounds, frustum, worldMask);
+			if (cullWorld())
+				CullCaptureSlots(worldBounds, sight, worldMask);
 			else
 				worldMask.assign(Prepared.SceneReflected, 1);
 			if (trails)
@@ -1355,13 +2320,21 @@ namespace engine::render {
 					if (trailing[slot] != 0) worldMask[slot] = 0;
 
 			const core::Vector3 beyond{view.Eye.x, view.Eye.y, view.Eye.z};
-			const LightingUniforms lighting = LightingAt(beyond, 0, 1);
+			const LightingUniforms lighting = LightingAt({.Position = beyond}, 0, 1);
 			const SDL_GPUViewport whole{0, 0, float(output.Width), float(output.Height), 0, 1};
 			const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
-			// One pass over the layer: the opaque slots in `mask`, then the
-			// blended rows `blends` keeps, far to near.
+			SignPicture sign;
+			sign.Camera = view.Camera;
+			sign.Whole = {0, 0, int(output.Width), int(output.Height)};
+			sign.Area = opening;
+			if (!riderParts.empty())
+				sign.Takes = [&](const core::Vector3 &middle, float) {
+					return !SignOver(riderParts, middle);
+				};
+			// One pass over the layer: the opaque slots in `mask`, which loses those
+			// an impostor stands for, then the blended rows `blends` keeps, far to near.
 			const auto draw = [&](const glm::mat4 &viewProjection,
-								  std::span<const uint8_t> mask,
+								  std::vector<uint8_t> &mask,
 								  bool over,
 								  const auto &blends) {
 				if (!OrderCaptureTransparency(
@@ -1376,26 +2349,92 @@ namespace engine::render {
 				std::erase_if(blendOrder, [&](const CaptureBlendSlot &slot) { return !blends(slot); });
 				// Alpha 0 where nothing is drawn: the sky shows there.
 				const SDL_FColor clear{0.0f, 0.0f, 0.0f, 0.0f};
-				SDL_GPURenderPass *pass = OpenScenePass(
-					layer.Colour,
-					layer.Depth,
-					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
-					false,
-					&whole,
-					Prepared.SceneLights,
-					&clear,
-					WorldColourTarget::Hdr,
-					!over,
-					over
-				);
+				if (!over) {
+					const PartPictureLook look = PartPictureLookOf(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height, mask
+					);
+					PreparePartPictures(std::span(&look, 1));
+					HidePartPicture(0, mask);
+				}
+				if (!over && !Input.Source->Foliage.empty()) {
+					const FoliageLook look = FoliagePictureLook(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height
+					);
+					PrepareFoliagePictures(whose, std::span(&look, 1));
+				}
+				if (!over && Input.Source->Terrain != nullptr) {
+					const TerrainLook look = TerrainPictureLook(
+						viewProjection, beyond, Prepared.Matrices.Projection[1][1], output.Height
+					);
+					PrepareTerrainPictures(whose, std::span(&look, 1));
+				}
+				const auto camera = FrameUniforms::OfScene(viewProjection, PictureSun());
+				const auto open = [&](bool keepColour, bool keepDepth) {
+					SDL_GPURenderPass *const opened = OpenScenePass(
+						layer.Colour,
+						layer.Depth,
+						PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
+						false,
+						&whole,
+						Prepared.SceneLights,
+						&clear,
+						WorldColourTarget::Hdr,
+						!over,
+						keepColour,
+						keepDepth
+					);
+					if (!opened) return opened;
+					SDL_SetGPUScissor(opened, &opening);
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
+					return opened;
+				};
+				SDL_GPURenderPass *pass = open(over, false);
 				if (!pass) return false;
-				SDL_SetGPUScissor(pass, &opening);
-				const FrameUniforms camera{viewProjection, Prepared.LightViewProjection, glm::mat4{1}};
-				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
 				State->SecondarySlotMask = mask;
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
-				drawBlended(pass, camera, lighting);
+				if (!over) {
+					DrawTerrainPicture(pass, 0, lighting, camera, viewProjection);
+					DrawFoliagePicture(pass, 0, lighting, camera, viewProjection);
+					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
+					// Water mirrors what stands before it, as it does once the eye is through.
+					PictureBefore before;
+					const bool mirrors = MirrorsInWaterPicture(viewProjection, beyond);
+					if (mirrors) {
+						SDL_EndGPURenderPass(pass);
+						if (!KeepUnlit(Live.Command, resources, layer, view.Rect) || !KeepPixels(
+																						 Live.Command,
+																						 resources,
+																						 layer,
+																						 view.Rect,
+																						 layer.Depth,
+																						 State->DepthFormat,
+																						 layer.Stood
+																					 ))
+							return false;
+						const glm::vec2 layerSize(layer.Width, layer.Height), low(view.Rect.X, view.Rect.Y);
+						before = {
+							layer.Unlit,
+							layer.Stood,
+							{(low + 0.5f) / layerSize,
+							 (low + glm::vec2(view.Rect.Width, view.Rect.Height) - 0.5f) / layerSize}
+						};
+						pass = open(true, true);
+						if (!pass) return false;
+					}
+					DrawWaterPicture(
+						pass,
+						camera,
+						viewProjection,
+						lighting,
+						environment,
+						output.Height,
+						0,
+						mirrors ? &before : nullptr
+					);
+				}
+				const glm::uvec2 size = over ? glm::uvec2(0) : glm::uvec2(output.Width, output.Height);
+				drawBlended(pass, camera, lighting, viewProjection, beyond, size, over ? nullptr : &sign);
 				SDL_EndGPURenderPass(pass);
 				State->ActivePipeline = {};
 				return true;
@@ -1403,22 +2442,58 @@ namespace engine::render {
 			const auto trailsIn = [&](const CaptureBlendSlot &slot) {
 				return trails && slot.Slot < trailing.size() && trailing[slot.Slot] != 0;
 			};
-			if (!draw(view.Clipped, worldMask, false, [&](const CaptureBlendSlot &slot) {
-					const scene::DrawInstance &row = State->SceneInstances[slot.Source];
-					return !trailsIn(slot) &&
-						   frustum.Intersects(row.Frame.Position, row.HalfExtent.Magnitude());
+			// What floats there needs the depth of what stands there.
+			if ((!rays || floating) &&
+				!draw(view.Clipped, worldMask, false, [&](const CaptureBlendSlot &slot) {
+					return !trailsIn(slot) && sight.Sees(State->SceneInstances[slot.Source]);
 				}))
 				return false;
-			if (lightCount != 0 && !LightFarWorld(
-									   Live.Command,
-									   State->Graphics,
-									   State->WormholeAmbientPipeline,
-									   resources,
-									   State->SurfaceSampler,
-									   layer,
-									   view,
-									   std::span<const MouthLight>(lights.data(), lightCount)
-								   ))
+			if (rays) {
+				SDL_GPUColorTargetInfo over{};
+				over.texture = layer.Colour;
+				over.load_op = floating ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+				over.store_op = SDL_GPU_STOREOP_STORE;
+				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &over, 1, nullptr);
+				if (!pass) return false;
+				SDL_SetGPUViewport(pass, &whole);
+				rays(pass);
+				SDL_EndGPURenderPass(pass);
+				State->ActivePipeline = {};
+			}
+			if (rays && floating) {
+				SDL_GPURenderPass *pass = OpenScenePass(
+					layer.Colour,
+					layer.Depth,
+					PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, State->DepthFormat),
+					false,
+					&whole,
+					Prepared.SceneLights,
+					nullptr,
+					WorldColourTarget::Hdr,
+					false,
+					true,
+					true
+				);
+				if (!pass) return false;
+				SDL_SetGPUScissor(pass, &opening);
+				const TargetFormats formats = State->ActiveFormats;
+				if (signs) drawSigns(pass, view.Clipped, sign, formats, false);
+				drawFloating(pass, view.Clipped, beyond);
+				if (signs) drawSigns(pass, view.Clipped, sign, formats, true);
+				SDL_EndGPURenderPass(pass);
+				State->ActivePipeline = {};
+			}
+			if (!rays && lightCount != 0 &&
+				!LightFarWorld(
+					Live.Command,
+					State->Graphics,
+					State->WormholeAmbientPipeline,
+					resources,
+					State->SurfaceSampler,
+					layer,
+					view,
+					std::span<const MouthLight>(lights.data(), lightCount)
+				))
 				return false;
 			return !trails || draw(view.ViewProjection, trailing, true, trailsIn);
 		};
@@ -1438,21 +2513,17 @@ namespace engine::render {
 		const SDL_Rect whole{0, 0, int(output.Width), int(output.Height)};
 		SDL_SetGPUScissor(pass, &whole);
 		SDL_GPUTexture *fallback = State->FallbackTexture;
-		std::array bindings{
-			SDL_GPUTextureSamplerBinding{input.Texture, State->SurfaceSampler},
-			SDL_GPUTextureSamplerBinding{depth.Texture, resources.Nearest},
-			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
-			SDL_GPUTextureSamplerBinding{fallback, State->SurfaceSampler},
-			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
-			SDL_GPUTextureSamplerBinding{
-				environment.IsValid() ? environment.Texture : fallback, State->SurfaceSampler
-			},
-			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
-			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
-			SDL_GPUTextureSamplerBinding{fallback, resources.Nearest},
-		};
+		// Rays that lit this picture know of glass before a mouth, which the depth leaves out,
+		// and have brought the light that mouths let through.
+		const bool traced = Live.LightTraced && Prepared.Temporal != nullptr;
+		SDL_GPUTexture *const nearest = traced && Prepared.Temporal->GlassDepth != nullptr
+											? Prepared.Temporal->GlassDepth
+											: depth.Texture;
+		const uint32_t doorsLit = traced ? Prepared.Temporal->DoorsLit : 0;
+		const auto doorways = traced ? Prepared.Temporal->Doorways : TemporalView::TracedDoorways{};
+		const auto seen = [&](SDL_GPUTexture *image) { return image != nullptr ? image : fallback; };
+		LensImages bindings = lensImages(input.Texture, nearest);
 		uniforms.Sky = glm::vec4(environment.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
-		const bool parallax = !test_support::WormholeParallaxOff.Armed();
 		uniforms.Ambient = glm::vec4(
 			WORMHOLE_AMBIENT_GAIN, WORMHOLE_AMBIENT_REACH, 0.0f, parallax ? WORMHOLE_PARALLAX_REACH : 0.0f
 		);
@@ -1488,6 +2559,8 @@ namespace engine::render {
 				key.Mode.w = 3.0f;
 				std::fill(std::begin(key.Riders), std::end(key.Riders), glm::vec4(0.0f));
 				key.RiderCount = glm::vec4(0.0f);
+				// Nor does it read a cube.
+				key.OwnStand = key.OtherStand = glm::vec4(0.0f);
 				const bool kept = exits->Reusable && exits->GridWidth == gridWidth &&
 								  exits->GridHeight == gridHeight &&
 								  SDL_RectsEqual(&exits->Texels, &texels) &&
@@ -1539,7 +2612,97 @@ namespace engine::render {
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 			return true;
 		};
+		// Closes the pass, and lets the draws after it read what is drawn by now in the lit frame's
+		// place: an eye inside a ball sees the other mouths and their light where it sees the frame.
+		const auto readDrawn = [&] {
+			SDL_EndGPURenderPass(pass);
+			WormholeLayer &layer = resources.Drawn;
+			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
+			SDL_GPUBlitInfo blit{};
+			blit.source.texture = output.Texture;
+			blit.source.w = blit.destination.w = output.Width;
+			blit.source.h = blit.destination.h = output.Height;
+			blit.destination.texture = layer.Colour;
+			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+			blit.filter = SDL_GPU_FILTER_NEAREST;
+			SDL_BlitGPUTexture(Live.Command, &blit);
+			bindings[0].texture = layer.Colour;
+			colour.load_op = SDL_GPU_LOADOP_LOAD;
+			colour.cycle = false;
+			pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+			if (!pass) return false;
+			State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
+			SDL_SetGPUViewport(pass, &viewportRect);
+			return true;
+		};
+		// Draws the signs that wait for a mouth and come before the place `end` among the mouths, and
+		// were not drawn yet. Between passes.
+		size_t signsDrawn = 0;
+		const auto signsWait = [&](size_t end) {
+			const std::vector<uint8_t> &places = Live.SignsAtMouths->Waiting;
+			return std::ranges::count(std::span(places).subspan(signsDrawn, end - signsDrawn), uint8_t(1)) !=
+				   0;
+		};
+		const auto drawWaiting = [&](size_t end) {
+			if (end <= signsDrawn || !signsWait(end)) return true;
+			EnterNamedPass(context.Name);
+			colour.load_op = SDL_GPU_LOADOP_LOAD;
+			colour.cycle = false;
+			const Impl::NamedTexture &sceneDepth =
+				Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+			SDL_GPUDepthStencilTargetInfo hidden = Live.DepthTarget;
+			hidden.load_op = SDL_GPU_LOADOP_LOAD;
+			hidden.store_op = SDL_GPU_STOREOP_STORE;
+			hidden.cycle = false;
+			SDL_GPUTextureFormat depthFormat = Live.DepthFormat;
+			// The scene's depth is made in steps of size and may be of a smaller scene than this picture,
+			// and what a pass draws into has to be of one size.
+			if (sceneDepth.Width != output.Width || sceneDepth.Height != output.Height ||
+				Prepared.SceneWidth != output.Width || Prepared.SceneHeight != output.Height) {
+				if (!State->EnsureDepthFit(State->DepthFormat) ||
+					!EnsureLayer(
+						resources, resources.FarWorld, output.Width, output.Height, State->DepthFormat
+					))
+					return false;
+				const SDL_GPUTextureSamplerBinding scene{sceneDepth.Texture, resources.Nearest};
+				hidden.texture = resources.FarWorld.Depth;
+				hidden.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				SDL_GPURenderPass *fit = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &hidden);
+				if (!fit) return false;
+				State->Graphics.Bind(fit, State->DepthFitPipeline, PackDepthFormat(State->DepthFormat));
+				SDL_SetGPUViewport(fit, &viewportRect);
+				SDL_BindGPUFragmentSamplers(fit, 0, &scene, 1);
+				const glm::vec4 step(
+					float(Prepared.SceneWidth) / float(output.Width),
+					float(Prepared.SceneHeight) / float(output.Height),
+					0.0f,
+					0.0f
+				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &step, sizeof(step));
+				SDL_DrawGPUPrimitives(fit, 3, 1, 0, 0);
+				SDL_EndGPURenderPass(fit);
+				hidden.load_op = SDL_GPU_LOADOP_LOAD;
+				depthFormat = State->DepthFormat;
+			}
+			SDL_GPURenderPass *over = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &hidden);
+			if (!over) return false;
+			SDL_SetGPUViewport(over, &viewportRect);
+			SignPicture sign{
+				Input.VisibilityCameraFrame, whole, whole, {}, [&](const core::Vector3 &middle, float reach) {
+					const std::optional<size_t> place = placeOfSign(middle, reach);
+					return place && *place >= signsDrawn && *place < end;
+				}
+			};
+			const TargetFormats formats = PackTargetFormats(output.Format, depthFormat);
+			for (const bool onTop : {false, true})
+				drawSigns(over, Prepared.Matrices.ViewProjection, sign, formats, onTop);
+			SDL_EndGPURenderPass(over);
+			State->ActivePipeline = {};
+			signsDrawn = end;
+			return true;
+		};
 		uint64_t lensPixels = 0;
+		const auto eyeIn = [](const MouthDraw &draw) { return draw.Plan->Mouths[draw.Mouth].EyeInside; };
 		// The lens spheres (xyz world centre, w radius) of the sphere mouths
 		// drawn from `first` on into Covers: each writes its whole lens, so a
 		// draw before it skips those pixels. A marched mouth or a flat doorway
@@ -1549,6 +2712,9 @@ namespace engine::render {
 			for (size_t other = first; other < drawCount; ++other) {
 				const scene::WormholeState &otherPair = pairs[draws[other].Plan->Pair];
 				if (otherPair.Shape != scene::WormholeShape::Sphere) continue;
+				// One the eye is in reads the frame with the mouths drawn before it. Of two such, the nearest
+				// is all there is.
+				if (eyeIn(draws[other]) && !eyeIn(draws[first - 1])) continue;
 				const double radius = EffectiveLensRadius(otherPair, LibraryShape(otherPair));
 				const core::Vector3 &centre =
 					(draws[other].Mouth == 1 ? otherPair.FrameB : otherPair.FrameA).Position;
@@ -1557,13 +2723,13 @@ namespace engine::render {
 			uniforms.CoverCount = glm::vec4(float(covers), 0.0f, 0.0f, 0.0f);
 		};
 		// With the eye in a throat its full-screen draw covers every other
-		// mouth, so only that draw runs.
-		if (eyeRiding) drawCount = 0;
+		// mouth. Out of a ball it reads the frame with them, out of another shape only that draw runs.
+		if (eyeRiding && !ridesBall) drawCount = 0;
 		// Every mouth's light on the scene, before any mouth is drawn over it: a
 		// mouth then replaces the pixels it shows the far world on and leaves the
 		// lit scene at the others, so no edge shows where one mouth's reach or
 		// bounds end on ground another lights.
-		if (drawCount != 0 && lightCount != 0 && !exitOutput && !stepOutput) {
+		if ((drawCount != 0 || ridesBall) && lightCount != 0 && !exitOutput && !stepOutput) {
 			const PixelRect all{0, 0, int32_t(output.Width), int32_t(output.Height)};
 			const LitPicture picture{
 				.ViewProjection = Prepared.Matrices.ViewProjection,
@@ -1582,7 +2748,7 @@ namespace engine::render {
 				State->SurfaceSampler,
 				picture,
 				std::span<const MouthLight>(lights.data(), lightCount),
-				[](const MouthLight &) { return true; }
+				[&](const MouthLight &light) { return (doorsLit >> light.Pair & 1u) == 0; }
 			);
 			State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 		}
@@ -1590,51 +2756,28 @@ namespace engine::render {
 			const MouthDraw &draw = draws[index];
 			const size_t planIndex = size_t(draw.Plan - plans.data());
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
-			const wormhole::WormholeShape shape = LibraryShape(pair);
-			const double lens = EffectiveLensRadius(pair, shape);
-			const bool sideB = draw.Mouth == 1;
-			const core::CFrame &mouthFrame = sideB ? pair.FrameB : pair.FrameA;
-			FillShapeUniforms(uniforms, shape, lens, sideB);
-			uniforms.WorldToMouth = WorldToChart(mouthFrame, sideB, shape.Kind);
-			uniforms.Texel.z = float(wormhole::ChartReflection(shape.Kind).X);
-			uniforms.Mode.z = 2.0f;
-			uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
-			uniforms.EyeLens = glm::vec4(0.0f);
-			uniforms.Table = glm::vec4(0.0f);
-			const WormholeTable *table = tables[planIndex];
-			if (table) {
-				const wormhole::LensProfile &profile = table->Table->Profile;
-				const glm::vec4 local = uniforms.WorldToMouth * glm::vec4(eye.X, eye.Y, eye.Z, 1.0f);
-				const EyeOnProfile eyeProfile = EyeProfile(
-					profile, shape, sideB ? wormhole::MouthSide::B : wormhole::MouthSide::A, glm::dvec3(local)
-				);
-				uniforms.Mode.z = 1.0f;
-				uniforms.Bounds.y = float(wormhole::ProfilePoint(profile, profile.FlatLength).X);
-				uniforms.Bounds.z = float(profile.FlatLength);
-				uniforms.Bounds.w = float(profile.WaistRadius);
-				uniforms.EyeLens = glm::vec4(
-					eyeProfile.L, eyeProfile.Radius, eyeProfile.Along, eyeProfile.Inside ? 1.0f : 0.0f
-				);
-				uniforms.Table =
-					glm::vec4(float(table->Table->LengthSamples), float(table->Table->AngleSamples), 0, 0);
+			if (waiting) {
+				const std::vector<MouthInWay> &order = Live.SignsAtMouths->Mouths;
+				const auto here = std::ranges::find_if(order, [&](const MouthInWay &mouth) {
+					return mouth.Pair == draw.Plan->Pair && mouth.Side == draw.Mouth;
+				});
+				const size_t end = here == order.end() ? 0 : size_t(here - order.begin()) + 1;
+				if (end > signsDrawn && signsWait(end)) {
+					SDL_EndGPURenderPass(pass);
+					if (!drawWaiting(end)) return false;
+					pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+					if (!pass) return false;
+					State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
+					SDL_SetGPUViewport(pass, &viewportRect);
+				}
 			}
-			uniforms.OwnToWorld = CubeToWorld(pair, draw.Mouth);
-			uniforms.OtherToWorld = CubeToWorld(pair, 1 - draw.Mouth);
-			const WormholeCube *own = cubes[planIndex][draw.Mouth];
-			const WormholeCube *other = cubes[planIndex][1 - draw.Mouth];
-			bindings[2].texture = own ? own->Colour : fallback;
-			bindings[3].texture = other ? other->Colour : fallback;
-			bindings[4].texture = table ? table->Texture : fallback;
-			bindings[6].texture = own && own->HasDepth ? own->Depth : fallback;
-			bindings[7].texture = other && other->HasDepth ? other->Depth : fallback;
+			const bool sideB = draw.Mouth == 1;
+			const WormholeTable *table = tables[planIndex];
+			aimLens(uniforms, planIndex, draw.Mouth, eye);
+			showCubes(bindings, planIndex, draw.Mouth);
 			bindings[8].texture = bodyLayers[index] ? bodyLayers[index] : fallback;
-			uniforms.RiderCount.y = bodyLayers[index] ? 1.0f : 0.0f;
-			uniforms.Parallax = glm::vec4(
-				own && own->HasDepth ? 1.0f : 0.0f,
-				other && other->HasDepth ? 1.0f : 0.0f,
-				CUBE_NEAR,
-				farPlane
-			);
+			bindings[9].texture = signLayers[index] ? resources.Bodies[index].Depth : fallback;
+			uniforms.RiderCount.y = signLayers[index] ? 2.0f : (bodyLayers[index] ? 1.0f : 0.0f);
 			const PixelRect &lensRect = draw.Plan->Mouths[draw.Mouth].Rect;
 			const SDL_Rect lensScissor{lensRect.X, lensRect.Y, lensRect.Width, lensRect.Height};
 			// The sphere mouths drawn after this one replace what their lenses cover.
@@ -1649,6 +2792,27 @@ namespace engine::render {
 					output.Height
 				);
 				if (view.Rect.Width <= 0) continue;
+				// Draws the opening into a picture of the view's size.
+				const auto drawOpening = [&](SDL_GPURenderPass *into,
+											 SDL_GPUTextureFormat format,
+											 SDL_GPUTexture *shown,
+											 SDL_GPUSampler *sampler) {
+					const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
+					SDL_SetGPUScissor(into, &opening);
+					State->Graphics.Bind(into, State->WormholeDoorwayPipeline, PackTargetFormats(format));
+					const std::array images{
+						bindings[1],
+						SDL_GPUTextureSamplerBinding{shown, sampler},
+						bindings[5],
+						SDL_GPUTextureSamplerBinding{seen(doorways.Light), resources.Nearest},
+						SDL_GPUTextureSamplerBinding{seen(doorways.Guide), resources.Nearest},
+						SDL_GPUTextureSamplerBinding{seen(doorways.Plain), resources.Nearest},
+						SDL_GPUTextureSamplerBinding{seen(doorways.Moments), resources.Nearest},
+					};
+					SDL_BindGPUFragmentSamplers(into, 0, images.data(), uint32_t(images.size()));
+					SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
+					SDL_DrawGPUPrimitives(into, 3, 1, 0, 0);
+				};
 				// Looking into another world: its picture, or a closed door. The
 				// stand-in looks back into this one, which is here to draw.
 				SDL_GPUTexture *farWorld = nullptr;
@@ -1670,38 +2834,59 @@ namespace engine::render {
 						uniforms.PictureFromWorld = picture->FromWorld;
 					}
 				} else {
+					// Rays that lit the picture went through this doorway too, and what they saw has
+					// all the light there is, not only what falls on things straight.
+					const bool rays = doorways.Scale != 0 && (doorways.Pairs >> draw.Plan->Pair & 1u) != 0;
+					if (rays) {
+						const glm::vec4 &fog = Prepared.Uniforms.Fog;
+						uniforms.Picture.x = 4.0f;
+						uniforms.PictureRect =
+							glm::vec4(float(doorways.Scale), Input.Source->SeenFrom().Back, fog.x, fog.y);
+						uniforms.TracedFog = Prepared.Uniforms.FogColour;
+					}
+					const auto lay = [&](SDL_GPURenderPass *over) {
+						drawOpening(over, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, fallback, farSampler);
+					};
+					bool drawn = false;
 					// The output pass closes around the layer's, as for an exit pass.
 					SDL_EndGPURenderPass(pass);
-					EnterNamedPass(CUBE_PASS);
-					if (!drawFarWorld(planIndex, draw.Mouth, view)) return false;
+					if (!drawFarWorld(
+							planIndex,
+							draw.Mouth,
+							view,
+							rays ? std::function<void(SDL_GPURenderPass *)>(lay) : nullptr,
+							drawn
+						))
+						return false;
+					// Rays have seen the balls themselves.
+					if (drawn && !rays) {
+						WormholeLayer &layer = resources.FarWorld;
+						const BallPicture beyond = PictureOf(view, output.Width, output.Height);
+						const auto copy = [&]() -> SDL_GPUTexture * {
+							return KeepUnlit(Live.Command, resources, layer, view.Rect) ? layer.Unlit
+																						: nullptr;
+						};
+						if (!drawBalls(layer.Colour, layer.Depth, std::span(&beyond, 1), nullptr, copy))
+							return false;
+					}
 					EnterNamedPass(context.Name);
 					colour.load_op = SDL_GPU_LOADOP_LOAD;
 					colour.cycle = false;
 					pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 					if (!pass) return false;
 					SDL_SetGPUViewport(pass, &viewportRect);
-					farWorld = resources.FarWorld.Colour;
+					farWorld = drawn ? resources.FarWorld.Colour : fallback;
 					farSampler = resources.Nearest;
+					if (drawn) uniforms.Picture.x = 0.0f;
 				}
-				const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
-				SDL_SetGPUScissor(pass, &opening);
-				State->Graphics.Bind(pass, State->WormholeDoorwayPipeline, PackTargetFormats(output.Format));
-				const std::array doorwayBindings{
-					bindings[1],
-					SDL_GPUTextureSamplerBinding{farWorld, farSampler},
-					bindings[5],
-				};
-				SDL_BindGPUFragmentSamplers(
-					pass, 0, doorwayBindings.data(), uint32_t(doorwayBindings.size())
-				);
-				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
-				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-				uniforms.Picture = glm::vec4(0.0f);
+				drawOpening(pass, output.Format, farWorld, farSampler);
+				uniforms.Picture = uniforms.TracedFog = glm::vec4(0.0f);
 				State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 				lensPixels += uint64_t(view.Rect.Width) * uint64_t(view.Rect.Height);
 				continue;
 			}
 			if (table) {
+				if (eyeIn(draw) && !readDrawn()) return false;
 				SDL_SetGPUScissor(pass, &lensScissor);
 				SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), uint32_t(bindings.size()));
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
@@ -1711,6 +2896,7 @@ namespace engine::render {
 			}
 			lensPixels += uint64_t(lensRect.Width) * uint64_t(lensRect.Height);
 		}
+		if (ridesBall && !readDrawn()) return false;
 		if (eyeRiding) {
 			for (size_t planIndex = 0; planIndex < live; ++planIndex) {
 				if (plans[planIndex].Pair != eyeState.Pair) continue;
@@ -1719,7 +2905,7 @@ namespace engine::render {
 				FillShapeUniforms(uniforms, shape, EffectiveLensRadius(pair, shape), false);
 				uniforms.Mode.z = 3.0f;
 				uniforms.RiderCount.y = 0.0f;
-				bindings[8].texture = fallback;
+				bindings[8].texture = bindings[9].texture = fallback;
 				uniforms.CoverCount = glm::vec4(0.0f);
 				uniforms.Bounds = glm::vec4(uniforms.Bounds.x, 0.0f, 0.0f, 0.0f);
 				uniforms.EyeState = glm::vec4(
@@ -1745,6 +2931,8 @@ namespace engine::render {
 				uniforms.OtherToWorld = CubeToWorld(pair, 1);
 				const WormholeCube *cubeA = cubes[planIndex][0];
 				const WormholeCube *cubeB = cubes[planIndex][1];
+				uniforms.OwnStand = standOf(cubeA);
+				uniforms.OtherStand = standOf(cubeB);
 				bindings[2].texture = cubeA ? cubeA->Colour : fallback;
 				bindings[3].texture = cubeB ? cubeB->Colour : fallback;
 				bindings[4].texture = fallback;
@@ -1762,11 +2950,18 @@ namespace engine::render {
 			}
 		}
 		SDL_EndGPURenderPass(pass);
-		Result.DrawCalls += 1 + drawCount;
+		if (!drawWaiting(waiting ? Live.SignsAtMouths->Mouths.size() + 1 : 0)) return false;
+		Result.DrawCalls += static_cast<uint32_t>(1 + drawCount);
 
 		Count(RenderCounter::WormholeMouths, drawCount);
 		Count(RenderCounter::WormholeLensPixels, lensPixels);
 		StageHistoryWrites(context, Live.Command);
+		// An atlas that only a mouth or a doorway wants was asked for after the impostors'
+		// own node, and has to be worked on in the frame that asks. It works once a frame.
+		if (State->Impostors != nullptr && GraphEnabled(core::Name("impostors"))) {
+			State->Impostors->Step(*State, Live.Command);
+			State->ActivePipeline = {};
+		}
 		return true;
 	}
 }

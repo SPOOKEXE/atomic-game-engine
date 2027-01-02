@@ -175,6 +175,61 @@ namespace engine::angview {
 		return bounds;
 	}
 
+	std::vector<core::Vector2> ArrangeByDepth(
+		std::span<const ang::NodeInstance> nodes,
+		std::span<const ang::Link> links,
+		float column,
+		const std::function<float(const ang::NodeInstance &)> &height
+	) {
+		constexpr float GAP = 32.0f;
+		std::unordered_map<std::string_view, size_t> at;
+		for (size_t index = 0; index < nodes.size(); index++)
+			at.emplace(nodes[index].Id, index);
+		std::vector<std::vector<size_t>> feeds(nodes.size());
+		for (const ang::Link &link : links)
+			feeds[at.at(link.ToNode)].push_back(at.at(link.FromNode));
+
+		// Links have no cycle, so this settles within one pass per column.
+		std::vector<size_t> depth(nodes.size(), 0);
+		for (bool moved = true; moved;) {
+			moved = false;
+			for (size_t index = 0; index < nodes.size(); index++)
+				for (const size_t source : feeds[index])
+					if (depth[index] <= depth[source]) {
+						depth[index] = depth[source] + 1;
+						moved = true;
+					}
+		}
+
+		std::vector<std::vector<size_t>> columns;
+		for (size_t index = 0; index < nodes.size(); index++) {
+			if (columns.size() <= depth[index]) columns.resize(depth[index] + 1);
+			columns[depth[index]].push_back(index);
+		}
+		std::vector<core::Vector2> positions(nodes.size());
+		std::vector<float> middle(nodes.size(), 0.0f);
+		for (size_t x = 0; x < columns.size(); x++) {
+			std::vector<std::pair<float, size_t>> order;
+			for (const size_t index : columns[x]) {
+				float wanted = 0.0f;
+				for (const size_t source : feeds[index])
+					wanted += middle[source] / static_cast<float>(feeds[index].size());
+				order.push_back({wanted, index});
+			}
+			std::stable_sort(order.begin(), order.end(), [](const auto &left, const auto &right) {
+				return left.first < right.first;
+			});
+			float y = 0.0f;
+			for (const auto &[wanted, index] : order) {
+				const float tall = height(nodes[index]);
+				positions[index] = {static_cast<float>(x) * column, y};
+				middle[index] = y + tall * 0.5f;
+				y += tall + GAP;
+			}
+		}
+		return positions;
+	}
+
 	WireCurve CurveBetween(core::Vector2 from, core::Vector2 to, float scale) {
 		// Handles reach out horizontally so a wire leaves an output rightwards and
 		// enters an input from the left, even when the input is behind the output.

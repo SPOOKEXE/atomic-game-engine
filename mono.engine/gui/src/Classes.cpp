@@ -241,10 +241,9 @@ namespace engine::gui {
 				const int32_t count = *static_cast<const int32_t *>(value);
 				if (count < 0 || count > static_cast<int32_t>(LabelLocalizationArguments::MAXIMUM_ARGUMENTS))
 					return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Count = static_cast<uint8_t>(count);
-				return true;
+				return ecs::WriteField<&LabelLocalizationArguments::Count>(
+					store, instance, static_cast<uint8_t>(count)
+				);
 			};
 			return property;
 		}
@@ -264,10 +263,12 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].Name = *static_cast<const core::Name *>(value);
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].Name = *static_cast<const core::Name *>(value);
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -289,10 +290,12 @@ namespace engine::gui {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 				const auto &string = *static_cast<const std::string *>(value);
 				if (string.size() > LabelLocalizationArguments::MAXIMUM_STRING_BYTES) return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].String = string;
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].String = string;
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -314,10 +317,12 @@ namespace engine::gui {
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
 				const double number = *static_cast<const double *>(value);
 				if (!std::isfinite(number)) return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].Number = number;
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].Number = number;
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -337,10 +342,12 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].UnixSeconds = *static_cast<const int64_t *>(value);
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].UnixSeconds = *static_cast<const int64_t *>(value);
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -369,10 +376,12 @@ namespace engine::gui {
 					) ||
 					ordinal >= 3)
 					return false;
-				auto *arguments = store.GetMutable<LabelLocalizationArguments>(instance);
-				if (arguments == nullptr) return false;
-				arguments->Values[Index].Type = static_cast<LocalizedArgumentType>(ordinal);
-				return true;
+				return ecs::EditComponent<LabelLocalizationArguments>(
+					store, instance, [&](LabelLocalizationArguments &arguments) {
+						arguments.Values[Index].Type = static_cast<LocalizedArgumentType>(ordinal);
+						return true;
+					}
+				);
 			};
 			return property;
 		}
@@ -436,11 +445,11 @@ namespace engine::gui {
 					return false;
 				}
 
-				Component *component = store.GetMutable<Component>(instance);
-				if (component == nullptr) {
-					return false;
-				}
-				component->*Member = static_cast<Value>(ordinal + EnumOrigin<Value>());
+				const auto wanted = static_cast<Value>(ordinal + EnumOrigin<Value>());
+				const Component *held = store.Get<Component>(instance);
+				if (held == nullptr) return false;
+				if (held->*Member == wanted) return true;
+				store.GetMutableImmediate<Component>(instance)->*Member = wanted;
 				return true;
 			};
 
@@ -510,13 +519,16 @@ namespace engine::gui {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				StyleDirect *direct = store.GetMutable<StyleDirect>(instance);
-				if (component == nullptr || direct == nullptr) {
-					return false;
-				}
-				component->*Member = *static_cast<const Value *>(value);
-				direct->Set(Direct);
+				// Scripts set the same value again in each frame, and a write that counts can
+				// have the interface compiled again. One that changes nothing is no write.
+				const Component *held = store.Get<Component>(instance);
+				const StyleDirect *marks = store.Get<StyleDirect>(instance);
+				if (held == nullptr || marks == nullptr) return false;
+				const Value &wanted = *static_cast<const Value *>(value);
+				const bool marked = marks->Has(Direct);
+				if (!(held->*Member == wanted))
+					store.GetMutableImmediate<Component>(instance)->*Member = wanted;
+				if (!marked) store.GetMutableImmediate<StyleDirect>(instance)->Set(Direct);
 				return true;
 			};
 			return property;
@@ -722,6 +734,7 @@ namespace engine::gui {
 			PropertyDescriptor property = DerivedField<&VideoPlayback::TimePosition>("TimePosition");
 			property.Writable = true;
 			property.Writes = property.Reads;
+			property.CountsRepeats = true;
 
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 				const double seconds = *static_cast<const double *>(value);
@@ -759,7 +772,7 @@ namespace engine::gui {
 				const LocalizationScope *held = store.Get<LocalizationScope>(instance);
 				LocalizationScope scope = held != nullptr ? *held : LocalizationScope{};
 				scope.*Member = *static_cast<const Value *>(value);
-				store.Set(instance, scope);
+				ecs::WriteComponent(store, instance, scope);
 				return true;
 			};
 			if constexpr (std::is_same_v<Value, ecs::Entity>) {
@@ -2208,14 +2221,14 @@ namespace engine::gui {
 				return true;
 			};
 			ignoreInset.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
-				auto *layer = store.GetMutable<Layer>(subject);
-				if (layer == nullptr) return false;
-				const bool ignore = *static_cast<const bool *>(value);
-				if (!ignore)
-					layer->SafeInsets = ScreenInsets::CoreUISafeInsets;
-				else if (layer->SafeInsets == ScreenInsets::CoreUISafeInsets)
-					layer->SafeInsets = ScreenInsets::DeviceSafeInsets;
-				return true;
+				return ecs::EditComponent<Layer>(store, subject, [&](Layer &layer) {
+					const bool ignore = *static_cast<const bool *>(value);
+					if (!ignore)
+						layer.SafeInsets = ScreenInsets::CoreUISafeInsets;
+					else if (layer.SafeInsets == ScreenInsets::CoreUISafeInsets)
+						layer.SafeInsets = ScreenInsets::DeviceSafeInsets;
+					return true;
+				});
 			};
 			Classes::Computed(screenGui, ignoreInset);
 

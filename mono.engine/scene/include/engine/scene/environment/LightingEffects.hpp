@@ -19,7 +19,8 @@ namespace engine::scene {
 		// HDR brightness above which pixels contribute to bloom.
 		float Threshold = 1.0f;
 
-		// Sampling offset for the spread, in display pixels.
+		// How far the light spreads, in display pixels. About three quarters of it is the
+		// spread's standard deviation.
 		float Radius = 6.0f;
 
 		// Apply this row; first provider wins even when disabled.
@@ -102,7 +103,39 @@ namespace engine::scene {
 		uint8_t Reserved[3] = {};
 	};
 
-	// Linear distance fade. A missing or disabled instance uses the far no-fog range.
+	// Curtains of aurora drawn per pixel behind the clouds in the sky pass. Like the stars they
+	// give no light to the world and never reach reflections.
+	struct AuroraEffect {
+		// HDR intensity of the brightest curtains.
+		float Brightness = 1.0f;
+
+		// How much of the sky has curtains, from zero to one.
+		float Cover = 0.6f;
+
+		// How fast they drift and flicker; zero holds them still.
+		float Speed = 1.0f;
+
+		// The light of the lower edge.
+		core::Color3 Color{0.1f, 1.0f, 0.42f};
+
+		// The light of the top, which only the strong parts reach.
+		core::Color3 CrownColor{0.55f, 0.12f, 0.9f};
+
+		// Selects the layout of the curtains.
+		uint32_t Seed = 1;
+
+		// Apply this row; first provider wins even when disabled.
+		bool Enabled = true;
+
+		// Reserved padding; keep these bytes zero.
+		uint8_t Reserved[3] = {};
+	};
+
+	// The clearest haze a `FogEffect` may have, in metres.
+	inline constexpr float MAXIMUM_HAZE_DISTANCE = 100000000.0f;
+
+	// Distance fade: a line from `Start` to `End`, or haze over `HazeDistance`. A missing or
+	// disabled instance uses the far no-fog range.
 	struct FogEffect {
 		// Fog tint applied at the far end of the fade.
 		core::Color3 Color{0.0f, 0.0f, 0.0f};
@@ -112,6 +145,10 @@ namespace engine::scene {
 
 		// Camera distance where fog reaches full strength, in world units.
 		float End = 100000.0f;
+
+		// Above zero, haze in place of that line: past `Start` its share is
+		// 1 - exp(-metres / HazeDistance), and `End` plays no part.
+		float HazeDistance = 0.0f;
 
 		// Apply this row; first provider wins even when disabled.
 		bool Enabled = true;

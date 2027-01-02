@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstring>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 namespace engine::render {
 	static_assert(std::is_standard_layout_v<scene::DrawInstance>);
@@ -19,6 +21,7 @@ namespace engine::render {
 		mix(key.Source);
 		mix(key.Variant);
 		mix(key.Fallback);
+		mix(key.Cuts);
 		return hash;
 	}
 
@@ -32,6 +35,7 @@ namespace engine::render {
 		StagedByMesh.clear();
 		Frame++;
 		SeenLive = 0;
+		AllSeen = false;
 		if (Frame == 0) {
 			for (Entry &entry : Entries) {
 				entry.Seen = 0;
@@ -59,6 +63,7 @@ namespace engine::render {
 		StagedByMesh.clear();
 		Frame++;
 		SeenLive = 0;
+		AllSeen = false;
 		if (Frame == 0) {
 			for (Entry &entry : Entries) {
 				entry.Seen = 0;
@@ -126,6 +131,7 @@ namespace engine::render {
 			   entry.ObjectLabel == source.ObjectLabel && entry.SemanticLabel == source.SemanticLabel &&
 			   entry.PartLabel == source.PartLabel && entry.Alpha == source.Alpha &&
 			   entry.Resample == source.Resample && entry.Effect == source.Effect &&
+			   entry.Reveal == source.Reveal &&
 			   std::memcmp(&entry.MeshCentre, &mesh.Centre, sizeof(core::Vector3)) == 0 &&
 			   std::memcmp(&entry.MeshExtent, &mesh.Extent, sizeof(core::Vector3)) == 0;
 	}
@@ -138,6 +144,32 @@ namespace engine::render {
 
 	void InstanceResidency::Touch(uint32_t slot) {
 		MarkSeen(Entries[slot]);
+	}
+
+	void InstanceResidency::TouchAll(std::span<const uint32_t> slots, bool alone, uint64_t &covered) {
+		if (covered == Membership) {
+			AllSeen = true;
+			return;
+		}
+		for (const uint32_t slot : slots)
+			MarkSeen(Entries[slot]);
+		covered = alone && !AllSeen && SeenLive == Live ? Membership : 0;
+	}
+
+	void InstanceResidency::TouchAllBut(std::span<const uint32_t> left, uint64_t &covered) {
+		if (left.empty()) {
+			AllSeen = true;
+			covered = Membership;
+			return;
+		}
+		// Another view saw every row, those of `left` as well.
+		if (std::exchange(AllSeen, true)) {
+			covered = 0;
+			return;
+		}
+		Left.assign(left.begin(), left.end());
+		// Who else covered everything until now also named what goes.
+		covered = Membership = NextGeneration();
 	}
 
 	uint32_t InstanceResidency::Upsert(
@@ -164,16 +196,19 @@ namespace engine::render {
 			slot = static_cast<uint32_t>(Entries.size());
 			Entries.emplace_back();
 			Packed.emplace_back();
+			Writes.emplace_back();
 		}
 
 		Entry &entry = Entries[slot];
 		entry.Key = key;
 		Packed[slot] = row;
+		Writes[slot] = std::max(Writes[slot] + 1, 1u);
 		entry.Occupied = true;
 		MarkSeen(entry);
 		RecordSource(entry, source, mesh);
 		Slots.emplace(key, slot);
 		Live++;
+		Membership = NextGeneration();
 		FullRowsDirty = true;
 		MarkDirty(slot);
 		return slot;
@@ -218,6 +253,7 @@ namespace engine::render {
 					? RowChange::Full
 					: RowChange::Prefix;
 			Packed[slot] = row;
+			Writes[slot] = std::max(Writes[slot] + 1, 1u);
 		}
 		RecordSource(Entries[slot], source, mesh);
 		return change;
@@ -246,6 +282,7 @@ namespace engine::render {
 			entry.Alpha = source->Alpha;
 			entry.Resample = source->Resample;
 			entry.Effect = source->Effect;
+			entry.Reveal = source->Reveal;
 			entry.MeshCentre = mesh->Centre;
 			entry.MeshExtent = mesh->Extent;
 		}
@@ -309,32 +346,51 @@ namespace engine::render {
 		ReleaseUnseen();
 	}
 
+	void InstanceResidency::Release(uint32_t slot) {
+		Entry &entry = Entries[slot];
+		Slots.erase(entry.Key);
+		entry.Occupied = false;
+		entry.Dirty = false;
+		Free.push_back(slot);
+		Live--;
+		Released.push_back(slot);
+	}
+
 	void InstanceResidency::ReleaseUnseen() {
 		// Every live entry was seen this frame, so there is nothing to release
 		// and the tail and dirty list are already compact.
-		if (SeenLive == Live) return;
+		if (AllSeen ? Left.empty() : SeenLive == Live) return;
+		Released.clear();
+		bool kept = false;
+		for (const uint32_t slot : Left) {
+			if (slot >= Entries.size() || !Entries[slot].Occupied) continue;
+			if (Entries[slot].Seen == Frame)
+				kept = true;
+			else
+				Release(slot);
+		}
+		// Whoever let go of it does not cover everything as long as another view shows it.
+		if (kept) Membership = NextGeneration();
+		Left.clear();
 		// Exactly `Live - SeenLive` entries are unseen, so the scan stops once
 		// they are all released. From the back, where recent churn usually sits.
-		uint32_t unseen = Live - SeenLive;
-		bool released = false;
+		uint32_t unseen = AllSeen ? 0 : Live - SeenLive;
+		if (unseen > 0) Membership = NextGeneration();
 		for (uint32_t slot = static_cast<uint32_t>(Entries.size()); slot-- > 0 && unseen > 0;) {
 			Entry &entry = Entries[slot];
 			if (!entry.Occupied || entry.Seen == Frame) {
 				continue;
 			}
-			Slots.erase(entry.Key);
-			entry.Occupied = false;
-			entry.Dirty = false;
-			Free.push_back(slot);
-			Live--;
+			Release(slot);
 			unseen--;
-			released = true;
 		}
-		if (released) CurrentGeneration = NextGeneration();
+		FormerGeneration = CurrentGeneration;
+		if (!Released.empty()) CurrentGeneration = NextGeneration();
 
 		while (!Entries.empty() && !Entries.back().Occupied) {
 			Entries.pop_back();
 			Packed.pop_back();
+			Writes.pop_back();
 		}
 		const size_t removed = std::erase_if(Dirty, [&](uint32_t slot) {
 			return slot >= Entries.size() || !Entries[slot].Occupied;
@@ -352,11 +408,18 @@ namespace engine::render {
 	}
 
 	void InstanceResidency::AcknowledgeDirty() {
+		// Most rows have the mesh of the one before.
+		uint32_t mesh = 0;
+		uint32_t *staged = nullptr;
 		for (const uint32_t slot : Dirty) {
 			if (slot < Entries.size()) {
 				const Entry &entry = Entries[slot];
 				if (entry.Occupied && entry.Mesh.IsValid()) {
-					StagedByMesh[entry.Mesh.Id()]++;
+					if (staged == nullptr || entry.Mesh.Id() != mesh) {
+						mesh = entry.Mesh.Id();
+						staged = &StagedByMesh[mesh];
+					}
+					++*staged;
 				}
 				Entries[slot].Dirty = false;
 			}
@@ -375,7 +438,20 @@ namespace engine::render {
 			return Ranges;
 		}
 
-		std::sort(Dirty.begin(), Dirty.end());
+		// A list of many is put in order by a mark for each slot, in one walk over all marks.
+		constexpr size_t SORTED_SHARE = 64;
+		if (Dirty.size() > Entries.size() / SORTED_SHARE) {
+			std::vector<uint64_t> &marks = DirtyMarks;
+			marks.assign(Entries.size() / 64 + 1, 0);
+			for (const uint32_t slot : Dirty)
+				marks[slot / 64] |= uint64_t(1) << (slot % 64);
+			uint32_t count = 0;
+			for (size_t word = 0; word < marks.size(); word++)
+				for (uint64_t left = marks[word]; left != 0; left &= left - 1)
+					Dirty[count++] = uint32_t(word * 64 + std::countr_zero(left));
+			Dirty.resize(count);
+		} else
+			std::sort(Dirty.begin(), Dirty.end());
 		uint32_t first = Dirty.front();
 		uint32_t previous = first;
 		for (size_t index = 1; index < Dirty.size(); index++) {

@@ -9,7 +9,7 @@ only, and it is below `ecs` because a store records which thread owns it.
 tick stays one thing that starts and finishes, so a recorded run replays. Work
 that waits, or that takes many frames, is a task in a `TaskScope`. Do not start a
 thread for work that fits either one:
-[`resumable-tasks.md`](../../docs/system-plans/resumable-tasks.md) lists the
+[`TASKS.md`](../../docs/engine/TASKS.md) lists the
 threads that remain and why.
 
 **Dispatch**
@@ -31,6 +31,8 @@ threads that remain and why.
 - A frame scope is joined inside the tick that started it. A background scope is
   polled, and its results are published at one point, on the owner's thread, in
   the order they were asked for.
+- Background tasks take turns by the name of their scope, not by who came first. Name a
+  scope after its system with a fixed text, however many scopes that system starts.
 - Never `Join` inside a task, because that holds the worker. `co_await` the
   arrival.
 - Hold no lock, profile scope or thread-local reference across `co_await`. The task

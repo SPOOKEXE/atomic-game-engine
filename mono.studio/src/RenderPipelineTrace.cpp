@@ -26,11 +26,8 @@ namespace studio {
 			std::vector<FlatNode> nodes;
 			for (const Edit &edit : expansion.Flat.Edits()) {
 				if (edit.Kind != EditKind::AddNode) continue;
-				const auto path = expansion.CompositeOf.find(edit.Name.Id());
-				nodes.push_back(
-					{edit.Name,
-					 path == expansion.CompositeOf.end() ? std::string() : std::string(path->second.Text())}
-				);
+				const Name path = expansion.CompositeOf(edit.Name);
+				nodes.push_back({edit.Name, path.IsValid() ? std::string(path.Text()) : std::string()});
 			}
 			return nodes;
 		}
@@ -72,20 +69,20 @@ namespace studio {
 		PipelineExpansion whole;
 		PipelineExpansion part;
 		PipelineDocumentError refused;
-		if (ExpandDocument(frame, library, whole, refused) != PipelineDocumentStatus::Ok ||
-			ExpandDocument(shown, library, part, refused) != PipelineDocumentStatus::Ok ||
-			ReplayDocument(whole.Flat, nullptr, trace.Graph, refused) != PipelineDocumentStatus::Ok) {
+		if (ReplayDocument(frame, library, trace.Graph, refused, &whole) != PipelineDocumentStatus::Ok ||
+			ExpandDocument(shown, library, part, refused) != PipelineDocumentStatus::Ok) {
 			error = std::move(refused.Reason);
 			return false;
 		}
 		Name offender;
 		if (const GraphStatus status = trace.Graph.Compile(trace.Compiled, offender);
 			status != GraphStatus::Ok) {
-			error =
-				std::string(engine::graph::Describe(status)) + ": \"" + std::string(offender.Text()) + "\"";
+			error = std::string(engine::graph::Describe(status)) + ": \"" + std::string(offender.Text()) +
+					"\"" + SourceText(whole, offender);
 			return false;
 		}
-		trace.CompositeOf = whole.CompositeOf;
+		const std::vector<FlatNode> flat = FlatNodesOf(whole);
+		trace.Sources = std::move(whole.NodeSources);
 
 		// The nodes inside one composite are in the same order wherever its subgraph
 		// is expanded, so a place in the shown document is a place in the frame.
@@ -93,7 +90,6 @@ namespace studio {
 		for (const Name composite : path)
 			prefix += (prefix.empty() ? "" : "/") + std::string(composite.Text());
 		std::vector<NodeId> places;
-		const std::vector<FlatNode> flat = FlatNodesOf(whole);
 		for (size_t index = 0; index < flat.size(); index++)
 			if (prefix.empty() || PathWithin(flat[index].Path, prefix))
 				places.push_back(NodeId{static_cast<uint32_t>(index + 1)});

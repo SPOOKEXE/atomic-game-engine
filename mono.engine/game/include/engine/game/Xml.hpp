@@ -323,10 +323,4 @@ namespace engine::game {
 
 		bool Broken = false;
 	};
-
-	// Escapes the five characters XML reserves.
-	//
-	// @param text The raw text.
-	// @return The escaped text.
-	std::string EscapeXml(std::string_view text);
 }

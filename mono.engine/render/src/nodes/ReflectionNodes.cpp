@@ -2,8 +2,11 @@
 // depth (the culling pyramid's `hzb-reduce.comp` in nearest mode), a
 // hierarchical trace (`ssr-trace.comp`) and an additive composite through
 // Fresnel (`ssr-composite.frag`). `Lighting.ScreenSpaceReflections` picks off, half
-// or full resolution for the trace.
+// or full resolution for the trace. Baked `ReflectionProbe`s give what a ray does not find on the
+// screen, and with the screen off they are all there is.
 
+#include "NearestBoxes.hpp"
+#include "ReflectionBoxes.hpp"
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
@@ -13,24 +16,24 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/raytrace/ReflectionPicture.hpp>
 
 #include <algorithm>
 #include <array>
+#include <span>
 
 namespace engine::render {
 	namespace {
 		// Pyramid levels at most; past this the coarsest level is a few texels.
 		constexpr uint32_t REFLECTION_LEVELS = 10;
-		// Roughness past which a surface reflects nothing on screen.
-		constexpr float REFLECTION_ROUGHNESS_CUTOFF = 0.6f;
 		// Trace steps a ray may take.
 		constexpr float REFLECTION_STEPS = 128.0f;
 		// The ray's allowance behind a surface, per metre of its depth.
 		constexpr float REFLECTION_THICKNESS = 0.02f;
 
-		struct TraceUniforms {
+		struct ScreenTraceUniforms {
 			glm::mat4 ViewProjection{1.0f};
-			glm::mat4 InverseViewProjection{1.0f};
+			PassUnclip InverseViewProjection;
 			glm::vec4 CameraDepth{};
 			glm::vec4 Eye{};
 			glm::vec4 Target{};
@@ -42,11 +45,67 @@ namespace engine::render {
 		};
 
 		struct CompositeUniforms {
-			glm::mat4 InverseViewProjection{1.0f};
+			PassUnclip InverseViewProjection;
 			glm::vec4 CameraDepth{};
 			glm::vec4 Eye{};
 			glm::vec4 Geometry{};
 		};
+	}
+
+	SDL_GPUTexture *ReflectionPictureFor(
+		const RendererAccess::Impl &state, const scene::ReflectionProbeState &probe, uint32_t &side
+	) {
+		SDL_GPUTexture *const picture = state.Textures.Find(probe.Baked, state.ActiveContentOwner);
+		uint32_t width = 0, height = 0;
+		if (picture == nullptr ||
+			!state.Textures.SizeOf(probe.Baked, width, height, state.ActiveContentOwner))
+			return nullptr;
+		side = height > 2 * ReflectionPicture::BORDER ? height - 2 * ReflectionPicture::BORDER : 0;
+		return side >= scene::MINIMUM_REFLECTION_RESOLUTION && ReflectionPictureOf(side).Width == width
+				   ? picture
+				   : nullptr;
+	}
+
+	ReflectionBoxRow ReflectionRowOf(const scene::ReflectionProbeState &probe, uint32_t side) {
+		const auto row = [&probe](const core::Vector3 &axis) {
+			const core::Vector3 out = probe.Frame.VectorToWorldSpace(axis);
+			return glm::vec4(out.X, out.Y, out.Z, -out.Dot(probe.Frame.Position));
+		};
+		const ReflectionPicture picture = ReflectionPictureOf(side);
+		return {
+			row({1, 0, 0}),
+			row({0, 1, 0}),
+			row({0, 0, 1}),
+			{probe.Size.X * 0.5f, probe.Size.Y * 0.5f, probe.Size.Z * 0.5f, probe.Fade},
+			{probe.Offset.X, probe.Offset.Y, probe.Offset.Z, probe.Intensity},
+			{1.0f / float(picture.Width),
+			 1.0f / float(picture.Height),
+			 float(side),
+			 float(picture.Levels - 1)}
+		};
+	}
+
+	ReflectionBoxes ReflectionBoxesFor(const RendererAccess::Impl &state, const core::Vector3 &eye) {
+		uint32_t side = 0;
+		std::array<size_t, MOST_REFLECTION_BOXES> nearest{};
+		ReflectionBoxes seen;
+		seen.Count = NearestBoxes(
+			std::span<const scene::ReflectionProbeState>(
+				state.ReflectionProbes.data(), state.ReflectionProbeCount
+			),
+			eye,
+			[&](const scene::ReflectionProbeState &probe) {
+				return ReflectionPictureFor(state, probe, side) != nullptr;
+			},
+			nearest
+		);
+		for (size_t index = 0; index < seen.Count; ++index) {
+			const scene::ReflectionProbeState &probe = state.ReflectionProbes[nearest[index]];
+			seen.Pictures[index] = ReflectionPictureFor(state, probe, side);
+			seen.Uniforms.Boxes[index] = ReflectionRowOf(probe, side);
+		}
+		seen.Uniforms.Count = {float(seen.Count), REFLECTION_ROUGHNESS_CUTOFF, 0.0f, 0.0f};
+		return seen;
 	}
 
 	// What the stage keeps between frames.
@@ -79,11 +138,11 @@ namespace engine::render {
 
 		void ReleaseTargets() {
 			for (SDL_GPUTexture *&level : Levels) {
-				if (level != nullptr) gpu::ReleaseTexture(Device, level);
+				if (level != nullptr) gpu::ParkTarget(Device, level);
 				level = nullptr;
 			}
-			if (Pyramid != nullptr) gpu::ReleaseTexture(Device, Pyramid);
-			if (Reflection != nullptr) gpu::ReleaseTexture(Device, Reflection);
+			if (Pyramid != nullptr) gpu::ParkTarget(Device, Pyramid);
+			if (Reflection != nullptr) gpu::ParkTarget(Device, Reflection);
 			Pyramid = Reflection = nullptr;
 			Width = Height = LevelCount = ReflectionWidth = ReflectionHeight = 0;
 		}
@@ -94,7 +153,9 @@ namespace engine::render {
 			PipelinesTried = true;
 			Seed = state.LoadComputePipeline("hzb-seed.comp", 1, 0, 1, 0, 8, 8);
 			Reduce = state.LoadComputePipeline("hzb-reduce.comp", 1, 0, 1, 0, 8, 8);
-			Trace = state.LoadComputePipeline("ssr-trace.comp", 6, 0, 1, 0, 8, 8);
+			Trace = state.LoadComputePipeline(
+				"ssr-trace.comp", 6 + uint32_t(MOST_REFLECTION_BOXES), 0, 1, 0, 8, 8, 2
+			);
 			// The reflection adds to the lit image and leaves its alpha.
 			state.EnsureFullscreen(
 				Composite,
@@ -119,13 +180,16 @@ namespace engine::render {
 			return Seed && Reduce && Trace && Composite;
 		}
 
-		bool EnsureTargets(uint32_t width, uint32_t height, uint32_t traceWidth, uint32_t traceHeight) {
+		// @param walks Whether rays look at the screen, which takes the pyramid.
+		bool EnsureTargets(
+			uint32_t width, uint32_t height, uint32_t traceWidth, uint32_t traceHeight, bool walks
+		) {
 			if (Width == width && Height == height && ReflectionWidth == traceWidth &&
-				ReflectionHeight == traceHeight && Pyramid != nullptr)
+				ReflectionHeight == traceHeight && Reflection != nullptr && (Pyramid != nullptr) == walks)
 				return true;
 			ReleaseTargets();
 			uint32_t levelWidth = width, levelHeight = height, count = 0;
-			while (count < REFLECTION_LEVELS) {
+			while (walks && count < REFLECTION_LEVELS) {
 				SDL_GPUTextureCreateInfo info{};
 				info.type = SDL_GPU_TEXTURETYPE_2D;
 				info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
@@ -134,7 +198,7 @@ namespace engine::render {
 				info.height = levelHeight;
 				info.layer_count_or_depth = 1;
 				info.num_levels = 1;
-				Levels[count] = gpu::CreateTexture(Device, &info);
+				Levels[count] = gpu::TakeTarget(Device, &info);
 				if (Levels[count] == nullptr) return false;
 				++count;
 				if (levelWidth == 1 && levelHeight == 1) break;
@@ -149,7 +213,7 @@ namespace engine::render {
 			pyramid.height = height;
 			pyramid.layer_count_or_depth = 1;
 			pyramid.num_levels = count;
-			Pyramid = gpu::CreateTexture(Device, &pyramid);
+			if (walks) Pyramid = gpu::TakeTarget(Device, &pyramid);
 			SDL_GPUTextureCreateInfo reflection{};
 			reflection.type = SDL_GPU_TEXTURETYPE_2D;
 			reflection.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -158,8 +222,8 @@ namespace engine::render {
 			reflection.height = traceHeight;
 			reflection.layer_count_or_depth = 1;
 			reflection.num_levels = 1;
-			Reflection = gpu::CreateTexture(Device, &reflection);
-			if (Pyramid == nullptr || Reflection == nullptr) {
+			Reflection = gpu::TakeTarget(Device, &reflection);
+			if ((walks && Pyramid == nullptr) || Reflection == nullptr) {
 				ReleaseTargets();
 				return false;
 			}
@@ -171,6 +235,23 @@ namespace engine::render {
 			return true;
 		}
 	};
+
+	bool ViewRecording::ReflectionsIdle() const {
+		if (!State->Caps.HasCompute) return true;
+		return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off && !ProbesReflect();
+	}
+
+	bool ViewRecording::ProbesReflect() const {
+		if (!State->Caps.HasCompute || Prepared.Refuses(scene::RenderFeature::Reflections)) return false;
+		uint32_t side = 0;
+		return std::any_of(
+			State->ReflectionProbes.begin(),
+			State->ReflectionProbes.begin() + std::ptrdiff_t(State->ReflectionProbeCount),
+			[&](const scene::ReflectionProbeState &probe) {
+				return ReflectionPictureFor(*State, probe, side) != nullptr;
+			}
+		);
+	}
 
 	bool ViewRecording::RecordNodeScreenSpaceReflections(const graph::RunContext &context) {
 		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
@@ -193,10 +274,11 @@ namespace engine::render {
 		if (!reflections.EnsurePipelines(*State, lit.Format)) return true;
 		const uint32_t width = depth.Width, height = depth.Height;
 		const uint32_t litWidth = lit.Width, litHeight = lit.Height;
+		const bool walks = quality != scene::ScreenSpaceReflectionsQuality::Off;
 		const uint32_t divisor = quality == scene::ScreenSpaceReflectionsQuality::Half ? 2u : 1u;
 		const uint32_t traceWidth = std::max(litWidth / divisor, 1u),
 					   traceHeight = std::max(litHeight / divisor, 1u);
-		if (!reflections.EnsureTargets(width, height, traceWidth, traceHeight)) {
+		if (!reflections.EnsureTargets(width, height, traceWidth, traceHeight, walks)) {
 			ENGINE_ERROR("screen-space reflections: could not allocate {}x{} targets", width, height);
 			return true;
 		}
@@ -235,7 +317,7 @@ namespace engine::render {
 			sourceWidth = destinationWidth;
 			sourceHeight = destinationHeight;
 		}
-		{
+		if (walks) {
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
 			uint32_t levelWidth = width, levelHeight = height;
 			for (uint32_t level = 0; level < reflections.LevelCount; ++level) {
@@ -255,7 +337,7 @@ namespace engine::render {
 			node->ReadPorts.end();
 		const RainWorld *rain = rainWired ? State->ActiveRain : nullptr;
 		const bool rainMap = rain != nullptr && rain->Valid && rain->Depth != nullptr;
-		TraceUniforms trace;
+		ScreenTraceUniforms trace;
 		trace.ViewProjection = Prepared.Matrices.ViewProjection;
 		trace.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
 		trace.CameraDepth = Prepared.Uniforms.CameraDepth;
@@ -274,29 +356,28 @@ namespace engine::render {
 			own ? Prepared.Uniforms.Target.z : 1.0f,
 			own ? Prepared.Uniforms.Target.w : 1.0f,
 			float(reflections.LevelCount),
-			REFLECTION_STEPS
+			walks ? REFLECTION_STEPS : 0.0f
 		};
 		trace.Pyramid = glm::vec4{float(width), float(height), 0.0f, 0.0f};
 		trace.Options = glm::vec4{
-			REFLECTION_ROUGHNESS_CUTOFF,
-			REFLECTION_THICKNESS,
-			environment.IsValid() ? 1.0f : 0.0f,
-			Prepared.Uniforms.Planes.x
+			0.0f, REFLECTION_THICKNESS, environment.IsValid() ? 1.0f : 0.0f, Prepared.Uniforms.Planes.x
 		};
 		if (rainMap) {
 			trace.RainMap = rain->Rows;
 			trace.RainState =
 				glm::vec4{0.0f, 0.0f, 1.0f / float(RAIN_MAP_RESOLUTION), rain->DepthUnitsPerMetre};
 		}
+		const ReflectionBoxes boxes = ReflectionBoxesFor(*State, {trace.Eye.x, trace.Eye.y, trace.Eye.z});
 		{
 			const SDL_GPUStorageTextureReadWriteBinding output{reflections.Reflection, 0, 0, true, 0, 0, 0};
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, &output, 1, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, reflections.Trace);
 			SDL_GPUSampler *const linear = State->Textures.Sampler();
-			const std::array<SDL_GPUTextureSamplerBinding, 6> samplers{
+			std::array<SDL_GPUTextureSamplerBinding, 6 + MOST_REFLECTION_BOXES> samplers{
 				SDL_GPUTextureSamplerBinding{lit.Texture, linear},
-				SDL_GPUTextureSamplerBinding{reflections.Pyramid, nearest},
+				// The pyramid's first level is the depth itself.
+				SDL_GPUTextureSamplerBinding{walks ? reflections.Pyramid : depth.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{normal.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{material.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{
@@ -304,8 +385,13 @@ namespace engine::render {
 				},
 				SDL_GPUTextureSamplerBinding{rainMap ? rain->Depth : State->FallbackTexture, linear},
 			};
+			for (size_t box = 0; box < MOST_REFLECTION_BOXES; ++box)
+				samplers[6 + box] = {
+					box < boxes.Count ? boxes.Pictures[box] : State->FallbackTexture, linear
+				};
 			SDL_BindGPUComputeSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
 			SDL_PushGPUComputeUniformData(Live.Command, 0, &trace, sizeof(trace));
+			SDL_PushGPUComputeUniformData(Live.Command, 1, &boxes.Uniforms, sizeof(boxes.Uniforms));
 			SDL_DispatchGPUCompute(pass, (traceWidth + 7) / 8, (traceHeight + 7) / 8, 1);
 			SDL_EndGPUComputePass(pass);
 			Result.ComputeDispatches += reflections.LevelCount + 1;
@@ -339,7 +425,8 @@ namespace engine::render {
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
 		++Result.DrawCalls;
-		Count(RenderCounter::ReflectionsTraces, 1);
+		Count(RenderCounter::ReflectionsTraces, walks ? 1 : 0);
+		Count(RenderCounter::ReflectionsProbes, boxes.Count);
 		return true;
 	}
 }

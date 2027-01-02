@@ -99,3 +99,35 @@ TEST_CASE("Interleave converts strided fields by index and refuses an out-of-ran
 	CHECK_FALSE(mk::Interleave(Span(out), to, Span(source), from, 2, 3, Span(indices), 0, 1.0, 10.0));
 	CHECK(out == before);
 }
+
+TEST_CASE("no offset, stride or shared buffer takes a stream outside its bytes", "[math][streams]") {
+	std::vector<uint32_t> out(4, 7), source = {1, 2, 3, 4}, indices = {0};
+	const std::vector<uint32_t> before = out;
+	const auto copy = [&](mk::Field to, mk::Field from, uint32_t components, uint32_t count) {
+		return mk::Interleave(
+			Span(out), to, Span(source), from, components, count, Span(indices), 0, 1.0, 1.0
+		);
+	};
+	const auto u32 = mk::FieldType::U32;
+	// Sums that wrap to a small number: an offset just below zero, and strides
+	// whose product with the last row is a multiple of 2^64.
+	CHECK_FALSE(copy({UINT64_MAX - 3, 4, u32}, {0, 4, u32}, 1, 1));
+	CHECK_FALSE(copy({0, 4, u32}, {UINT64_MAX - 3, 4, u32}, 1, 1));
+	indices[0] = 2048;
+	CHECK_FALSE(copy({0, 4, u32}, {0, uint64_t(1) << 53, u32}, 1, 1));
+	indices.assign(2049, 0);
+	CHECK_FALSE(copy({0, uint64_t(1) << 53, u32}, {0, 4, u32}, 1, 2049));
+	CHECK_FALSE(copy({0, 4, u32}, {0, 4, u32}, UINT32_MAX, 1));
+	CHECK(out == before);
+
+	// The indices are the output. Each passes the check, and the first row then
+	// writes a huge number over the second.
+	std::vector<uint32_t> shared = {1, 0}, wild = {0xFFFFFFF0u, 0xFFFFFFF0u};
+	CHECK(mk::Scatter(Span(shared), Span(wild), Span(shared), 1));
+	CHECK(shared == wild);
+	shared = {0, 1};
+	CHECK(
+		mk::Interleave(Span(shared), {0, 4, u32}, Span(wild), {0, 4, u32}, 1, 2, Span(shared), 0, 1.0, 1.0)
+	);
+	CHECK(shared == wild);
+}

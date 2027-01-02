@@ -146,6 +146,7 @@ namespace server {
 		engine::replication::SpatialInterest Spatial;
 		bool Streaming = false;
 		Key Taken;
+		// arch-waiver ecs-copy: taken once a tick, so every viewer of it is judged by the same.
 		engine::scene::StreamingSettings Settings;
 		engine::scene::StreamingRegions Regions;
 		// Whose positions `Spatial` goes by.

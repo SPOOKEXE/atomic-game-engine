@@ -22,8 +22,11 @@
 // @since v0.16
 
 #include <engine/core/Name.hpp>
+#include <engine/core/types/UDim.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/ContextButtons.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 
@@ -56,7 +59,8 @@ namespace engine::script {
 		// @param firstKey Where the variadic key list starts.
 		void BindAtPriority(ScriptCall &call, int priority, size_t firstKey) {
 			BoundAction action;
-			action.Name = call.AsString(0);
+			const std::string name = call.AsString(0);
+			action.Name = name;
 			action.Callback = call.RetainCallback(1);
 			action.Priority = priority;
 
@@ -82,12 +86,16 @@ namespace engine::script {
 			if (call.Actions().Bind(std::move(action), replaced)) {
 				call.ReleaseCallback(replaced);
 			}
+			if (call.OptionalBoolean(2, false))
+				(void)AddTouchButton(
+					call.World(), call.Actions(), name, call.Role().Client && !call.Role().Server
+				);
+			else
+				KeepTouchButtons(call.World(), call.Actions());
 		}
 
 		void BindAction(ScriptCall &call) {
-			// `(name, handler, createTouchButton, ...keys)` - the touch button is
-			// accepted and ignored, because there is no touch surface. Accepted
-			// rather than refused so a Roblox script runs unchanged.
+			// `(name, handler, createTouchButton, ...keys)`
 			BindAtPriority(call, 0, 3);
 		}
 
@@ -100,6 +108,7 @@ namespace engine::script {
 			CallbackRef released = 0;
 			if (call.Actions().Unbind(call.AsString(0), released)) {
 				call.ReleaseCallback(released);
+				KeepTouchButtons(call.World(), call.Actions());
 			}
 		}
 
@@ -109,6 +118,40 @@ namespace engine::script {
 			for (const CallbackRef callback : released) {
 				call.ReleaseCallback(callback);
 			}
+			KeepTouchButtons(call.World(), call.Actions());
+		}
+
+		// --- the button on a touch screen -------------------------------------
+
+		// Each does nothing for a name that is not bound, as in Roblox.
+		void SetTitle(ScriptCall &call) {
+			if (BoundAction *action = call.Actions().FindMutable(call.AsString(0)))
+				SetButtonTitle(call.World(), *action, call.AsString(1));
+		}
+
+		void SetDescription(ScriptCall &call) {
+			if (BoundAction *action = call.Actions().FindMutable(call.AsString(0)))
+				action->Description = call.AsString(1);
+		}
+
+		void SetImage(ScriptCall &call) {
+			if (BoundAction *action = call.Actions().FindMutable(call.AsString(0)))
+				SetButtonImage(call.World(), *action, call.AsString(1));
+		}
+
+		void SetPosition(ScriptCall &call) {
+			core::UDim2 position;
+			if (!call.ReadProperty(1, ecs::PropertyType::UDim2, {}, &position))
+				call.Raise("SetPosition takes the place of the button's centre as a UDim2");
+			if (BoundAction *action = call.Actions().FindMutable(call.AsString(0)))
+				SetButtonPosition(call.World(), *action, position);
+		}
+
+		void GetButton(ScriptCall &call) {
+			const BoundAction *action = call.Actions().Find(call.AsString(0));
+			call.ReturnInstance(
+				action != nullptr && call.World().Alive(action->Button) ? action->Button : ecs::NULL_ENTITY
+			);
 		}
 
 		// --- the two that report ----------------------------------------------
@@ -122,6 +165,7 @@ namespace engine::script {
 		// @param actions  The whole stack, so a position becomes an order.
 		// @param position The action's zero-based place in it.
 		BoundActionReport ReportOf(
+			const ecs::Store &store,
 			std::span<const BoundAction> actions,
 			size_t position,
 			std::vector<BoundActionReport::Claim> &claims
@@ -145,6 +189,10 @@ namespace engine::script {
 			report.Claims = claims;
 			report.Priority = action.Priority;
 			report.StackOrder = static_cast<int>(actions.size() - position);
+			report.CreateTouchButton = store.Alive(action.Button);
+			report.Title = action.Title;
+			report.Description = action.Description;
+			report.Image = action.Image;
 			return report;
 		}
 
@@ -167,7 +215,9 @@ namespace engine::script {
 			// the span is what turns one into the other - a pointer into the
 			// stack's own vector, subtracted from its start.
 			std::vector<BoundActionReport::Claim> claims;
-			call.ReturnBoundAction(ReportOf(actions, static_cast<size_t>(found - actions.data()), claims));
+			call.ReturnBoundAction(
+				ReportOf(call.World(), actions, static_cast<size_t>(found - actions.data()), claims)
+			);
 		}
 
 		// `ContextActionService:GetAllBoundActionInfo()` -> { [name]: record }
@@ -184,7 +234,7 @@ namespace engine::script {
 			reports.reserve(actions.size());
 
 			for (size_t index = 0; index < actions.size(); index++) {
-				reports.push_back(ReportOf(actions, index, claims[index]));
+				reports.push_back(ReportOf(call.World(), actions, index, claims[index]));
 			}
 
 			call.ReturnBoundActions(reports);
@@ -197,11 +247,16 @@ namespace engine::script {
 		// changes, so caching it is what the optimisation is for. Only a mutable
 		// *property* is broken by it. That is also why this one could cross to
 		// JavaScript and `UserInputService` above it could not.
-		static constexpr std::array<ServiceMethod, 6> METHODS{{
+		static constexpr std::array<ServiceMethod, 11> METHODS{{
 			{"BindAction", BindAction},
 			{"BindActionAtPriority", BindActionAtPriority},
 			{"UnbindAction", UnbindAction},
 			{"UnbindAllActions", UnbindAllActions},
+			{"SetTitle", SetTitle},
+			{"SetDescription", SetDescription},
+			{"SetImage", SetImage},
+			{"SetPosition", SetPosition},
+			{"GetButton", GetButton},
 			{"GetBoundActionInfo", GetBoundActionInfo},
 			{"GetAllBoundActionInfo", GetAllBoundActionInfo},
 		}};

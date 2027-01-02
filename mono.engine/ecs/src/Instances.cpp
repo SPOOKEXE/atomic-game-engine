@@ -1,6 +1,7 @@
 #include "Instances.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FindName.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -274,6 +275,11 @@ namespace engine::ecs {
 
 			const ComponentSet &set = state.Tables[from.Archetype].Set();
 
+			// Counted under its own class as a create is, so that a copy of a part
+			// leaves every remembered service lookup standing.
+			const RootWriteScope scope(state);
+			MarkRootChanged(state, ClassOf(state, source));
+
 			const EntityId copyKey = EntityId::Of(copy);
 			const uint32_t table = TableFor(state, set);
 			Relocate(state, copyKey.Index, EntityLocation{}, table);
@@ -501,10 +507,25 @@ namespace engine::ecs {
 	}
 
 	namespace {
+		// Whether a class is a viewer's own, read without the class table's lock, which
+		// is slow when many threads take it, even shared.
+		bool RuntimeLocalClass(ClassId id) {
+			struct Known {
+				uint64_t Revision = 0;
+				ClassId Class;
+				bool Local = false;
+			};
+			thread_local std::array<Known, 64> memo;
+			Known &known = memo[id.Index % memo.size()];
+			const uint64_t revision = Classes::Revision();
+			if (!id.IsValid() || known.Revision != revision || known.Class != id)
+				known = Known{revision, id, Classes::Describe(id).RuntimeLocal};
+			return known.Local;
+		}
+
 		bool WalkClientLocal(const Store &store, Entity instance) {
 			for (size_t depth = 0; instance != NULL_ENTITY && depth < MAXIMUM_DEPTH; ++depth) {
-				if (store.Has<ClientLocal>(instance) ||
-					Classes::Describe(store.ClassOf(instance)).RuntimeLocal) {
+				if (store.Has<ClientLocal>(instance) || RuntimeLocalClass(store.ClassOf(instance))) {
 					return true;
 				}
 				instance = store.ParentOf(instance);
@@ -520,46 +541,55 @@ namespace engine::ecs {
 		// above a scene of several thousand scripted parts.
 		struct LocalityMemo {
 			static constexpr size_t SLOTS = 16384;
+			static constexpr uint32_t LAST_EPOCH = 0x7FFFFFFF;
 
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			uint64_t Marked = 0;
 			uint64_t Classes = 0;
 			uint64_t Parents = 0;
 			uint64_t ClassRevision = 0;
 			std::array<uint64_t, SLOTS> Ids{};
-			std::array<bool, SLOTS> Local{};
+			// The epoch an answer was taken in, times two, plus the answer. A
+			// script that makes parts moves the key after every one, so the old
+			// answers go stale by number and not by clearing every slot.
+			std::array<uint32_t, SLOTS> Marks{};
+			uint32_t Epoch = 0;
 		};
 	}
 
 	bool IsClientLocalInstance(const Store &store, Entity instance) {
 		const ComponentId classes = Components::Of<InstanceClass>();
-		// A snapshot apply writes parents as values without a reparent, so the
-		// parent column's version is part of the key alongside the layout.
+		// The versions of what the walk reads, and not the layout, which any row
+		// moves that gains a tag.
 		const ComponentId parents = Components::Of<Hierarchy>();
 		if (instance == NULL_ENTITY || store.ComponentMutationEscaped(classes) ||
 			store.ComponentMutationEscaped(parents))
 			return WalkClientLocal(store, instance);
 
 		thread_local LocalityMemo memo;
-		const uint64_t layout = store.LayoutRevision();
+		const uint64_t marked = store.ComponentMutationVersion(Components::Of<ClientLocal>());
 		const uint64_t classVersion = store.ComponentMutationVersion(classes);
 		const uint64_t parentVersion = store.ComponentMutationVersion(parents);
 		const uint64_t classRevision = Classes::Revision();
-		if (memo.Identity != store.Identity() || memo.Layout != layout || memo.Classes != classVersion ||
+		if (memo.Identity != store.Identity() || memo.Marked != marked || memo.Classes != classVersion ||
 			memo.Parents != parentVersion || memo.ClassRevision != classRevision) {
 			memo.Identity = store.Identity();
-			memo.Layout = layout;
+			memo.Marked = marked;
 			memo.Classes = classVersion;
 			memo.Parents = parentVersion;
 			memo.ClassRevision = classRevision;
-			memo.Ids.fill(0);
+			if (++memo.Epoch > LocalityMemo::LAST_EPOCH) {
+				memo.Marks.fill(0);
+				memo.Epoch = 1;
+			}
 		}
 
 		const size_t slot = (instance.Id ^ (instance.Id >> 21)) % LocalityMemo::SLOTS;
-		if (memo.Ids[slot] == instance.Id) return memo.Local[slot];
+		if (memo.Ids[slot] == instance.Id && memo.Marks[slot] >> 1 == memo.Epoch)
+			return (memo.Marks[slot] & 1) != 0;
 		const bool local = WalkClientLocal(store, instance);
 		memo.Ids[slot] = instance.Id;
-		memo.Local[slot] = local;
+		memo.Marks[slot] = (memo.Epoch << 1) | (local ? 1u : 0u);
 		return local;
 	}
 
@@ -953,7 +983,11 @@ namespace engine::ecs {
 			return NULL_ENTITY;
 		}
 
-		const core::Name wanted(name);
+		// A name nothing has is a name no child has.
+		const core::Name wanted = core::FindName(name);
+		if (!wanted.IsValid()) {
+			return NULL_ENTITY;
+		}
 
 		const Hierarchy *node = NodeOf(state, instance);
 		if (node == nullptr) {
@@ -1038,33 +1072,6 @@ namespace engine::ecs {
 			}
 		});
 		return found;
-	}
-
-	Entity FindFirstAncestor(const StoreState &state, Entity instance, std::string_view name) {
-		if (name.empty()) {
-			return NULL_ENTITY;
-		}
-
-		const core::Name wanted(name);
-		for (Entity walk = ParentOf(state, instance); walk != NULL_ENTITY; walk = ParentOf(state, walk)) {
-			if (InstanceNameOf(state, walk) == wanted) {
-				return walk;
-			}
-		}
-		return NULL_ENTITY;
-	}
-
-	Entity FindFirstAncestorOfClass(const StoreState &state, Entity instance, ClassId id) {
-		if (!id.IsValid()) {
-			return NULL_ENTITY;
-		}
-
-		for (Entity walk = ParentOf(state, instance); walk != NULL_ENTITY; walk = ParentOf(state, walk)) {
-			if (ClassOf(state, walk) == id) {
-				return walk;
-			}
-		}
-		return NULL_ENTITY;
 	}
 
 	Entity FindFirstAncestorWhichIsA(const StoreState &state, Entity instance, ClassId id) {
@@ -1300,9 +1307,11 @@ namespace engine::ecs {
 		const Entity left = node->PreviousSibling;
 		const Entity right = node->NextSibling;
 		const Entity before = beside->PreviousSibling;
-		if (left != NULL_ENTITY) MutableNodeOf(state, left)->NextSibling = right;
-		if (right != NULL_ENTITY) MutableNodeOf(state, right)->PreviousSibling = left;
-		if (before != NULL_ENTITY) MutableNodeOf(state, before)->NextSibling = instance;
+		// Looked up rather than trusted: a destroyed sibling, or a restored slice
+		// of a world, leaves links that name nothing here.
+		if (Hierarchy *link = MutableNodeOf(state, left)) link->NextSibling = right;
+		if (Hierarchy *link = MutableNodeOf(state, right)) link->PreviousSibling = left;
+		if (Hierarchy *link = MutableNodeOf(state, before)) link->NextSibling = instance;
 		MutableNodeOf(state, sibling)->PreviousSibling = instance;
 		Hierarchy *moving = MutableNodeOf(state, instance);
 		moving->PreviousSibling = before;

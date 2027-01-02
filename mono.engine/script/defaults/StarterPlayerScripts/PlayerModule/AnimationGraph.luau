@@ -931,7 +931,12 @@ local function apply(runtime: Runtime)
 	local desired, appliedWeights, appliedSpeeds = runtime.Desired, runtime.Applied, runtime.AppliedSpeed
 	local fades, speeds = runtime.Fades, runtime.Speeds
 	for index, track in runtime.Tracks do
-		local target = math.clamp(desired[index], 0, 1)
+		local wanted = desired[index]
+		-- Most clips of a graph are silent and stay so.
+		if wanted == 0 and appliedWeights[index] == 0 then
+			continue
+		end
+		local target = math.clamp(wanted, 0, 1)
 		if target < WEIGHT_EPSILON then
 			target = 0
 		end

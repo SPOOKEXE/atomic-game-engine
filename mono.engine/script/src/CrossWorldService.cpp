@@ -43,6 +43,7 @@
 //
 // @tier L9 · shared
 
+#include <engine/script/Bus.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
@@ -76,7 +77,7 @@ namespace engine::script {
 		// senders are told `NoSuchChannel`, which is what a channel that never
 		// opened looks like from outside either way.
 		void OpenChannel(ScriptCall &call) {
-			const std::string channel = call.AsString(0);
+			const std::string channel = ReadBusName(call, 0, "OpenChannel");
 
 			if (!world::Postbox(call.World()).OpenChannel(channel.c_str()).Expected()) {
 				// Over budget, named rather than silent - `PublishAsync`'s rule.
@@ -97,7 +98,7 @@ namespace engine::script {
 		// the delivery: the bus answers a sender `NoSuchChannel` from the next
 		// barrier on.
 		void CloseChannel(ScriptCall &call) {
-			const std::string channel = call.AsString(0);
+			const std::string channel = ReadBusName(call, 0, "CloseChannel");
 
 			if (!world::Postbox(call.World()).CloseChannel(channel.c_str())) {
 				call.Raise(("CloseChannel: over this world's budget for '" + channel + "'").c_str());
@@ -119,8 +120,8 @@ namespace engine::script {
 		// carries nothing back, so the value is nil and the status is the answer -
 		// `Ok`, `NoSuchWorld`, `NoSuchChannel`, `WorldNotReady` or `Overflow`.
 		void SendAsync(ScriptCall &call) {
-			const std::string world = call.AsString(0);
-			const std::string channel = call.AsString(1);
+			const std::string world = ReadBusName(call, 0, "SendAsync");
+			const std::string channel = ReadBusName(call, 1, "SendAsync");
 
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;

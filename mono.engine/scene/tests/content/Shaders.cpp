@@ -17,6 +17,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -46,6 +47,8 @@ using engine::scene::MaterialClass;
 using engine::scene::MaterialRef;
 using engine::scene::ResolveMaterials;
 using engine::scene::SetShaderSource;
+using engine::scene::ShaderHeadOf;
+using engine::scene::ShaderLayoutOf;
 using engine::scene::ShaderScriptClass;
 using engine::scene::ShaderScriptNamed;
 using engine::scene::ShaderSource;
@@ -261,6 +264,79 @@ TEST_CASE("a world reports the shaders its materials ask for", "[scene][shaders]
 	// A name a world holds no script for is still demanded: it may be a shader
 	// the engine ships, and only a client-tier library can tell.
 	REQUIRE(ShaderScriptNamed(store, Name("Toon")) == NULL_ENTITY);
+
+	// Nobody has to wait for a shader until something is drawn with it.
+	std::vector<Name> idle;
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 2);
+	const Entity part = engine::scene::MakePart(store, {});
+	const Entity worn = store.CreateInstance(MaterialClass(), "Material");
+	store.GetMutable<MaterialRef>(worn)->Shader = Name("Toon");
+	REQUIRE(store.SetParent(worn, part));
+	REQUIRE(ResolveMaterials(store) == 1);
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 1);
+	REQUIRE(idle.front() == Name("Unlit"));
+	engine::scene::SetPostProcessShader(store, Name("Unlit"));
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 0);
+
+	// So with a pass until it is switched on.
+	const Entity pass = store.CreateInstance(engine::scene::RenderPassClass(), "Pass");
+	store.GetMutable<engine::scene::RenderPass>(pass)->Shader = Name("Haze");
+	store.GetMutable<engine::scene::RenderPass>(pass)->Enabled = false;
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 1);
+	REQUIRE(idle.front() == Name("Haze"));
+	store.GetMutable<engine::scene::RenderPass>(pass)->Enabled = true;
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 0);
+}
+
+TEST_CASE("many parts with many shaders demand each shader once", "[scene][shaders]") {
+	Store store = Fresh("shaders.demand.many");
+	// More names than the walk remembers, each of them asked for again and again.
+	constexpr size_t NAMES = 600;
+	for (size_t index = 0; index < NAMES * 3; index++) {
+		const Entity material = store.CreateInstance(MaterialClass(), "Material");
+		store.GetMutable<MaterialRef>(material)->Shader = Name("Many" + std::to_string(index * 7 % NAMES));
+	}
+	std::vector<Name> demanded;
+	REQUIRE(DemandedShaders(store, demanded) == NAMES);
+	CHECK(std::ranges::is_sorted(demanded, {}, &Name::Id));
+	CHECK(std::ranges::adjacent_find(demanded) == demanded.end());
+}
+
+TEST_CASE("a pass that is switched off keeps its shader demanded, up to a bound", "[scene][shaders]") {
+	using engine::scene::RenderPass;
+	Store store = Fresh("shaders.passes");
+	std::vector<Name> demanded;
+	const auto asks = [&](std::string_view name) {
+		(void)DemandedShaders(store, demanded);
+		return std::ranges::count(demanded, Name(name)) == 1;
+	};
+	const auto pass = [&](std::string_view name) {
+		const Entity made = store.CreateInstance(engine::scene::RenderPassClass(), "Pass");
+		store.GetMutable<RenderPass>(made)->Shader = Name(name);
+		return made;
+	};
+	const Entity blur = pass("Blur"), twin = pass("Blur");
+	CHECK(asks("Blur"));
+	store.GetMutable<RenderPass>(blur)->Enabled = false;
+	CHECK(asks("Blur"));
+	store.GetMutable<RenderPass>(twin)->Enabled = false;
+	CHECK(asks("Blur"));
+	store.DestroyInstance(blur);
+	store.DestroyInstance(twin);
+	CHECK(DemandedShaders(store, demanded) == 0);
+
+	// Many that are off are held to the bound, and one that runs is never left out for them.
+	std::vector<Entity> many;
+	for (size_t index = 0; index < engine::scene::MAX_IDLE_PASS_SHADERS + 8; ++index) {
+		many.push_back(pass("Idle" + std::to_string(index)));
+		store.GetMutable<RenderPass>(many.back())->Enabled = false;
+	}
+	CHECK(DemandedShaders(store, demanded) == engine::scene::MAX_IDLE_PASS_SHADERS);
+	const std::string last = "Idle" + std::to_string(many.size() - 1);
+	store.GetMutable<RenderPass>(many.back())->Enabled = true;
+	CHECK(asks(last));
+	CHECK(demanded.size() == engine::scene::MAX_IDLE_PASS_SHADERS + 1);
+	CHECK(std::ranges::is_sorted(demanded, {}, &Name::Id));
 }
 
 TEST_CASE("a world's postprocess shader is demanded the same way a material's is", "[scene][shaders]") {
@@ -285,4 +361,55 @@ TEST_CASE("a world's postprocess shader is demanded the same way a material's is
 	// Setting it back to invalid stops asking for it.
 	engine::scene::SetPostProcessShader(store, Name{});
 	CHECK_FALSE(engine::scene::PostProcessShaderOf(store).IsValid());
+}
+
+TEST_CASE("a shader is found by name through every change that could move the answer", "[scene][shaders]") {
+	Store store = Fresh("shaders.names");
+	Store other = Fresh("shaders.names.other");
+	const Name glow("Glow"), dusk("Dusk");
+
+	CHECK(ShaderScriptNamed(store, glow) == NULL_ENTITY);
+	const Entity first = Author(store, "Glow", "#pragma parameter float heat = 1");
+	const Entity second = Author(store, "Glow", "#pragma parameter vec3 tint = 1, 1, 1");
+	const Entity low = first.Id < second.Id ? first : second, high = first.Id < second.Id ? second : first;
+	CHECK(ShaderScriptNamed(store, glow) == low);
+	CHECK(LensShaderNamed(store, glow) == NULL_ENTITY);
+
+	// Another world with the same names answers with its own, in turns with this one.
+	const Entity foreign = Author(other, "Glow", "#pragma parameter float cold = 1");
+	for (int turn = 0; turn < 2; turn++) {
+		CHECK(ShaderScriptNamed(other, glow) == foreign);
+		CHECK(ShaderScriptNamed(store, glow) == low);
+		CHECK(ShaderLayoutOf(other, glow)->Find("cold") != nullptr);
+		CHECK(ShaderLayoutOf(store, glow)->Find("cold") == nullptr);
+	}
+
+	// Renamed, renamed back, and gone.
+	store.SetInstanceName(low, "Dusk");
+	CHECK(ShaderScriptNamed(store, glow) == high);
+	CHECK(ShaderScriptNamed(store, dusk) == low);
+	store.SetInstanceName(low, "Glow");
+	CHECK(ShaderScriptNamed(store, glow) == low);
+	CHECK(ShaderScriptNamed(store, dusk) == NULL_ENTITY);
+	store.DestroyInstance(low);
+	CHECK(ShaderScriptNamed(store, glow) == high);
+
+	// The head says what the text says, without it.
+	const ShaderText head = ShaderHeadOf(store, glow), text = ShaderTextOf(store, glow);
+	CHECK(head.Code.empty());
+	CHECK_FALSE(text.Code.empty());
+	CHECK(head.Found);
+	CHECK(head.Source == text.Source);
+	CHECK(head.Revision == text.Revision);
+	CHECK_FALSE(ShaderHeadOf(store, dusk).Found);
+
+	// A layout stands until its text is edited.
+	const auto layout = ShaderLayoutOf(store, glow);
+	REQUIRE(layout != nullptr);
+	CHECK(ShaderLayoutOf(store, glow) == layout);
+	REQUIRE(SetShaderSource(store, high, "#pragma parameter vec2 drift = 0, 0"));
+	CHECK(ShaderLayoutOf(store, glow)->Find("drift") != nullptr);
+	CHECK(layout->Find("drift") == nullptr);
+	store.DestroyInstance(high);
+	CHECK(ShaderLayoutOf(store, glow) == nullptr);
 }

@@ -123,7 +123,8 @@ namespace engine::scene {
 
 	// The ClothGroup row: one simulation for every ClothLattice under it.
 	struct ClothGroup {
-		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		// What parts fall by, from `Gravity`. The world's own setting is not read.
+		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		core::Vector3 Wind;
 		// How strongly cloth is carried toward the wind's speed, per second.
 		float WindDrag = 1.0f;
@@ -275,7 +276,7 @@ namespace engine::scene {
 	// from the first of them, and they keep out of shapes by the largest
 	// Radius among them.
 	struct ClothStrand {
-		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		core::Vector3 Wind;
 		// How strongly the strand is carried toward the wind's speed, per second.
 		float WindDrag = 1.0f;
@@ -319,7 +320,6 @@ namespace engine::scene {
 
 	ecs::ClassId ClothGroupClass();
 	ecs::ClassId ClothLatticeClass();
-	ecs::ClassId ClothSeamClass();
 	ecs::ClassId ClothAnchorClass();
 	ecs::ClassId ClothStrandClass();
 

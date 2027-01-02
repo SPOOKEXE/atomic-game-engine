@@ -13,11 +13,11 @@
 
 namespace engine::render::test {
 
-	// The staged recipe that a runnable demo selects, with every pass and resource
+	// A staged recipe of `RenderFeaturesDemo`, with every pass and resource
 	// on a line of its own so a test can patch one.
 	inline graph::PipelineDocument DemoPipelineAsset(std::string_view name) {
 		const std::filesystem::path path =
-			core::Paths::Base().parent_path() / "assets" / "examples" / "pipelines" / std::string(name);
+			core::Paths::Base().parent_path() / "assets" / "examples" / "RenderFeaturesDemo" / name;
 		std::ifstream input(path, std::ios::binary);
 		REQUIRE(input);
 		const std::string text(std::istreambuf_iterator<char>(input), {});

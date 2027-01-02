@@ -238,7 +238,14 @@ namespace studio {
 
 	bool ImageComposerNumericSlot(std::string_view property) {
 		for (const std::string_view slot :
-			 {"NormalMap", "RoughnessMap", "MetalnessMap", "OcclusionMap", "HeightMap", "PackedPbrMap"})
+			 {"NormalMap",
+			  "RoughnessMap",
+			  "MetalnessMap",
+			  "OcclusionMap",
+			  "HeightMap",
+			  "PackedPbrMap",
+			  "ScatterMap",
+			  "CausticsMap"})
 			if (property == slot) return true;
 		return false;
 	}

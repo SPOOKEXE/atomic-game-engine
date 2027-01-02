@@ -24,11 +24,12 @@ namespace engine::effects {
 	// is recomputed rather than carried.
 	void RegisterEffectComponents();
 
-	// Registers `ParticleEmitter`, `Beam`, `Trail`, `Decal` and `Texture`.
+	// Registers `ParticleEmitter`, `Beam`, `Trail`, `Decal`, `Texture` and
+	// `ProjectedDecal`.
 	//
 	// Calls `RegisterEffectComponents` first, because a class is a set of
 	// component ids and cannot be declared before they exist. Also registers
-	// `scene`'s tree, because all three derive from `Instance` and a second root
+	// `scene`'s tree, because all of them derive from `Instance` and a second root
 	// would be a tree scripts cannot walk.
 	void RegisterEffectClasses();
 }

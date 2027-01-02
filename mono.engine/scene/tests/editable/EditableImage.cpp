@@ -88,7 +88,7 @@ TEST_CASE("drawing into encoded image bytes blends in linear light", "[scene][ed
 }
 
 TEST_CASE(
-	"image space reflection marks writes while native no-op stays quiet", "[scene][editableimage][import]"
+	"an image space that is written marks it and the one it has stays quiet", "[scene][editableimage][import]"
 ) {
 	using namespace engine::scene;
 	EditableImageClass();
@@ -103,12 +103,13 @@ TEST_CASE(
 	REQUIRE(SetEditableImageSpace(store, image, EditableImageSpace::Linear));
 	CHECK_FALSE(store.Changed<EditableImage>(image));
 	REQUIRE(store.SetProperty(image, engine::core::Name("ColorSpace"), &linear, sizeof(linear)));
-	CHECK(store.Changed<EditableImage>(image));
+	CHECK_FALSE(store.Changed<EditableImage>(image));
 	CHECK(store.Get<EditableImage>(image)->Revision == 0);
 	store.ClearChanges();
 	CHECK_FALSE(store.SetProperty(image, engine::core::Name("ColorSpace"), &bad, sizeof(bad)));
 	CHECK_FALSE(store.Changed<EditableImage>(image));
 	REQUIRE(store.SetProperty(image, engine::core::Name("ColorSpace"), &srgb, sizeof(srgb)));
+	CHECK(store.Changed<EditableImage>(image));
 	CHECK(store.Get<EditableImage>(image)->Space == EditableImageSpace::SRGB);
 	CHECK(store.Get<EditableImage>(image)->Revision == 1);
 	store.SetAdoptOnly(true);
@@ -178,6 +179,15 @@ TEST_CASE("Resize reallocates and clears, and refuses an absurd size", "[scene][
 	CHECK(PixelAt(*held, 0, 0)[3] == 0); // The old rectangle did not survive.
 
 	CHECK_FALSE(ResizeEditableImage(store, image, 1u << 20, 1u << 20));
+
+	// Each side is capped as well as the area. One row of sixteen million pixels
+	// has the area of a legal sheet and is a texture no device can create.
+	constexpr uint32_t CAP = engine::core::MAXIMUM_GAME_IMAGE_SIDE;
+	CHECK_FALSE(ResizeEditableImage(store, image, CAP * CAP, 1));
+	CHECK_FALSE(ResizeEditableImage(store, image, 1, CAP + 1));
+	CHECK(store.Get<EditableImage>(image)->Width == 8);
+	CHECK(ResizeEditableImage(store, image, CAP, 1));
+	CHECK(ResizeEditableImage(store, image, 1, CAP));
 }
 
 TEST_CASE(

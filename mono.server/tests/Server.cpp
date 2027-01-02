@@ -1,6 +1,7 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
@@ -11,6 +12,8 @@
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/net/quic/Connection.hpp>
+#include <engine/net/websocket/Client.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/WorkBudget.hpp>
@@ -27,6 +30,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataFactory.hpp>
@@ -39,11 +43,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <server/Server.hpp>
 #include <server/Simulation.hpp>
 #include <span>
@@ -175,9 +182,14 @@ TEST_CASE("blocked physics prevents faulted server weather publication", "[serve
 TEST_CASE("server benchmark duration rejects invalid intervals", "[server][benchmark]") {
 	server::Options options;
 	options.BenchmarkReport = "unused-benchmark.json";
-	options.BenchmarkSeconds = GENERATE(
-		0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()
-	);
+	const double infinity = std::numeric_limits<double>::infinity();
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	SECTION("measured time") {
+		options.BenchmarkSeconds = GENERATE_COPY(0.0, -1.0, infinity, nan);
+	}
+	SECTION("warm-up") {
+		options.BenchmarkWarmup = GENERATE_COPY(-1.0, infinity, nan);
+	}
 	server::Server host;
 	CHECK_FALSE(host.Initialise(options));
 }
@@ -212,6 +224,52 @@ TEST_CASE("server tick limit cannot produce an incomplete benchmark", "[server][
 	CHECK(summary.Failed);
 	CHECK_FALSE(std::filesystem::exists(options.BenchmarkReport));
 	host.Shutdown();
+	FrameGraph::SetEnabled(false);
+}
+
+TEST_CASE(
+	"a server reports what its ticks updated, and stops counting before it measures", "[server][updates]"
+) {
+	using engine::core::DeltaProfile;
+	const std::filesystem::path path = std::filesystem::temp_directory_path() / "atomic-server-updates.json";
+	const auto text = [&path] {
+		std::ifstream file(path);
+		return std::string{std::istreambuf_iterator<char>(file), {}};
+	};
+	std::filesystem::remove(path);
+	server::Options options;
+	options.Entities = 4;
+	options.Unpaced = true;
+	bool collected = true;
+	SECTION("in a report of its own") {
+		options.MaximumTicks = 40;
+		options.UpdatesReport = path;
+		options.UpdatesAfter = 0.0;
+		server::Server host;
+		REQUIRE(host.Initialise(options));
+		CHECK_FALSE(host.Run().Failed);
+		collected = DeltaProfile::IsEnabled();
+		host.Shutdown();
+		CHECK(collected);
+		CHECK(text().find("\"unit\": \"tick\", \"closed_frames\": 40,") != std::string::npos);
+		CHECK(text().find("\"name\": \"system.") != std::string::npos);
+	}
+	SECTION("in a benchmark, from the second half of the warm-up") {
+		if (!engine::core::HeapProfile::IsCompiledIn()) SKIP("a benchmark needs the allocator hooks");
+		options.BenchmarkReport = path;
+		options.BenchmarkWarmup = 1.0;
+		options.BenchmarkSeconds = 0.2;
+		server::Server host;
+		REQUIRE(host.Initialise(options));
+		CHECK_FALSE(host.Run().Failed);
+		collected = DeltaProfile::IsEnabled();
+		host.Shutdown();
+		CHECK_FALSE(collected);
+		CHECK(text().find("\"update_frames\": 0,") == std::string::npos);
+		CHECK(text().find("\"updates\": [\n  {\"name\": ") != std::string::npos);
+	}
+	std::filesystem::remove(path);
+	DeltaProfile::SetEnabled(false);
 	FrameGraph::SetEnabled(false);
 }
 
@@ -658,7 +716,9 @@ TEST_CASE("a paused factory skips headless presentation and empty bounds", "[ser
 	REQUIRE(bounded.Initialise(limited));
 	const auto boundedSummary = bounded.Run();
 	CHECK(boundedSummary.Ticks == 0);
-	CHECK(boundedSummary.Seconds < 0.1);
+	// Zero ticks end the run at once. The limit is wide because a busy machine can
+	// hold this thread back for longer than the run itself takes.
+	CHECK(boundedSummary.Seconds < 5.0);
 	bounded.Shutdown();
 
 	server::Server stopped;
@@ -690,7 +750,9 @@ TEST_CASE("a factory exits when its required MCP port is occupied", "[server][da
 	REQUIRE(host.Initialise(options));
 	const double started = engine::core::Clock::Seconds();
 	const auto summary = host.Run();
-	CHECK(engine::core::Clock::Seconds() - started < 0.5);
+	// Without the port the run ends by itself. The limit is wide because a busy
+	// machine can hold this thread back for longer than the run itself takes.
+	CHECK(engine::core::Clock::Seconds() - started < 5.0);
 	CHECK(summary.Failed);
 	CHECK(summary.Ticks == 0);
 	CHECK(host.Worlds().Count() == 0);
@@ -1190,7 +1252,7 @@ TEST_CASE("a tick reports itself to the frame graph and the metrics sink", "[ser
 	REQUIRE(named("Universe::Tick"));
 	REQUIRE(named("worlds (driver)"));
 	REQUIRE_FALSE(named("worlds (serial)"));
-	REQUIRE_FALSE(named("worlds (pinned workers)"));
+	REQUIRE_FALSE(named("jobs.join.assigned"));
 
 	const auto counters = Metrics::Drain();
 	REQUIRE(std::any_of(counters.begin(), counters.end(), [](const auto &counter) {
@@ -1582,6 +1644,147 @@ TEST_CASE(
 	host.Shutdown();
 }
 
+namespace {
+	// A page's side of the wire: every datagram a WebSocket message, as `platform/web` has it.
+	class PageWire final : public engine::net::Transport {
+	  public:
+		explicit PageWire(engine::net::Endpoint server) : Server(server) {
+			Id = Wire->Connect({.Host = "127.0.0.1", .Port = server.Port});
+		}
+		~PageWire() override {
+			Close();
+		}
+		engine::net::TransportStatus
+		Send(const engine::net::Endpoint &, std::span<const std::byte> datagram) override {
+			// Lost until the socket is open, which is what a datagram may be.
+			(void)Wire->Send(Id, datagram, true);
+			return engine::net::TransportStatus::Ok;
+		}
+		Inbound Receive(std::vector<std::byte> &datagram) override {
+			const std::lock_guard lock(Guard);
+			if (Heard.empty()) return {};
+			datagram = std::move(Heard.front());
+			Heard.pop_front();
+			return {engine::net::TransportStatus::Ok, Server};
+		}
+		engine::net::Endpoint Local() const override {
+			return engine::net::Endpoint::LoopbackIPv4(1);
+		}
+		bool Open() const override {
+			return Wire != nullptr;
+		}
+		void Close() override {
+			Wire.reset();
+		}
+
+	  private:
+		std::mutex Guard;
+		std::deque<std::vector<std::byte>> Heard;
+		engine::net::Endpoint Server;
+		engine::net::websocket::ConnectionId Id = 0;
+		std::unique_ptr<engine::net::websocket::Client> Wire = engine::net::websocket::MakeClient({
+			.Open = {},
+			.Message =
+				[this](engine::net::websocket::ConnectionId, std::span<const std::byte> bytes, bool) {
+					const std::lock_guard lock(Guard);
+					Heard.emplace_back(bytes.begin(), bytes.end());
+					return true;
+				},
+			.Close = {},
+		});
+	};
+}
+
+TEST_CASE("a web page and a desktop client play on one server", "[server][pages]") {
+	using namespace engine;
+	auto options = Headless(2000, -1);
+	options.Unpaced = false;
+	options.Listening = true;
+	options.PageOrigins = {"https://play.example.com"};
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	const net::Endpoint at = net::Endpoint::LoopbackIPv4(host.ListeningOn().Port);
+
+	PageWire page(at);
+	const auto socket = net::MakeUdpTransport(0);
+	REQUIRE(socket != nullptr);
+	bool pageJoined = false;
+	bool desktopJoined = false;
+	{
+		// Beside the server's own loop, as clients are, until the whole world has crossed.
+		const engine::testing::JoiningThread players([&] {
+			// The same QUIC session for both: the wire below it is all that differs.
+			const double started = core::Clock::Seconds();
+			replication::Connector onPage(page, at, started, {});
+			replication::Connector onDesktop(*socket, at, started, {});
+			Store pageWorld("pages.page");
+			Store desktopWorld("pages.desktop");
+			for (double now = started; now < started + 30.0 && !(pageJoined && desktopJoined);
+				 now = core::Clock::Seconds()) {
+				onPage.Poll(pageWorld, now);
+				onDesktop.Poll(desktopWorld, now);
+				pageJoined = onPage.Joined();
+				desktopJoined = onDesktop.Joined();
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			host.Stop();
+		});
+		host.Run();
+	}
+	CHECK(pageJoined);
+	CHECK(desktopJoined);
+	host.Shutdown();
+
+	// Asked for by name, it answers a browser's own QUIC on the UDP port, with the certificate that
+	// follows from its identity.
+	options.PageWebTransport = true;
+	options.IdentityKey = std::string(64, '7');
+	server::Server tunnel;
+	REQUIRE(tunnel.Initialise(options));
+	const auto browser = net::MakeUdpTransport(0, {.MaximumDatagram = net::Transport::MAXIMUM_WRAPPED_BYTES});
+	REQUIRE(browser != nullptr);
+	net::quic::ConnectionSettings speaks;
+	speaks.Tls.Protocol = "h3";
+	speaks.Tls.Certificate = net::quic::PageCertificate::Make(
+		std::vector<std::byte>(32, std::byte{0x77}), int64_t(std::time(nullptr))
+	);
+	speaks.RawStreams = true;
+	const auto wire = net::quic::Connection::Connect(
+		*browser, net::Endpoint::LoopbackIPv4(tunnel.ListeningOn().Port), core::Clock::Seconds(), speaks
+	);
+	REQUIRE(wire != nullptr);
+	{
+		const engine::testing::JoiningThread page([&] {
+			const double started = core::Clock::Seconds();
+			std::vector<std::byte> datagram;
+			for (double now = started;
+				 now < started + 30.0 && wire->State() == net::quic::ConnectionState::Handshaking;
+				 now = core::Clock::Seconds()) {
+				wire->Flush(now);
+				while (browser->Receive(datagram).Status == net::TransportStatus::Ok)
+					wire->Receive(datagram, now);
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			tunnel.Stop();
+		});
+		tunnel.Run();
+	}
+	CHECK(wire->State() == net::quic::ConnectionState::Established);
+	tunnel.Shutdown();
+	options.PageWebTransport = false;
+	options.IdentityKey.clear();
+
+	// Nothing listens over TCP unless an origin is named.
+	options.PageOrigins.clear();
+	server::Server plain;
+	REQUIRE(plain.Initialise(options));
+	PageWire refused(net::Endpoint::LoopbackIPv4(plain.ListeningOn().Port));
+	std::vector<std::byte> nothing;
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	CHECK(refused.Receive(nothing).Status == net::TransportStatus::Empty);
+	plain.Shutdown();
+}
+
 // One place to play and one to look in: whoever came first to look does not hold
 // the player's place, and may not take one when there is none.
 TEST_CASE("a client that only looks in takes no player's place", "[server][portal-session][viewers]") {
@@ -1925,6 +2128,15 @@ TEST_CASE(
 		CHECK(repeated.Attempt == route.Attempt);
 		CHECK(repeated.Claim == route.Claim);
 	}
+	// What the source has said since. On a busy machine a copy of the request above
+	// can still have been on its way when it was answered, and is no news.
+	const auto takeNews = [&] {
+		std::vector<world::PresentationMessage> news = host.Worlds().TakePresentation(endpoint.Address);
+		std::erase_if(news, [&](const world::PresentationMessage &message) {
+			return message.Payload == leaseRequest.Payload;
+		});
+		return news;
+	};
 	CHECK(route.Identity == identity->Public());
 	CHECK(route.Claim.Transfer == transfer);
 	CHECK(transfer.SourceIncarnation == leaseRequest.From.Session);
@@ -1989,7 +2201,7 @@ TEST_CASE(
 		REQUIRE(restarted);
 		for (int tick = 0; tick < 3; tick++)
 			(void)host.Run();
-		const auto retry = host.Worlds().TakePresentation(endpoint.Address);
+		const auto retry = takeNews();
 		std::vector<world::PresentationMessage> retryRequests;
 		for (const auto &message : retry) {
 			game::PortalSessionMessage decoded;
@@ -2157,7 +2369,7 @@ TEST_CASE(
 		invalidAdoption.Kind = game::PortalSessionKind::LeaseAdopted;
 		++invalidAdoption.Claim.DestinationIncarnation;
 		adoption(invalidAdoption);
-		const auto pendingRequests = host.Worlds().TakePresentation(endpoint.Address);
+		const auto pendingRequests = takeNews();
 		for (const auto &pendingRequest : pendingRequests) {
 			game::PortalSessionMessage request;
 			REQUIRE(game::DecodePortalSession(pendingRequest.Payload, request));
@@ -2172,18 +2384,23 @@ TEST_CASE(
 		}
 		for (int tick = 0; tick < 3; ++tick)
 			(void)host.Run();
-		const auto renewals = host.Worlds().TakePresentation(endpoint.Address);
-		REQUIRE(renewals.size() == 1);
-		game::PortalSessionMessage renewal;
-		REQUIRE(game::DecodePortalSession(renewals.front().Payload, renewal));
-		CHECK(renewal.Kind == game::PortalSessionKind::LeaseRequest);
-		CHECK(renewal.Claim == route.Claim);
-		CHECK(renewal.Attempt == route.Attempt);
+		const auto renewals = takeNews();
+		// One, or more where the ticks above took longer than a renewal waits.
+		REQUIRE_FALSE(renewals.empty());
+		for (const auto &message : renewals) {
+			game::PortalSessionMessage renewal;
+			REQUIRE(game::DecodePortalSession(message.Payload, renewal));
+			CHECK(renewal.Kind == game::PortalSessionKind::LeaseRequest);
+			CHECK(renewal.Claim == route.Claim);
+			CHECK(renewal.Attempt == route.Attempt);
+		}
 
 		auto adopted = route;
 		adopted.Kind = game::PortalSessionKind::LeaseAdopted;
 		adoption(adopted);
 		adoption(adopted);
+		// A renewal can have left before the adoption arrived. None leaves after it.
+		(void)takeNews();
 		const auto retiredAt = std::chrono::steady_clock::now() + renewalWait;
 		while (std::chrono::steady_clock::now() < retiredAt) {
 			poll();
@@ -2191,7 +2408,7 @@ TEST_CASE(
 		}
 		for (int tick = 0; tick < 3; ++tick)
 			(void)host.Run();
-		CHECK(host.Worlds().TakePresentation(endpoint.Address).empty());
+		CHECK(takeNews().empty());
 		CHECK(client.Admitted());
 		poll();
 		CHECK(replies.size() == 4);

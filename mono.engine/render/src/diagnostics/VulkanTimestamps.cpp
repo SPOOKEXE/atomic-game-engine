@@ -51,6 +51,9 @@ namespace engine::render {
 			bool FragmentSamplerBound[SAMPLERS_PER_STAGE];
 			bool FragmentStorageTextureBound[STORAGE_TEXTURES_PER_STAGE];
 			bool FragmentStorageBufferBound[STORAGE_BUFFERS_PER_STAGE];
+			// SDL 3.4.22's RenderPass ends with these; the mirror must keep the same tail.
+			uint32_t MaxViewportWidth;
+			uint32_t MaxViewportHeight;
 		};
 
 		struct MirroredCommonHeader {
@@ -108,6 +111,7 @@ namespace engine::render {
 		TimestampMask = ~uint64_t{0};
 		Queue = 0;
 		Period = 0.0;
+		Processor = false;
 		Active = NO_SLOT;
 		Used = 0;
 		CreateQueryPool = nullptr;
@@ -131,6 +135,10 @@ namespace engine::render {
 			return nullptr;
 		}
 		return CommandHandle(command, QueueApi);
+	}
+
+	bool VulkanTimestamps::IsProcessor(uint32_t deviceType) {
+		return deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
 	}
 
 	bool VulkanTimestamps::Probe(SDL_GPUDevice *device, uint32_t queue) {
@@ -163,6 +171,7 @@ namespace engine::render {
 				return false;
 			}
 			Period = api->Properties.limits.timestampPeriod;
+			Processor = IsProcessor(api->Properties.deviceType);
 			if (!(Period > 0.0)) {
 				return false;
 			}
@@ -204,6 +213,7 @@ namespace engine::render {
 			}
 
 			Period = renderer->PhysicalDeviceProperties.properties.limits.timestampPeriod;
+			Processor = IsProcessor(renderer->PhysicalDeviceProperties.properties.deviceType);
 			if (Period <= 0.0) {
 				SDL_SubmitGPUCommandBuffer(probe);
 				return false;
@@ -262,6 +272,7 @@ namespace engine::render {
 		Pools[slot] = pool;
 		Capacities[slot] = capacity;
 		Wanted[slot] = capacity;
+		LastTicks[slot] = 0;
 		return true;
 	}
 
@@ -285,6 +296,8 @@ namespace engine::render {
 		if (status != VK_SUCCESS) {
 			return false;
 		}
+		if (wanted > 0 && ticks[0] == LastTicks[slot]) return false;
+		LastTicks[slot] = ticks[0];
 		const uint64_t first = ticks[0] & TimestampMask;
 		for (uint32_t index = 0; index < wanted; index++) {
 			const uint64_t elapsed = (ticks[index] - first) & TimestampMask;

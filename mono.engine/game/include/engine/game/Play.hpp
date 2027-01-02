@@ -134,6 +134,12 @@ namespace engine::game {
 		//
 		// @since v0.27
 		LimbPose = 18,
+
+		// Either way: a client changing host with its player.
+		// `game/ShardFollow.hpp`.
+		//
+		// @since v0.28
+		ShardFollow = 19,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous
@@ -236,7 +242,8 @@ namespace engine::game {
 		bool Jump = false;
 
 		// Seconds per input-clock tick, independent of host physics cadence.
-		// Zero denotes unavailable timing; timed network clients supply this.
+		// Zero denotes unavailable timing; timed network clients supply this. A
+		// host counts at most `script::MAXIMUM_PLAYER_INPUT_STEP`.
 		double StepSeconds = 0;
 
 		// The last portal crossing the sender's view had followed when it read

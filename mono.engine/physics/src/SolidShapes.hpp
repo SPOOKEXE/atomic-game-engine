@@ -9,6 +9,7 @@
 #include <engine/physics/Shapes.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 namespace engine::ecs {
@@ -25,6 +26,9 @@ namespace engine::physics {
 	struct SolidShape {
 		ecs::Entity Owner;
 		ShapeInstance Shape;
+		// Which bake of its geometry this is (`scene::CollisionShapes`), or zero for a
+		// shape that has none. No two bakes of a process share one.
+		uint64_t Edition = 0;
 	};
 
 	// What `GatherSolidShapes` found.
@@ -36,13 +40,14 @@ namespace engine::physics {
 	};
 
 	// Every solid collider in either index whose bound meets `box`, admitted by
-	// `self`'s layer and mask both ways, except `ignore` and triggers, sorted by
-	// entity id so a caller's tie-breaks do not depend on the grid walk.
+	// `self`'s layer and mask both ways, except `ignore`, what its character wears
+	// and triggers, sorted by entity id so a caller's tie-breaks do not depend on
+	// the grid walk.
 	//
 	// @param store  The world, read only.
 	// @param box    The world-space region to gather.
 	// @param self   The mover's collider, for its layer and mask.
-	// @param ignore The mover itself.
+	// @param ignore The mover itself, a character's root or a lone body.
 	// @param out    Filled with the shapes found.
 	// @return How many were written and whether that is all of them.
 	SolidGather GatherSolidShapes(

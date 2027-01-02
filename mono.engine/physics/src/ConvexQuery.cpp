@@ -3,6 +3,7 @@
 #include "CompoundContact.hpp"
 #include "ContactPairs.hpp"
 #include "FaceManifold.hpp"
+#include "RoundPath.hpp"
 
 #include <engine/collision/CompoundHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
@@ -351,6 +352,20 @@ namespace engine::physics {
 			core::Vector3 closest = simplex[0].Difference;
 			float weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
 
+			// **The nearest step is the answer, which need not be the last.** Over a wide
+			// flat face the corners lie tens of metres out, and their rounding promises a
+			// gain at the nearest point already. Three corners in one line then give a
+			// point metres off, and the walk swings between the two until it runs out.
+			struct {
+				std::array<Vertex, 4> Simplex;
+				std::array<float, 4> Weights;
+				core::Vector3 Closest;
+				size_t Count = 0;
+			} nearest;
+			const auto nearer = [&closest, &nearest] {
+				return nearest.Count == 0 || closest.MagnitudeSquared() < nearest.Closest.MagnitudeSquared();
+			};
+
 			for (size_t iteration = 0; iteration < GJK_ITERATIONS; iteration++) {
 				// **The search direction is toward the origin from the closest
 				// point, and the termination test is against that point rather than
@@ -385,6 +400,8 @@ namespace engine::physics {
 					break;
 				}
 
+				if (nearer())
+					nearest = {simplex, {weights[0], weights[1], weights[2], weights[3]}, closest, count};
 				simplex[count++] = next;
 
 				// Reduce to the feature nearest the origin, dropping the vertices
@@ -449,7 +466,7 @@ namespace engine::physics {
 					// chain of tests, because the chain is where a tetrahedron case
 					// is traditionally wrong.
 					constexpr int FACES[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-					float nearest = -1.0f;
+					float nearestSquared = -1.0f;
 
 					for (int face = 0; face < 4; face++) {
 						if (!outside[face]) {
@@ -471,11 +488,11 @@ namespace engine::physics {
 													corners[2]->Difference * triple[2];
 
 						const float reachSquared = point.MagnitudeSquared();
-						if (nearest >= 0.0f && reachSquared >= nearest) {
+						if (nearestSquared >= 0.0f && reachSquared >= nearestSquared) {
 							continue;
 						}
 
-						nearest = reachSquared;
+						nearestSquared = reachSquared;
 						closest = point;
 						keptCount = 0;
 						for (size_t index = 0; index < 3; index++) {
@@ -499,6 +516,13 @@ namespace engine::physics {
 				for (size_t index = 0; index < 4; index++) {
 					weights[index] = index < keptCount ? keptWeights[index] : 0.0f;
 				}
+			}
+
+			if (!nearer()) {
+				simplex = nearest.Simplex;
+				std::copy(nearest.Weights.begin(), nearest.Weights.end(), weights);
+				closest = nearest.Closest;
+				count = nearest.Count;
 			}
 
 			// The two surface points are the same combination of the same simplex
@@ -1025,13 +1049,10 @@ namespace engine::physics {
 
 			for (size_t advance = 0; advance < SWEEP_ADVANCES; advance++) {
 				// **The position moves and the rotation does not**, which is the
-				// stated limit of this sweep. Built by copying the frame and
-				// replacing its position rather than by composing two frames,
-				// because composing would apply the rotation to the offset and walk
-				// the shape along a line that is not the motion.
-				core::CFrame placed = moving.Frame;
-				placed.Position = moving.Frame.Position + direction * covered;
-				advanced = ShapeInstance{placed, moving.Extent, moving.Shape, moving.Hull, moving.Mesh};
+				// stated limit of this sweep and keeps the axes right. Composing two
+				// frames instead would apply the rotation to the offset and walk the
+				// shape along a line that is not the motion.
+				advanced.Frame.Position = moving.Frame.Position + direction * covered;
 
 				const ConvexSeparation gap = ClosestPoints(advanced, fixed);
 				if (gap.Overlapping || gap.Distance <= SWEEP_SKIN) {
@@ -1349,12 +1370,16 @@ namespace engine::physics {
 		//
 		// @param travel Where `moving` goes, in metres.
 		// @param turn   How far outside its own box it may reach by turning.
-		template <class Sweep>
+		// @param arrival The metres of the path in which a triangle is known not to be
+		//                met, zero for not known. Which triangle is asked first follows
+		//                from it, and the answer does not.
+		template <class Arrival, class Sweep>
 		ConvexSweep FirstTriangle(
 			const ShapeInstance &moving,
 			const core::Vector3 &travel,
 			float turn,
 			const ShapeInstance &mesh,
+			Arrival &&arrival,
 			Sweep &&sweep
 		) {
 			ConvexSweep answer;
@@ -1368,30 +1393,59 @@ namespace engine::physics {
 			const float length = travel.Magnitude();
 			const core::Vector3 direction = length > 0.0f ? travel / length : core::Vector3::Zero;
 
-			// Reused across the walk, so its three points are allocated once.
+			// Reused across the walk, so its three points are allocated and the mesh's
+			// axes worked out once.
 			collision::ConvexHull triangle;
+			const ShapeInstance placed{
+				mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
+			};
 			uint32_t nearest = 0;
+			const auto reach = [&] { return answer.Hit ? answer.Fraction * length : length; };
+			const auto search = [&](uint32_t index) {
+				FillTriangleHull(*mesh.Mesh, index, triangle);
+				const ConvexSweep hit = sweep(placed, index);
+				if (hit.Hit && (!answer.Hit || hit.Fraction < answer.Fraction ||
+								(hit.Fraction == answer.Fraction && index < nearest))) {
+					answer = hit;
+					nearest = index;
+				}
+			};
+
+			// The triangles that are met later wait for a shorter reach, which leaves out
+			// most of them. A full list is searched before the walk goes on.
+			struct Later {
+				float Earliest;
+				uint32_t Index;
+			};
+			std::array<Later, 64> later;
+			size_t waiting = 0;
+			const auto searchLater = [&] {
+				std::sort(later.begin(), later.begin() + waiting, [](const Later &left, const Later &right) {
+					return left.Earliest != right.Earliest ? left.Earliest < right.Earliest
+														   : left.Index < right.Index;
+				});
+				for (size_t next = 0; next < waiting && later[next].Earliest <= reach(); next++)
+					search(later[next].Index);
+				waiting = 0;
+			};
 			collision::SweepTriangles(
 				*mesh.Mesh,
 				ToLocalBounds(mesh.Frame, box),
 				ToLocalVector(mesh.Frame, direction),
 				length,
 				[&](uint32_t index, float) {
-					FillTriangleHull(*mesh.Mesh, index, triangle);
-					const ConvexSweep hit = sweep(
-						ShapeInstance{
-							mesh.Frame, core::Vector3::Zero, scene::ShapeKind::Hull, &triangle, nullptr
-						},
-						index
-					);
-					if (hit.Hit && (!answer.Hit || hit.Fraction < answer.Fraction ||
-									(hit.Fraction == answer.Fraction && index < nearest))) {
-						answer = hit;
-						nearest = index;
+					const float earliest = arrival(index);
+					if (earliest > reach()) return reach();
+					if (earliest > 0.0f) {
+						later[waiting++] = {earliest, index};
+						if (waiting == later.size()) searchLater();
+						return reach();
 					}
-					return answer.Hit ? answer.Fraction * length : length;
+					search(index);
+					return reach();
 				}
 			);
+			searchLater();
 			return answer;
 		}
 
@@ -1411,8 +1465,14 @@ namespace engine::physics {
 		// earliest hit wins. See `FirstTriangle` for which triangles.
 		ConvexSweep
 		SweepMeshShape(const ShapeInstance &moving, const core::Vector3 &motion, const ShapeInstance &mesh) {
+			const RoundPath path(moving, motion, mesh);
 			return FirstTriangle(
-				moving, motion, 0.0f, mesh, [&](const ShapeInstance &placed, uint32_t index) {
+				moving,
+				motion,
+				0.0f,
+				mesh,
+				[&](uint32_t index) { return path.Arrival(mesh.Mesh->TriangleAt(index)); },
+				[&](const ShapeInstance &placed, uint32_t index) {
 					ConvexSweep hit = SweepConvexOnly(moving, motion, placed);
 					if (!hit.Hit) return hit;
 
@@ -1437,10 +1497,29 @@ namespace engine::physics {
 					const core::math::Triangle corners = mesh.Mesh->TriangleAt(index);
 					const core::Vector3 plane =
 						mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
-					if (plane.MagnitudeSquared() > CONVEX_EPSILON) {
-						const core::Vector3 outward = plane.Unit();
-						hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
+					if (!(plane.MagnitudeSquared() > CONVEX_EPSILON)) return hit;
+					const core::Vector3 outward = plane.Unit();
+					hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
+
+					// The flip calls every motion one into the triangle, also one that
+					// leaves it or meets its edge from the front. Where that is in doubt
+					// the core of a round shape, still a radius away, says which way the
+					// triangle is.
+					const float length = motion.Magnitude();
+					const float along = SWEEP_TANGENT * length;
+					ShapeInstance met = moving;
+					met.Frame.Position = met.Frame.Position + motion * hit.Fraction;
+					const core::Vector3 centre = met.Frame.Position - mesh.Frame.PointToWorldSpace(corners.A);
+					const bool behind = hit.Normal.Dot(centre) < 0.0f;
+					const bool resting = hit.Fraction * length <= SWEEP_RESTING;
+					if (!behind && !resting) return hit;
+					core::Vector3 toward;
+					(void)SweptGap(met, placed, 2.0f * SWEEP_RESTING, toward);
+					if (toward != core::Vector3::Zero) {
+						if (toward.Dot(motion) <= along) return ConvexSweep{};
+						if (toward.Dot(hit.Normal) > 0.0f) hit.Normal = toward * -1.0f;
 					}
+					if (resting && hit.Normal.Dot(motion) >= -along) return ConvexSweep{};
 					return hit;
 				}
 			);
@@ -1595,6 +1674,7 @@ namespace engine::physics {
 			firstLinear * std::max(seconds, 0.0f),
 			firstAngular.Magnitude() * MaximumRadius(first) * std::max(seconds, 0.0f),
 			second,
+			[](uint32_t) { return 0.0f; },
 			[&](const ShapeInstance &placed, uint32_t) {
 				return SweepConvexMotionOnly(
 					first,

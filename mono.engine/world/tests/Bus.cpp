@@ -105,6 +105,9 @@ TEST_CASE("bus and service traffic crosses pinned world lanes at the barrier", "
 	const WorldId listener = universe.Create(Named("cross-core.listener"));
 	const WorldId sender = universe.Create(Named("cross-core.sender"));
 
+	// A tick here is not a move. A busy machine can stretch one world's tick until
+	// it counts as dominant, and a frame with a dominant world runs on its owner.
+	const std::thread::id owner = std::this_thread::get_id();
 	std::thread::id listenerThread;
 	std::thread::id senderThread;
 	bool listenerMoved = false;
@@ -120,7 +123,7 @@ TEST_CASE("bus and service traffic crosses pinned world lanes at the barrier", "
 		const std::thread::id current = std::this_thread::get_id();
 		if (listenerThread == std::thread::id{}) {
 			listenerThread = current;
-		} else if (listenerThread != current) {
+		} else if (listenerThread != current && current != owner) {
 			listenerMoved = true;
 		}
 
@@ -146,7 +149,7 @@ TEST_CASE("bus and service traffic crosses pinned world lanes at the barrier", "
 		const std::thread::id current = std::this_thread::get_id();
 		if (senderThread == std::thread::id{}) {
 			senderThread = current;
-		} else if (senderThread != current) {
+		} else if (senderThread != current && current != owner) {
 			senderMoved = true;
 		}
 
@@ -1585,4 +1588,55 @@ TEST_CASE("serial chatty oracle preserves cumulative ticks across captures", "[w
 		CHECK(actual.Bytes == expected.Bytes);
 		CHECK(actual.PayloadBytes == 0);
 	}
+}
+
+TEST_CASE("a world cannot fill the stores or the topic table without end", "[world][bus]") {
+	UniverseSettings settings;
+	settings.BusBudgetPerTick = 6000;
+	Universe universe(settings);
+	const WorldId world = universe.Create(Named("filler"));
+	const std::vector<std::byte> block(48u << 20);
+
+	// Queued entries and values share the one cap. The sixth block does not fit.
+	const auto statuses = [&](auto post) {
+		universe.Enter(world, [&](Store &store) {
+			Postbox box(store);
+			post(box);
+		});
+		universe.Tick(1.0f / 60.0f);
+		std::vector<BusStatus> found;
+		for (const Delivery &delivery : Received(universe, world))
+			found.push_back(delivery.Status);
+		return found;
+	};
+	const auto ok = BusStatus::Ok, full = BusStatus::Overflow;
+	CHECK(statuses([&](Postbox &box) {
+			  box.Set(BusKind::MemoryStore, "value", block);
+			  for (int i = 0; i < 5; ++i)
+				  box.Push("queue", block);
+		  }) == std::vector{ok, ok, ok, ok, ok, full});
+	// A pop gives its room back.
+	CHECK(statuses([&](Postbox &box) {
+			  box.Pop("queue");
+			  box.Push("queue", block);
+			  box.Push("queue", block);
+		  }) == std::vector{ok, ok, full});
+	// A nameless key would make the store's image unwritable.
+	CHECK(statuses([&](Postbox &box) {
+			  box.Set(BusKind::DataStore, "", block);
+		  }) == std::vector{BusStatus::Unsupported});
+	CHECK(universe.SharedStoreEntries(BusKind::DataStore).empty());
+
+	(void)statuses([&](Postbox &box) {
+		for (int i = 0; i < 4097; ++i)
+			CHECK(box.Subscribe("topic" + std::to_string(i)));
+	});
+	CHECK(universe.SubscriberCount(Name("topic4095")) == 1);
+	CHECK(universe.SubscriberCount(Name("topic4096")) == 0);
+	(void)statuses([&](Postbox &box) {
+		box.Unsubscribe("topic0");
+		box.Subscribe("topic4096");
+	});
+	CHECK(universe.SubscriberCount(Name("topic0")) == 0);
+	CHECK(universe.SubscriberCount(Name("topic4096")) == 1);
 }

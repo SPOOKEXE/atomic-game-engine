@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
+#include <string_view>
 
 TEST_SUITE_ID("engine.script.textchat")
 
@@ -80,7 +81,10 @@ TEST_CASE("refusals reach only the sender and are not logged", "[script][textcha
 	Room room;
 	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_GENERAL, "   ") == TextChatStatus::Empty);
 	CHECK(SubmitTextChat(room.World, room.Bob, TEXT_CHAT_SYSTEM, "spoof") == TextChatStatus::NotMember);
-	CHECK(SubmitTextChat(room.World, room.Bob, "Nowhere", "hi") == TextChatStatus::UnknownChannel);
+	// The channel is a client's text, and a name is kept as long as the process.
+	constexpr std::string_view MADE_UP = "a channel nobody made";
+	CHECK(SubmitTextChat(room.World, room.Bob, MADE_UP, "hi") == TextChatStatus::UnknownChannel);
+	CHECK_FALSE(engine::core::Name::Exists(MADE_UP));
 	CHECK(
 		SubmitTextChat(
 			room.World, room.Bob, TEXT_CHAT_GENERAL, std::string(MAXIMUM_TEXT_CHAT_SCALARS + 1, 'x')
@@ -88,7 +92,7 @@ TEST_CASE("refusals reach only the sender and are not logged", "[script][textcha
 	);
 	CHECK(SubmitTextChat(room.World, Entity{}, TEXT_CHAT_GENERAL, "ghost") == TextChatStatus::NoSender);
 
-	const auto outgoing = TakeTextChatOutgoing(room.World);
+	const auto outgoing = ReachTextChat(room.World).Outgoing;
 	REQUIRE(outgoing.size() == 4);
 	for (const TextChatDelivery &delivery : outgoing) {
 		CHECK(delivery.Recipients == std::vector<Entity>{room.Bob});
@@ -131,7 +135,7 @@ TEST_CASE("channels and members are instances the checks read", "[script][textch
 
 	CHECK(SubmitTextChat(room.World, room.Bob, "Red", "let me in") == TextChatStatus::NotMember);
 	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "secret") == TextChatStatus::Success);
-	auto outgoing = TakeTextChatOutgoing(room.World);
+	auto outgoing = ReachTextChat(room.World).Outgoing;
 	REQUIRE(outgoing.size() == 2);
 	CHECK(outgoing[1].Recipients == std::vector<Entity>{room.Alice});
 
@@ -153,17 +157,28 @@ TEST_CASE("channels and members are instances the checks read", "[script][textch
 	const Entity blue = AddChatChannel(room.World, "Blue", true);
 	CHECK(SubmitTextChat(room.World, room.Bob, "Blue", "joined") == TextChatStatus::Success);
 	CHECK(FindChatMember(room.World, blue, room.Bob) != Entity{});
-	CHECK(TextChatChannelNames(room.World) == std::vector<std::string>{"General", "System", "Red", "Blue"});
 }
 
 TEST_CASE("system messages reach everybody and a client queues its sends", "[script][textchat]") {
 	Room room;
 	REQUIRE(PostSystemMessage(room.World, TEXT_CHAT_SYSTEM, "server restarting") == TextChatStatus::Success);
-	const auto outgoing = TakeTextChatOutgoing(room.World);
+	const auto outgoing = ReachTextChat(room.World).Outgoing;
 	REQUIRE(outgoing.size() == 1);
 	CHECK(outgoing[0].Message.SenderName == "System");
 	CHECK(outgoing[0].Message.SenderUserId == 0);
 	CHECK(outgoing[0].Recipients.size() == 2);
+
+	// No message can carry a name that is too long, so the channel is nobody's.
+	const std::string longest(MAXIMUM_TEXT_CHAT_CHANNEL_BYTES, 'a'), over = longest + 'a';
+	for (const std::string &channel : {longest, over}) {
+		INFO(channel.size());
+		(void)engine::scene::AddChatChannel(room.World, channel, true);
+		const TextChatStatus wanted =
+			channel == over ? TextChatStatus::UnknownChannel : TextChatStatus::Success;
+		CHECK(SubmitTextChat(room.World, room.Alice, channel, "hey") == wanted);
+		CHECK(PostSystemMessage(room.World, channel, "hey") == wanted);
+		CHECK(ShowSystemMessage(room.World, channel, "hey") == wanted);
+	}
 
 	Store client("textchat.client");
 	CHECK(QueueTextChat(client, TEXT_CHAT_GENERAL, "  ") == TextChatStatus::Empty);

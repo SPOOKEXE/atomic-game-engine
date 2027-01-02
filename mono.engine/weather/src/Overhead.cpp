@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/weather/Clock.hpp>
@@ -100,6 +101,7 @@ namespace engine::weather {
 			return std::nullopt;
 		auto patch = PatchAround(controls, positionMetres);
 		if (!patch) return std::nullopt;
+		ENGINE_DELTA("weather.overhead.sample");
 		std::array<EncodedCell, PATCH_CELLS> cells;
 		if (!EvaluateBatch(compiled.Definition, time, patch->Cells, cells)) return std::nullopt;
 		const bool bounded = !scene::PresentsHorizon(controls);

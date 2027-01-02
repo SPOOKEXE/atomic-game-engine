@@ -1,10 +1,9 @@
 #pragma once
 
 // What the wormhole GPU cases share: a device with a test pipeline whose
-// `wormholed` image is read back as floats, the shapes they draw, an eye flown
-// by the CPU library, and a world whose real mouth pair carries the eye the way
-// Studio and the client do. Used by `WormholeGpu.cpp` and the wormhole suites
-// under `e2e/`.
+// `wormholed` image is read back as floats, the shapes they draw, and a world
+// whose real mouth pair carries the eye the way Studio and the client do. Used
+// by `WormholeGpu.cpp` and the wormhole suites under `e2e/`.
 
 #include "RenderFixture.hpp"
 #include "RendererTestHooks.hpp"
@@ -23,6 +22,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/wormhole/LensTable.hpp>
+#include <engine/wormhole/March.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -33,9 +34,11 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render::test {
@@ -211,111 +214,6 @@ namespace engine::render::test {
 	// wall sliding a few texels) are not divisors that turn noise into a pop.
 	inline constexpr double FLIGHT_POP_FLOOR = 0.005;
 
-	// One eye flown along +Z through mouth A of a pair whose mouth B has the
-	// same orientation, stepped the way `physics::TraverseWormholeCameras`
-	// steps a camera: straight in world until its segment enters the capture
-	// region, then a rider on the surface, then straight again from where it
-	// leaves. Returns the per-frame eye for the renderer.
-	struct EyeFlight {
-		wormhole::WormholeShape Shape;
-		core::Vector3 MouthB;
-		glm::dvec3 Position;
-		glm::dvec3 Velocity;
-		bool OnSideB = false;
-		std::optional<wormhole::WormholeRider> Rider;
-		wormhole::RiderAxes Axes;
-		// The trip's turn, applied to the eye's look and up when it leaves,
-		// as `TraverseWormholeCameras` does: a sphere's straight pass rolls
-		// the view half a turn about the pass axis.
-		glm::dmat3 Turn{1.0};
-
-		glm::dvec3 Reflection() const {
-			const wormhole::Double3 r = wormhole::ChartReflection(Shape.Kind);
-			return {r.X, r.Y, r.Z};
-		}
-
-		// World of a chart point on `sideB`.
-		glm::dvec3 World(wormhole::Double3 chart, bool sideB) const {
-			const glm::dvec3 local{chart.X, chart.Y, chart.Z};
-			return sideB ? glm::dvec3(MouthB.X, MouthB.Y, MouthB.Z) + Reflection() * local : local;
-		}
-
-		// Advances one frame of `seconds`; false once lost.
-		bool Step(double seconds) {
-			const wormhole::MarchSettings settings = wormhole::RiderSettings(Shape);
-			if (!Rider && !OnSideB) {
-				const glm::dvec3 to = Position + Velocity * seconds;
-				const auto hit =
-					wormhole::FirstCapture(Shape, {Position.x, Position.y, Position.z}, {to.x, to.y, to.z});
-				if (!hit) {
-					Position = to;
-					return true;
-				}
-				const glm::dvec3 at = Position + (to - Position) * *hit;
-				Rider = wormhole::EnterRider(
-					Shape, wormhole::MouthSide::A, {at.x, at.y, at.z}, {Velocity.x, Velocity.y, Velocity.z}
-				);
-				if (!Rider) return false;
-				Axes = {};
-				wormhole::TransportAxes(Shape, Rider->State, Axes);
-				seconds *= 1.0 - *hit;
-			}
-			if (Rider) {
-				const wormhole::RiderStep step =
-					wormhole::AdvanceOrientedRider(Shape, *Rider, Axes, seconds, settings);
-				if (step.Lost) return false;
-				if (!step.Left) return true;
-				OnSideB = step.LeftSide == wormhole::MouthSide::B;
-				Position = World(step.Position, OnSideB);
-				const glm::dvec3 velocity{step.Velocity.X, step.Velocity.Y, step.Velocity.Z};
-				Velocity = OnSideB ? Reflection() * velocity : velocity;
-				const std::array<wormhole::Double3, 3> rotation = wormhole::AxesRotation(Axes);
-				glm::dmat3 carried{1.0};
-				for (int axis = 0; axis < 3; ++axis)
-					carried[axis] = glm::dvec3(rotation[axis].X, rotation[axis].Y, rotation[axis].Z);
-				glm::dmat3 reflect{1.0};
-				for (int axis = 0; axis < 3; ++axis)
-					reflect[axis][axis] = Reflection()[axis];
-				if (OnSideB) Turn = reflect * carried;
-				Rider.reset();
-				seconds = step.RemainingSeconds;
-			}
-			Position += Velocity * seconds;
-			return true;
-		}
-
-		// The camera frame and eye state the renderer is handed this frame.
-		void Fill(View &view) const {
-			view.Lighting.WormholeEye = {};
-			glm::dvec3 at = Position;
-			if (Rider) {
-				const wormhole::Double4 &p = Rider->State.Position;
-				at = World(p.Spatial(), p.W > 0.0);
-				scene::WormholeEyeState &eye = view.Lighting.WormholeEye;
-				eye.Inside = true;
-				eye.Pair = 0;
-				eye.EntrySide = 0;
-				const double position[4] = {p.X, p.Y, p.Z, p.W};
-				for (size_t index = 0; index < 4; ++index)
-					eye.Position[index] = float(position[index]);
-				for (size_t axis = 0; axis < 3; ++axis) {
-					const wormhole::Double4 &value = Axes.Axes[axis];
-					const double parts[4] = {value.X, value.Y, value.Z, value.W};
-					for (size_t index = 0; index < 4; ++index)
-						eye.Axes[4 * axis + index] = float(parts[index]);
-				}
-			}
-			const core::Vector3 eye{float(at.x), float(at.y), float(at.z)};
-			const glm::dvec3 look = Turn * glm::dvec3(0.0, 0.0, 1.0);
-			const glm::dvec3 up = Turn * glm::dvec3(0.0, 1.0, 0.0);
-			view.CameraFrame = core::CFrame::LookAt(
-				eye,
-				eye + core::Vector3{float(look.x), float(look.y), float(look.z)},
-				core::Vector3{float(up.x), float(up.y), float(up.z)}
-			);
-		}
-	};
-
 	// One headless device with the test pipeline, a card and a box mesh,
 	// shared by every scene a GPU case draws so the device starts once.
 	struct WormholeDevice {
@@ -330,6 +228,14 @@ namespace engine::render::test {
 			Card = AddCard(Fixture, "wormhole.gpu.card");
 			Box = AddBox(Fixture, "wormhole.gpu.box");
 		}
+	};
+
+	// Where a ray through a mouth ends in the room beyond: the mouth it left by, 0 for A,
+	// the point on the room's wall from that mouth, and the wall's axis.
+	struct Landing {
+		int Mouth = 0;
+		glm::dvec3 At{0.0};
+		int Wall = 0;
 	};
 
 	// A world holding a real mouth pair (A at the origin facing +Z, B 200 m
@@ -457,6 +363,23 @@ namespace engine::render::test {
 			return wall;
 		}
 
+		// Whether a pixel is of the tile a ray lands on, told by its hue, which its light does
+		// not change. Nothing at the tiles' edges.
+		static std::optional<bool> ShowsTile(const Landing &landing, const glm::vec4 &pixel) {
+			constexpr double TILE = 24.0 / 7.0, EDGE = 0.25;
+			glm::vec3 out(0.0f);
+			out[landing.Wall] = landing.At[landing.Wall] > 0.0 ? 1.0f : -1.0f;
+			const glm::dquat turn(glm::rotation(glm::vec3(0, 0, 1), -out));
+			const glm::dvec3 on = glm::conjugate(turn) * landing.At / TILE;
+			const glm::dvec2 tile = glm::round(glm::dvec2(on));
+			const glm::dvec2 off = glm::abs(glm::dvec2(on) - tile);
+			if (std::max(off.x, off.y) > 0.5 - EDGE) return std::nullopt;
+			const double hue = ((tile.y + 3.0) * 7.0 + tile.x + 3.0) / 49.0;
+			const double sum = double(pixel.r) + double(pixel.g);
+			return std::abs(double(pixel.r) / sum - (0.2 + 0.8 * hue) / 1.2) < 0.03 &&
+				   (double(pixel.b) / sum > 0.5) == (landing.Mouth == 0);
+		}
+
 		// Renders from `eye` with the world's resolved pairs. `throat` is the
 		// eye's own rider, if it has one and no entity carries it; otherwise
 		// the active camera's rider is used. `wormholes` off draws the plain
@@ -485,6 +408,85 @@ namespace engine::render::test {
 			return CaptureHalf(Gpu, OUTPUT, Frame.Target->Width, Frame.Target->Height);
 		}
 	};
+
+	// Every `apart`th pixel of a `CarriedFlight` view against the CPU library, whose ray
+	// from the same eye says what the pixel shows. The mouths stand in rooms from `low` to
+	// `high` round them. `shows` answers whether a pixel holds what is at a landing, or
+	// nothing where that is too close to call.
+	//
+	// @return How many pixels were judged, and how many of those were right.
+	template <class Shows>
+	std::pair<size_t, size_t> AgainstLibrary(
+		const View &view,
+		const ShapeCase &shapeCase,
+		const std::vector<glm::vec4> &pixels,
+		size_t apart,
+		glm::dvec3 low,
+		glm::dvec3 high,
+		const Shows &shows
+	) {
+		const wormhole::WormholeShape shape = wormhole::Sanitized(LibraryShapeOf(shapeCase));
+		const double lens = wormhole::DefaultLensRadius(shape);
+		const wormhole::MarchSettings settings = wormhole::RenderSettings(shape);
+		const scene::WormholeEyeState &inside = view.Lighting.WormholeEye;
+		const core::CFrame &eye = view.CameraFrame;
+		const auto width = view.Target->Width, height = view.Target->Height;
+		const auto wide = [](const core::Vector3 &v) { return glm::dvec3{v.X, v.Y, v.Z}; };
+		const double reach = std::tan(double(view.Camera.FieldOfViewRadians) * 0.5);
+		const glm::dvec3 across = wide(eye.RightVector()) * (reach * double(width) / double(height));
+		const glm::dvec3 above = wide(eye.UpVector()) * reach, ahead = wide(eye.LookVector());
+		std::pair<size_t, size_t> count{0, 0};
+		for (size_t index = apart / 2; index < pixels.size(); index += apart) {
+			const double x = (double(index % width) + 0.5) / width * 2.0 - 1.0;
+			const double y = 1.0 - (double(index / width) + 0.5) / height * 2.0;
+			const glm::dvec3 ray = glm::normalize(ahead + across * x + above * y);
+			wormhole::MarchExit exit;
+			if (inside.Inside) {
+				// The eye's own axes on the surface carry the ray there.
+				double along[4] = {};
+				for (int axis = 0; axis < 3; ++axis)
+					for (int part = 0; part < 4; ++part)
+						along[part] += ray[axis] * double(inside.Axes[axis * 4 + part]);
+				const float *const at = inside.Position;
+				const auto start = wormhole::Settle(
+					shape, {at[0], at[1], at[2], at[3]}, {along[0], along[1], along[2], along[3]}
+				);
+				if (!start) continue;
+				exit = wormhole::MarchFrom(shape, lens, *start, settings);
+			} else {
+				exit = wormhole::March(
+					shape,
+					lens,
+					{wormhole::MouthSide::A,
+					 {eye.Position.X, eye.Position.Y, eye.Position.Z},
+					 {ray.x, ray.y, ray.z}},
+					settings
+				);
+			}
+			if (exit.Lost) continue;
+			Landing landing{.Mouth = exit.Side == wormhole::MouthSide::A ? 0 : 1};
+			// The far side's chart is its mouth's frame reflected.
+			const wormhole::Double3 mirror = wormhole::ChartReflection(shape.Kind);
+			const glm::dvec3 chart =
+				landing.Mouth == 0 ? glm::dvec3(1.0) : glm::dvec3{mirror.X, mirror.Y, mirror.Z};
+			const glm::dvec3 from = chart * glm::dvec3{exit.Position.X, exit.Position.Y, exit.Position.Z};
+			const glm::dvec3 way = chart * glm::dvec3{exit.Direction.X, exit.Direction.Y, exit.Direction.Z};
+			double nearest = std::numeric_limits<double>::infinity();
+			for (int axis = 0; axis < 3; ++axis) {
+				if (way[axis] == 0.0) continue;
+				const double run = ((way[axis] > 0.0 ? high : low)[axis] - from[axis]) / way[axis];
+				if (run >= nearest) continue;
+				nearest = run;
+				landing.Wall = axis;
+			}
+			landing.At = from + way * nearest;
+			if (const std::optional<bool> right = shows(landing, pixels[index])) {
+				++count.first;
+				count.second += *right ? 1 : 0;
+			}
+		}
+		return count;
+	}
 
 	// What a frame must not hold: a non-finite or negative channel (garbage),
 	// or a black pixel. Every view in these tests is filled by cards, a wall or

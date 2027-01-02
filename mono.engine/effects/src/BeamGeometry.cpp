@@ -1,6 +1,7 @@
 #include "BeamGeometry.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Ownership.hpp>
@@ -101,9 +102,11 @@ namespace engine::effects::beam_geometry {
 		if (!store.Observed<Beam>()) store.Observe<Beam>();
 		const size_t capacity = std::min(cache->MaximumBeams, BeamCadenceCache::MAXIMUM_BEAMS);
 		if (cache->Beams.size() > capacity) cache->Beams.clear();
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		std::erase_if(cache->Beams, [&](const auto &entry) {
 			const auto *beam = store.Get<Beam>(entry.first);
-			if (beam == nullptr || !beam->Enabled) return true;
+			if (beam == nullptr || (!beam->Enabled && !(EffectLevel(effects, entry.first) > 0.0f)))
+				return true;
 			const auto *policy = BeamPolicy(store, entry.first);
 			return policy == nullptr || !scene::ValidUpdateCadence(*policy);
 		});
@@ -125,16 +128,6 @@ namespace engine::effects::beam_geometry {
 		cache->Rebuilt = cache->Skipped = cache->CriticalRebuilds = 0;
 		cache->CapacityRefused = cache->InvalidSources = 0;
 		return cache;
-	}
-	void EmitBeamPair(
-		std::vector<RibbonVertex> &out,
-		const Vector3 &top,
-		const Vector3 &bottom,
-		float along,
-		uint32_t colour
-	) {
-		out.push_back(RibbonVertex{top, Vector2{along, 0}, colour});
-		out.push_back(RibbonVertex{bottom, Vector2{along, 1}, colour});
 	}
 
 	std::array<BeamGeometrySample, BEAM_SEGMENTS + 1>
@@ -183,37 +176,37 @@ namespace engine::effects::beam_geometry {
 		return samples;
 	}
 
-	void AppendBeam(
+	void FaceBeam(
 		std::span<const BeamGeometrySample> samples,
 		const Beam &beam,
 		const Vector3 &fixedSide,
 		const Vector3 &eye,
 		float elapsed,
-		std::vector<RibbonVertex> &out
+		std::span<RibbonVertex> out
 	) {
 		// Scroll and camera-facing width remain current even when centreline sampling is skipped.
 		const float scroll = std::fmod(elapsed * beam.TextureSpeed, 1.0f);
+		size_t at = 0;
 		for (const auto &sample : samples) {
 			const Vector3 side =
 				beam.FaceCamera ? RibbonSideVector(sample.Along, (eye - sample.Centre).Unit()) : fixedSide;
 			const Vector3 offset = side * sample.HalfWidth;
-			EmitBeamPair(
-				out, sample.Centre + offset, sample.Centre - offset, sample.Coordinate + scroll, sample.Colour
-			);
+			const float along = sample.Coordinate + scroll;
+			out[at++] = {sample.Centre + offset, {along, 0}, sample.Colour};
+			out[at++] = {sample.Centre - offset, {along, 1}, sample.Colour};
 		}
 	}
 
 	void BuildBeam(
-		const ecs::Store &store,
 		const Beam &beam,
+		const CFrame &start,
+		const CFrame &finish,
 		const Vector3 &eye,
 		float elapsed,
-		std::vector<RibbonVertex> &out
+		std::span<RibbonVertex> out
 	) {
-		const CFrame start = scene::ResolveAttachment(store, beam.Attachment0);
-		const CFrame finish = scene::ResolveAttachment(store, beam.Attachment1);
 		const auto samples = SampleBeam(beam, start, finish);
-		AppendBeam(samples, beam, start.VectorToWorldSpace(Vector3{1, 0, 0}), eye, elapsed, out);
+		FaceBeam(samples, beam, start.VectorToWorldSpace(Vector3{1, 0, 0}), eye, elapsed, out);
 	}
 
 	bool ValidBeamSource(const Beam &beam, const CFrame &start, const CFrame &finish) {
@@ -243,7 +236,7 @@ namespace engine::effects::beam_geometry {
 		return true;
 	}
 
-	bool AppendCadencedBeam(
+	bool BuildCadencedBeam(
 		ecs::Store &store,
 		BeamCadenceCache &cache,
 		ecs::Entity entity,
@@ -251,10 +244,10 @@ namespace engine::effects::beam_geometry {
 		const scene::UpdateCadence &policy,
 		const Vector3 &eye,
 		float elapsed,
-		std::vector<RibbonVertex> &out
+		std::span<RibbonVertex> out
 	) {
-		const CFrame start = scene::ResolveAttachment(store, beam.Attachment0);
-		const CFrame finish = scene::ResolveAttachment(store, beam.Attachment1);
+		const CFrame start = scene::DrawnAttachment(store, beam.Attachment0);
+		const CFrame finish = scene::DrawnAttachment(store, beam.Attachment1);
 		if (store.Get<scene::Attachment>(beam.Attachment0) == nullptr ||
 			store.Get<scene::Attachment>(beam.Attachment1) == nullptr ||
 			!ValidBeamSource(beam, start, finish) || !Finite(eye) || !std::isfinite(elapsed)) {
@@ -271,7 +264,7 @@ namespace engine::effects::beam_geometry {
 		if (found == cache.Beams.end()) {
 			if (cache.Beams.size() >= std::min(cache.MaximumBeams, BeamCadenceCache::MAXIMUM_BEAMS)) {
 				cache.CapacityRefused++;
-				BuildBeam(store, beam, eye, elapsed, out);
+				BuildBeam(beam, start, finish, eye, elapsed, out);
 				cache.Rebuilt++;
 				if ((critical | policy.CriticalReasons) != 0) cache.CriticalRebuilds++;
 				return true;
@@ -320,24 +313,14 @@ namespace engine::effects::beam_geometry {
 		} else {
 			cache.Skipped++;
 		}
-		AppendBeam(entry.Samples, beam, entry.FixedSide, eye, elapsed, out);
+		FaceBeam(entry.Samples, beam, entry.FixedSide, eye, elapsed, out);
 		return true;
 	}
 
-	bool AppendBeamGeometry(
-		ecs::Store &store,
-		BeamCadenceCache *cache,
-		ecs::Entity entity,
-		const Beam &beam,
-		const Vector3 &eye,
-		float elapsed,
-		std::vector<RibbonVertex> &output
-	) {
+	const scene::UpdateCadence *
+	CadenceOf(const ecs::Store &store, const BeamCadenceCache *cache, ecs::Entity entity) {
+		if (cache == nullptr) return nullptr;
 		const auto *policy = BeamPolicy(store, entity);
-		if (cache != nullptr && policy != nullptr && scene::ValidUpdateCadence(*policy))
-			return AppendCadencedBeam(store, *cache, entity, beam, *policy, eye, elapsed, output);
-		BuildBeam(store, beam, eye, elapsed, output);
-		if (cache != nullptr) cache->Rebuilt++;
-		return true;
+		return policy != nullptr && scene::ValidUpdateCadence(*policy) ? policy : nullptr;
 	}
 }

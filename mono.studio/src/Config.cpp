@@ -1,3 +1,4 @@
+#include "EditorState.hpp"
 #include "ExternalEditor.hpp"
 
 #include <engine/core/Log.hpp>
@@ -39,9 +40,11 @@ namespace studio {
 		// thing for a content library to offer. Four lines and a comment beats a
 		// public function named after somebody else's job.
 		std::filesystem::path HomeDirectory() {
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("HOME"); home != nullptr && *home != '\0') {
 				return std::filesystem::path(home);
 			}
+			// arch-waiver environment-read: the user's home folder
 			if (const char *profile = std::getenv("USERPROFILE"); profile != nullptr && *profile != '\0') {
 				return std::filesystem::path(profile);
 			}
@@ -97,9 +100,11 @@ namespace studio {
 		// when the key is *absent* - a key holding a string still comes back as
 		// a throw. These files are hand-editable by design, so every read has to
 		// survive somebody typing the wrong thing.
-		float JsonNumber(const json &document, const char *key, float fallback) {
+		//
+		// Reads in the type of the fallback, so a `double` setting keeps its digits.
+		template <class T> T JsonNumber(const json &document, const char *key, T fallback) {
 			const auto found = document.find(key);
-			return found != document.end() && found->is_number() ? found->get<float>() : fallback;
+			return found != document.end() && found->is_number() ? found->get<T>() : fallback;
 		}
 
 		int Integer(const json &document, const char *key, int fallback) {
@@ -137,6 +142,10 @@ namespace studio {
 
 	std::filesystem::path ConfigPath(std::string_view leaf) {
 		return Root() / leaf;
+	}
+
+	std::filesystem::path InputProfileFolder() {
+		return (RootOverridden() ? Root() : Root().parent_path()) / "input";
 	}
 
 	bool EnsureConfigRoot() {
@@ -266,16 +275,10 @@ namespace studio {
 		return true;
 	}
 
-	// --- per-scene panels -----------------------------------------------------
+	// --- open panels ----------------------------------------------------------
 
-	std::string ScenePanels::Key(const std::filesystem::path &game, std::string_view world) {
-		// A newline cannot appear in a path or a world name typed into a
-		// field, so the two halves cannot run together into another key.
-		return (game.empty() ? std::string("untitled") : game.lexically_normal().string()) + "\n" +
-			   std::string(world);
-	}
-
-	bool ScenePanels::Load() {
+	bool OpenPanels::Load() {
+		Open.clear();
 		json document;
 		std::string error;
 		if (!ReadConfigDocument("panels.json", document, error)) {
@@ -285,67 +288,26 @@ namespace studio {
 			return false;
 		}
 
-		const auto scenes = document.find("scenes");
-		if (scenes == document.end() || !scenes->is_array()) {
+		const auto open = document.find("open");
+		if (open == document.end() || !open->is_object()) {
 			return false;
 		}
-
-		Scenes.clear();
-		for (const json &row : *scenes) {
-			if (!row.is_object()) {
-				continue;
+		for (const auto &[panel, shown] : open->items()) {
+			if (shown.is_boolean()) {
+				Open[panel] = shown.get<bool>();
 			}
-			const auto game = row.find("game");
-			const auto world = row.find("world");
-			const auto open = row.find("open");
-			if (game == row.end() || !game->is_string() || world == row.end() || !world->is_string() ||
-				open == row.end() || !open->is_object()) {
-				continue;
-			}
-			Layout layout;
-			for (const auto &[panel, shown] : open->items()) {
-				if (shown.is_boolean()) {
-					layout.Open[panel] = shown.get<bool>();
-				}
-			}
-			if (const auto viewports = row.find("viewports");
-				viewports != row.end() && viewports->is_number_unsigned()) {
-				layout.Viewports = viewports->get<size_t>();
-			}
-			const std::string gameText = game->get<std::string>();
-			Scenes[Key(
-				gameText == "untitled" ? std::filesystem::path() : std::filesystem::path(gameText),
-				world->get<std::string>()
-			)] = std::move(layout);
 		}
 		return true;
 	}
 
-	bool ScenePanels::Save() const {
-		// Rows rather than an object keyed by `Key`, so the file reads as a
-		// game and a world instead of an encoded string.
-		json scenes = json::array();
-		for (const auto &[key, layout] : Scenes) {
-			const size_t split = key.find('\n');
-			if (split == std::string::npos) {
-				continue;
-			}
-			json open = json::object();
-			for (const auto &[panel, shown] : layout.Open) {
-				open[panel] = shown;
-			}
-			scenes.push_back(
-				json{
-					{"game", key.substr(0, split)},
-					{"world", key.substr(split + 1)},
-					{"open", std::move(open)},
-					{"viewports", layout.Viewports},
-				}
-			);
+	bool OpenPanels::Save() const {
+		json open = json::object();
+		for (const auto &[panel, shown] : Open) {
+			open[panel] = shown;
 		}
 
 		std::string error;
-		if (!WriteConfigDocument("panels.json", json{{"scenes", std::move(scenes)}}, error)) {
+		if (!WriteConfigDocument("panels.json", json{{"open", std::move(open)}}, error)) {
 			ENGINE_WARN("studio config: {}", error);
 			return false;
 		}
@@ -395,6 +357,17 @@ namespace studio {
 		LOD2Distance = JsonNumber(document, "lod2Distance", LOD2Distance);
 		LOD3Distance = JsonNumber(document, "lod3Distance", LOD3Distance);
 		ViewDistance = JsonNumber(document, "viewDistance", ViewDistance);
+		if (const auto upscale = document.find("upscale");
+			upscale != document.end() && upscale->is_object()) {
+			if (const auto named = engine::scene::UpscalerNamed(Words(*upscale, "upscaler", std::string{})))
+				Upscale.Method = *named;
+			Upscale.RenderScale = JsonNumber(*upscale, "renderScale", Upscale.RenderScale);
+			Upscale.Sharpness = JsonNumber(*upscale, "sharpness", Upscale.Sharpness);
+			Upscale.TargetLines = static_cast<int32_t>(std::clamp(
+				JsonNumber(*upscale, "targetLines", static_cast<float>(Upscale.TargetLines)), 0.0f, 1e6f
+			));
+			Upscale = engine::scene::ClampedUpscaleOptions(Upscale);
+		}
 		if (const auto dataStore = document.find("dataStore");
 			dataStore != document.end() && dataStore->is_object()) {
 			DataStoreEnabled = Flag(*dataStore, "enabled", DataStoreEnabled);
@@ -461,6 +434,7 @@ namespace studio {
 			}
 		}
 		ControlPort = Integer(document, "controlPort", ControlPort);
+		DashboardPort = Integer(document, "dashboardPort", DashboardPort);
 		if (const auto lifecycle = document.find("worldLifecycle");
 			lifecycle != document.end() && lifecycle->is_object()) {
 			AutoManageWorlds = Flag(*lifecycle, "automatic", AutoManageWorlds);
@@ -637,6 +611,7 @@ namespace studio {
 						   : DEFAULT_VIEW_DISTANCE;
 		SnapDegrees = std::max(0.001f, SnapDegrees);
 		ControlPort = std::clamp(ControlPort, 0, 65535);
+		DashboardPort = std::clamp(DashboardPort, 0, 65535);
 
 		// **Clamped rather than refused.** 361 means "this one imposes no
 		// ceiling"; a negative is not, and a file with one in it is a typo rather
@@ -707,6 +682,13 @@ namespace studio {
 			{"lod2Distance", LOD2Distance},
 			{"lod3Distance", LOD3Distance},
 			{"viewDistance", ViewDistance},
+			{"upscale",
+			 json{
+				 {"upscaler", engine::scene::NameOf(Upscale.Method)},
+				 {"renderScale", Upscale.RenderScale},
+				 {"targetLines", Upscale.TargetLines},
+				 {"sharpness", Upscale.Sharpness},
+			 }},
 			{"dataStore",
 			 json{
 				 {"enabled", DataStoreEnabled},
@@ -737,6 +719,7 @@ namespace studio {
 			{"dragAligns", DragAligns},
 			{"showFacing", ShowFacing},
 			{"controlPort", ControlPort},
+			{"dashboardPort", DashboardPort},
 			{"worldLifecycle",
 			 json{
 				 {"automatic", AutoManageWorlds},
@@ -871,6 +854,7 @@ namespace studio {
 		FrameGraphState.Triggers = Prefs.FrameGraphRules;
 		engine::core::FrameGraph::SetTriggers(FrameGraphState.Triggers);
 		ControlPortField = Prefs.ControlPort;
+		State->WebPort = Prefs.DashboardPort;
 		SnapEnabled = Prefs.SnapEnabled;
 		SnapDistance = Prefs.SnapDistance;
 		SnapDegrees = Prefs.SnapDegrees;
@@ -901,9 +885,7 @@ namespace studio {
 		IdleSleepMode = Prefs.IdleSleepMode;
 		if (!Settings.IdleCloseSecondsAuthored) IdleCloseSeconds = Prefs.IdleCloseSeconds;
 
-		// Which panels each scene had open. Applied by `TrackScenePanels` once
-		// a scene is active.
-		ScenePanelMemory.Load();
+		RestoreOpenPanels();
 
 		ContentSourcesPath = ConfigPath("cdn.json");
 		const bool loaded = LoadWithLegacy(
@@ -945,6 +927,7 @@ namespace studio {
 		Prefs.DirectionLocked = DirectionLocked;
 		Prefs.FrameGraphRules = FrameGraphState.Triggers;
 		Prefs.ControlPort = ControlPortField;
+		Prefs.DashboardPort = State->WebPort;
 		Prefs.SnapEnabled = SnapEnabled;
 		Prefs.SnapDistance = SnapDistance;
 		Prefs.SnapDegrees = SnapDegrees;
@@ -968,8 +951,7 @@ namespace studio {
 
 		Prefs.Save();
 		Recent.Save();
-		RememberScenePanels();
-		ScenePanelMemory.Save();
+		SaveOpenPanels();
 
 		if (!KeybindPath.empty() && !Keybinds::Save(KeybindPath)) {
 			ENGINE_WARN("could not write {}", KeybindPath.string());

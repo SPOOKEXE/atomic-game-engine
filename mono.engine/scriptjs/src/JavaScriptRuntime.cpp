@@ -6,7 +6,9 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -20,9 +22,12 @@
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Subtree.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/VegetationService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 
+#include <QuickJsFrames.h>
 #include <cstdint>
 #include <quickjs.h>
 #include <string>
@@ -46,12 +51,32 @@ namespace engine::script {
 		// started. The budget is the difference, so one call spends one budget
 		// however many chunks, reactions or handlers it turns into, and
 		// `StepsTaken` is still a figure two readings can be subtracted.
+		//
+		// Both are in safepoints, which is what a Luau step is.
 		struct Budget {
 			uint64_t Limit = 0;
 			uint64_t JobLimit = 0;
 			uint64_t Taken = 0;
 			uint64_t Base = 0;
+			// Told of large allocations, which are work no safepoint counts.
+			struct Growth : MonoJsGrowth {
+				Budget *Owner = nullptr;
+			} Allocations;
+			JSContext *Context = nullptr;
+
+			bool Spent() const {
+				return Limit != 0 && Taken - Base > Limit;
+			}
 		};
+
+		// About what clearing or copying the bytes costs, as on the Luau side.
+		void ChargeAllocation(MonoJsGrowth *growth, size_t bytes) {
+			constexpr size_t BYTES_PER_STEP = 64;
+			Budget &budget = *static_cast<Budget::Growth *>(growth)->Owner;
+			budget.Taken += bytes / BYTES_PER_STEP;
+			// The handler refuses, and it is up to ten thousand safepoints away.
+			if (budget.Spent() && budget.Context != nullptr) mono_js_poll_soon(budget.Context);
+		}
 
 		// Called at safepoints. This is what bounds `while (true) {}`.
 		//
@@ -67,18 +92,14 @@ namespace engine::script {
 		// cut off at all; and `StepsTaken` lost exactly the script that had
 		// spent the most.
 		//
-		// **One tick of `Taken` is ten thousand safepoints**, because QuickJS
-		// polls this handler on a divider (`JS_INTERRUPT_COUNTER_INIT`) rather
-		// than at every one. The divider is fixed, so the count is still the
-		// same on every machine - which is the only property either the budget
-		// or `StepsTaken` needs of it.
+		// **One call stands for every safepoint since the last**, because
+		// QuickJS polls this handler on a divider rather than at each one.
+		// Counting calls instead made the default budget two million million
+		// safepoints, which no `while (true) {}` ever spent.
 		int Interrupt(JSRuntime *, void *opaque) {
 			auto *budget = static_cast<Budget *>(opaque);
-			budget->Taken++;
-			if (budget->Limit == 0) {
-				return 0;
-			}
-			return budget->Taken - budget->Base > budget->Limit ? 1 : 0;
+			budget->Taken += static_cast<uint64_t>(mono_js_safepoints_per_poll());
+			return budget->Spent() ? 1 : 0;
 		}
 
 		// The own, string-keyed property names of `value`, for
@@ -148,6 +169,10 @@ namespace engine::script {
 			if (message.empty()) {
 				return "the script failed";
 			}
+			// The text is the script's to choose, and it is searched for every
+			// source name and then logged.
+			constexpr size_t LONGEST_FAILURE = 16384;
+			if (message.size() > LONGEST_FAILURE) message.resize(LONGEST_FAILURE);
 			return NameJsSources(context, std::move(message));
 		}
 
@@ -254,7 +279,13 @@ namespace engine::script {
 
 	JavaScriptRuntime::JavaScriptRuntime(ecs::Store &store, const RuntimeLimits &limits)
 		: Runtime(store, limits) {
-		Vm = JS_NewRuntime();
+		auto *budget = new Budget();
+		budget->Limit = limits.StepBudget;
+		budget->JobLimit = limits.JobBudget;
+		budget->Allocations.Least = 4096;
+		budget->Allocations.Grew = ChargeAllocation;
+		budget->Allocations.Owner = budget;
+		Vm = mono_js_new_runtime(&budget->Allocations);
 
 		// A hard ceiling rather than a hope. Allocation past it fails inside
 		// QuickJS, which surfaces as an ordinary script error rather than as a
@@ -264,9 +295,6 @@ namespace engine::script {
 		}
 		JS_SetMaxStackSize(Vm, 1u * 1024u * 1024u);
 
-		auto *budget = new Budget();
-		budget->Limit = limits.StepBudget;
-		budget->JobLimit = limits.JobBudget;
 		JS_SetInterruptHandler(Vm, Interrupt, budget);
 		JS_SetRuntimeOpaque(Vm, budget);
 
@@ -292,6 +320,7 @@ namespace engine::script {
 		// "TypeError: eval is not supported" for every script. The global
 		// `eval` it also installs is deleted below.
 		Context = JS_NewContextRaw(Vm);
+		budget->Context = Context;
 		JS_AddIntrinsicBaseObjects(Context);
 		JS_AddIntrinsicEval(Context);
 		JS_AddIntrinsicRegExp(Context);
@@ -304,18 +333,19 @@ namespace engine::script {
 		JS_SetHostPromiseRejectionTracker(
 			Vm,
 			[](JSContext *context, JSValueConst promise, JSValueConst reason, bool handled, void *opaque) {
-				auto &pending = static_cast<JavaScriptRuntime *>(opaque)->Rejections;
+				auto &runtime = *static_cast<JavaScriptRuntime *>(opaque);
+				const void *const key = JS_VALUE_GET_PTR(promise);
 				if (handled) {
-					for (auto entry = pending.begin(); entry != pending.end(); ++entry) {
-						if (JS_VALUE_GET_PTR(entry->first) != JS_VALUE_GET_PTR(promise)) continue;
-						JS_FreeValue(context, entry->first);
-						JS_FreeValue(context, entry->second);
-						pending.erase(entry);
-						break;
-					}
+					const auto found = runtime.RejectionAt.find(key);
+					if (found == runtime.RejectionAt.end()) return;
+					const Rejection gone = std::exchange(runtime.Rejections[found->second], {});
+					runtime.RejectionAt.erase(found);
+					JS_FreeValue(context, gone.Promise);
+					JS_FreeValue(context, gone.Reason);
 					return;
 				}
-				pending.emplace_back(JS_DupValue(context, promise), JS_DupValue(context, reason));
+				runtime.RejectionAt.insert_or_assign(key, runtime.Rejections.size());
+				runtime.Rejections.push_back({JS_DupValue(context, promise), JS_DupValue(context, reason)});
 			},
 			this
 		);
@@ -342,6 +372,8 @@ namespace engine::script {
 		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
+		JsOf(Context).Sockets.SetFactory(limits.WebSockets, limits.Role);
+		JsOf(Context).Requests.SetFactory(limits.HttpRequests, limits.Role);
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
@@ -516,11 +548,11 @@ namespace engine::script {
 			const JsContext *bound = &JsOf(Context);
 			Store.ClearDescendantRemoving(bound);
 			Store.StopObservingTree(bound);
-			for (auto &[promise, reason] : Rejections) {
-				JS_FreeValue(Context, promise);
-				JS_FreeValue(Context, reason);
+			for (const Rejection &rejection : std::exchange(Rejections, {})) {
+				JS_FreeValue(Context, rejection.Promise);
+				JS_FreeValue(Context, rejection.Reason);
 			}
-			Rejections.clear();
+			RejectionAt.clear();
 			// Node graph objects hold retained values in this context.
 			JsOf(Context).NodeGraphs.reset();
 			CloseJsBindings(Context);
@@ -548,11 +580,8 @@ namespace engine::script {
 		// **Bounded, because a reaction may queue a reaction.** A `then` on a
 		// resolved promise, called from the reaction that promise runs, never
 		// empties the queue - and an unbounded loop here is a tick that never
-		// ends, which is rule 5's boundary gone. It is the one place the step
-		// budget cannot reach: QuickJS polls the interrupt handler once per ten
-		// thousand safepoints, so ten thousand tiny jobs go by without the step
-		// counter moving once. Measured against the vendored VM, 52 million
-		// jobs and 31,201 polls in two minutes against a budget of 200 million.
+		// ends, which is rule 5's boundary gone. The step budget reaches it late:
+		// a job is a call or two, and what one costs around those is not counted.
 		//
 		// **A count and not a deadline**, so two runs of one recording drain
 		// the same number of jobs whatever else the machine was doing. A
@@ -605,13 +634,16 @@ namespace engine::script {
 		if (const size_t open = failure.find('('); open != std::string::npos && bound.World != nullptr) {
 			const size_t colon = failure.find(':', open);
 			if (colon != std::string::npos) {
-				const core::Name file(failure.substr(open + 1, colon - open - 1));
-				ecs::Store &store = *bound.World;
-				store.Each<const ecs::InstanceClass>([&](ecs::Entity instance, const ecs::InstanceClass &) {
-					if (name == "?" && IsSourceContainer(store, instance) &&
-						ActiveSourceOf(store, instance) == file)
-						name = std::string(store.InstanceNameOf(instance).Text());
-				});
+				// Among the sources this VM ran and not the whole world: a script
+				// can fail a thousand times in a beat.
+				const std::string_view file = std::string_view(failure).substr(open + 1, colon - open - 1);
+				ecs::Entity source;
+				for (const auto &[atom, origin] : bound.SourceOrigins) {
+					if (origin.OriginalName != file || origin.Source == ecs::NULL_ENTITY) continue;
+					if (source == ecs::NULL_ENTITY || origin.Source.Id < source.Id) source = origin.Source;
+				}
+				if (bound.World->Alive(source))
+					name = std::string(bound.World->InstanceNameOf(source).Text());
 			}
 		}
 		ENGINE_ERROR("script '{}': {}{}", name, prefix, failure);
@@ -620,12 +652,22 @@ namespace engine::script {
 	}
 
 	void JavaScriptRuntime::ReportRejections() {
-		for (auto &[promise, reason] : Rejections) {
-			(void)ReportJsFailure(Context, reason, "unhandled rejection: ");
-			JS_FreeValue(Context, promise);
-			JS_FreeValue(Context, reason);
+		constexpr size_t MOST_REPORTED = 16;
+		// Taken first: naming a reason runs its `toString`, which can reject more.
+		RejectionAt.clear();
+		size_t reported = 0, unreported = 0;
+		for (const Rejection &rejection : std::exchange(Rejections, {})) {
+			if (JS_IsUndefined(rejection.Promise)) continue;
+			if (reported < MOST_REPORTED) {
+				(void)ReportJsFailure(Context, rejection.Reason, "unhandled rejection: ");
+				reported++;
+			} else {
+				unreported++;
+			}
+			JS_FreeValue(Context, rejection.Promise);
+			JS_FreeValue(Context, rejection.Reason);
 		}
-		Rejections.clear();
+		if (unreported != 0) ENGINE_ERROR("{} more unhandled rejections", unreported);
 	}
 
 	uint64_t JavaScriptRuntime::StepsTaken() const {
@@ -835,7 +877,9 @@ namespace engine::script {
 	}
 
 	void JavaScriptRuntime::StopScript(ecs::Entity instance) {
-		if (instance != ecs::NULL_ENTITY) ReapJsScripts(Context, instance);
+		if (instance == ecs::NULL_ENTITY) return;
+		StopJsDevices(Context, instance);
+		ReapJsScripts(Context, instance);
 	}
 
 	bool JavaScriptRuntime::RenderStepped(float delta) {
@@ -848,6 +892,7 @@ namespace engine::script {
 		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
 			budget->Base = budget->Taken;
 		}
+		const scene::PlacingForPicture placing;
 		Error = PumpJsRenderStepped(Context, delta);
 		// A handler may have queued promise reactions; settled now, not a frame late.
 		if (!DrainJobs()) {
@@ -990,6 +1035,9 @@ namespace engine::script {
 		note(PumpJsTweens(Context, delta));
 		PumpDebris(Store, JsOf(Context).Debris, JsOf(Context).Clock);
 
+		// Device samples first, where the Luau side takes them.
+		note(PumpJsDevices(Context));
+
 		// **Input first, and that ordering is the useful one** - the same place
 		// `LuauRuntime::Heartbeat` puts it, and for its reason: a bound action's
 		// handler writes properties, and those writes should reach their
@@ -1005,6 +1053,22 @@ namespace engine::script {
 		const size_t presses = PressesBeforeInput(interfaceSpan);
 		note(PumpJsGuiEvents(Context, interfaceSpan.first(presses)));
 		note(PumpJsInput(Context, interfaceEvents));
+
+		for (const InputActionNews &news : TakeInputActionNews(Store, JsOf(Context).Signals, InputCursor)) {
+			std::vector<JSValue> arguments;
+			for (const ScriptValue &argument : news.Arguments)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context,
+				SignalKind::InputAction,
+				ecs::NULL_ENTITY,
+				static_cast<int>(arguments.size()),
+				arguments.data(),
+				news.Signal
+			));
+			for (const JSValue argument : arguments)
+				JS_FreeValue(Context, argument);
+		}
 
 		{
 			std::vector<core::Name> actions;
@@ -1025,8 +1089,8 @@ namespace engine::script {
 			 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
 			JSValue payload = FromScriptValue(Context, ParticleCollisionPayload(collision));
 			if (Store.Alive(collision.Hit))
-				JS_SetPropertyStr(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
-			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
+				DefineJsField(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
+			DefineJsField(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
 			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}
@@ -1051,8 +1115,8 @@ namespace engine::script {
 			}
 			if (!signals.Connected(SignalKind::PhysicsContact, ecs::NULL_ENTITY)) continue;
 			JSValue payload = FromScriptValue(Context, ContactReportPayload(report));
-			JS_SetPropertyStr(Context, payload, "Part0", MakeJsInstance(Context, report.A));
-			JS_SetPropertyStr(Context, payload, "Part1", MakeJsInstance(Context, report.B));
+			DefineJsField(Context, payload, "Part0", MakeJsInstance(Context, report.A));
+			DefineJsField(Context, payload, "Part1", MakeJsInstance(Context, report.B));
 			note(FireJsSignal(
 				Context,
 				SignalKind::PhysicsContact,
@@ -1067,7 +1131,7 @@ namespace engine::script {
 			JSValue payload = FromScriptValue(Context, news.Record);
 			for (const auto &[name, instance] : news.Instances)
 				if (name != nullptr && Store.Alive(instance))
-					JS_SetPropertyStr(Context, payload, name, MakeJsInstance(Context, instance));
+					DefineJsField(Context, payload, name, MakeJsInstance(Context, instance));
 			note(
 				FireJsSignal(Context, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, &payload, news.Signal)
 			);
@@ -1079,10 +1143,25 @@ namespace engine::script {
 			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
 			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
 			if (Store.Alive(interaction.Character))
-				JS_SetPropertyStr(
-					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
-				);
+				DefineJsField(Context, payload, "Character", MakeJsInstance(Context, interaction.Character));
 			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Plants cleared, put back and grown, beside the interactions.
+		for (const vegetation::VegetationEvent &event :
+			 vegetation::TakeVegetationEvents(Store, VegetationEventCursor)) {
+			if (!Store.Alive(event.Layer)) continue;
+			JSValue payload = FromScriptValue(Context, VegetationEventPayload(event));
+			DefineJsField(Context, payload, "Layer", MakeJsInstance(Context, event.Layer));
+			note(FireJsSignal(
+				Context,
+				SignalKind::Vegetation,
+				ecs::NULL_ENTITY,
+				1,
+				&payload,
+				VegetationSignalName(event.What)
+			));
 			JS_FreeValue(Context, payload);
 		}
 
@@ -1134,6 +1213,17 @@ namespace engine::script {
 
 		// Streaming cells that came and went, where the Luau side delivers them.
 		note(PumpJsStreamingEvents(Context, StreamingCursor));
+		note(PumpJsTerrainRegions(Context, TerrainRegionCursor));
+
+		// Painted masks, where the Luau side delivers them.
+		for (const scene::MaskChange &change : scene::TakeMaskChanges(Store, MaskChangeCursor)) {
+			const bool there = change.Surface != ecs::NULL_ENTITY && Store.Alive(change.Surface);
+			JSValue argument = there ? MakeJsInstance(Context, change.Surface) : JS_NULL;
+			note(FireJsSignal(
+				Context, SignalKind::SurfaceMaskChanged, ecs::NULL_ENTITY, 1, &argument, change.Mask
+			));
+			JS_FreeValue(Context, argument);
+		}
 
 		// `CollectionService`'s tag edges, where the Luau side delivers them.
 		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
@@ -1211,6 +1301,40 @@ namespace engine::script {
 			));
 			for (JSValue &argument : arguments)
 				JS_FreeValue(Context, argument);
+		}
+
+		// What the sockets heard, where the Luau side delivers it.
+		WebSockets &sockets = JsOf(Context).Sockets;
+		sockets.Begin(Store);
+		WebSocketDelivery event;
+		while (sockets.Next(Store, event)) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			std::vector<JSValue> arguments;
+			arguments.reserve(event.Arguments.size());
+			for (const ScriptValue &argument : event.Arguments)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context, event.Kind, event.Subject, static_cast<int>(arguments.size()), arguments.data()
+			));
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
+		}
+		for (const ecs::Entity retired : sockets.TakeRetired(Store)) {
+			ForgetSubtree(
+				Store, JsOf(Context).Signals, JsOf(Context).Changes, retired, [this](CallbackRef reference) {
+					script::Release(Context, reference);
+				}
+			);
+			Store.DestroyInstance(retired);
+		}
+
+		// The requests that ended, where the Luau side resumes them.
+		HttpDelivery delivery;
+		while (JsOf(Context).Requests.Next(delivery)) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			ResumeJsRequest(Context, delivery);
 		}
 
 		note(PumpJsTasks(Context));

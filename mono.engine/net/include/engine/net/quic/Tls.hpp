@@ -10,9 +10,10 @@
 // three platforms is a bet made before the work rather than after it.
 //
 // **What this gives up is interoperability, and it is worth being precise about
-// what that means.** Nothing here will talk to a browser, to curl, or to
-// anything that is not this engine, and the HTTP/3 half of D00014's
-// second-consumer argument is therefore not served by this file. What it is is
+// what that means.** Beside this engine's own programs it talks to one other
+// thing, a web page that opens WebTransport, and to that one only because the
+// page names the certificate it wants (`PageCertificate`). There is no chain to
+// check in either case, and curl gets nowhere. What it is is
 // TLS 1.3 on the wire - RFC 8446's messages, RFC 8446's key schedule, RFC 9001's
 // levels - rather than a private protocol wearing the name, so the day a
 // certificate-verifying backend is wanted, what changes is which object fills
@@ -31,7 +32,9 @@
 //   instructions - and `TLS_AES_128_GCM_SHA256` because TLS 1.3 requires it.
 //   Both are SHA-256, so there is one key schedule and one transcript width.
 // - **One signature scheme: Ed25519**, which `assets::SigningKey` already uses,
-//   over the same Donna implementation.
+//   over the same Donna implementation. A handshake that shows a page its
+//   certificate signs with ECDSA over P-256 instead, because browsers take no
+//   Ed25519 there.
 // - **Raw public keys, RFC 7250, not certificates.** There is no chain to
 //   build, no name to match and no authority to trust, because the deployment
 //   model has none of those: `replication::ConnectorSettings::ServerIdentity`
@@ -39,7 +42,8 @@
 //   TLS's own extension rather than beside it. **The pinning must survive any
 //   later swap of this file** - an unauthenticated agreement is safe against a
 //   listener and not against a relay, which can hold one exchange with each
-//   side and read everything.
+//   side and read everything. `TlsSettings::Certificate` is the exception and
+//   carries no such promise by itself.
 // - **No 0-RTT, no session tickets, no resumption, no client certificates, no
 //   renegotiation.** Early data is a replayable request, and this transport
 //   carries inputs to a simulation.
@@ -57,11 +61,13 @@
 //
 // @tier L11 · shared
 
+#include <engine/net/quic/Certificate.hpp>
 #include <engine/net/quic/Crypto.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -89,13 +95,6 @@ namespace engine::net::quic {
 		// The 1-RTT keys everything after the handshake travels under.
 		Application,
 	};
-
-	// Returns a stable, human-readable name for an encryption level.
-	//
-	// @param level The level.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(Level level);
 
 	// An Ed25519 public key - a server's identity, and the whole of what a
 	// client pins.
@@ -168,6 +167,14 @@ namespace engine::net::quic {
 		// listener and not against a relay. The default is on so that turning it
 		// off is a decision somebody wrote down.
 		bool PinIdentity = true;
+
+		// The certificate this handshake uses in place of an Ed25519 key, or null.
+		//
+		// A server shows it and signs with it, and `Seed` is not needed. A client
+		// accepts this one and no other, and `Expected` is not looked at.
+		//
+		// @since v0.30
+		std::shared_ptr<const PageCertificate> Certificate;
 	};
 
 	// One TLS 1.3 handshake, driven by whoever owns the CRYPTO stream.
@@ -186,6 +193,13 @@ namespace engine::net::quic {
 		// growth. A MiB leaves room for certificates and transport parameters
 		// while making that refusal bounded.
 		static constexpr size_t MAXIMUM_INCOMING_BYTES = 1024 * 1024;
+
+		// The alert of a server that serves none of the application protocols a
+		// client offered, RFC 7301 section 3.2. The one alert that a caller acts
+		// on: the ends are different versions, and asking again changes nothing.
+		//
+		// @since v0.28
+		static constexpr uint8_t ALERT_NO_APPLICATION_PROTOCOL = 120;
 
 		// Which end of the handshake this is.
 		//
@@ -450,6 +464,9 @@ namespace engine::net::quic {
 		bool OnCertificateVerify(std::span<const std::byte> body, std::span<const std::byte> whole);
 		bool OnFinished(std::span<const std::byte> body, std::span<const std::byte> whole);
 
+		// What the server's signature covers: the transcript through its Certificate.
+		std::vector<std::byte> SignedContent() const;
+
 		void Absorb(std::span<const std::byte> message);
 		std::array<std::byte, SECRET_BYTES> TranscriptHash() const;
 		std::array<std::byte, SECRET_BYTES>
@@ -476,6 +493,14 @@ namespace engine::net::quic {
 		// The identity a server proved, or that a client is talking to.
 		std::array<std::byte, IDENTITY_BYTES> Identity{};
 		bool HasIdentity = false;
+
+		// Whether the peer signed this transcript with that identity.
+		//
+		// **Apart from `HasIdentity`, because a Certificate only names a key.**
+		// Anybody can send a public key, so a client that took a Finished on the
+		// strength of the Certificate alone would accept a relay that simply
+		// left the CertificateVerify out.
+		bool IdentityProved = false;
 
 		// Every handshake message, in order, header included. The key schedule
 		// hashes prefixes of this at four different points, which is why it is

@@ -3,6 +3,7 @@
 
 #include "cameras/SurfaceCamerasInternal.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Color3.hpp>
@@ -20,8 +21,10 @@
 #include <engine/scene/environment/Sunlight.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -115,6 +118,12 @@ namespace engine::scene {
 			return aimed;
 		}
 
+		// A world in which no pane held a slot, and how often `Visual` had been written then.
+		struct NoHolders {
+			uint64_t Store = 0;
+			std::optional<uint64_t> Written;
+		};
+
 		// Takes a pane off its surface slot when nothing aims at it any more.
 		//
 		// **The only place a deleted mirror can be noticed.** The walk in
@@ -149,6 +158,20 @@ namespace engine::scene {
 			std::sort(aimed.begin(), aimed.end());
 			aimed.erase(std::unique(aimed.begin(), aimed.end()), aimed.end());
 
+			// A world without a mirror is asked every frame, and nobody was told a slot in it
+			// while no `Visual` was written. A pointer that got out can write unseen.
+			const ecs::ComponentId visuals = ecs::Components::Of<Visual>();
+			const bool counted = aimed.empty() && !store.ComponentMutationEscaped(visuals);
+			NoHolders *known = nullptr;
+			if (counted) {
+				static thread_local std::array<NoHolders, 8> worlds;
+				static thread_local size_t oldest = 0;
+				for (NoHolders &world : worlds)
+					if (world.Store == store.Identity()) known = &world;
+				if (known == nullptr) known = &(worlds[oldest++ % worlds.size()] = {store.Identity(), {}});
+				if (known->Written == store.ComponentMutationVersion(visuals)) return;
+			}
+
 			size_t holding = 0;
 			store.EachBatch<const Visual>([&](size_t rows, const Visual *visuals) {
 				for (size_t row = 0; row < rows; row++) {
@@ -157,6 +180,7 @@ namespace engine::scene {
 			});
 
 			if (holding <= aimed.size()) {
+				if (known != nullptr) known->Written = store.ComponentMutationVersion(visuals);
 				return;
 			}
 
@@ -165,10 +189,10 @@ namespace engine::scene {
 					return;
 				}
 
-				// `GetMutable` rather than `Set`: the row is already there, and
+				// `GetMutableImmediate` rather than `Set`: the row is already there, and
 				// the guarded-write argument below applies here too - this is
 				// reached only for a pane that is actually changing.
-				store.GetMutable<Visual>(part)->Surface = -1;
+				store.GetMutableImmediate<Visual>(part)->Surface = -1;
 			});
 		}
 
@@ -612,6 +636,13 @@ namespace engine::scene {
 			out.HalfExtent = bounds->HalfExtent;
 			return true;
 		}
+
+		// Gives surface cameras their slots, in the order of their entities.
+		void NumberSlots(std::vector<SurfaceSlot> &slots) {
+			std::ranges::sort(slots, {}, [](const SurfaceSlot &slot) { return slot.Camera.Id; });
+			for (size_t index = 0; index < slots.size(); ++index)
+				slots[index].Index = index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
+		}
 	}
 
 	size_t FrustumCorners(const CFrame &frame, float fieldOfViewRadians, float aspect, Vector3 (&out)[4]) {
@@ -765,6 +796,7 @@ namespace engine::scene {
 			}
 		);
 
+		if (!panes.empty()) ENGINE_DELTA("scene.surfaces.panes.gather");
 		return panes.size();
 	}
 
@@ -800,12 +832,16 @@ namespace engine::scene {
 				}
 			}
 		);
-		std::sort(slots.begin(), slots.end(), [](const SurfaceSlot &left, const SurfaceSlot &right) {
-			return left.Camera.Id < right.Camera.Id;
-		});
-		for (size_t index = 0; index < slots.size(); ++index) {
-			slots[index].Index = index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
-		}
+		surface_camera_detail::NumberSlots(slots);
+		if (!slots.empty()) ENGINE_DELTA("scene.surfaces.slots.gather");
+		return slots.size();
+	}
+
+	size_t GatherSurfaceSlots(std::span<const SurfacePane> panes, std::vector<SurfaceSlot> &slots) {
+		slots.clear();
+		for (const SurfacePane &pane : panes)
+			slots.push_back({.Camera = pane.Camera, .Part = pane.Part});
+		surface_camera_detail::NumberSlots(slots);
 		return slots.size();
 	}
 
@@ -851,12 +887,23 @@ namespace engine::scene {
 		// A world whose active camera carries no `Camera` - which a bare
 		// `Transform` used as an eye is - leaves the count at zero and every fit
 		// unclamped, which is what this did before.
+		//
+		// A lens without a vanishing point is watched from its `Viewer`, far behind the
+		// camera, and keeps the whole pane: its rays all lean the same way, so there is
+		// no corner a pane grows towards.
 		Vector3 eyeCorners[4];
 		size_t eyeCornerCount = 0;
+		float back = 0.0f;
 
-		if (const Camera *eyeLens = store.Get<Camera>(active->Entity)) {
-			eyeCornerCount =
-				FrustumCorners(eyeFrame, eyeLens->FieldOfViewRadians, active->AspectRatio, eyeCorners);
+		if (const Camera *eyeLens = ResolveViewLens(store, active->Entity)) {
+			if (HasVanishingPoint(*eyeLens)) {
+				eyeCornerCount =
+					FrustumCorners(eyeFrame, eyeLens->FieldOfViewRadians, active->AspectRatio, eyeCorners);
+			} else {
+				const Viewer viewer = ViewerOf(eyeFrame, *eyeLens);
+				eyeFrame.Position = viewer.Position;
+				back = viewer.Back;
+			}
 		}
 
 		store.Query<const SurfaceCamera, const Camera, const Transform>().Without<OutsideWorld>().Each(
@@ -897,8 +944,8 @@ namespace engine::scene {
 				pane.Surface = target.Surface;
 				pane.TagFilter = target.TagFilter;
 				pane.DoubleSided = target.DoubleSided;
-				pane.NearPlane = lens.NearPlane;
-				pane.FarPlane = lens.FarPlane;
+				pane.NearPlane = lens.NearPlane + back;
+				pane.FarPlane = lens.FarPlane + back;
 
 				const MirrorEye reflected =
 					ReflectCamera(pane, eyeFrame, std::span<const Vector3>(eyeCorners, eyeCornerCount));
@@ -924,22 +971,13 @@ namespace engine::scene {
 			}
 		);
 
-		// A request camera and the simulation camera use the same numbering.
+		// A request camera and the simulation camera use the same numbering: the walk above
+		// skipped the rows that `GatherSurfaceSlots` skips.
 		// Non-rendering aims keep their position so other panes never swap slots.
-		static thread_local std::vector<SurfaceSlot> slots;
-		GatherSurfaceSlots(store, slots);
-		std::sort(pending.begin(), pending.end(), [](const Aim &left, const Aim &right) {
-			return left.Camera.Id < right.Camera.Id;
-		});
-		size_t slot = 0;
-		for (Aim &aim : pending) {
-			while (slot < slots.size() && slots[slot].Camera.Id < aim.Camera.Id) {
-				++slot;
-			}
-			aim.Surface = aim.Renders && slot < slots.size() && slots[slot].Camera == aim.Camera
-							  ? slots[slot].Index
-							  : int16_t{-1};
-		}
+		std::ranges::sort(pending, {}, [](const Aim &aim) { return aim.Camera.Id; });
+		for (size_t index = 0; index < pending.size(); ++index)
+			pending[index].Surface =
+				pending[index].Renders && index < MAX_SURFACES ? static_cast<int16_t>(index) : int16_t{-1};
 
 		// **Every write is guarded on the value actually differing, and that is
 		// not a micro-optimisation.** `Set` marks the row dirty and `GetMutable`
@@ -1013,7 +1051,7 @@ namespace engine::scene {
 
 			if (const Visual *visual = store.Get<Visual>(aim.Part);
 				visual != nullptr && visual->Surface != aim.Surface) {
-				store.GetMutable<Visual>(aim.Part)->Surface = aim.Surface;
+				store.GetMutableImmediate<Visual>(aim.Part)->Surface = aim.Surface;
 			}
 		}
 
@@ -1023,6 +1061,7 @@ namespace engine::scene {
 		// has been visited and told to stop sampling, which is work - but the
 		// caller asks this to find out whether there is a reflection in the
 		// scene, and counting a blank one would answer yes.
+		if (!pending.empty()) ENGINE_DELTA("scene.surfaces.cameras.aim");
 		const auto rendered = static_cast<size_t>(
 			std::count_if(pending.begin(), pending.end(), [](const Aim &aim) { return aim.Renders; })
 		);

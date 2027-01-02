@@ -3,21 +3,27 @@
 
 #include "compute/MeshDeformStage.hpp"
 
+#include "RenderSettings.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "compute/ClothStage.hpp"
 #include "compute/ComputeGraph.hpp"
 #include "compute/ScriptComputeBridge.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/InstancePacking.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/Config.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/render/View.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/presentation/WorldView.hpp>
@@ -32,6 +38,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace engine::render {
@@ -54,6 +62,65 @@ namespace engine::render {
 		static_assert(sizeof(DeformUniforms) == 160);
 
 		constexpr uint32_t NONE = 0xFFFFFFFFu;
+
+		// What a part has that asks for a kernel, as bits.
+		enum KernelUse : uint32_t {
+			USE_ALWAYS = 1u << 0u,
+			USE_CLOTH = 1u << 1u,
+			USE_TENSION = 1u << 2u,
+			USE_CONTACT = 1u << 3u,
+			USE_SELF_CONTACT = 1u << 4u,
+			USE_PROGRAM = 1u << 5u,
+			USE_WRINKLE = 1u << 6u,
+		};
+
+		struct KernelRow {
+			std::string_view Name;
+			uint32_t Readonly = 0, Writable = 0, Threads = 64;
+			// Any of these makes it before it is dispatched.
+			uint32_t Uses = 0;
+		};
+		constexpr std::array KERNELS{
+			KernelRow{"deform-skin.comp", 7, 2, 64, USE_ALWAYS},
+			KernelRow{"deform-triangles.comp", 4, 1, 64, USE_ALWAYS},
+			KernelRow{"deform-normals.comp", 3, 1, 64, USE_ALWAYS},
+			KernelRow{"deform-store.comp", 4, 1, 64, USE_ALWAYS},
+			KernelRow{"deform-cloth.comp", 3, 1, 64, USE_CLOTH},
+			KernelRow{"deform-tension.comp", 3, 2, 64, USE_TENSION | USE_WRINKLE},
+			KernelRow{"deform-contact-depth.comp", 5, 1, 256, USE_CONTACT},
+			KernelRow{"deform-contact-target.comp", 8, 2, 64, USE_CONTACT},
+			KernelRow{"deform-contact-spread.comp", 4, 1, 64, USE_CONTACT},
+			KernelRow{"deform-contact-volume.comp", 5, 1, 256, USE_CONTACT},
+			KernelRow{"deform-contact-apply.comp", 7, 3, 64, USE_CONTACT},
+			KernelRow{"deform-contact-report.comp", 7, 1, 256, USE_CONTACT},
+			KernelRow{"deform-self-count.comp", 3, 1, 64, USE_SELF_CONTACT},
+			KernelRow{"deform-self-scan.comp", 2, 1, 256, USE_SELF_CONTACT},
+			KernelRow{"deform-self-scatter.comp", 3, 1, 64, USE_SELF_CONTACT},
+			KernelRow{"deform-self-query.comp", 5, 1, 64, USE_SELF_CONTACT},
+			KernelRow{"deform-channel.comp", 3, 1, 64, USE_PROGRAM},
+			KernelRow{"deform-wrinkle-attach.comp", 5, 3, 64, USE_WRINKLE},
+			KernelRow{"deform-wrinkle-solve.comp", 4, 1, 64, USE_WRINKLE},
+			KernelRow{"deform-wrinkle-finish.comp", 5, 3, 64, USE_WRINKLE},
+		};
+
+		uint32_t UsesOf(const scene::MeshDeformRow &row) {
+			uint32_t uses = USE_ALWAYS;
+			if (row.Cloth) uses |= USE_CLOTH;
+			if (row.Wrinkle) uses |= USE_WRINKLE;
+			for (const scene::DeformStep &step : row.Steps)
+				switch (step.Kind) {
+				case scene::DeformStepKind::Tension:
+					uses |= USE_TENSION;
+					break;
+				case scene::DeformStepKind::SkinContact:
+					uses |= USE_CONTACT | (step.Contact.SelfContact ? uint32_t(USE_SELF_CONTACT) : 0u);
+					break;
+				case scene::DeformStepKind::Program:
+					uses |= USE_PROGRAM;
+					break;
+				}
+			return uses;
+		}
 		// `deform-self-grid.glsl`'s cell count.
 		constexpr uint32_t SELF_GRID_CELLS = 65536u;
 		// `deform-common.glsl`'s rows per contactor.
@@ -193,6 +260,30 @@ namespace engine::render {
 			uint64_t Frame = 0;
 		};
 
+		// What a part's static buffers are worked out from, copied out of the mesh
+		// table so that a task can do it.
+		struct StaticSource {
+			assets::MeshData Mesh;
+			std::array<std::vector<glm::vec2>, 4> Attributes;
+			glm::vec3 Centre{0.0f}, Scale{1.0f};
+			// Vertices of one face of a solved lattice, or none.
+			std::optional<uint32_t> Cloth;
+		};
+
+		// The same worked out, with the rows that go up to the device.
+		struct StaticBake {
+			uint32_t VertexCount = 0, IndexCount = 0;
+			glm::vec3 Scale{0.0f};
+			bool Cloth = false;
+			md::Topology Topology;
+			std::vector<glm::vec3> Rest, RestNormals;
+			std::vector<glm::vec2> UVs;
+			std::array<std::vector<glm::vec2>, 4> RestAttributes;
+			float LargestRadius = 0.0f;
+			std::vector<uint32_t> Words, Adjacency, Active;
+			std::vector<glm::vec4> Rows, Tension;
+		};
+
 		struct Entry {
 			core::Name World;
 			uint64_t Part = 0;
@@ -207,9 +298,16 @@ namespace engine::render {
 			md::Topology Topology;
 			std::vector<glm::vec3> Rest, RestNormals;
 			std::vector<glm::vec2> UVs;
-			// The four channels at rest, sixteen floats a vertex, or empty.
-			std::vector<float> RestAttributes;
+			// The first two floats of each channel the mesh came with, which tension reads.
+			std::array<std::vector<glm::vec2>, 4> RestAttributes;
 			float LargestRadius = 0.0f;
+			// The above on its way, for a part that was new last frame.
+			std::optional<parallel::Arrival<StaticBake>> Baking;
+			// The targets `MorphWords` was built from, their weights this frame
+			// and whether any is away from what the mesh already holds.
+			std::shared_ptr<const std::vector<assets::MorphTarget>> Morphs;
+			bool Morphed = false;
+			Buffer MorphWords, MorphWeights;
 			Buffer TopologyWords, RestRows, TensionRest, Frames, Attributes, Palette, Adjacency, Active;
 			std::array<Buffer, 2> Deformed;
 			uint32_t Current = 0;
@@ -281,9 +379,20 @@ namespace engine::render {
 		std::map<DeformKey, Entry> Entries;
 		uint64_t Frame = 0;
 		Buffer Draw, Bricks, Empty;
+		// The bytes of `Draw` this frame's records and vertices fill.
+		uint32_t DrawUsed = 0;
 		uint64_t BrickKey = 0;
 		std::vector<std::pair<DeformKey, uint32_t>> Records;
 		std::unordered_map<std::string_view, SDL_GPUComputePipeline *> Pipelines;
+		// Kernels being made, and the uses whose kernels were begun.
+		struct Warmed {
+			std::string_view Name;
+			parallel::Arrival<SDL_GPUComputePipeline *> Pipeline;
+		};
+		std::vector<Warmed> Warming;
+		uint32_t WarmedUses = 0;
+		// Whether an entry waits for its rest shape.
+		bool Baking = false;
 		SDL_GPUTransferBuffer *Upload = nullptr;
 		uint32_t UploadBytes = 0;
 		std::vector<Pending> InFlight;
@@ -297,13 +406,17 @@ namespace engine::render {
 		MeshDeformStatistics Statistics;
 		// Device time from timestamps around the stage's work, collected when
 		// resolved (never waited for), reported to the GPU frame graph, and
-		// logged every two seconds with `ENGINE_DEFORM_TIMING` set.
+		// logged every two seconds with `render.deform-timing` on.
 		VulkanTimestamps Timestamps;
 		bool TimestampsProbed = false;
 		std::vector<uint32_t> TimedSlots;
-		bool Timing = std::getenv("ENGINE_DEFORM_TIMING") != nullptr;
+		bool Timing = core::Config::Read(settings::DEFORM_TIMING).Boolean;
 		double TimingLogged = 0.0;
 		std::vector<double> TimingSamples;
+		// Last, so that its tasks end before what they use.
+		parallel::TaskScope Builds{
+			"mesh deform", parallel::TaskLane::Background, core::ProfileCategory::Cloth
+		};
 
 		explicit State(RendererAccess::Impl &host) : Host(host), Cloth(host) {}
 
@@ -311,21 +424,72 @@ namespace engine::render {
 			return Host.Device;
 		}
 
-		SDL_GPUComputePipeline *
-		Pipeline(std::string_view name, uint32_t readonly, uint32_t writable, uint32_t threads) {
-			const auto found = Pipelines.find(name);
+		static ComputeShape ShapeOf(const KernelRow &kernel) {
+			return {kernel.Name, 0, kernel.Readonly, 0, kernel.Writable, kernel.Threads, 1, 1};
+		}
+
+		SDL_GPUComputePipeline *Pipeline(std::string_view name) {
+			auto found = Pipelines.find(name);
+			if (found == Pipelines.end() && !Warming.empty()) {
+				CollectPipelines();
+				found = Pipelines.find(name);
+			}
 			if (found != Pipelines.end()) return found->second;
+			const auto kernel = std::ranges::find(KERNELS, name, &KernelRow::Name);
 			SDL_GPUComputePipeline *pipeline =
-				Host.LoadComputePipeline(name, 0, readonly, 0, writable, threads, 1);
+				kernel == KERNELS.end() ? nullptr : Host.MakeComputePipeline(ShapeOf(*kernel));
 			Pipelines.emplace(name, pipeline);
 			return pipeline;
+		}
+
+		// Begins the kernels of uses not seen before. A part is drawn undeformed in
+		// the frame it first shows, so they have that frame to be made in.
+		void Warm(uint32_t uses) {
+			const uint32_t fresh = uses & ~WarmedUses;
+			if (fresh == 0) return;
+			WarmedUses |= fresh;
+			for (const KernelRow &kernel : KERNELS) {
+				if ((kernel.Uses & fresh) == 0 || Pipelines.contains(kernel.Name) ||
+					std::ranges::any_of(Warming, [&](const Warmed &made) {
+						return made.Name == kernel.Name;
+					}))
+					continue;
+				Warming.push_back({kernel.Name, Builds.Start("mesh deform pipeline", [this, &kernel] {
+									   return Host.MakeComputePipeline(ShapeOf(kernel));
+								   })});
+			}
+		}
+
+		// Waits for the kernels begun and keeps them.
+		void CollectPipelines() {
+			ENGINE_PROFILE_CAT("wait for mesh deform builds", core::ProfileCategory::Idle);
+			Builds.Join();
+			for (const Warmed &made : Warming)
+				Pipelines.emplace(made.Name, made.Pipeline.Take());
+			Warming.clear();
+		}
+
+		// Takes in what the last frame began: its kernels, and the rest shapes of the
+		// parts that were new in it. Waiting here, and not looking whether they are
+		// there, keeps the frame a part is first deformed in the same on every machine.
+		void CollectBuilds() {
+			if (Warming.empty() && !Baking) return;
+			CollectPipelines();
+			Baking = false;
+			ENGINE_PROFILE_CAT("mesh deform upload rest", core::ProfileCategory::Cloth);
+			for (auto &[key, entry] : Entries)
+				if (entry.Baking) {
+					StaticBake bake = entry.Baking->Take();
+					entry.Baking.reset();
+					(void)FinishStatic(entry, std::move(bake));
+				}
 		}
 
 		bool Ensure(Buffer &buffer, size_t bytes, bool draw = false) {
 			bytes = std::max<size_t>(bytes, 16);
 			if (buffer.Handle != nullptr && buffer.Bytes >= bytes) return true;
 			if (bytes > 512u * 1024u * 1024u) return false;
-			if (buffer.Handle != nullptr) gpu::ReleaseBuffer(Device(), buffer.Handle);
+			Release(buffer);
 			SDL_GPUBufferCreateInfo info{};
 			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
 						 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
@@ -373,18 +537,24 @@ namespace engine::render {
 			SpareDownloads.erase(smallest);
 		}
 
+		// The copies that wait for this buffer go with it: they may wait for many frames
+		// when nothing is drawn, and would then be written through a dead handle.
 		void Release(Buffer &buffer) {
-			if (buffer.Handle != nullptr) gpu::ReleaseBuffer(Device(), buffer.Handle);
+			if (buffer.Handle != nullptr) {
+				std::erase_if(Staging, [&](const Staged &staged) { return staged.Buffer == buffer.Handle; });
+				gpu::ReleaseBuffer(Device(), buffer.Handle);
+			}
 			buffer = {};
 		}
 
 		void Release(Entry &entry) {
 			for (Buffer *buffer :
-				 {&entry.TopologyWords, &entry.RestRows,	   &entry.TensionRest,	&entry.Frames,
-				  &entry.Attributes,	&entry.Palette,		   &entry.Adjacency,	&entry.Active,
-				  &entry.Deformed[0],	&entry.Deformed[1],	   &entry.FineTopology, &entry.FineRest,
-				  &entry.Anchors,		&entry.GuessA,		   &entry.GuessB,		&entry.Offsets,
-				  &entry.FineDeformed,	&entry.FineAttributes, &entry.FineFrames,	&entry.WrinkleTension})
+				 {&entry.MorphWords,   &entry.MorphWeights,	 &entry.TopologyWords, &entry.RestRows,
+				  &entry.TensionRest,  &entry.Frames,		 &entry.Attributes,	   &entry.Palette,
+				  &entry.Adjacency,	   &entry.Active,		 &entry.Deformed[0],   &entry.Deformed[1],
+				  &entry.FineTopology, &entry.FineRest,		 &entry.Anchors,	   &entry.GuessA,
+				  &entry.GuessB,	   &entry.Offsets,		 &entry.FineDeformed,  &entry.FineAttributes,
+				  &entry.FineFrames,   &entry.WrinkleTension})
 				Release(*buffer);
 			for (TensionGpu &tension : entry.Tensions) {
 				Release(tension.State);
@@ -460,7 +630,7 @@ namespace engine::render {
 				const SDL_GPUBufferRegion destination{
 					staged.Buffer, staged.Offset, static_cast<uint32_t>(staged.Bytes.size())
 				};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+				gpu::UploadBuffer(copy, &source, &destination, false, "mesh-deform.input");
 				at += staged.Bytes.size();
 			}
 			SDL_EndGPUCopyPass(copy);
@@ -500,15 +670,22 @@ namespace engine::render {
 			Count(RenderCounter::MeshDeformDispatches, 1);
 		}
 
-		bool BuildStatic(
-			Entry &entry,
+		// A part's static buffers in three steps: copied off the mesh table, worked
+		// out on any thread, and handed to the device.
+		//@{
+		bool TakeStatic(
 			const MeshEntry &mesh,
 			core::Name name,
 			core::Name owner,
 			glm::vec3 scale,
-			const scene::DeviceClothPart *cloth
-		);
+			const scene::DeviceClothPart *cloth,
+			StaticSource &out
+		) const;
+		static StaticBake BakeStatic(StaticSource source);
+		bool FinishStatic(Entry &entry, StaticBake bake);
+		//@}
 		void BuildWrinkle(Entry &entry, const scene::WrinkleMesh &wrinkle, core::Name name, core::Name owner);
+		void PrepareMorphs(Entry &entry, const MeshEntry &mesh, std::span<const scene::MorphWeight> weights);
 		void RunTension(
 			SDL_GPUCommandBuffer *command,
 			Entry &entry,
@@ -551,112 +728,193 @@ namespace engine::render {
 		void LogTimings();
 	};
 
-	bool MeshDeformStage::State::BuildStatic(
-		Entry &entry,
+	// The targets as `deform-skin.comp` walks them: for each vertex where its
+	// moves start, one more for the last one's end, then every move as the target
+	// it belongs to and a position. Built once for a set of targets; the weights
+	// go up every frame there are any.
+	void MeshDeformStage::State::PrepareMorphs(
+		Entry &entry, const MeshEntry &mesh, std::span<const scene::MorphWeight> weights
+	) {
+		entry.Morphed = false;
+		if (mesh.Morphs == nullptr) return;
+		if (entry.Morphs != mesh.Morphs) {
+			const uint32_t vertices = mesh.VertexCount;
+			std::vector<uint32_t> words(size_t(vertices) + 1, 0u);
+			size_t moves = 0;
+			for (const assets::MorphTarget &target : *mesh.Morphs)
+				for (const assets::MorphDelta &delta : target.Deltas) {
+					words[size_t(delta.Vertex) + 1]++;
+					moves++;
+				}
+			for (size_t vertex = 0; vertex < vertices; ++vertex)
+				words[vertex + 1] += words[vertex];
+			std::vector<uint32_t> next(words.begin(), words.end() - 1);
+			for (uint32_t &start : words)
+				start = vertices + 1 + start * 4;
+			words.resize(words.size() + moves * 4);
+			for (size_t target = 0; target < mesh.Morphs->size(); ++target)
+				for (const assets::MorphDelta &delta : (*mesh.Morphs)[target].Deltas) {
+					const size_t at = size_t(vertices) + 1 + size_t(next[delta.Vertex]++) * 4;
+					words[at] = static_cast<uint32_t>(target);
+					for (size_t axis = 0; axis < 3; ++axis)
+						words[at + 1 + axis] = std::bit_cast<uint32_t>(delta.Position[axis]);
+				}
+			if (!Ensure(entry.MorphWords, words.size() * 4)) return;
+			Stage<uint32_t>(entry.MorphWords, words);
+			entry.Morphs = mesh.Morphs;
+		}
+		std::vector<float> values(mesh.Morphs->size(), 0.0f);
+		for (size_t target = 0; target < values.size(); ++target) {
+			const assets::MorphTarget &shape = (*mesh.Morphs)[target];
+			const auto shown = std::ranges::find_if(weights, [&](const scene::MorphWeight &weight) {
+				return weight.Target.Text() == shape.Name;
+			});
+			if (shown != weights.end()) values[target] = shown->Weight - shape.DefaultWeight;
+			entry.Morphed = entry.Morphed || values[target] != 0.0f;
+		}
+		if (!entry.Morphed) return;
+		if (Ensure(entry.MorphWeights, values.size() * 4))
+			Stage<float>(entry.MorphWeights, values);
+		else
+			entry.Morphed = false;
+	}
+
+	bool MeshDeformStage::State::TakeStatic(
 		const MeshEntry &mesh,
 		core::Name name,
 		core::Name owner,
 		glm::vec3 scale,
-		const scene::DeviceClothPart *cloth
-	) {
-		assets::MeshData data;
-		if (Host.Meshes.Copy(name, data, 4u * 1024u * 1024u, 16u * 1024u * 1024u, owner) !=
+		const scene::DeviceClothPart *cloth,
+		StaticSource &out
+	) const {
+		if (Host.Meshes.Copy(name, out.Mesh, 4u * 1024u * 1024u, 16u * 1024u * 1024u, owner) !=
 			MeshCopyStatus::Copied)
 			return false;
+		out.Centre = glm::vec3(mesh.Centre.X, mesh.Centre.Y, mesh.Centre.Z);
+		out.Scale = scale;
+		if (cloth != nullptr) out.Cloth = cloth->Count;
+		for (uint32_t channel = 0; channel < out.Attributes.size(); ++channel) {
+			const MeshChannel values = Host.Meshes.ChannelOf(mesh, channel);
+			if (!values) continue;
+			std::vector<glm::vec2> &rest = out.Attributes[channel];
+			rest.reserve(values.Count);
+			for (size_t v = 0; v < values.Count; ++v)
+				rest.push_back({values[v][0], values[v][1]});
+		}
+		return true;
+	}
+
+	StaticBake MeshDeformStage::State::BakeStatic(StaticSource source) {
+		const assets::MeshData &data = source.Mesh;
+		StaticBake bake;
 		const size_t count = data.Vertices.size();
-		entry.Rest.resize(count);
-		entry.RestNormals.resize(count);
-		entry.UVs.resize(count);
+		bake.Rest.resize(count);
+		bake.RestNormals.resize(count);
+		bake.UVs.resize(count);
 		for (size_t v = 0; v < count; ++v) {
 			const assets::MeshVertex &vertex = data.Vertices[v];
 			// Rest in the instance's scaled rigid frame: mesh space times scale,
 			// less the centre the instance transform subtracts.
-			entry.Rest[v] = (glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]) -
-							 glm::vec3(mesh.Centre.X, mesh.Centre.Y, mesh.Centre.Z)) *
-							scale;
-			entry.RestNormals[v] = glm::vec3(vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]);
-			entry.UVs[v] = glm::vec2(vertex.TexCoord[0], vertex.TexCoord[1]);
+			bake.Rest[v] =
+				(glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]) - source.Centre) *
+				source.Scale;
+			bake.RestNormals[v] = glm::vec3(vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]);
+			bake.UVs[v] = glm::vec2(vertex.TexCoord[0], vertex.TexCoord[1]);
 		}
-		entry.Cloth = cloth != nullptr;
-		if (entry.Cloth && data.Indices.size() >= 3) {
+		bake.Cloth = source.Cloth.has_value();
+		if (bake.Cloth && data.Indices.size() >= 3) {
 			// A lattice's mesh is as the cloth lay when the device took it,
 			// stretched to a box that follows the cloth since, with its two faces
 			// in one place: no guide to which faces smooth together. It rests as
 			// a flat grid, which its UVs lay out, and the two faces are kept a
 			// sheet's size apart.
+			const uint32_t face = *source.Cloth;
 			const uint32_t *const c = data.Indices.data();
-			const glm::vec2 across = entry.UVs[c[1]] - entry.UVs[c[0]],
-							up = entry.UVs[c[2]] - entry.UVs[c[1]];
+			const glm::vec2 across = bake.UVs[c[1]] - bake.UVs[c[0]], up = bake.UVs[c[2]] - bake.UVs[c[1]];
 			const glm::vec2 size(
-				glm::length(entry.Rest[c[1]] - entry.Rest[c[0]]) / std::max(std::abs(across.x), 1e-6f),
-				glm::length(entry.Rest[c[2]] - entry.Rest[c[1]]) / std::max(std::abs(up.y), 1e-6f)
+				glm::length(bake.Rest[c[1]] - bake.Rest[c[0]]) / std::max(std::abs(across.x), 1e-6f),
+				glm::length(bake.Rest[c[2]] - bake.Rest[c[1]]) / std::max(std::abs(up.y), 1e-6f)
 			);
 			std::vector<glm::vec3> flat(count), normals(count);
 			// Particles' spheres keep the places and normals they were drawn
 			// with, set apart from the sheet so none welds to it.
 			float reach = 0.0f;
-			for (size_t v = size_t(cloth->Count) * 2; v < count; ++v)
-				reach = std::max(reach, glm::length(entry.Rest[v]));
+			for (size_t v = size_t(face) * 2; v < count; ++v)
+				reach = std::max(reach, glm::length(bake.Rest[v]));
 			const glm::vec3 apart(0.0f, 0.0f, reach + 2.0f * (size.x + size.y) + 1.0f);
 			for (size_t v = 0; v < count; ++v) {
-				const bool front = v < cloth->Count, sheet = v < size_t(cloth->Count) * 2;
+				const bool front = v < face, sheet = v < size_t(face) * 2;
 				flat[v] = sheet ? glm::vec3(
-									  entry.UVs[v].x * size.x,
-									  -entry.UVs[v].y * size.y,
+									  bake.UVs[v].x * size.x,
+									  -bake.UVs[v].y * size.y,
 									  front ? 0.0f : -(size.x + size.y)
 								  )
-								: entry.Rest[v] + apart;
-				normals[v] = sheet ? glm::vec3(0.0f, 0.0f, front ? 1.0f : -1.0f) : entry.RestNormals[v];
+								: bake.Rest[v] + apart;
+				normals[v] = sheet ? glm::vec3(0.0f, 0.0f, front ? 1.0f : -1.0f) : bake.RestNormals[v];
 			}
-			entry.Topology = md::BuildTopology(flat, normals, data.Indices);
+			bake.Topology = md::BuildTopology(flat, normals, data.Indices);
 		} else
-			entry.Topology = md::BuildTopology(entry.Rest, entry.RestNormals, data.Indices);
-		const std::span<const float> attributes = Host.Meshes.AttributeValuesOf(mesh);
-		entry.RestAttributes.assign(attributes.begin(), attributes.end());
-		entry.VertexCount = static_cast<uint32_t>(count);
-		entry.IndexCount = static_cast<uint32_t>(data.Indices.size());
-		entry.Scale = scale;
-		entry.LargestRadius = 0.0f;
-		for (size_t t = 0; t + 2 < entry.Topology.Triangles.size(); t += 3) {
-			const glm::vec3 a = entry.Rest[entry.Topology.Triangles[t]],
-							b = entry.Rest[entry.Topology.Triangles[t + 1]],
-							c = entry.Rest[entry.Topology.Triangles[t + 2]];
+			bake.Topology = md::BuildTopology(bake.Rest, bake.RestNormals, data.Indices);
+		bake.RestAttributes = std::move(source.Attributes);
+		bake.VertexCount = static_cast<uint32_t>(count);
+		bake.IndexCount = static_cast<uint32_t>(data.Indices.size());
+		bake.Scale = source.Scale;
+		for (size_t t = 0; t + 2 < bake.Topology.Triangles.size(); t += 3) {
+			const glm::vec3 a = bake.Rest[bake.Topology.Triangles[t]],
+							b = bake.Rest[bake.Topology.Triangles[t + 1]],
+							c = bake.Rest[bake.Topology.Triangles[t + 2]];
 			const glm::vec3 centre = (a + b + c) / 3.0f;
-			entry.LargestRadius = std::max(
-				{entry.LargestRadius,
+			bake.LargestRadius = std::max(
+				{bake.LargestRadius,
 				 glm::length(a - centre),
 				 glm::length(b - centre),
 				 glm::length(c - centre)}
 			);
 		}
-		const uint32_t triangles = static_cast<uint32_t>(entry.Topology.Triangles.size() / 3);
-		const std::vector<uint32_t> words = PackTopology(entry.Topology, nullptr);
-		std::vector<glm::vec4> rest(count * 3);
+		bake.Words = PackTopology(bake.Topology, nullptr);
+		bake.Rows.resize(count * 3);
 		for (size_t v = 0; v < count; ++v) {
-			rest[v * 3] = glm::vec4(entry.Rest[v], 1.0f);
-			rest[v * 3 + 1] = glm::vec4(entry.RestNormals[v], 0.0f);
-			rest[v * 3 + 2] = glm::vec4(entry.UVs[v], 0.0f, 0.0f);
+			bake.Rows[v * 3] = glm::vec4(bake.Rest[v], 1.0f);
+			bake.Rows[v * 3 + 1] = glm::vec4(bake.RestNormals[v], 0.0f);
+			bake.Rows[v * 3 + 2] = glm::vec4(bake.UVs[v], 0.0f, 0.0f);
 		}
-		const std::vector<glm::vec4> tension =
-			PackTensionRest(md::BuildTensionRest(entry.Topology, entry.Rest, entry.UVs, {}, 1.0f));
-		std::vector<uint32_t> adjacency(entry.Topology.NeighbourStart);
-		adjacency.insert(
-			adjacency.end(), entry.Topology.NeighbourRing.begin(), entry.Topology.NeighbourRing.end()
+		bake.Tension = PackTensionRest(md::BuildTensionRest(bake.Topology, bake.Rest, bake.UVs, {}, 1.0f));
+		bake.Adjacency = bake.Topology.NeighbourStart;
+		bake.Adjacency.insert(
+			bake.Adjacency.end(), bake.Topology.NeighbourRing.begin(), bake.Topology.NeighbourRing.end()
 		);
-		std::vector<uint32_t> active(count);
+		bake.Active.resize(count);
 		for (uint32_t v = 0; v < count; ++v)
-			active[v] = v;
-		if (!Ensure(entry.TopologyWords, words.size() * 4) || !Ensure(entry.RestRows, rest.size() * 16) ||
-			!Ensure(entry.TensionRest, tension.size() * 16) ||
-			!Ensure(entry.Frames, size_t(triangles) * 64) || !Ensure(entry.Attributes, count * 64) ||
-			!Ensure(entry.Deformed[0], count * 48) || !Ensure(entry.Deformed[1], count * 48) ||
-			!Ensure(entry.Adjacency, adjacency.size() * 4) || !Ensure(entry.Active, active.size() * 4))
+			bake.Active[v] = v;
+		return bake;
+	}
+
+	bool MeshDeformStage::State::FinishStatic(Entry &entry, StaticBake bake) {
+		const size_t count = bake.VertexCount, triangles = bake.Topology.Triangles.size() / 3;
+		if (!Ensure(entry.TopologyWords, bake.Words.size() * 4) ||
+			!Ensure(entry.RestRows, bake.Rows.size() * 16) ||
+			!Ensure(entry.TensionRest, bake.Tension.size() * 16) || !Ensure(entry.Frames, triangles * 64) ||
+			!Ensure(entry.Attributes, count * 64) || !Ensure(entry.Deformed[0], count * 48) ||
+			!Ensure(entry.Deformed[1], count * 48) || !Ensure(entry.Adjacency, bake.Adjacency.size() * 4) ||
+			!Ensure(entry.Active, bake.Active.size() * 4)) {
+			entry.Built = false;
 			return false;
-		Stage<uint32_t>(entry.TopologyWords, words);
-		Stage<glm::vec4>(entry.RestRows, rest);
-		Stage<glm::vec4>(entry.TensionRest, tension);
-		Stage<uint32_t>(entry.Adjacency, adjacency);
-		Stage<uint32_t>(entry.Active, active);
+		}
+		Stage<uint32_t>(entry.TopologyWords, bake.Words);
+		Stage<glm::vec4>(entry.RestRows, bake.Rows);
+		Stage<glm::vec4>(entry.TensionRest, bake.Tension);
+		Stage<uint32_t>(entry.Adjacency, bake.Adjacency);
+		Stage<uint32_t>(entry.Active, bake.Active);
+		entry.Topology = std::move(bake.Topology);
+		entry.Rest = std::move(bake.Rest);
+		entry.RestNormals = std::move(bake.RestNormals);
+		entry.UVs = std::move(bake.UVs);
+		entry.RestAttributes = std::move(bake.RestAttributes);
+		entry.LargestRadius = bake.LargestRadius;
+		entry.VertexCount = bake.VertexCount;
+		entry.IndexCount = bake.IndexCount;
+		entry.Scale = bake.Scale;
+		entry.Cloth = bake.Cloth;
 		entry.Built = true;
 		entry.Primed = false;
 		entry.Subdivision = -1;
@@ -720,6 +978,11 @@ namespace engine::render {
 			}
 			vertex.TexCoord[0] = entry.Fine.UVs[v].x;
 			vertex.TexCoord[1] = entry.Fine.UVs[v].y;
+			const auto &paint = source.Attributes[assets::MeshData::PAINT];
+			if (paint.empty()) continue;
+			auto &blended = fine.Attributes[assets::MeshData::PAINT].emplace_back();
+			for (int part = 0; part < 4; ++part)
+				blended[part] = paint[c[0]][part] * w.x + paint[c[1]][part] * w.y + paint[c[2]][part] * w.z;
 		}
 		fine.Indices = entry.Fine.Triangles;
 		fine.Submeshes.push_back(
@@ -746,7 +1009,7 @@ namespace engine::render {
 		uniforms.Slots = glm::uvec4(0u);
 		Dispatch(
 			command,
-			Pipeline("deform-triangles.comp", 4, 1, 64),
+			Pipeline("deform-triangles.comp"),
 			{topology.Handle, rest.Handle, deformed.Handle, Empty.Handle},
 			{frames.Handle},
 			uniforms,
@@ -754,7 +1017,7 @@ namespace engine::render {
 		);
 		Dispatch(
 			command,
-			Pipeline("deform-normals.comp", 3, 1, 64),
+			Pipeline("deform-normals.comp"),
 			{topology.Handle, rest.Handle, frames.Handle},
 			{deformed.Handle},
 			uniforms,
@@ -786,13 +1049,9 @@ namespace engine::render {
 			const uint64_t key = (uint64_t(std::bit_cast<uint32_t>(settings.SourceScale)) << 8) |
 								 uint64_t(std::clamp(settings.SourceAttribute, 0, 3)) | (uint64_t(1) << 63);
 			if (tension.RestKey != key) {
-				std::vector<glm::vec2> coordinates(entry.VertexCount, glm::vec2(0.0f));
-				const std::vector<float> &values = entry.RestAttributes;
-				const int32_t channel = std::clamp(settings.SourceAttribute, 0, 3);
-				if (values.size() == size_t(entry.VertexCount) * 16)
-					for (uint32_t v = 0; v < entry.VertexCount; ++v)
-						coordinates[v] =
-							glm::vec2(values[v * 16 + channel * 4], values[v * 16 + channel * 4 + 1]);
+				std::vector<glm::vec2> coordinates =
+					entry.RestAttributes[static_cast<size_t>(std::clamp(settings.SourceAttribute, 0, 3))];
+				coordinates.resize(entry.VertexCount, glm::vec2(0.0f));
 				const auto rows = PackTensionRest(
 					md::BuildTensionRest(
 						entry.Topology, entry.Rest, entry.UVs, coordinates, settings.SourceScale
@@ -809,7 +1068,7 @@ namespace engine::render {
 		uniforms.Slots = glm::uvec4(1u, 0u, 0u, 0u);
 		Dispatch(
 			command,
-			Pipeline("deform-triangles.comp", 4, 1, 64),
+			Pipeline("deform-triangles.comp"),
 			{entry.TopologyWords.Handle,
 			 entry.RestRows.Handle,
 			 entry.Deformed[entry.Current].Handle,
@@ -828,7 +1087,7 @@ namespace engine::render {
 		uniforms.A = glm::vec4(settings.Smoothing, settings.Memory, tension.Primed ? 1.0f : 0.0f, dt);
 		Dispatch(
 			command,
-			Pipeline("deform-tension.comp", 3, 2, 64),
+			Pipeline("deform-tension.comp"),
 			{entry.TopologyWords.Handle, entry.RestRows.Handle, entry.Frames.Handle},
 			{entry.Attributes.Handle, tension.State.Handle},
 			uniforms,
@@ -919,7 +1178,7 @@ namespace engine::render {
 			uniforms.Slots = glm::uvec4(contactors, 0u, 0u, 0u);
 			Dispatch(
 				command,
-				Pipeline("deform-contact-depth.comp", 5, 1, 256),
+				Pipeline("deform-contact-depth.comp"),
 				{topology, rest, deformed, contact.Contactors.Handle, Or(Bricks)},
 				{contact.Depths.Handle},
 				uniforms,
@@ -932,7 +1191,7 @@ namespace engine::render {
 			uniforms.Slots = glm::uvec4(1u, Reference(settings.RegionAttribute), 0u, 0u);
 			Dispatch(
 				command,
-				Pipeline("deform-self-count.comp", 3, 1, 64),
+				Pipeline("deform-self-count.comp"),
 				{topology, rest, deformed},
 				{contact.Grid.Handle},
 				uniforms,
@@ -941,7 +1200,7 @@ namespace engine::render {
 			uniforms.Slots.x = 0u;
 			Dispatch(
 				command,
-				Pipeline("deform-self-count.comp", 3, 1, 64),
+				Pipeline("deform-self-count.comp"),
 				{topology, rest, deformed},
 				{contact.Grid.Handle},
 				uniforms,
@@ -949,7 +1208,7 @@ namespace engine::render {
 			);
 			Dispatch(
 				command,
-				Pipeline("deform-self-scan.comp", 2, 1, 256),
+				Pipeline("deform-self-scan.comp"),
 				{topology, rest},
 				{contact.Grid.Handle},
 				uniforms,
@@ -957,7 +1216,7 @@ namespace engine::render {
 			);
 			Dispatch(
 				command,
-				Pipeline("deform-self-scatter.comp", 3, 1, 64),
+				Pipeline("deform-self-scatter.comp"),
 				{topology, rest, deformed},
 				{contact.Grid.Handle},
 				uniforms,
@@ -965,7 +1224,7 @@ namespace engine::render {
 			);
 			Dispatch(
 				command,
-				Pipeline("deform-self-query.comp", 5, 1, 64),
+				Pipeline("deform-self-query.comp"),
 				{topology, rest, deformed, contact.Grid.Handle, entry.Attributes.Handle},
 				{contact.SelfPairs.Handle},
 				uniforms,
@@ -978,7 +1237,7 @@ namespace engine::render {
 			glm::vec4(settings.Softness, settings.SoftnessScale, settings.MinSoftness, settings.Falloff);
 		Dispatch(
 			command,
-			Pipeline("deform-contact-target.comp", 8, 2, 64),
+			Pipeline("deform-contact-target.comp"),
 			{topology,
 			 rest,
 			 deformed,
@@ -995,7 +1254,7 @@ namespace engine::render {
 		for (int32_t sweep = 0; sweep < std::clamp(settings.Iterations, 0, 64); ++sweep) {
 			Dispatch(
 				command,
-				Pipeline("deform-contact-spread.comp", 4, 1, 64),
+				Pipeline("deform-contact-spread.comp"),
 				{topology, rest, contact.Work.Handle, last->Handle},
 				{next->Handle},
 				uniforms,
@@ -1005,7 +1264,7 @@ namespace engine::render {
 		}
 		Dispatch(
 			command,
-			Pipeline("deform-contact-volume.comp", 5, 1, 256),
+			Pipeline("deform-contact-volume.comp"),
 			{topology, rest, deformed, contact.Work.Handle, last->Handle},
 			{contact.Sums.Handle},
 			uniforms,
@@ -1021,7 +1280,7 @@ namespace engine::render {
 		uniforms.B = glm::vec4(dt, settings.Falloff, 0.0f, 0.0f);
 		Dispatch(
 			command,
-			Pipeline("deform-contact-apply.comp", 7, 3, 64),
+			Pipeline("deform-contact-apply.comp"),
 			{topology,
 			 rest,
 			 contact.Contactors.Handle,
@@ -1036,7 +1295,7 @@ namespace engine::render {
 		if (contactors > 0) {
 			Dispatch(
 				command,
-				Pipeline("deform-contact-report.comp", 7, 1, 256),
+				Pipeline("deform-contact-report.comp"),
 				{topology,
 				 rest,
 				 contact.Contactors.Handle,
@@ -1109,7 +1368,7 @@ namespace engine::render {
 				info.threadcount_x = binary.Reflection.Local[0];
 				info.threadcount_y = binary.Reflection.Local[1];
 				info.threadcount_z = binary.Reflection.Local[2];
-				SDL_GPUComputePipeline *pipeline = SDL_CreateGPUComputePipeline(Device(), &info);
+				SDL_GPUComputePipeline *pipeline = CreateDeviceCompute(Device(), info);
 				if (pipeline == nullptr) {
 					ENGINE_WARN(
 						"MeshDeformer '{}': kernel '{}': {}",
@@ -1238,7 +1497,7 @@ namespace engine::render {
 			uniforms.Slots = glm::uvec4(uint32_t(only), 0u, 0u, 0u);
 			Dispatch(
 				command,
-				Pipeline("deform-channel.comp", 3, 1, 64),
+				Pipeline("deform-channel.comp"),
 				{entry.TopologyWords.Handle, entry.RestRows.Handle, channels->second.Handle},
 				{entry.Attributes.Handle},
 				uniforms,
@@ -1360,6 +1619,7 @@ namespace engine::render {
 			state.Cloth.Poll();
 			state.PollTimings();
 		}
+		state.CollectBuilds();
 		for (auto &[key, entry] : state.Entries)
 			entry.Record = NONE;
 		for (auto at = state.Entries.begin(); at != state.Entries.end();) {
@@ -1369,6 +1629,7 @@ namespace engine::render {
 			} else
 				++at;
 		}
+		state.Statistics.WaitingUploads = static_cast<uint32_t>(state.Staging.size());
 		const bool any = std::any_of(views.begin(), views.end(), [](const View &view) {
 			return !view.MeshDeformers.empty();
 		});
@@ -1376,6 +1637,7 @@ namespace engine::render {
 		// Before the parts, which draw what it solves. A sheet is stepped whether
 		// or not a view sees any of it.
 		{
+			ENGINE_PROFILE_CAT("mesh deform cloth", core::ProfileCategory::Cloth);
 			std::vector<ClothSheetView> sheets;
 			for (const View &view : views)
 				for (const scene::MeshDeformRow &row : view.MeshDeformers)
@@ -1390,6 +1652,11 @@ namespace engine::render {
 			state.Statistics.ClothDeviceMilliseconds = state.Cloth.DeviceMilliseconds();
 		}
 		if (!any) return;
+		uint32_t uses = 0;
+		for (const View &view : views)
+			for (const scene::MeshDeformRow &row : view.MeshDeformers)
+				uses |= UsesOf(row);
+		state.Warm(uses);
 		if (!state.Ensure(state.Empty, 256)) return;
 
 		// Bricks of every view, concatenated, uploaded when the set changes.
@@ -1428,6 +1695,8 @@ namespace engine::render {
 		for (size_t viewIndex = 0; viewIndex < views.size(); ++viewIndex) {
 			const View &view = views[viewIndex];
 			if (view.MeshDeformers.empty()) continue;
+			ENGINE_PROFILE_CAT("mesh deform parts", core::ProfileCategory::Cloth);
+			ENGINE_DELTA_ROWS("render.deform.parts.find", view.Instances.size(), view.MeshDeformers.size());
 			const core::Name world = view.MeshDeformWorld.IsValid() ? view.MeshDeformWorld : view.WorldName;
 			std::vector<uint64_t> parts;
 			for (const scene::MeshDeformRow &row : view.MeshDeformers)
@@ -1464,6 +1733,8 @@ namespace engine::render {
 				entry.World = world;
 				entry.Part = row.Part;
 				entry.Frame = state.Frame;
+				// Seen by another view already this frame, and on its way.
+				if (entry.Baking) continue;
 				const GpuInstance skin = ToGpu(instance, source);
 				// Solved cloth is stored through whatever box the part has, and
 				// that changes every step.
@@ -1477,15 +1748,28 @@ namespace engine::render {
 				if (!entry.Built || entry.VertexCount != source.VertexCount ||
 					entry.IndexCount != source.Whole.IndexCount || entry.Cloth != row.Cloth.has_value() ||
 					rescaled) {
-					if (!state.BuildStatic(
-							entry,
+					StaticSource taken;
+					if (!state.TakeStatic(
 							source,
 							sourceName,
 							sourceOwner,
 							skin.Scale,
-							row.Cloth ? &*row.Cloth : nullptr
+							row.Cloth ? &*row.Cloth : nullptr,
+							taken
 						))
 						continue;
+					// One that cannot be drawn deformed before the next frame anyway is
+					// worked out beside this one.
+					if (entry.VertexOffset != source.Whole.VertexOffset) {
+						state.Baking = true;
+						entry.Baking =
+							state.Builds.Start("mesh deform rest", [taken = std::move(taken)]() mutable {
+								return State::BakeStatic(std::move(taken));
+							});
+					} else {
+						ENGINE_PROFILE_CAT("mesh deform rest", core::ProfileCategory::Cloth);
+						if (!state.FinishStatic(entry, State::BakeStatic(std::move(taken)))) continue;
+					}
 				}
 				// A range that moved this frame is uploaded by this frame's graph,
 				// after the stage; the part draws undeformed until next frame.
@@ -1534,6 +1818,7 @@ namespace engine::render {
 					if (state.Ensure(entry.Palette, palette.size() * 16))
 						state.Stage<glm::vec4>(entry.Palette, palette);
 				}
+				state.PrepareMorphs(entry, source, row.Morphs);
 				for (const scene::DeformStep &step : row.Steps)
 					if (step.Kind == scene::DeformStepKind::SkinContact)
 						item.Contacts.push_back(state.PrepareContact(
@@ -1542,8 +1827,12 @@ namespace engine::render {
 				work.push_back(std::move(item));
 			}
 		}
-		if (work.empty()) return;
+		if (work.empty()) {
+			state.DrawUsed = 0;
+			return;
+		}
 
+		ENGINE_PROFILE_CAT("mesh deform record", core::ProfileCategory::Cloth);
 		// The draw buffer: a count row, a record row per part, then its vertices.
 		uint32_t rows = 1 + static_cast<uint32_t>(work.size());
 		std::vector<glm::uvec4> records(1 + work.size(), glm::uvec4(0u));
@@ -1559,6 +1848,7 @@ namespace engine::render {
 			entry.DrawnCount = work[index].DrawnCount;
 		}
 		if (!state.Ensure(state.Draw, size_t(rows) * 16, true)) return;
+		state.DrawUsed = rows * 16;
 		state.Stage<glm::uvec4>(state.Draw, records);
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(state.Device());
@@ -1598,16 +1888,20 @@ namespace engine::render {
 			base.Scale = glm::vec4(item.Skin.Scale, dt);
 			base.Counts = glm::uvec4(entry.VertexCount, triangles, item.FirstVertex, item.Joints);
 			Buffer &deformed = entry.Deformed[entry.Current];
+			DeformUniforms skinning = base;
+			skinning.Slots = glm::uvec4(entry.Morphed ? 1u : 0u, 0u, 0u, 0u);
 			state.Dispatch(
 				command,
-				state.Pipeline("deform-skin.comp", 5, 2, 64),
+				state.Pipeline("deform-skin.comp"),
 				{entry.TopologyWords.Handle,
 				 entry.RestRows.Handle,
 				 state.Host.Meshes.Vertices(),
 				 state.Host.Meshes.Attributes(),
-				 state.Or(entry.Palette)},
+				 state.Or(entry.Palette),
+				 state.Or(entry.MorphWords),
+				 state.Or(entry.MorphWeights)},
 				{deformed.Handle, entry.Attributes.Handle},
-				base,
+				skinning,
 				Groups(entry.VertexCount, 64)
 			);
 			if (item.Row->Cloth) {
@@ -1620,7 +1914,7 @@ namespace engine::render {
 					);
 					state.Dispatch(
 						command,
-						state.Pipeline("deform-cloth.comp", 3, 1, 64),
+						state.Pipeline("deform-cloth.comp"),
 						{entry.TopologyWords.Handle, entry.RestRows.Handle, state.Cloth.Positions()},
 						{deformed.Handle},
 						uniforms,
@@ -1677,7 +1971,7 @@ namespace engine::render {
 				uniforms.Slots = glm::uvec4(1u, 0u, 0u, 0u);
 				state.Dispatch(
 					command,
-					state.Pipeline("deform-triangles.comp", 4, 1, 64),
+					state.Pipeline("deform-triangles.comp"),
 					{entry.TopologyWords.Handle,
 					 entry.RestRows.Handle,
 					 deformed.Handle,
@@ -1690,7 +1984,7 @@ namespace engine::render {
 				uniforms.A = glm::vec4(0.0f);
 				state.Dispatch(
 					command,
-					state.Pipeline("deform-tension.comp", 3, 2, 64),
+					state.Pipeline("deform-tension.comp"),
 					{entry.TopologyWords.Handle, entry.RestRows.Handle, entry.Frames.Handle},
 					{entry.Attributes.Handle, entry.WrinkleTension.Handle},
 					uniforms,
@@ -1707,7 +2001,7 @@ namespace engine::render {
 				fine.A = glm::vec4(settings.Radius, wavelength, settings.Sharpness, settings.Seed);
 				state.Dispatch(
 					command,
-					state.Pipeline("deform-wrinkle-attach.comp", 5, 3, 64),
+					state.Pipeline("deform-wrinkle-attach.comp"),
 					{entry.FineTopology.Handle,
 					 entry.FineRest.Handle,
 					 deformed.Handle,
@@ -1722,7 +2016,7 @@ namespace engine::render {
 				for (int32_t sweep = 0; sweep < std::clamp(settings.Iterations, 0, 128); ++sweep) {
 					state.Dispatch(
 						command,
-						state.Pipeline("deform-wrinkle-solve.comp", 4, 1, 64),
+						state.Pipeline("deform-wrinkle-solve.comp"),
 						{entry.FineTopology.Handle,
 						 entry.FineRest.Handle,
 						 entry.Anchors.Handle,
@@ -1735,7 +2029,7 @@ namespace engine::render {
 				}
 				state.Dispatch(
 					command,
-					state.Pipeline("deform-wrinkle-finish.comp", 5, 3, 64),
+					state.Pipeline("deform-wrinkle-finish.comp"),
 					{entry.FineTopology.Handle,
 					 entry.FineRest.Handle,
 					 entry.Anchors.Handle,
@@ -1762,7 +2056,7 @@ namespace engine::render {
 			drawn.Slots = glm::uvec4(dataFirst[index], 0u, 0u, 0u);
 			state.Dispatch(
 				command,
-				state.Pipeline("deform-store.comp", 4, 1, 64),
+				state.Pipeline("deform-store.comp"),
 				{drawnTopology->Handle, drawnRest->Handle, drawnDeformed->Handle, drawnAttributes->Handle},
 				{state.Draw.Handle},
 				drawn,
@@ -1797,11 +2091,11 @@ namespace engine::render {
 					// Three rows a vertex of positions, or three rows a contactor of reports.
 					const SDL_GPUBufferRegion source{slice.From, 0, slice.Count * 48u};
 					const SDL_GPUTransferBufferLocation destination{pending.Transfer, slice.Offset};
-					SDL_DownloadFromGPUBuffer(copy, &source, &destination);
+					gpu::DownloadBuffer(copy, &source, &destination, "mesh-deform.vertices");
 					if (slice.Attributes == nullptr) continue;
 					const SDL_GPUBufferRegion channels{slice.Attributes, 0, slice.Count * 64u};
 					const SDL_GPUTransferBufferLocation into{pending.Transfer, slice.AttributesOffset};
-					SDL_DownloadFromGPUBuffer(copy, &channels, &into);
+					gpu::DownloadBuffer(copy, &channels, &into, "mesh-deform.attributes");
 				}
 				SDL_EndGPUCopyPass(copy);
 				pending.Slices = std::move(slices);
@@ -1842,6 +2136,10 @@ namespace engine::render {
 
 	SDL_GPUBuffer *MeshDeformStage::DrawBuffer() const {
 		return Held->Draw.Handle;
+	}
+
+	uint32_t MeshDeformStage::DrawBytes() const {
+		return Held->Draw.Handle != nullptr ? Held->DrawUsed : 0;
 	}
 
 	const MeshDeformStatistics &MeshDeformStage::Statistics() const {
@@ -1913,6 +2211,8 @@ namespace engine::render {
 		state.Release(state.Draw);
 		state.Release(state.Bricks);
 		state.Release(state.Empty);
+		if (!state.Warming.empty()) state.CollectPipelines();
+		state.WarmedUses = 0;
 		for (auto &[name, pipeline] : state.Pipelines)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device(), pipeline);
 		state.Pipelines.clear();

@@ -212,7 +212,7 @@ bool MeetCollider(uint slot, vec3 o, vec3 d) {
 		);
 		while (going) {
 			WorldNode node = meshNodes.rows[at];
-			uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+			uint first = floatBitsToUint(node.Low.w), count = WorldCount(node);
 			if (count == 0u) {
 				uint left = root + first;
 				float one, two;
@@ -258,7 +258,7 @@ uint CastAtColliders(vec3 o, vec3 d, uint layers) {
 		return found;
 	while (true) {
 		WorldNode node = instanceNodes.rows[at];
-		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+		uint first = floatBitsToUint(node.Low.w), count = WorldCount(node);
 		if (count == 0u) {
 			float one, two;
 			bool hitLeft = RayBox(

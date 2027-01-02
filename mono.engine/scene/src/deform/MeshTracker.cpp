@@ -50,10 +50,6 @@ namespace engine::scene {
 		return ecs::Classes::Find(core::Name("TrackedVertex"));
 	}
 
-	ecs::ClassId TrackedTriangleClass() {
-		return ecs::Classes::Find(core::Name("TrackedTriangle"));
-	}
-
 	void RegisterMeshTrackerComponents() {
 		ecs::Components::Register<MeshTracker>("scene.MeshTracker");
 		ecs::Components::Register<TrackedVertex>("scene.TrackedVertex");

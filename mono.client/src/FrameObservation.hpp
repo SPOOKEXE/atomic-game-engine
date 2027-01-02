@@ -11,6 +11,7 @@
 namespace client {
 	class Client;
 	struct FrameObservationState;
+	struct Options;
 
 	struct FrameObservationOptions {
 		size_t MaxPendingFrames = 4;
@@ -67,7 +68,6 @@ namespace client {
 		FrameObservationLease &operator=(const FrameObservationLease &) = delete;
 		explicit operator bool() const;
 		std::string Failure() const;
-		FrameObservationOptions Options() const;
 		uint64_t Generation() const;
 		uint64_t CapturedFrames() const;
 		size_t OwnedBytes() const;
@@ -88,6 +88,9 @@ namespace client {
 	void FailClientFrameObservation(const Client &, std::string);
 	bool ShouldObserveClientFrame(const Client &, uint64_t);
 	bool ObservationEnabled(const Client &, const std::filesystem::path &captureSequence);
+	// Whether the client's frames wait for shaders. A picture somebody asked for shows them as
+	// they are written, and a person at a window sees stand-ins instead of a frozen frame.
+	engine::render::ShaderEdits ShaderEditsOf(const Client &, const Options &);
 	bool BeginClientFrameObservation(Client &);
 	void CloseClientFrameObservation(Client &, engine::render::Renderer &);
 	void PrepareClientFrameObservation(

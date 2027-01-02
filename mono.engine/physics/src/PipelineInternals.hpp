@@ -390,6 +390,15 @@ namespace engine::physics {
 			return world.Woken;
 		}
 
+		using LocalColliderCounts = PhysicsWorld::LocalColliderCounts;
+		static LocalColliderCounts &LocalColliders(PhysicsWorld &world) {
+			return world.LocalColliders;
+		}
+
+		static std::vector<ecs::Entity> &Reshaped(PhysicsWorld &world) {
+			return world.Reshaped;
+		}
+
 		static std::vector<ecs::Entity> &Disturbed(PhysicsWorld &world) {
 			return world.Disturbed;
 		}
@@ -455,6 +464,9 @@ namespace engine::physics {
 		// written through `Set` since, so there is nothing to re-examine.
 		static uint64_t &StaticChangeVersion(PhysicsWorld &world) {
 			return world.StaticChangeVersion;
+		}
+		static uint64_t &StaticSurfaceVersion(PhysicsWorld &world) {
+			return world.StaticSurfaceVersion;
 		}
 
 		// How many times the dynamic index has been rebuilt.

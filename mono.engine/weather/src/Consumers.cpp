@@ -341,6 +341,11 @@ namespace engine::weather {
 		);
 	}
 
+	uint32_t PopulationParticles(const PrecipitationEmission &emission, uint32_t maximumParticles) {
+		const float rate = PopulationMillimetresPerHour(emission, maximumParticles);
+		return rate > 0 ? static_cast<uint32_t>(std::ceil(rate * PARTICLES_PER_MILLIMETRE)) : 0u;
+	}
+
 	std::optional<scene::GpuParticleField> BuildPrecipitationParticles(
 		const PrecipitationEmission &emission,
 		core::Vector3 halfExtentMetres,
@@ -372,25 +377,18 @@ namespace engine::weather {
 		field.Layers = 0;
 		const float rate = PopulationMillimetresPerHour(emission, maximumParticles);
 		field.Enabled = rate > 0;
-		// The field uses its existing population presets; opacity expresses sub-preset precipitation.
-		const auto requested = static_cast<uint32_t>(std::ceil(rate * PARTICLES_PER_MILLIMETRE));
-		uint32_t presetRequest = std::max(1u, requested);
+		// The field uses its existing population presets; `PopulationParticles` says how many are drawn.
+		uint32_t presetRequest = std::max(1u, PopulationParticles(emission, maximumParticles));
 		field.RequestedCount = scene::NormalizeGpuParticleCount(presetRequest);
 		while (maximumParticles > 0 && field.RequestedCount > maximumParticles) {
 			presetRequest /= 2;
 			field.RequestedCount = scene::NormalizeGpuParticleCount(presetRequest);
 		}
-		const float populationScale =
-			field.RequestedCount == 0
-				? 0.0f
-				: std::min(1.0f, static_cast<float>(requested) / static_cast<float>(field.RequestedCount));
 		field.Styles[0] = {{0.6f, 0.75f, 1.0f}, 0.35f, 0.025f, {}};
 		field.Styles[1] = {{1, 1, 1}, 0.65f, 0.09f, {}};
 		// Drawn size of a 25 mm stone, larger than life to stay visible.
 		field.Styles[2] = {{0.9f, 0.95f, 1}, 0.8f, 0.045f, {}};
 		if (authored != nullptr) field.Styles = authored->Styles;
-		for (auto &style : field.Styles)
-			style.Alpha *= populationScale;
 		if (!scene::ValidGpuParticleField(field)) return std::nullopt;
 		if (!field.Enabled) return field;
 		const auto wanted = [&](uint32_t layer) { return layer < 3 && (layerMask & (1u << layer)) != 0; };

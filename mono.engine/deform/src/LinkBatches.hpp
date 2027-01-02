@@ -96,8 +96,8 @@ namespace engine::deform::detail {
 		}
 
 		// Zeroes every pull, for passes that hold links within `1 + limit` of
-		// their rest.
-		void BeginLimit(float limit);
+		// their rest and `room` studs more.
+		void BeginLimit(float limit, float room = 0.0f);
 		// One pass, each change over-relaxed by `relax`; returns whether every
 		// change was within `tolerance` of the longest the link may be.
 		bool Limit(std::vector<Place4> &places, float relax, float tolerance);

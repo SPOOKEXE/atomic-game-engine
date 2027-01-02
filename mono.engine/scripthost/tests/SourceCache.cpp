@@ -112,10 +112,6 @@ TEST_CASE("setting a path twice replaces rather than appends", "[script][sourcec
 	REQUIRE(cache.Count() == 1);
 	REQUIRE(cache.Find(Name("Main.luau")) != nullptr);
 	CHECK(*cache.Find(Name("Main.luau")) == "second");
-
-	CHECK(cache.Erase(Name("Main.luau")));
-	CHECK(cache.Count() == 0);
-	CHECK_FALSE(cache.Erase(Name("Main.luau")));
 }
 
 TEST_CASE("a script instance runs from the cache", "[script][sourcecache]") {

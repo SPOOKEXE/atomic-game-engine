@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,6 +45,33 @@ namespace studio::automation {
 		bool Studio = false;
 	};
 
+	// Where one Studio puts the pictures its tools take. Each process has a folder of its
+	// own, so two Studios never write one file.
+	class ScreenshotFolder {
+	  public:
+		// The folder of a process below `temporary`.
+		static std::filesystem::path PathFor(const std::filesystem::path &temporary, uint64_t process);
+
+		// Makes this process's folder where there is none.
+		//
+		// @return The folder, or an empty path with `failure` filled.
+		std::filesystem::path Open(std::string &failure);
+
+		// The same in a named place.
+		std::filesystem::path Open(std::filesystem::path folder, std::string &failure);
+
+		// Notes a file that Studio writes there.
+		void Keep(const std::filesystem::path &file);
+
+		// Removes the noted files, and the folder when nothing else is in it. For the end of
+		// the program.
+		void Clear();
+
+	  private:
+		std::filesystem::path Folder;
+		std::set<std::filesystem::path> Files;
+	};
+
 	// Parses the public MCP spelling of a screenshot target.
 	//
 	// @return `false` for anything other than `scene`, `studio`, or `all`.
@@ -52,9 +80,6 @@ namespace studio::automation {
 	// Parses the public MCP modifier list into `KeyboardModifier` bits.
 	// Repeated names are harmless. Unknown names refuse the whole request.
 	bool ParseKeyboardModifiers(std::span<const std::string> names, uint8_t &modifiers, std::string &failure);
-
-	// Bounds text kept alive while an SDL text event crosses the frame loop.
-	bool ValidateTextInput(std::string_view text, std::string &failure);
 
 	// Builds one bounded capture batch from the scene views currently visible.
 	//

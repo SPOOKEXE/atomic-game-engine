@@ -116,6 +116,15 @@
           ]
         },
         {
+          "id": "builtin.updates",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "update_counts"
+          ]
+        },
+        {
           "id": "server.product",
           "limits": {},
           "revision": "v1",
@@ -124,10 +133,13 @@
             "engine_info",
             "host_link",
             "host_players",
+            "frame_statistics",
             "admission_list",
             "admission_allow",
             "admission_revoke",
-            "admission_open"
+            "admission_open",
+            "shard_status",
+            "shard_move_cell"
           ]
         },
         {
@@ -317,6 +329,22 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "ids": {
+                "description": "Entity ids, in place of `id`.",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              "properties": {
+                "description": "Names of the properties to read. One a class lacks is left out.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "store": {
                 "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
@@ -324,22 +352,6 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
-              },
-              "ids": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                },
-                "minItems": 1,
-                "maxItems": 256,
-                "description": "Entity ids, in place of `id`."
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
             "type": "object"
@@ -738,6 +750,38 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "description": "Places to answer with, 50 when left out.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "only_suspects": {
+                "description": "Leave out what is not suspect.",
+                "type": "boolean"
+              },
+              "reset": {
+                "description": "Forget every count after this answer, for a fresh measurement.",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "update_counts"
+        },
+        {
+          "input_schema": {
             "type": "object"
           },
           "name": "engine_info"
@@ -753,6 +797,33 @@
             "type": "object"
           },
           "name": "host_players"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "limit": {
+                "description": "Spans to answer with, 200 when left out",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "save": {
+                "description": "Write the report as well",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "raw when left out",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "frame_statistics"
         },
         {
           "input_schema": {
@@ -795,6 +866,42 @@
             "type": "object"
           },
           "name": "admission_open"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "shard_status"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "busy": {
+                "description": "Whether players may be in it",
+                "type": "boolean"
+              },
+              "cell": {
+                "description": "The cell's place in the grid: its corner over CellSize",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "shard": {
+                "description": "0 is the home shard",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cell",
+              "shard"
+            ],
+            "type": "object"
+          },
+          "name": "shard_move_cell"
         },
         {
           "input_schema": {
@@ -2685,6 +2792,12 @@
       }
     },
     "resources": {
+      "atomic://agents/browserclient": {
+        "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (browserclient)",
+        "uri": "atomic://agents/browserclient"
+      },
       "atomic://agents/cdn": {
         "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2781,6 +2894,12 @@
         "name": "AGENTS.md (engine/core)",
         "uri": "atomic://agents/engine/core"
       },
+      "atomic://agents/engine/dashboard": {
+        "description": "The invariants specific to engine/dashboard. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/dashboard)",
+        "uri": "atomic://agents/engine/dashboard"
+      },
       "atomic://agents/engine/datastore": {
         "description": "The invariants specific to engine/datastore. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2846,6 +2965,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/input)",
         "uri": "atomic://agents/engine/input"
+      },
+      "atomic://agents/engine/inputactions": {
+        "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/inputactions)",
+        "uri": "atomic://agents/engine/inputactions"
       },
       "atomic://agents/engine/msl": {
         "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
@@ -2949,6 +3074,12 @@
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
       },
+      "atomic://agents/engine/vegetation": {
+        "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/vegetation)",
+        "uri": "atomic://agents/engine/vegetation"
+      },
       "atomic://agents/engine/videocodec": {
         "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2973,6 +3104,12 @@
         "name": "AGENTS.md (engine/wormhole)",
         "uri": "atomic://agents/engine/wormhole"
       },
+      "atomic://agents/installer": {
+        "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (installer)",
+        "uri": "atomic://agents/installer"
+      },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -2990,6 +3127,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (root)",
         "uri": "atomic://agents/root"
+      },
+      "atomic://agents/scripts": {
+        "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (scripts)",
+        "uri": "atomic://agents/scripts"
       },
       "atomic://agents/server": {
         "description": "The invariants specific to server. AGENTS.md rule: read this before changing anything in it.",
@@ -3056,6 +3199,12 @@
         "mimeType": "application/json",
         "name": "The engine API dump",
         "uri": "atomic://bindings/api-dump"
+      },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
       }
     },
     "tools": {
@@ -3422,7 +3571,7 @@
         "name": "entity_query"
       },
       "export_gltf_scene": {
-        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and perspective cameras. Unavailable source facts are listed explicitly.",
+        "description": "Exports one fenced scene as a bounded glTF 2.0 GLB. Results above 40 KiB use a retained resource with ranged reads and explicit release. The v1 subset contains built-in, EditableMesh and bounded resident mesh geometry, source image maps, material runs and cameras. Unavailable source facts are listed explicitly.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -3511,6 +3660,34 @@
           "type": "object"
         },
         "name": "fork_world"
+      },
+      "frame_statistics": {
+        "description": "This server's last ten ticks as one flame graph. `raw` is the newest tick; `q50`, `q90` and `max` pick each span's own figure across the ten, so the spans of a `max` reading need not add up to its tick. `save` also writes all four, with systems, counters and the heap, to a Markdown file on the server's machine and answers with its path. Collection is switched on by the first call, so the first reply holds no ticks.",
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "description": "Spans to answer with, 200 when left out",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "save": {
+              "description": "Write the report as well",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "raw when left out",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "frame_statistics"
       },
       "get_authored_affordances": {
         "description": "Return bounded explicit authored affordances in stable identity order. Geometry and colliders do not infer semantics.",
@@ -5162,6 +5339,44 @@
         },
         "name": "seek_backward"
       },
+      "shard_move_cell": {
+        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. With busy it does not wait: the players in it are handed over first. The answer is the number of the order. Ask shard_status what became of it.",
+        "inputSchema": {
+          "properties": {
+            "busy": {
+              "description": "Whether players may be in it",
+              "type": "boolean"
+            },
+            "cell": {
+              "description": "The cell's place in the grid: its corner over CellSize",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "shard": {
+              "description": "0 is the home shard",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cell",
+            "shard"
+          ],
+          "type": "object"
+        },
+        "name": "shard_move_cell"
+      },
+      "shard_status": {
+        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. With --shard-budget also what each shard and the cells at its border cost. Empty when no world is split.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "shard_status"
+      },
       "snapshot": {
         "description": "Retains one immutable world snapshot at a completed boundary.",
         "inputSchema": {
@@ -5297,6 +5512,39 @@
           "type": "object"
         },
         "name": "test_run"
+      },
+      "update_counts": {
+        "description": "Which places of the engine updated something, how often, over how many rows, and how many rows were new. Finds what runs in every tick although nothing changed. `verdict` is `unchanged`, `scan`, `split` or `always` for a suspect, explained in `verdicts`, and `none` otherwise. Suspects come first, the worst on top. `total` is since collection began or `reset`, over `closed_frames`; `shown` is one statistic of the last ten. `visited` and `changed` are null where a place does not count rows. The first call switches collection on and holds nothing: call again after a few seconds. Collection stays on and costs about a microsecond for each system that runs.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "description": "Places to answer with, 50 when left out.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "only_suspects": {
+              "description": "Leave out what is not suspect.",
+              "type": "boolean"
+            },
+            "reset": {
+              "description": "Forget every count after this answer, for a fresh measurement.",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "update_counts"
       },
       "world_create": {
         "description": "Creates one factory-owned local world in this Universe.",
@@ -5573,6 +5821,15 @@
           ]
         },
         {
+          "id": "builtin.updates",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "update_counts"
+          ]
+        },
+        {
           "id": "server.product",
           "limits": {},
           "revision": "v1",
@@ -5581,10 +5838,13 @@
             "engine_info",
             "host_link",
             "host_players",
+            "frame_statistics",
             "admission_list",
             "admission_allow",
             "admission_revoke",
-            "admission_open"
+            "admission_open",
+            "shard_status",
+            "shard_move_cell"
           ]
         }
       ],
@@ -5694,6 +5954,22 @@
                 "description": "The entity id.",
                 "type": "integer"
               },
+              "ids": {
+                "description": "Entity ids, in place of `id`.",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              "properties": {
+                "description": "Names of the properties to read. One a class lacks is left out.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "store": {
                 "description": "Optional. The store identity world_tree reported; the call is refused if the world was rebuilt since, so an old id cannot name a different instance.",
                 "type": "integer"
@@ -5701,22 +5977,6 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
-              },
-              "ids": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                },
-                "minItems": 1,
-                "maxItems": 256,
-                "description": "Entity ids, in place of `id`."
-              },
-              "properties": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                },
-                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
             "type": "object"
@@ -6115,6 +6375,38 @@
         },
         {
           "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "limit": {
+                "description": "Places to answer with, 50 when left out.",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "only_suspects": {
+                "description": "Leave out what is not suspect.",
+                "type": "boolean"
+              },
+              "reset": {
+                "description": "Forget every count after this answer, for a fresh measurement.",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "update_counts"
+        },
+        {
+          "input_schema": {
             "type": "object"
           },
           "name": "engine_info"
@@ -6130,6 +6422,33 @@
             "type": "object"
           },
           "name": "host_players"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "limit": {
+                "description": "Spans to answer with, 200 when left out",
+                "minimum": 1,
+                "type": "integer"
+              },
+              "save": {
+                "description": "Write the report as well",
+                "type": "boolean"
+              },
+              "statistic": {
+                "description": "raw when left out",
+                "enum": [
+                  "raw",
+                  "q50",
+                  "q90",
+                  "max"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "frame_statistics"
         },
         {
           "input_schema": {
@@ -6172,6 +6491,42 @@
             "type": "object"
           },
           "name": "admission_open"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "shard_status"
+        },
+        {
+          "input_schema": {
+            "properties": {
+              "busy": {
+                "description": "Whether players may be in it",
+                "type": "boolean"
+              },
+              "cell": {
+                "description": "The cell's place in the grid: its corner over CellSize",
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              },
+              "shard": {
+                "description": "0 is the home shard",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cell",
+              "shard"
+            ],
+            "type": "object"
+          },
+          "name": "shard_move_cell"
         }
       ],
       "requested_channels": [
@@ -6294,6 +6649,12 @@
       }
     },
     "resources": {
+      "atomic://agents/browserclient": {
+        "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (browserclient)",
+        "uri": "atomic://agents/browserclient"
+      },
       "atomic://agents/cdn": {
         "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6390,6 +6751,12 @@
         "name": "AGENTS.md (engine/core)",
         "uri": "atomic://agents/engine/core"
       },
+      "atomic://agents/engine/dashboard": {
+        "description": "The invariants specific to engine/dashboard. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/dashboard)",
+        "uri": "atomic://agents/engine/dashboard"
+      },
       "atomic://agents/engine/datastore": {
         "description": "The invariants specific to engine/datastore. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6455,6 +6822,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/input)",
         "uri": "atomic://agents/engine/input"
+      },
+      "atomic://agents/engine/inputactions": {
+        "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/inputactions)",
+        "uri": "atomic://agents/engine/inputactions"
       },
       "atomic://agents/engine/msl": {
         "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
@@ -6558,6 +6931,12 @@
         "name": "AGENTS.md (engine/ui)",
         "uri": "atomic://agents/engine/ui"
       },
+      "atomic://agents/engine/vegetation": {
+        "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/vegetation)",
+        "uri": "atomic://agents/engine/vegetation"
+      },
       "atomic://agents/engine/videocodec": {
         "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6582,6 +6961,12 @@
         "name": "AGENTS.md (engine/wormhole)",
         "uri": "atomic://agents/engine/wormhole"
       },
+      "atomic://agents/installer": {
+        "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (installer)",
+        "uri": "atomic://agents/installer"
+      },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -6599,6 +6984,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (root)",
         "uri": "atomic://agents/root"
+      },
+      "atomic://agents/scripts": {
+        "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (scripts)",
+        "uri": "atomic://agents/scripts"
       },
       "atomic://agents/server": {
         "description": "The invariants specific to server. AGENTS.md rule: read this before changing anything in it.",
@@ -6665,6 +7056,12 @@
         "mimeType": "application/json",
         "name": "The engine API dump",
         "uri": "atomic://bindings/api-dump"
+      },
+      "atomic://agents/engine/water": {
+        "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (engine/water)",
+        "uri": "atomic://agents/engine/water"
       }
     },
     "tools": {
@@ -6937,6 +7334,34 @@
         },
         "name": "entity_query"
       },
+      "frame_statistics": {
+        "description": "This server's last ten ticks as one flame graph. `raw` is the newest tick; `q50`, `q90` and `max` pick each span's own figure across the ten, so the spans of a `max` reading need not add up to its tick. `save` also writes all four, with systems, counters and the heap, to a Markdown file on the server's machine and answers with its path. Collection is switched on by the first call, so the first reply holds no ticks.",
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "description": "Spans to answer with, 200 when left out",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "save": {
+              "description": "Write the report as well",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "raw when left out",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "frame_statistics"
+      },
       "host_link": {
         "description": "What the game socket has done since this server started. `admitted` and `dropped` are players; `turned` is somebody refused because the server was full and `rejected` is the game's own admission policy declining one, which are different problems with different fixes. `challenged` rising while `admitted` stays flat is somebody knocking rather than a server in trouble, because a challenge costs no state.",
         "inputSchema": {
@@ -7160,6 +7585,44 @@
         },
         "name": "script_check"
       },
+      "shard_move_cell": {
+        "description": "Gives one cell of a split world to another shard, while the game runs. It goes once all that is in it rests, so nobody may be near it, and is out of the world for some ticks. With busy it does not wait: the players in it are handed over first. The answer is the number of the order. Ask shard_status what became of it.",
+        "inputSchema": {
+          "properties": {
+            "busy": {
+              "description": "Whether players may be in it",
+              "type": "boolean"
+            },
+            "cell": {
+              "description": "The cell's place in the grid: its corner over CellSize",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "shard": {
+              "description": "0 is the home shard",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "cell",
+            "shard"
+          ],
+          "type": "object"
+        },
+        "name": "shard_move_cell"
+      },
+      "shard_status": {
+        "description": "The world --split-world cut into shards: which host runs each one and under which grant, what has crossed between them, and the cells that move. With --shard-budget also what each shard and the cells at its border cost. Empty when no world is split.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "shard_status"
+      },
       "test_result": {
         "description": "How the run test_run started is getting on. While it runs, that is all this says. When it has finished it carries the summary, every suite that failed, and how long it took; pass `full` for the whole generated report, which is tens of kilobytes of per-suite tables. A non-zero exit with no failed suites means the runner itself refused - read `summary`.",
         "inputSchema": {
@@ -7189,6 +7652,39 @@
           "type": "object"
         },
         "name": "test_run"
+      },
+      "update_counts": {
+        "description": "Which places of the engine updated something, how often, over how many rows, and how many rows were new. Finds what runs in every tick although nothing changed. `verdict` is `unchanged`, `scan`, `split` or `always` for a suspect, explained in `verdicts`, and `none` otherwise. Suspects come first, the worst on top. `total` is since collection began or `reset`, over `closed_frames`; `shown` is one statistic of the last ten. `visited` and `changed` are null where a place does not count rows. The first call switches collection on and holds nothing: call again after a few seconds. Collection stays on and costs about a microsecond for each system that runs.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "description": "Places to answer with, 50 when left out.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "only_suspects": {
+              "description": "Leave out what is not suspect.",
+              "type": "boolean"
+            },
+            "reset": {
+              "description": "Forget every count after this answer, for a fresh measurement.",
+              "type": "boolean"
+            },
+            "statistic": {
+              "description": "What `shown` holds: the newest one, or half, nine in ten or all of the last ten are at or below it. raw when left out.",
+              "enum": [
+                "raw",
+                "q50",
+                "q90",
+                "max"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "update_counts"
       },
       "world_list": {
         "description": "Every scene, with its state, its tick statistics and how many instances it holds, not counting what a viewer made for itself (Studio's plugin tree, viewport cameras). A world is a scene; the universe is the game.",

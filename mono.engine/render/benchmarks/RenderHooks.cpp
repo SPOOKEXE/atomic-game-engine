@@ -2,7 +2,7 @@
 // frame with the family off and on, in alternating blocks, so drift in the
 // machine lands on both sides.
 //
-// Device work is opt-in (MONO_RENDER_HOOK_BENCH=1, `just render-hook-bench`) so
+// Device work is opt-in (MONO_RENDER_HOOK_BENCH=1, `just bench suite.engine.render.bench.render-hooks`) so
 // CPU benchmark batches stay headless. Frames are paced to a capped rate.
 
 #include "RenderHookNames.hpp"

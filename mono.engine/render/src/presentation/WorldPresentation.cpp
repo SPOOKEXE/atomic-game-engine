@@ -1,12 +1,15 @@
 #include "EnvironmentModes.hpp"
+#include "portal/DoorwayImage.hpp"
 #include "presentation/PresentationSource.hpp"
 #include "presentation/PresentationSourceDamage.hpp"
 #include "presentation/PresentationSourceOrder.hpp"
 #include "presentation/PresentationSourceRows.hpp"
+#include "presentation/WorldLights.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherVortexGpu.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -17,10 +20,14 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/presentation/Animation.hpp>
+#include <engine/render/presentation/Media.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
@@ -36,25 +43,25 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
-#include <engine/scene/environment/LightEmitter.hpp>
-#include <engine/scene/environment/LocalLight.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <format>
-#include <limits>
-#include <numbers>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -113,52 +120,6 @@ namespace engine::render {
 	}
 
 	namespace {
-		struct LightInfluence {
-			float ReceiverDistance = 0.0f;
-			float ReceiverCentreDistance = 0.0f;
-			float EyeDistance = 0.0f;
-		};
-
-		LightInfluence LightInfluenceDistance(
-			const SceneLight &light, const core::Vector3 &eye, std::span<const core::AABB> receivers
-		) {
-			// The GPU only sees a light where its range reaches a receiver. Ordering
-			// by its centre drops a far light even when its sphere reaches
-			// visible geometry, so measure from the sphere's nearest receiver point.
-			const float eyeDistance = (light.Position - eye).Magnitude();
-			if (receivers.empty()) {
-				return {
-					.ReceiverDistance = std::max(eyeDistance - light.Range, 0.0f),
-					.ReceiverCentreDistance = eyeDistance,
-					.EyeDistance = eyeDistance,
-				};
-			}
-			// Squared distances in the loop and one root after: the root is
-			// monotonic and correctly rounded, so the minimum is the same number
-			// the per-receiver roots gave, at two fewer roots per receiver.
-			float nearestSquared = std::numeric_limits<float>::infinity();
-			float centreSquared = std::numeric_limits<float>::infinity();
-			for (const core::AABB &receiver : receivers) {
-				const core::Vector3 closest = light.Position - receiver.ClosestPoint(light.Position);
-				nearestSquared = std::min(nearestSquared, closest.Dot(closest));
-				const core::Vector3 centre = light.Position - receiver.Centre();
-				centreSquared = std::min(centreSquared, centre.Dot(centre));
-			}
-			return {
-				.ReceiverDistance = std::max(std::sqrt(nearestSquared) - light.Range, 0.0f),
-				.ReceiverCentreDistance = std::sqrt(centreSquared),
-				.EyeDistance = eyeDistance,
-			};
-		}
-
-		bool LightInfluenceBefore(const LightInfluence &left, const LightInfluence &right) {
-			if (left.ReceiverDistance != right.ReceiverDistance)
-				return left.ReceiverDistance < right.ReceiverDistance;
-			if (left.ReceiverCentreDistance != right.ReceiverCentreDistance)
-				return left.ReceiverCentreDistance < right.ReceiverCentreDistance;
-			return left.EyeDistance < right.EyeDistance;
-		}
-
 		bool BytewiseLess(std::string_view left, std::string_view right) {
 			return std::lexicographical_compare(
 				left.begin(), left.end(), right.begin(), right.end(), [](char a, char b) {
@@ -174,15 +135,20 @@ namespace engine::render {
 			changed = true;
 		}
 
+		// Whether the world names nothing for a capture, which is most of them. Then no row
+		// has a label, and the rows are read only when some had one before.
 		bool ClearAbsentCaptureLabels(const ecs::Store &store, DrawList &drawList, bool &changed) {
 			const auto *attributes = store.Resource<ecs::AttributeTable>();
-			if (attributes != nullptr && attributes->HasValues()) return false;
+			if (attributes != nullptr && attributes->HasValues())
+				for (const char *name : {"DataFactoryId", "DataFactorySemanticId", "DataFactoryPartId"})
+					if (ecs::AnyAttributeNamed(store, core::Name(name))) return false;
 
 			// Clear retained rows once when their authored tables disappear. Fresh
 			// source rows and seam copies then keep their zero label defaults.
 			if (!drawList.ObjectLabels.empty() || !drawList.SemanticLabels.empty() ||
 				!drawList.PartLabels.empty()) {
 				ENGINE_PROFILE_CAT("clear absent capture labels", core::ProfileCategory::Simulation);
+				ENGINE_DELTA("render.draws.labels.clear");
 				for (scene::DrawInstance &instance : drawList.Instances) {
 					SetLabel(instance.ObjectLabel, 0, changed);
 					SetLabel(instance.SemanticLabel, 0, changed);
@@ -328,8 +294,8 @@ namespace engine::render {
 				output.reserve(names.size());
 				for (size_t index = 0; index < names.size(); ++index)
 					output.push_back({static_cast<uint32_t>(index + 1), names[index]});
-				for (const auto &[source, name] : identifiers) {
-					const auto found = std::lower_bound(names.begin(), names.end(), name, BytewiseLess);
+				for (const auto &[source, text] : identifiers) {
+					const auto found = std::lower_bound(names.begin(), names.end(), text, BytewiseLess);
 					labels.emplace(source, static_cast<uint32_t>(found - names.begin() + 1));
 				}
 			}
@@ -348,26 +314,8 @@ namespace engine::render {
 		}
 
 		// Assigns object, semantic and part labels; returns whether any row's
-		// label changed. A world naming none of the three attributes, which is
-		// most of them, zeroes every row's labels in one pass rather than three.
+		// label changed.
 		bool AssignCaptureLabels(ecs::Store &store, DrawList &drawList) {
-			if (!ecs::AnyAttributeNamed(store, core::Name("DataFactoryId")) &&
-				!ecs::AnyAttributeNamed(store, core::Name("DataFactorySemanticId")) &&
-				!ecs::AnyAttributeNamed(store, core::Name("DataFactoryPartId"))) {
-				bool changed = false;
-				drawList.ObjectLabels.clear();
-				drawList.SemanticLabels.clear();
-				drawList.PartLabels.clear();
-				drawList.ObjectLabelsValid = true;
-				drawList.SemanticLabelsValid = true;
-				drawList.PartLabelsValid = true;
-				for (scene::DrawInstance &instance : drawList.Instances) {
-					SetLabel(instance.ObjectLabel, 0, changed);
-					SetLabel(instance.SemanticLabel, 0, changed);
-					SetLabel(instance.PartLabel, 0, changed);
-				}
-				return changed;
-			}
 			bool changed = AssignObjectLabels(store, drawList);
 			changed = AssignAuthoredLabels(
 						  store,
@@ -400,10 +348,41 @@ namespace engine::render {
 			static_assert(std::is_trivially_copyable_v<Value>);
 			const auto bytes = std::as_bytes(std::span<const Value>(&value, 1));
 			uint64_t word = 1469598103934665603ull;
-			for (const std::byte byte : bytes) {
-				word = (word ^ std::to_integer<uint8_t>(byte)) * 1099511628211ull;
+			// Eight bytes at a time: a view signs every vertex of its ribbons each frame.
+			for (size_t at = 0; at < bytes.size(); at += sizeof(uint64_t)) {
+				uint64_t part = 0;
+				std::memcpy(&part, bytes.data() + at, std::min(sizeof(part), bytes.size() - at));
+				word = (word ^ part) * 1099511628211ull;
+				word ^= word >> 32;
 			}
 			return FoldPresentation(signature, word);
+		}
+
+		uint64_t FoldLightProbes(uint64_t signature, std::span<const scene::LightProbeState> boxes) {
+			signature = FoldPresentation(signature, boxes.size());
+			for (const scene::LightProbeState &probes : boxes) {
+				signature = FoldPresentationObject(signature, probes.Frame);
+				signature = FoldPresentationObject(signature, probes.Size);
+				signature = FoldPresentationObject(signature, probes.Counts);
+				signature = FoldPresentationObject(signature, probes.Intensity);
+				signature = FoldPresentationObject(signature, probes.Fade);
+				signature = FoldPresentation(signature, probes.Baked.Id());
+			}
+			return signature;
+		}
+
+		uint64_t
+		FoldReflectionProbes(uint64_t signature, std::span<const scene::ReflectionProbeState> boxes) {
+			signature = FoldPresentation(signature, boxes.size());
+			for (const scene::ReflectionProbeState &probe : boxes) {
+				signature = FoldPresentationObject(signature, probe.Frame);
+				signature = FoldPresentationObject(signature, probe.Size);
+				signature = FoldPresentationObject(signature, probe.Offset);
+				signature = FoldPresentationObject(signature, probe.Intensity);
+				signature = FoldPresentationObject(signature, probe.Fade);
+				signature = FoldPresentation(signature, probe.Baked.Id());
+			}
+			return signature;
 		}
 
 		uint64_t ContentOwnerSignature(const View &view) {
@@ -442,6 +421,26 @@ namespace engine::render {
 				signature = FoldPresentationObject(signature, value);
 			}
 			return signature;
+		}
+
+		// The face images by the revisions of their chunks, and the rest of the
+		// ribbons by what they are.
+		uint64_t FoldRibbons(uint64_t signature, const View &view) {
+			if (view.RibbonFaces == nullptr) {
+				signature = FoldPresentationSpan(signature, view.RibbonRuns);
+				return FoldPresentationSpan(signature, view.RibbonVertices);
+			}
+			const effects::FaceImageStretch &faces = *view.RibbonFaces;
+			signature = FoldPresentationSpan(signature, view.RibbonRuns.first(faces.FirstRun));
+			signature = FoldPresentation(signature, faces.Runs);
+			for (const effects::FaceRunChunk &chunk : faces.RunChunks)
+				signature = FoldPresentation(signature, chunk.Revision);
+			signature =
+				FoldPresentationSpan(signature, view.RibbonRuns.subspan(size_t{faces.FirstRun} + faces.Runs));
+			signature = FoldPresentation(signature, faces.Vertices);
+			for (const uint64_t revision : faces.VertexRevisions)
+				signature = FoldPresentation(signature, revision);
+			return FoldPresentationSpan(signature, view.RibbonVertices.subspan(faces.Vertices));
 		}
 
 		uint64_t FoldGroundGrid(uint64_t signature, const View::GroundGrid &grid) {
@@ -544,7 +543,8 @@ namespace engine::render {
 				  volume.Extinction,
 				  volume.Falloff,
 				  volume.NoiseScale,
-				  volume.NoiseStrength})
+				  volume.NoiseStrength,
+				  volume.Scattering})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			signature = FoldPresentation(signature, volume.Steps);
 			signature = FoldPresentation(signature, volume.ShadowSteps);
@@ -592,7 +592,17 @@ namespace engine::render {
 			return FoldPresentation(signature, static_cast<uint8_t>(pair.Shape));
 		}
 
+		// The bodies a world is lit by and has its sky from.
+		uint64_t FoldPlanets(uint64_t signature, const scene::PlanetSet &planets) {
+			for (const scene::PlanetSet::Body &body : planets.All()) {
+				signature = FoldPresentationObject(signature, body.Middle);
+				signature = FoldPresentation(signature, scene::PlanetSignature(body.Planet));
+			}
+			return signature;
+		}
+
 		uint64_t FoldWorldLighting(uint64_t signature, const scene::WorldLighting &lighting) {
+			signature = FoldPlanets(signature, lighting.EnvironmentState.Planets);
 			for (const float value :
 				 {lighting.Direction.X,
 				  lighting.Direction.Y,
@@ -611,6 +621,7 @@ namespace engine::render {
 				  lighting.FogColor.B,
 				  lighting.FogStart,
 				  lighting.FogEnd,
+				  lighting.HazeDistance,
 				  lighting.BloomThreshold,
 				  lighting.BloomIntensity,
 				  lighting.BloomRadius,
@@ -629,19 +640,45 @@ namespace engine::render {
 				  lighting.Stars.Color.B,
 				  lighting.Stars.ColorVariation,
 				  lighting.Stars.Twinkle,
-				  lighting.Stars.HorizonFade})
+				  lighting.Stars.HorizonFade,
+				  lighting.Aurora.Brightness,
+				  lighting.Aurora.Cover,
+				  lighting.Aurora.Speed,
+				  lighting.Aurora.Color.R,
+				  lighting.Aurora.Color.G,
+				  lighting.Aurora.Color.B,
+				  lighting.Aurora.CrownColor.R,
+				  lighting.Aurora.CrownColor.G,
+				  lighting.Aurora.CrownColor.B})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
+			signature = FoldPresentation(signature, lighting.Aurora.Seed);
+			signature = FoldPresentation(signature, lighting.Aurora.Enabled ? 1u : 0u);
 			signature = FoldPresentation(signature, lighting.Stars.Seed);
 			signature = FoldPresentation(signature, lighting.Stars.Enabled ? 1u : 0u);
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Enable);
 			signature = FoldPresentation(signature, lighting.RenderFeatures.Disable);
 			signature = FoldPresentation(signature, lighting.HalfResolutionAmbientOcclusion ? 1u : 0u);
 			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.ScreenSpaceReflections));
+			signature = FoldPresentation(signature, static_cast<uint64_t>(lighting.BouncedLight));
+			signature =
+				FoldLightProbes(signature, std::span(lighting.LightProbes).first(lighting.LightProbeCount));
+			signature = FoldReflectionProbes(
+				signature, std::span(lighting.ReflectionProbes).first(lighting.ReflectionProbeCount)
+			);
+			for (const float value :
+				 {lighting.SunShadows.ContactLength,
+				  lighting.SunShadows.MicroShadows,
+				  lighting.SunShadows.Distance,
+				  lighting.SunShadows.FineDistance})
+				signature = FoldPresentationObject(signature, value);
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {
 				const auto &pass = lighting.Passes[index];
 				signature = FoldPresentation(signature, pass.Shader.Id());
 				signature = FoldPresentation(signature, pass.Demand.Id());
+				signature = FoldPresentation(signature, pass.Output.Id());
+				signature =
+					FoldPresentation(signature, uint32_t(pass.Stage) * 2u + (pass.ScreenFixed ? 1u : 0u));
 				signature = FoldPresentation(
 					signature, (pass.Composite ? 1u : 0u) | uint32_t(pass.ParameterMask) << 1u
 				);
@@ -781,7 +818,8 @@ namespace engine::render {
 				  light.Direction.X,
 				  light.Direction.Y,
 				  light.Direction.Z,
-				  light.ConeCosine})
+				  light.ConeCosine,
+				  light.Radius})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			signature = FoldPresentation(signature, light.Shadows ? 1u : 0u);
 			return FoldPresentation(signature, light.DataFactoryId.Id());
@@ -797,7 +835,7 @@ namespace engine::render {
 			 environment.Textures.Left.IsValid() || environment.Textures.Right.IsValid() ||
 			 environment.Textures.Up.IsValid() || environment.Textures.Down.IsValid());
 		return texturedSky || modes.Skybox == 2 || modes.Atmosphere != 0 || modes.Clouds != 0 ||
-			   CloudCastsShadow(environment);
+			   modes.Planet || CloudCastsShadow(environment);
 	}
 
 	uint64_t
@@ -813,6 +851,71 @@ namespace engine::render {
 		for (const SceneLight &light : lights)
 			signature = FoldSceneLight(signature, light);
 		return signature;
+	}
+
+	bool RibbonsFollowClock(const View &view) {
+		const auto graded = [](const effects::RibbonRun &run) {
+			return run.Effect != scene::SurfaceEffect::None;
+		};
+		if (view.RibbonFaces == nullptr) return std::ranges::any_of(view.RibbonRuns, graded);
+		const size_t first = view.RibbonFaces->FirstRun, count = view.RibbonFaces->Runs;
+		return std::ranges::any_of(view.RibbonRuns.first(first), graded) ||
+			   std::ranges::any_of(view.RibbonRuns.subspan(first + count), graded);
+	}
+
+	std::optional<uint64_t> SeenRibbonsSignature(const View &view, std::span<const graph::Frustum> sights) {
+		const auto inSight = [&](const core::AABB &box) {
+			return std::ranges::any_of(sights, [&](const graph::Frustum &sight) {
+				return sight.Intersects(box);
+			});
+		};
+		uint64_t signature = 0;
+		bool moves = false;
+		const auto sign = [&](std::span<const effects::RibbonRun> runs) {
+			for (const effects::RibbonRun &run : runs) {
+				if (run.Count == 0 || !inSight(run.Box)) continue;
+				// A run past its vertices is refused later on, and has nothing to sign.
+				if (run.Effect != scene::SurfaceEffect::None || run.First > view.RibbonVertices.size() ||
+					run.Count > view.RibbonVertices.size() - run.First) {
+					moves = true;
+					return;
+				}
+				// Where in the stream it is changes with the runs before it, and is not seen.
+				signature = FoldPresentation(signature, run.Texture.Id());
+				signature = FoldPresentationObject(signature, run.ZOffset);
+				signature = FoldPresentationObject(signature, run.EyePull);
+				signature = FoldPresentation(
+					signature,
+					uint64_t(run.Additive) | uint64_t(run.RepeatV) << 1 | uint64_t(run.FaceCamera) << 2
+				);
+				signature =
+					FoldPresentationSpan(signature, view.RibbonVertices.subspan(run.First, run.Count));
+			}
+		};
+		if (const effects::FaceImageStretch *const faces = view.RibbonFaces; faces == nullptr) {
+			sign(view.RibbonRuns);
+		} else {
+			sign(view.RibbonRuns.first(faces->FirstRun));
+			// The images of a chunk of runs have the vertices of one or two chunks.
+			for (size_t chunk = 0; chunk < faces->RunChunks.size(); ++chunk) {
+				if (!inSight(faces->RunChunks[chunk].Box)) continue;
+				const auto runs = view.RibbonRuns.subspan(faces->FirstRun, faces->Runs)
+									  .subspan(chunk * effects::FACE_IMAGE_CHUNK);
+				signature = FoldPresentation(signature, faces->RunChunks[chunk].Revision);
+				uint32_t last = UINT32_MAX;
+				for (const effects::RibbonRun &run :
+					 runs.first(std::min(runs.size(), effects::FACE_IMAGE_CHUNK))) {
+					const uint32_t held = run.First / uint32_t(effects::FACE_IMAGE_CHUNK * 4);
+					if (std::exchange(last, held) == held) continue;
+					signature = FoldPresentation(
+						signature, held < faces->VertexRevisions.size() ? faces->VertexRevisions[held] : 0
+					);
+				}
+			}
+			sign(view.RibbonRuns.subspan(size_t{faces->FirstRun} + faces->Runs));
+		}
+		if (moves) return std::nullopt;
+		return signature == 0 ? 0 : scene::NonzeroSignature(signature);
 	}
 
 	uint64_t ParticleVisibilitySignature(const View &view) {
@@ -847,32 +950,100 @@ namespace engine::render {
 	}
 
 	namespace {
-		// The row signature of `view.Instances`. A revised list is hashed once
-		// and remembered per thread by (rows, count, revision), so a batch of
-		// cameras over one world pays one pass and an unchanged batch pays a
-		// lookup. A few entries cover a frame's distinct lists; the oldest is
-		// replaced first.
+		// Rows that are signed together, so that a written one does not have the whole list
+		// signed again.
+		constexpr size_t SIGNED_ROWS = 64;
+
+		// Signs the stretches of `rows` that are asked for, and folds all of them in order. The
+		// value depends on the rows alone, and not on which stretches were signed before.
+		//
+		// @param due     The stretches to sign.
+		// @param signs   One signature for each stretch, those not in `due` as they were.
+		uint64_t SignStretches(
+			std::span<const scene::DrawInstance> rows,
+			std::span<const uint32_t> due,
+			std::vector<uint64_t> &signs
+		) {
+			// The rows at which `scene::SignatureOf` asks for help, and its share of them.
+			constexpr size_t GRAIN = 4096 / SIGNED_ROWS, ALONE = 16'384 / SIGNED_ROWS;
+			parallel::Jobs::For(
+				due.size(),
+				GRAIN,
+				[&](size_t first, size_t last) {
+					for (const uint32_t at : due.subspan(first, last - first)) {
+						const size_t begin = size_t(at) * SIGNED_ROWS;
+						signs[at] = scene::SignatureOf(
+							rows.subspan(begin, std::min(SIGNED_ROWS, rows.size() - begin))
+						);
+					}
+				},
+				ALONE
+			);
+			uint64_t signature = scene::MixSignature(signs.size(), rows.size());
+			for (const uint64_t sign : signs)
+				signature = scene::MixSignature(signature, sign);
+			return signature;
+		}
+
+		// The row signature of `view.Instances`. A revised list is signed once and remembered
+		// per thread by (rows, count, revision), so a batch of cameras over one world pays one
+		// pass and an unchanged batch pays a lookup. Where the view says which rows were written
+		// since a remembered revision, only the stretches around those are signed again. A few
+		// entries cover a frame's distinct lists; the oldest is replaced first.
 		uint64_t InstanceRowsSignature(const View &view) {
-			if (view.InstanceRevision == 0) return scene::SignatureOf(view.Instances);
 			struct Remembered {
 				const scene::DrawInstance *Rows = nullptr;
 				size_t Count = 0;
 				uint64_t Revision = 0;
 				uint64_t Signature = 0;
+				std::vector<uint64_t> Stretches;
 			};
 			constexpr size_t ENTRIES = 8;
 			static thread_local std::array<Remembered, ENTRIES> remembered{};
 			static thread_local size_t next = 0;
-			for (const Remembered &entry : remembered)
-				if (entry.Revision == view.InstanceRevision && entry.Rows == view.Instances.data() &&
-					entry.Count == view.Instances.size())
-					return entry.Signature;
-			const uint64_t signature = scene::SignatureOf(view.Instances);
-			remembered[next] = {
-				view.Instances.data(), view.Instances.size(), view.InstanceRevision, signature
-			};
-			next = (next + 1) % ENTRIES;
-			return signature;
+			// For a list that nobody promises anything about.
+			static thread_local Remembered passing;
+			static thread_local std::vector<uint32_t> due;
+			const std::span<const scene::DrawInstance> rows = view.Instances;
+			const uint64_t revision = view.InstanceRevision;
+			if (revision != 0)
+				for (const Remembered &entry : remembered)
+					if (entry.Revision == revision && entry.Rows == rows.data() && entry.Count == rows.size())
+						return entry.Signature;
+
+			const size_t stretches = (rows.size() + SIGNED_ROWS - 1) / SIGNED_ROWS;
+			due.clear();
+			Remembered *known = nullptr;
+			if (view.Written != nullptr && view.Written->Names(revision))
+				for (Remembered &entry : remembered)
+					if (entry.Revision == view.Written->From &&
+						entry.Count == view.Written->RowsBefore(rows.size()))
+						known = &entry;
+			if (known != nullptr) {
+				// The last stretch is another one where rows came or went behind it.
+				if (known->Count != rows.size() && stretches != 0)
+					due.push_back(uint32_t(std::min(known->Count, rows.size() - 1) / SIGNED_ROWS));
+				known->Stretches.resize(stretches);
+				for (const uint32_t row : view.Written->Listed())
+					if (row < rows.size()) due.push_back(row / uint32_t(SIGNED_ROWS));
+				std::ranges::sort(due);
+				due.erase(std::ranges::unique(due).begin(), due.end());
+			} else {
+				known = &passing;
+				if (revision != 0) {
+					known = &remembered[next];
+					next = (next + 1) % ENTRIES;
+				}
+				known->Stretches.resize(stretches);
+				for (uint32_t at = 0; at < stretches; ++at)
+					due.push_back(at);
+			}
+			ENGINE_DELTA_ROWS("render.view.rows.sign", stretches, due.size());
+			known->Signature = SignStretches(rows, due, known->Stretches);
+			known->Rows = rows.data();
+			known->Count = rows.size();
+			known->Revision = revision;
+			return known->Signature;
 		}
 	}
 
@@ -886,12 +1057,13 @@ namespace engine::render {
 		const size_t wormholeCount = std::min<size_t>(lighting.WormholeCount, std::size(lighting.Wormholes));
 		uint64_t &objects = signatures.Objects;
 		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
-		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
+		const bool probed = !view.LightProbeOrbs.empty() || !view.ReflectionProbeOrbs.empty();
+		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned || probed ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
-								 !view.Bodies.empty();
+								 !view.Bodies.empty() || !view.Groups.empty() || !view.Foliage.empty() ||
+								 view.Terrain != nullptr || !view.RibbonRuns.empty();
 		if (objectLayer) {
-			objects = InstanceRowsSignature(view);
-			objects = FoldPresentationSpan(objects, view.JointFrames);
+			if (!state.BesideRows) objects = FoldPresentationSpan(objects, view.JointFrames);
 			objects = FoldPresentationObject(objects, view.CameraFrame);
 			objects = FoldPresentationObject(objects, view.VisibilityCameraFrame());
 			objects = FoldPresentationObject(objects, view.Camera);
@@ -907,6 +1079,8 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.RainSeconds);
 			objects = FoldPresentationObject(objects, view.RainMillimetresPerHour);
 			objects = FoldPresentationObject(objects, view.RainExposureExtentMetres);
+			// A calm picture rests, and has to be drawn again when its plants begin to lean.
+			objects = FoldPresentationObject(objects, lighting.EnvironmentState.Wind);
 			// Deformer springs and filters move on the world clock alone.
 			if (!view.MeshDeformers.empty()) objects = FoldPresentationObject(objects, view.DeformSeconds);
 			// What was asked of them. `Renderer::TextureAnimationSignature` says
@@ -916,6 +1090,37 @@ namespace engine::render {
 				objects = FoldPresentation(objects, bodies.DefinitionRevision);
 				objects = FoldCFrame(objects, bodies.Frame);
 				objects = FoldPresentationObject(objects, bodies.Gravity);
+			}
+			for (const InstanceGroupView &group : view.Groups) {
+				objects = FoldPresentation(objects, group.Source.Id);
+				objects = FoldPresentation(objects, group.Revision);
+				objects = FoldCFrame(objects, group.Frame);
+			}
+			for (const FoliageFieldView &foliage : view.Foliage) {
+				objects = FoldPresentation(objects, foliage.Source.Id);
+				objects = FoldPresentation(objects, foliage.Revision);
+				objects = FoldCFrame(objects, foliage.Frame);
+			}
+			if (!view.Foliage.empty())
+				for (const FoliageBender &bender : view.FoliageBenders) {
+					objects = FoldPresentation(objects, bender.Source.Id);
+					objects = FoldPresentationObject(objects, bender.Feet);
+					objects = FoldPresentationObject(objects, bender.Reach);
+					objects = FoldPresentationObject(objects, bender.Axis);
+				}
+			// A trail that stands is the same picture whatever the clock says.
+			if (const scene::TrampleTrail *const trail = view.Trampled;
+				trail != nullptr && !view.Foliage.empty()) {
+				objects = FoldPresentation(objects, trail->Next);
+				if (TrampleMoves(*trail, view.Foliage))
+					objects = FoldPresentationObject(objects, trail->Seconds);
+			}
+			if (const TerrainView *const ground = view.Terrain; ground != nullptr) {
+				objects = FoldPresentation(objects, ground->Ground.Recipe);
+				objects = FoldPresentation(objects, ground->EditsKey);
+				objects = FoldPresentation(objects, ground->LayersKey);
+				objects = FoldPresentationObject(objects, ground->Horizon);
+				objects = FoldPresentationObject(objects, ground->Detail);
 			}
 			// GroundGrid has padding after Enabled. Hash its visible fields so a
 			// fresh View with identical authored values keeps the same cache key.
@@ -929,6 +1134,9 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Highlight);
 			}
 			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
+			objects = FoldLightProbes(objects, view.LightProbeOrbs);
+			objects = FoldReflectionProbes(objects, view.ReflectionProbeOrbs);
+			objects = FoldPresentation(objects, view.Decals != nullptr ? view.Decals->Revision : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());
@@ -936,6 +1144,7 @@ namespace engine::render {
 			objects = FoldPresentation(objects, state.Wireframe ? 1u : 0u);
 			for (const SceneLight &light : view.Lights)
 				objects = FoldSceneLight(objects, light);
+			objects = FoldPresentation(objects, view.Glow != nullptr ? view.Glow->Signature : 0);
 			objects = FoldWorldLighting(objects, lighting);
 			objects = FoldPresentation(objects, view.OverrideLighting ? 1u : 0u);
 			for (const auto &pair : std::span(lighting.Wormholes).first(wormholeCount))
@@ -950,6 +1159,16 @@ namespace engine::render {
 				objects = FoldPresentation(objects, view.LensTimeSeconds.has_value());
 				if (view.LensTimeSeconds) objects = FoldPresentationObject(objects, *view.LensTimeSeconds);
 			}
+			// A drifting aurora is another picture each frame, also over a world that stands still.
+			if (lighting.Aurora.Enabled && lighting.Aurora.Speed > 0.0f && view.LensTimeSeconds)
+				objects = FoldPresentationObject(objects, *view.LensTimeSeconds);
+			// Thousands of rows, so they come last: where anything above moved, the
+			// picture is another one whatever the rows say.
+			const bool moved =
+				state.LastBesideRows != nullptr && std::exchange(*state.LastBesideRows, objects) != objects;
+			if (!state.BesideRows)
+				objects =
+					FoldPresentation(objects, moved ? NextDrawRowsRevision() : InstanceRowsSignature(view));
 		}
 
 		uint64_t &environmentSignature = signatures.Environment;
@@ -998,6 +1217,22 @@ namespace engine::render {
 					environmentSignature =
 						FoldPresentationObject(environmentSignature, environment.AirCompute);
 				}
+			}
+			if (environmentModes.Planet) {
+				environmentSignature = FoldPlanets(environmentSignature, environment.Planets);
+				environmentSignature = FoldPresentation(
+					environmentSignature,
+					(environment.HasAtmosphere ? 1u : 0u) | (environment.HasAtmosphereCompute ? 2u : 0u)
+				);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.Air);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.AirCompute);
+				// The sky of a place is another one as the eye climbs.
+				environmentSignature = FoldCFrame(environmentSignature, view.CameraFrame);
+			}
+			if (environmentModes.PlanetClouds) {
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudLayer);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudVolume);
+				environmentSignature = FoldPresentationObject(environmentSignature, environment.CloudTime);
 			}
 			if (environmentModes.Clouds != 0) {
 				environmentSignature = FoldPresentation(environmentSignature, environmentModes.Clouds);
@@ -1056,11 +1291,13 @@ namespace engine::render {
 			particles = FoldPresentation(particles, contentOwners);
 			particles = FoldPresentation(particles, view.ParticleWorld);
 			particles = FoldPresentation(particles, view.ParticleWorldName.Id());
-			particles = FoldPresentation(particles, view.ParticleRevision);
-			particles = FoldPresentation(particles, view.ParticleLayoutRevision);
-			particles = FoldPresentation(particles, view.ParticleResidentRevision);
-			particles = FoldPresentationSpan(particles, view.RibbonRuns);
-			particles = FoldPresentationSpan(particles, view.RibbonVertices);
+			// A pool without batches steps on, and draws nothing.
+			if (!view.Particles.empty()) {
+				particles = FoldPresentation(particles, view.ParticleRevision);
+				particles = FoldPresentation(particles, view.ParticleLayoutRevision);
+				particles = FoldPresentation(particles, view.ParticleResidentRevision);
+			}
+			particles = FoldRibbons(particles, view);
 			if (view.GpuParticles || !view.WeatherParticles.empty()) {
 				particles = FoldPresentation(particles, view.World);
 				particles = FoldPresentation(particles, view.WorldName.Id());
@@ -1221,64 +1458,73 @@ namespace engine::render {
 		const size_t skeletons = store.CountMatching<Skeleton>();
 		const size_t bones = skeletons == 0 ? 0 : store.CountMatching<Bone>();
 		PresentationSourceDamage sourceChanges;
+		// Kept at hand, since the list may be made another way after all.
+		WrittenRows wrote;
+		wrote.From = drawList->RowsRevision;
+		wrote.Had = static_cast<uint32_t>(drawList->Instances.size());
 		{
 			ENGINE_PROFILE_CAT("source changes", engine::core::ProfileCategory::Simulation);
 			sourceChanges = CollectPresentationSourceDamage(store, *drawList, matching, skeletons, bones);
 		}
-		if (!drawList->HasInterpolation && !sourceChanges.Pose && !sourceChanges.Full) {
-			ENGINE_PROFILE_CAT("reuse draw list", engine::core::ProfileCategory::Simulation);
+		if (!sourceChanges.Full) {
 			// Rows past the source prefix are last collection's derived rows.
 			bool changed = drawList->Instances.size() != drawList->BaseInstanceCount;
 			drawList->Instances.resize(drawList->BaseInstanceCount);
-			engine::core::Metrics::Count("render.instances", static_cast<double>(drawList->Instances.size()));
-			{
-				ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
-				changed = AppendPresentationDerivedRows(store, *drawList) || changed;
+			if (changed || drawList->RowsRevision != wrote.From) wrote.Lose();
+			bool whole = JoinPresentationSourceRows(
+				store, *drawList, sourceChanges.Members, alpha, sourceChanges.Rows, changed, wrote
+			);
+			whole = whole && drawList->DrawableSourceOrder.size() == matching;
+			if (whole && !sourceChanges.Rows.empty())
+				whole =
+					PatchPresentationSourceRows(store, *drawList, sourceChanges.Rows, alpha, changed, wrote);
+			const bool placed = drawList->HasInterpolation || sourceChanges.Pose;
+			if (whole && placed) {
+				ENGINE_PROFILE_CAT("update draw frames", engine::core::ProfileCategory::Simulation);
+				whole = RefreshPresentationSourceRows(
+					store, *drawList, alpha, DRAW_LIST_GRAIN, sourceChanges.Pose, changed, wrote
+				);
 			}
-			if (ClearAbsentCaptureLabels(store, *drawList, changed)) {
-				if (changed) drawList->RowsRevision = NextDrawRowsRevision();
-				return;
-			}
-			{
-				ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
-				changed = AssignCaptureLabels(store, *drawList) || changed;
-			}
-			if (changed) drawList->RowsRevision = NextDrawRowsRevision();
-			return;
-		}
-		if (!sourceChanges.Full && !drawList->HasFilteredSources) {
-			ENGINE_PROFILE_CAT("update draw frames", engine::core::ProfileCategory::Simulation);
-			drawList->Instances.resize(drawList->BaseInstanceCount);
-			const size_t written = RefreshPresentationSourceRows(store, *drawList, alpha, DRAW_LIST_GRAIN);
-			if (written == drawList->BaseInstanceCount) {
-				drawList->RowsRevision = NextDrawRowsRevision();
+			drawList->BaseInstanceCount = drawList->Instances.size();
+			if (whole) {
+				if (skeletons == 0) {
+					drawList->JointFrames.clear();
+					drawList->SkinPoses.clear();
+					drawList->PosesMove = false;
+				} else if (placed || drawList->PosesMove || !sourceChanges.Rows.empty() || wrote.Replaced) {
+					CollectSkinPalettes(store, *drawList, alpha, !wrote.Replaced);
+					changed = true;
+					for (const uint32_t row : drawList->SkinnedRows)
+						wrote.Add(row);
+				}
 				engine::core::Metrics::Count(
 					"render.instances", static_cast<double>(drawList->Instances.size())
 				);
-				if (skeletons == 0) {
-					drawList->JointFrames.clear();
-				} else {
-					CollectSkinPalettes(store, *drawList);
-				}
 				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.derived", engine::core::ProfileCategory::Simulation
-					);
-					AppendPresentationDerivedRows(store, *drawList);
+					ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
+					if (AppendPresentationDerivedRows(store, *drawList)) {
+						changed = true;
+						wrote.Lose();
+					}
 				}
-				bool labelsChanged = false;
-				if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
-				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.labels", engine::core::ProfileCategory::Simulation
-					);
-					(void)AssignCaptureLabels(store, *drawList);
+				bool labelled = false;
+				if (!ClearAbsentCaptureLabels(store, *drawList, labelled)) {
+					ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
+					labelled = AssignCaptureLabels(store, *drawList) || labelled;
+				}
+				if (labelled) {
+					changed = true;
+					wrote.Lose();
+				}
+				if (changed) {
+					drawList->RowsRevision = NextDrawRowsRevision();
+					wrote.To = drawList->RowsRevision;
+					drawList->Written = wrote;
 				}
 				return;
 			}
-			// A source query changed shape without a matching component epoch. The
-			// full rebuild below repairs the cache instead of publishing partial rows.
-			sourceChanges.Full = true;
+			// Many were written, or a source query changed shape without a matching
+			// component epoch: every row is built again.
 		}
 
 		{
@@ -1391,7 +1637,7 @@ namespace engine::render {
 					// into something a GPU binds.
 					//
 					out[at + row] = PresentationSource::MakeDrawInstance(
-						previous[row].Frame.NLerp(transforms[row].Frame, alpha),
+						PresentedFrame(previous[row].Frame, transforms[row].Frame, alpha),
 						bounds[row],
 						visuals[row],
 						&appearances[row],
@@ -1484,7 +1730,9 @@ namespace engine::render {
 			written = loose + rigged;
 		}
 		drawList->HasInterpolation = hasInterpolation.load(std::memory_order_relaxed);
-		drawList->HasFilteredSources = hasFullyTransparent.load(std::memory_order_relaxed);
+		// Every row of the world is made anew here, the ones that stand with them.
+		ENGINE_DELTA_ROWS("render.draws.build", written, sourceChanges.Rows.size());
+		drawList->RowsMade += written;
 
 		{
 			ENGINE_PROFILE_CAT("publish draw list", engine::core::ProfileCategory::Simulation);
@@ -1504,8 +1752,10 @@ namespace engine::render {
 		// is empty. Avoid an entity lookup per drawable in worlds with no rigs.
 		if (skeletons == 0) {
 			drawList->JointFrames.clear();
+			drawList->SkinPoses.clear();
+			drawList->PosesMove = false;
 		} else {
-			CollectSkinPalettes(store, *drawList);
+			CollectSkinPalettes(store, *drawList, alpha);
 		}
 		drawList->BaseInstanceCount = drawList->Instances.size();
 		drawList->RowsRevision = NextDrawRowsRevision();
@@ -1555,6 +1805,7 @@ namespace engine::render {
 		Blocks.clear();
 		SpawnStates.clear();
 		RuntimeStates.clear();
+		Births.clear();
 		Pool = 0;
 		BlockCount = 0;
 		SourceWorld = {};
@@ -1607,8 +1858,10 @@ namespace engine::render {
 		frame.SourceLayoutRevision = sourceLayoutRevision;
 		frame.SourceSelection = selection.Name;
 		frame.SourceSelectionRevision = selection.Revision;
-		const bool refreshResident = rebuildLayout || frame.SourceResidentRevision != sourceResidentRevision;
-		frame.SourceResidentRevision = sourceResidentRevision;
+		const uint64_t seenResident = std::exchange(frame.SourceResidentRevision, sourceResidentRevision);
+		const bool refreshResident = rebuildLayout || seenResident != sourceResidentRevision;
+		static std::atomic<uint64_t> changes{0};
+		const uint64_t change = refreshResident ? ++changes : 0;
 		frame.Revision++;
 		if (refreshResident) {
 			frame.ResidentRevision++;
@@ -1619,12 +1872,19 @@ namespace engine::render {
 		}
 		frame.Pool = system->Capacity;
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
+		frame.Births.assign(system->Births.begin(), system->Births.end());
 
 		if (!rebuildLayout && refreshResident) {
 			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
+			ENGINE_DELTA("render.particles.batches.refresh");
+			// Borrowed rows can only have gone elsewhere all together.
+			const bool borrowed = !frame.Detached && !frame.Batches.empty() &&
+								  frame.Batches[0].Block != system->Blocks.data() + frame.Batches[0].Index;
 			for (size_t at = 0; at < frame.Batches.size(); at++) {
 				ParticleBatch &batch = frame.Batches[at];
 				assert(batch.Index < system->Blocks.size());
+				if (!borrowed && !system->RowChangedSince(batch.Index, seenResident)) continue;
+				batch.Changed = change;
 				if (frame.Detached) {
 					frame.Blocks[at] = system->Blocks[batch.Index];
 					frame.SpawnStates[at] = system->SpawnStates[batch.Index];
@@ -1650,6 +1910,7 @@ namespace engine::render {
 		// fields copied below are the ones `BatchKeyOf` in `ParticleSystem.cpp` folds; keep the
 		// two lists the same.
 		ENGINE_PROFILE_CAT("collect effects.layout", core::ProfileCategory::Particles);
+		ENGINE_DELTA("render.particles.batches.build");
 		store.Each<const effects::ParticleEmitter, const effects::EmitterSlot>(
 			[&](ecs::Entity entity,
 				const effects::ParticleEmitter &emitter,
@@ -1671,6 +1932,7 @@ namespace engine::render {
 				batch.Spawn = &system->SpawnStates[slot.Index];
 				batch.Runtime = &system->RuntimeStates[slot.Index];
 				batch.Index = slot.Index;
+				batch.Changed = change;
 				batch.Texture = emitter.Texture;
 				batch.SourceWorld = sourceWorld;
 				batch.FlipbookSide = static_cast<float>(effects::FlipbookSide(emitter.Flipbook));
@@ -1678,10 +1940,18 @@ namespace engine::render {
 				batch.LightEmission = emitter.LightEmission;
 				batch.LightInfluence = emitter.LightInfluence;
 				batch.Additive = emitter.Additive;
-				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
+				batch.Orientation = emitter.Orientation;
 				batch.SoftParticles = emitter.SoftParticles;
+				batch.DepthFade = emitter.DepthFade;
+				batch.HaloSize = emitter.HaloSize;
+				batch.HaloStrength = emitter.HaloStrength;
 				batch.Effect = scene::ContentEffectOf(store, entity);
 				batch.Shader = scene::ContentShaderOf(store, entity);
+				if (const auto *mesh = store.Get<effects::ParticleMesh>(entity);
+					mesh && mesh->Mesh.IsValid()) {
+					batch.Mesh = *mesh;
+					batch.Glow = emitter.LightEmission * emitter.Brightness;
+				}
 				frame.Batches.push_back(batch);
 			}
 		);
@@ -1689,97 +1959,63 @@ namespace engine::render {
 		return frame.Batches.size();
 	}
 
-	namespace {
-		// Keeps the part a light sits inside from shadowing it.
-		void HouseLight(const ecs::Store &store, ecs::Entity parent, SceneLight &light) {
-			if (store.Has<scene::Attachment>(parent)) parent = store.ParentOf(parent);
-			const auto *bounds = store.Get<scene::Bounds>(parent);
-			const auto *placed = store.Get<scene::Transform>(parent);
-			if (bounds == nullptr || placed == nullptr) return;
-			const core::Vector3 &half = bounds->HalfExtent;
-			const core::Vector3 local = placed->Frame.PointToObjectSpace(light.Position);
-			if (std::abs(local.X) > half.X || std::abs(local.Y) > half.Y || std::abs(local.Z) > half.Z)
-				return;
-			light.ShadowNear = std::min(half.Magnitude() + 0.05f, std::max(light.Range * 0.5f, 0.05f));
-			light.Housing = placed->Frame.Position;
-			light.HousingReach = std::max(0.01f, 0.5f * std::min({half.X, half.Y, half.Z}));
-		}
-	}
-
-	size_t CollectLights(
-		ecs::Store &store,
-		const core::Vector3 &eye,
-		std::span<const core::AABB> receivers,
-		std::vector<SceneLight> &lights
-	) {
-		lights.clear();
-
-		store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &bulb) {
-			scene::ResolvedLocalLight source;
-			if (scene::ResolveLocalLight(store, entity, bulb, source) != scene::LocalLightRejection::None)
-				return;
-			SceneLight light;
-			static const core::Name DATA_FACTORY_ID("DataFactoryId");
-			ecs::AttributeValue identifier;
-			if (ecs::GetAttribute(store, entity, DATA_FACTORY_ID, identifier) &&
-				identifier.Type == ecs::PropertyType::String)
-				light.DataFactoryId = core::Name(identifier.String);
-			light.Position = source.Position;
-			light.Range = source.Range;
-			light.Colour = source.Colour;
-			light.Direction = source.Direction;
-			light.ConeCosine = source.ConeCosine;
-			light.Shadows = bulb.Shadows;
-			HouseLight(store, store.ParentOf(entity), light);
-
-			lights.push_back(light);
-		});
-
-		// A light field is also a real point light at its centre, so it lights
-		// fog, clouds, particles and surfaces and casts shadows.
-		store.Each<const scene::LightEmitter>([&](ecs::Entity entity, const scene::LightEmitter &emitter) {
-			scene::ShaderLensState field;
-			if (!scene::ResolveLightEmitter(store, entity, emitter, field)) return;
-			SceneLight light;
-			light.Position = field.Frame.Position;
-			light.Range = field.Radius;
-			light.Colour = core::Color3{
-				field.Colour.R * field.Strength,
-				field.Colour.G * field.Strength,
-				field.Colour.B * field.Strength
-			};
-			light.Shadows = true;
-			HouseLight(store, store.ParentOf(entity), light);
-			lights.push_back(light);
-		});
-
-		if (lights.size() > MAX_SCENE_LIGHTS) {
-			static thread_local std::vector<LightInfluence> influences;
-			static thread_local std::vector<size_t> order;
-			static thread_local std::vector<SceneLight> selected;
-			influences.resize(lights.size());
-			order.resize(lights.size());
-			for (size_t index = 0; index < lights.size(); index++) {
-				influences[index] = LightInfluenceDistance(lights[index], eye, receivers);
-				order[index] = index;
-			}
-			std::stable_sort(order.begin(), order.end(), [&](size_t left, size_t right) {
-				return LightInfluenceBefore(influences[left], influences[right]);
-			});
-			selected.clear();
-			selected.reserve(MAX_SCENE_LIGHTS);
-			for (size_t index = 0; index < MAX_SCENE_LIGHTS; index++) {
-				selected.push_back(lights[order[index]]);
-			}
-			lights.assign(selected.begin(), selected.end());
-		}
-
-		return lights.size();
-	}
-
 	core::Name WorldPipelineKey(core::Name profile, uint64_t world) {
 		if (!profile.IsValid()) return {};
 		return core::Name(std::format("{}#{}", profile.Text(), world));
+	}
+
+	core::Name InnerPipelineKey(core::Name outer, graph::RecursionSource source, core::Name frame) {
+		if (!frame.IsValid()) return {};
+		const std::string_view key = outer.Text();
+		const size_t world = key.rfind('#');
+		return core::Name(
+			std::format(
+				"{}/{}{}",
+				frame.Text(),
+				graph::Describe(source),
+				world == std::string_view::npos ? std::string_view{} : key.substr(world)
+			)
+		);
+	}
+
+	// Installs the frames `outer` names for its inner views and adds the keys that
+	// are in use to `keeps`.
+	static void InstallInnerPipelines(
+		const graph::PipelineSet &profiles,
+		Renderer &renderer,
+		core::Name outer,
+		std::vector<core::Name> &keeps
+	) {
+		const graph::FrameRecursion recursion = renderer.RecursionOf(outer);
+		for (size_t index = 0; index < recursion.size(); ++index) {
+			const auto source = static_cast<graph::RecursionSource>(index);
+			const core::Name frame = recursion[index].Graph;
+			if (!frame.IsValid()) continue;
+			const core::Name key = InnerPipelineKey(outer, source, frame);
+			const graph::PipelineDocument *document = graph::FindFrame(profiles, frame);
+			const bool usable = document != nullptr;
+			// A refused update leaves the last working one in.
+			if (usable) keeps.push_back(key);
+			std::string reason;
+			if (!usable) {
+				reason =
+					profiles.Find(frame) == nullptr ? "there is no frame of that name" : "it is a subgraph";
+			} else if (source == graph::RecursionSource::Doorway) {
+				if (const auto picture = DoorwayDocument(*document, &profiles, reason);
+					picture && !renderer.SetPipelineDocument(key, *picture))
+					reason = "the renderer refused it";
+			} else if (!renderer.SetPipelineDocument(key, *document, &profiles)) {
+				reason = "the renderer refused it";
+			}
+			if (!reason.empty())
+				ENGINE_WARN(
+					"pipeline '{}': {} views cannot draw with '{}': {}",
+					outer.Text(),
+					graph::Describe(source),
+					frame.Text(),
+					reason
+				);
+		}
 	}
 
 	core::Name InstallWorldPipeline(
@@ -1817,52 +2053,74 @@ namespace engine::render {
 			return graph::PipelineDocument{};
 		};
 
+		// What this world draws with now goes only once something takes its place.
+		const std::vector<core::Name> installed = renderer.Pipelines();
 		const std::string suffix = "#" + std::to_string(world);
-		for (const core::Name key : renderer.Pipelines()) {
-			if (key.Text().ends_with(suffix)) {
-				(void)renderer.RemovePipeline(key);
-			}
-		}
+		const auto replaceWith = [&](core::Name kept) {
+			std::vector<core::Name> keeps{kept};
+			if (kept.IsValid()) InstallInnerPipelines(profiles, renderer, kept, keeps);
+			for (const core::Name key : installed)
+				if (std::find(keeps.begin(), keeps.end(), key) == keeps.end() && key.Text().ends_with(suffix))
+					(void)renderer.RemovePipeline(key);
+			return kept;
+		};
 
 		graph::PipelineSet defaults;
 		const graph::PipelineSet *available = &profiles;
 		if (profiles.Count() == 0) {
-			defaults.Set(core::Name("Default PBR"), defaultDocument());
+			defaults.Set(world::FrameName(world::RenderingProfile::DefaultPBR), defaultDocument());
 			available = &defaults;
 		}
 
 		std::vector<core::Name> candidates;
 		const auto addCandidate = [&](core::Name name) {
-			const graph::PipelineDocument *document = name.IsValid() ? available->Find(name) : nullptr;
-			if (document != nullptr && !graph::IsSubgraph(*document) &&
+			// `DefaultPBR` is what this device can draw, chosen last, unless the set has
+			// its own.
+			const bool known = name != world::FrameName(world::RenderingProfile::DefaultPBR) ||
+							   available->Find(name) != nullptr;
+			if (known && graph::FindFrame(*available, name) != nullptr &&
 				std::find(candidates.begin(), candidates.end(), name) == candidates.end()) {
 				candidates.push_back(name);
 			}
 		};
 		addCandidate(selected);
-		addCandidate(core::Name("Default PBR"));
+		addCandidate(world::FrameName(world::RenderingProfile::DefaultPBR));
 		for (const core::Name name : available->Names()) {
 			addCandidate(name);
 		}
+		// `DefaultPBR` is every world's setting until somebody picks another.
+		if (selected.IsValid() && selected != world::FrameName(world::RenderingProfile::DefaultPBR) &&
+			graph::FindFrame(*available, selected) == nullptr)
+			ENGINE_WARN(
+				"no rendering profile is called '{}', in the game or in the engine; world {} is drawn with "
+				"'{}'",
+				selected.Text(),
+				world,
+				candidates.empty() ? "DefaultPBR" : candidates.front().Text()
+			);
 
 		for (const core::Name name : candidates) {
-			const graph::PipelineDocument *document = available->Find(name);
+			const graph::PipelineDocument *document = graph::FindFrame(*available, name);
 			assert(document != nullptr);
 
 			const core::Name key = WorldPipelineKey(name, world);
-			if (renderer.SetPipelineDocument(key, *document, available)) {
-				return key;
+			if (renderer.SetPipelineDocument(key, *document, available)) return replaceWith(key);
+			// An update that cannot run leaves the last working frame of that profile.
+			if (std::find(installed.begin(), installed.end(), key) != installed.end()) {
+				ENGINE_WARN(
+					"pipeline '{}': the update was refused, so the last working frame stays", name.Text()
+				);
+				return replaceWith(key);
 			}
 		}
 
 		if (profiles.Count() > 0 && tier != DefaultPipelineTier::Unavailable) {
 			const graph::PipelineDocument fallback = defaultDocument();
-			const core::Name key = WorldPipelineKey(core::Name("Default PBR"), world);
-			if (renderer.SetPipelineDocument(key, fallback)) {
-				return key;
-			}
+			const core::Name key =
+				WorldPipelineKey(world::FrameName(world::RenderingProfile::DefaultPBR), world);
+			if (renderer.SetPipelineDocument(key, fallback)) return replaceWith(key);
 		}
-		return {};
+		return replaceWith({});
 	}
 
 	// What each component is for, shown on hover in Studio. Hidden rows are
@@ -1874,6 +2132,10 @@ namespace engine::render {
 		 true},
 		{"render.AnimationCatalogue",
 		 "Per-world singleton of clip data indexed for animation playback, rebuilt rather than saved.",
+		 true},
+		{"render.WorldLamps",
+		 "Per-world singleton of the lamps as they were last resolved, kept until what one of them reads "
+		 "is written.",
 		 true},
 	};
 
@@ -1899,7 +2161,11 @@ namespace engine::render {
 					lists[index].DrawableSourcesReady = false;
 					lists[index].DrawableSourceIds.clear();
 					lists[index].DrawableSourceOrder.clear();
+					lists[index].SourceMoves.clear();
 					lists[index].HasInterpolation = false;
+					lists[index].PosesMove = false;
+					lists[index].SkinPoses.clear();
+					lists[index].SkinnedRows.clear();
 				}
 			}
 		);
@@ -1912,7 +2178,16 @@ namespace engine::render {
 					catalogues[index].Clips.clear();
 					catalogues[index].Buffers.clear();
 					catalogues[index].Masks.clear();
+					catalogues[index].Inertial.clear();
 				}
+			}
+		);
+		ecs::Components::Register<WorldLamps>(
+			"render.WorldLamps",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				for (size_t index = 0; index < count; index++)
+					static_cast<WorldLamps *>(destination)[index] = {};
 			}
 		);
 	}
@@ -1924,20 +2199,6 @@ namespace engine::render {
 		std::vector<OrderedView> &OrderedSurfaceViews() {
 			static thread_local std::vector<OrderedView> ordered;
 			return ordered;
-		}
-
-		// A camera entity id and the position of the first record naming it,
-		// sorted so the first record for a camera is found by binary search.
-		using CameraRecord = std::pair<uint64_t, uint32_t>;
-
-		void IndexByCamera(std::vector<CameraRecord> &index) {
-			std::sort(index.begin(), index.end());
-		}
-
-		// The position of the first record naming `camera`, or UINT32_MAX.
-		uint32_t FirstForCamera(const std::vector<CameraRecord> &index, uint64_t camera) {
-			const auto found = std::lower_bound(index.begin(), index.end(), CameraRecord{camera, 0u});
-			return found != index.end() && found->first == camera ? found->second : UINT32_MAX;
 		}
 	}
 	void ApplySurfaceSlots(
@@ -1976,10 +2237,6 @@ namespace engine::render {
 		views.clear();
 		OrderedSurfaceViews().clear();
 		static thread_local std::vector<scene::SurfaceSlot> requestSlots;
-		if (viewer != nullptr && slots.empty()) {
-			scene::GatherSurfaceSlots(store, requestSlots);
-			slots = requestSlots;
-		}
 
 		// **The panes, measured once for the whole walk.** A mirror's camera is a
 		// function of its pane and whoever is looking at it, so the renderer needs
@@ -1991,47 +2248,27 @@ namespace engine::render {
 
 		static thread_local std::vector<scene::SurfacePane> panes;
 		(void)scene::GatherSurfacePanes(store, panes);
-
-		// The slot and the pane of each camera, looked up by entity: a mirror
-		// ball has a thousand of each, and the first match in list order wins.
-		static thread_local std::vector<CameraRecord> slotOf;
-		static thread_local std::vector<CameraRecord> paneOf;
-		slotOf.clear();
-		paneOf.clear();
-		if (viewer != nullptr) {
-			for (size_t at = 0; at < slots.size(); ++at)
-				slotOf.push_back({slots[at].Camera.Id, uint32_t(at)});
-			IndexByCamera(slotOf);
+		if (viewer != nullptr && slots.empty()) {
+			scene::GatherSurfaceSlots(panes, requestSlots);
+			slots = requestSlots;
 		}
-		for (size_t at = 0; at < panes.size(); ++at)
-			paneOf.push_back({panes[at].Camera.Id, uint32_t(at)});
-		IndexByCamera(paneOf);
 
-		store.Each<const scene::SurfaceCamera, const scene::Camera, const scene::Transform>(
+		// The query of `GatherSurfacePanes`, so the cameras come in the order of the panes and each
+		// pane is the next one: a mirror ball has a thousand to find. A surface camera in storage
+		// renders nothing; see `scene/WorldMembership.hpp`.
+		size_t nextPane = 0;
+		auto cameras = store.Query<const scene::SurfaceCamera, const scene::Camera, const scene::Transform>()
+						   .Without<scene::OutsideWorld>();
+		cameras.Each(
 			// `panes` needs no capture: it has static storage duration, for the
 			// reason every other scratch buffer in this file does - a per-frame
 			// allocation in a walk that runs once per world per frame.
-			[&store, &views, viewer, slots](
+			[&store, &views, &nextPane, viewer, slots](
 				ecs::Entity entity,
 				const scene::SurfaceCamera &target,
 				const scene::Camera &,
 				const scene::Transform &placement
 			) {
-				// A surface camera in storage renders nothing; see
-				// `scene/WorldMembership.hpp`.
-				if (store.Has<scene::OutsideWorld>(entity)) {
-					return;
-				}
-				int16_t index = target.Surface;
-				if (viewer != nullptr) {
-					if (const uint32_t slot = FirstForCamera(slotOf, entity.Id); slot != UINT32_MAX) {
-						index = slots[slot].Index;
-					}
-				}
-				if (index < 0) {
-					return;
-				}
-
 				// **A camera with no pane draws nothing**: parented to the world
 				// rather than to a part, it has no face to reflect through.
 				//
@@ -2039,11 +2276,24 @@ namespace engine::render {
 				// is a scene mistake the renderer resolves by keeping the first,
 				// and matching on the number here would hand the survivor the
 				// loser's rectangle.
-				const uint32_t at = FirstForCamera(paneOf, entity.Id);
-				if (at == UINT32_MAX) {
+				if (nextPane == panes.size() || panes[nextPane].Camera != entity) {
 					return;
 				}
-				const scene::SurfacePane &pane = panes[at];
+				const scene::SurfacePane &pane = panes[nextPane++];
+
+				int16_t index = target.Surface;
+				if (viewer != nullptr) {
+					const auto slot =
+						std::ranges::lower_bound(slots, entity.Id, {}, [](const scene::SurfaceSlot &held) {
+							return held.Camera.Id;
+						});
+					if (slot != slots.end() && slot->Camera == entity) {
+						index = slot->Index;
+					}
+				}
+				if (index < 0) {
+					return;
+				}
 
 				// Where its camera is: placed for the viewer when there is one,
 				// and where `AimSurfaceCameras` left it otherwise. A pane the
@@ -2052,7 +2302,13 @@ namespace engine::render {
 				scene::SurfaceLens lens;
 				core::CFrame frame = placement.Frame;
 				if (viewer != nullptr) {
-					const auto reflected = scene::ReflectCamera(pane, viewer->VisibilityCameraFrame(), {});
+					const scene::Viewer seen = viewer->SeenFrom();
+					core::CFrame eye = viewer->VisibilityCameraFrame();
+					eye.Position = seen.Position;
+					scene::SurfacePane behind = pane;
+					behind.NearPlane += seen.Back;
+					behind.FarPlane += seen.Back;
+					const auto reflected = scene::ReflectCamera(behind, eye, {});
 					if (!reflected.Renders) {
 						return;
 					}

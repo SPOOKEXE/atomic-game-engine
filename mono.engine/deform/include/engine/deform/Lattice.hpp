@@ -76,7 +76,7 @@ namespace engine::deform {
 	// What a stretch compliance becomes for one link of `rest` length in a
 	// sheet of `particles` particles weighing `mass` in all. A sheet hanging
 	// under its own weight then stretches by the same share (about
-	// 0.49 x Elasticity^2 at standard gravity) whatever its resolution, size
+	// 0.49 x Elasticity^2 at 196.2 m/s², a twentieth of it at 9.81) whatever its resolution, size
 	// or mass: the strain is compliance x weight / width, the width is about
 	// rest x sqrt(particles), and a 24 x 24, 4 stud, mass 1 sheet keeps the
 	// compliance unscaled.
@@ -116,7 +116,7 @@ namespace engine::deform {
 
 	// The stretch compliance before SheetCompliance that makes a sheet hung by
 	// one edge lengthen by about 1 / `strength` under its own weight at
-	// standard gravity.
+	// 196.2 m/s², and by a twentieth of that at 9.81.
 	float SpringCompliance(float strength);
 
 	// Soft springs: stretch from SpringCompliance(`stretch`), diagonals and
@@ -132,11 +132,10 @@ namespace engine::deform {
 		float bend
 	);
 
-	// A Spring link's elastic cap toward `maxStretch` x its rest
-	// (cloth-remake.md S20): from `CAP_KNEE` of the way there it stiffens by
-	// a second spring `1 / CAP_SHARE` times as stiff as itself, so a load is
-	// stopped short of `maxStretch` and given back what it put in. None (a
-	// knee of 0) at `maxStretch` 1 or less.
+	// A Spring link's elastic cap toward `maxStretch` x its rest: from `CAP_KNEE`
+	// of the way there it stiffens by a second spring `1 / CAP_SHARE` times as
+	// stiff as itself, so a load is stopped short of `maxStretch` and given back
+	// what it put in. None (a knee of 0) at `maxStretch` 1 or less.
 	inline constexpr float CAP_KNEE = 0.5f;
 	inline constexpr float CAP_SHARE = 0.03f;
 	LinkCap ElasticCap(const Link &link, float maxStretch);

@@ -1,0 +1,127 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Light that bounces between the surfaces in the picture, once, and how much of what is
+// round a place they leave open.
+//
+// The half sphere over a pixel is cut into slices that hold the way to the eye. Along the line a
+// slice draws on the picture each surface found covers the angles between its front and its
+// back, and its light comes from those no nearer one had covered: Therrien, Levesque and
+// Gilbert, "Screen Space Indirect Lighting with Visibility Bitmask", The Visual Computer 2023.
+//
+// Out: rgb the light that comes from them, over pi, and in a the share of the half sphere, by
+// the cosine, where nothing was found.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define BOUNCE_SET 0
+#define BOUNCE_VALUES set = 2, binding = 0
+#define BOUNCE_IMAGES 1
+#include "bounced-light.glsl"
+
+layout(set = 0, binding = 0) uniform sampler2D litImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D gathered;
+
+const float PI = 3.14159265359;
+const int SLICES = 3, STEPS = 12;
+const uint SECTORS = 32u;
+// The most light one place in the picture may give, so that a lamp two pixels wide does not
+// speckle the wall behind it.
+const float BRIGHTEST = 12.0;
+
+// The part of the cosine's light on a surface whose normal leans by `lean`, between straight at
+// the eye and `angle`.
+float LightUpTo(float angle, float lean) {
+	float held = 0.25 * (cos(lean) - cos(2.0 * angle - lean)) + 0.5 * angle * sin(lean);
+	return angle < 0.0 ? -held : held;
+}
+
+// The sectors from `low` to `high`, both between 0 and 1.
+uint SectorsBetween(float low, float high) {
+	uint first = uint(round(low * float(SECTORS))), last = uint(round(high * float(SECTORS)));
+	if (last <= first) return 0u;
+	uint count = last - first;
+	return (count >= SECTORS ? 0xffffffffu : (1u << count) - 1u) << first;
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(bounce.Target.xy)))) return;
+	vec2 uv = (vec2(pixel) + 0.5) * bounce.Target.zw;
+	BounceSurface surface = BounceSurfaceAt(uv);
+	if (!surface.Lit) {
+		imageStore(gathered, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+		return;
+	}
+	vec3 toEye = BounceToEye(surface.Place);
+	vec3 normal = surface.Normal;
+	// Off the surface by what the depth image rounds away.
+	vec3 place = surface.Place + normal * (0.002 * surface.Depth);
+	float ratio = bounce.Target.x * bounce.Target.w;
+	// One of sixteen turns and starts, each once in every square of four by four, which the
+	// first blur adds up again.
+	uint order = uint((pixel.x & 3) + 4 * (pixel.y & 3));
+	float turned = float((order * 7u + uint(pixel.y & 3) * 2u) % 16u) / 16.0;
+	float started = (float((order * 11u + 5u) % 16u) + 0.5) / 16.0;
+
+	vec3 light = vec3(0.0);
+	float open_ = 0.0, whole = 0.0;
+	for (int slice = 0; slice < SLICES; slice++) {
+		float turn = PI * (float(slice) + turned) / float(SLICES);
+		vec2 across = vec2(cos(turn), sin(turn));
+		// The way of the slice in the world, from two places a pixel shows at one depth.
+		vec3 ahead = BouncePlace(uv + vec2(across.x / ratio, across.y) * 0.01, surface.Depth) -
+			BouncePlace(uv, surface.Depth);
+		vec3 side = normalize(ahead - toEye * dot(ahead, toEye));
+		vec3 axis = cross(side, toEye);
+		vec3 flat_ = normal - axis * dot(normal, axis);
+		float flatness = length(flat_);
+		if (flatness < 1e-3) continue;
+		float lean = acos(clamp(dot(flat_, toEye) / flatness, -1.0, 1.0));
+		if (dot(flat_, side) < 0.0) lean = -lean;
+		float first = lean - 0.5 * PI, last = lean + 0.5 * PI;
+		float all = LightUpTo(last, lean) - LightUpTo(first, lean);
+		float covered = 0.0;
+		uint taken = 0u;
+		vec3 found = vec3(0.0);
+		for (int way = 0; way < 2; way++) {
+			float sign_ = way == 0 ? 1.0 : -1.0;
+			for (int step = 0; step < STEPS; step++) {
+				float along = (float(step) + started) / float(STEPS);
+				// The nearest are the next pixels, and they grow wider apart from there.
+				float reach = max(along * along * bounce.Trace.x, (1.5 + float(step)) * bounce.Target.w);
+				vec2 at = uv + sign_ * reach * vec2(across.x / ratio, across.y);
+				if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) break;
+				BounceSurface other = BounceSurfaceAt(at);
+				if (!other.Lit) continue;
+				vec3 toOther = other.Place - place;
+				// How it covers: from its front to as thick as it is taken for.
+				float front = sign_ * acos(clamp(dot(normalize(toOther), toEye), -1.0, 1.0));
+				vec3 behind = toOther - toEye * (bounce.Trace.y + 0.02 * other.Depth);
+				float back = sign_ * acos(clamp(dot(normalize(behind), toEye), -1.0, 1.0));
+				float low = clamp(min(front, back), first, last), high = clamp(max(front, back), first, last);
+				uint sectors = SectorsBetween((low - first) / PI, (high - first) / PI);
+				uint fresh = sectors & ~taken;
+				if (fresh == 0u) continue;
+				taken |= sectors;
+				float part = (LightUpTo(high, lean) - LightUpTo(low, lean)) *
+					float(bitCount(fresh)) / float(bitCount(sectors));
+				covered += part;
+				// What is seen from behind is dark here, whatever its other side shows the eye.
+				if (dot(other.Normal, toOther) >= 0.0) continue;
+				float level = clamp(log2(max(reach * bounce.Trace.z / 16.0, 1.0)), 0.0, bounce.Trace.w - 1.0);
+				vec3 given = max(textureLod(litImage, at, level).rgb, vec3(0.0));
+				given *= min(BRIGHTEST / max(max(given.r, max(given.g, given.b)), 1e-4), 1.0);
+				found += given * part;
+			}
+		}
+		light += found * flatness;
+		open_ += max(all - covered, 0.0) * flatness;
+		whole += all * flatness;
+	}
+	if (whole < 1e-4) {
+		imageStore(gathered, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+		return;
+	}
+	imageStore(gathered, pixel, vec4(light, open_) / whole);
+}

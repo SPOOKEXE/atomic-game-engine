@@ -47,6 +47,4 @@ namespace engine::gui {
 
 	// Exact node mapping. A locally destroyed copy has no replacement until respawn.
 	ecs::Entity FindPlayerGuiCopy(const ecs::Store &store, ecs::Entity source);
-	// Returns the authored source paired with this viewer-local copy, or null.
-	ecs::Entity PlayerGuiSourceOf(const ecs::Store &store, ecs::Entity copy);
 }

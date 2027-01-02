@@ -72,12 +72,31 @@ shares no code with this.
 - **Nothing in `HeapProfile.cpp` may have a dynamic initialiser.** `operator new`
   reaches it before they run, and a late one wipes the counts already taken. Every
   global there is `constinit`.
+- **A category names the system that pays.** `CurrentSystem` follows it in every
+  build, and the memory graphs charge what a scope makes to it. `Engine` means the
+  system that asked, so do not use it for a system of its own.
 - **`FrameGraph` records one thread.** A worker's scopes are dropped and counted in
   `FrameGraph::DROPPED_COUNTER` unless it holds a `TraceRecording`, whose trace the
   owner splices in after the join. Do not add locking to the per-scope path.
 - **Recording and analysis are separate.** The frame thread only appends. Anything
   worked out from the spans belongs in the analysis, which may run on its own thread
   and must not read what the frame thread is still writing.
+- **`FrameWindow` is the one place that turns ten frames into raw, q50, q90 and max**,
+  for the client, Studio and the server, and `FrameReport` writes the Markdown of
+  all four. It picks figures by rank, so each is one a frame really had. The graph
+  fills its own only between `SetRecentKept` calls, because it copies every frame.
+- **`DeltaProfile` counts and does not time.** A mark stands after every test that could have
+  skipped the work, and `changed` is what was really new. A mark that passes one count twice
+  hides the waste it was put there to show.
+- **Its names are literals that name a place in the code**, for the same reason as a heap tag:
+  the table is bounded and keeps its rows. `Record` is for the scheduler and the store, whose
+  names are known only at run time.
+- **Off, a mark is one relaxed load.** Work out a count outside its arguments only after
+  asking `IsEnabled`. Read the counts to report, never to decide, as with `Metrics`.
+- **A program switches `DeltaProfile` in one place**, from everything there that reads it:
+  overlay, panel, report, benchmark and control tool. A reader that switches it by itself
+  takes it from the others. That same place closes the frame, once for each one drawn or
+  each tick.
 - Depth still moves past `MAXIMUM_DEPTH`. Skip that and every later sibling is
   recorded too deep.
 - Every tracked span gets a slot every frame, with zero when it did not run, or one
@@ -123,6 +142,9 @@ shares no code with this.
   by the linker, and the flag then silently does not exist.
 - **An unknown key is an error, so declare every table before you apply any
   source.** The build does not check that order.
+- **No `getenv` for a setting.** Declare a `FlagDescription` and ask `Config::Read`,
+  which also answers in a test binary that declares no tables. `just source-check`
+  fails on a `getenv` without a waiver.
 - A default that is derived goes through `FlagTableBuilder`, so it is not written
   down twice.
 

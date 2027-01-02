@@ -19,7 +19,10 @@
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
+#include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 #include <array>
@@ -99,6 +102,20 @@ namespace engine::scene {
 		// Screen-space reflections, from `Lighting.ScreenSpaceReflections`.
 		ScreenSpaceReflectionsQuality ScreenSpaceReflections = ScreenSpaceReflectionsQuality::Off;
 
+		// Light off the surfaces in the picture, from `Lighting.BouncedLight`.
+		BouncedLightQuality BouncedLight = BouncedLightQuality::Off;
+
+		// The baked boxes, in the order `ResolveLightProbes` gives them.
+		std::array<LightProbeState, MAX_SCENE_LIGHT_PROBES> LightProbes{};
+		size_t LightProbeCount = 0;
+
+		// The baked surroundings, in the order `ResolveReflectionProbes` gives them.
+		std::array<ReflectionProbeState, MAX_SCENE_REFLECTION_PROBES> ReflectionProbes{};
+		size_t ReflectionProbeCount = 0;
+
+		// How far and how finely the sun's shade is drawn.
+		SunShadowSettings SunShadows;
+
 		// Passes a script added over the lit image, in order.
 		std::array<ResolvedPass, MAX_RENDER_PASSES> Passes{};
 		size_t PassCount = 0;
@@ -109,6 +126,10 @@ namespace engine::scene {
 		float FogStart = 1000000000.0f;
 		float FogEnd = 1000001024.0f;
 		//@}
+
+		// Above zero, metres of haze that take the place of `FogEnd`: past `FogStart` its share
+		// is 1 - exp(-metres / HazeDistance), so it is never complete.
+		float HazeDistance = 0.0f;
 
 		// The bloom controls resolved from a BloomEffect. The renderer filters HDR
 		// radiance before it applies the display transform.
@@ -134,6 +155,9 @@ namespace engine::scene {
 		// Enabled is false when the world has none or the first one is disabled,
 		// and then the sky pass draws no stars.
 		StarsEffect Stars{.Enabled = false};
+
+		// The first AuroraEffect beneath `Lighting`, by the same rules.
+		AuroraEffect Aurora{.Enabled = false};
 
 		// The first skybox, atmosphere and cloud providers beneath `Lighting`.
 		// This is one resolved value rather than parallel renderer state, so a
@@ -182,17 +206,4 @@ namespace engine::scene {
 	//         `Lighting` service.
 	// @since v0.16
 	WorldLighting LightingOf(const ecs::Store &store);
-
-	// The world's sun, or the default when it has never set one.
-	//
-	// **A free function rather than `store.Resource<Sun>()` at every call
-	// site**, because "no sun resource" and "the default sun" have to be the
-	// same answer: a world loaded from a file that predates this must light the
-	// way it always did, and a caller that forgot the null check would light it
-	// black.
-	//
-	// @param store The world.
-	// @return Its sun, with `Direction` normalised.
-	// @since v0.15
-	Sun SunOf(const ecs::Store &store);
 }

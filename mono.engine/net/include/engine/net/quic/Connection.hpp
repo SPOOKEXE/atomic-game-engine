@@ -61,6 +61,7 @@
 //
 // @tier L11 · shared
 
+#include <engine/net/Cookie.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/quic/Tls.hpp>
@@ -69,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -89,6 +91,15 @@ namespace engine::net::quic {
 	// engine has an argument for. The cap exists because a channel byte from the
 	// wire indexes an array and a peer chooses it.
 	inline constexpr uint8_t MAXIMUM_CHANNELS = 16;
+
+	// How many reliable bytes one connection holds for a peer that has not
+	// acknowledged them.
+	//
+	// **The peer decides when the queue drains, so it may not decide how long
+	// the queue gets.** A client that keeps its connection alive and never opens
+	// its flow control window would otherwise hold every byte sent to it. Twice
+	// the window this engine's own ends offer.
+	inline constexpr uint64_t MAXIMUM_BACKLOG_BYTES = 8 * 1024 * 1024;
 
 	// What a connection is doing.
 	//
@@ -113,13 +124,6 @@ namespace engine::net::quic {
 		// Nothing more will be sent or received.
 		Closed,
 	};
-
-	// Returns a stable, human-readable name for a connection state.
-	//
-	// @param state The state.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(ConnectionState state);
 
 	// How a connection is configured, in the units a caller thinks in.
 	//
@@ -152,6 +156,9 @@ namespace engine::net::quic {
 		// cannot hold a slot open by asking for a longer one.
 		uint64_t IdleTimeoutMilliseconds = 20000;
 
+		// How long an unfinished handshake lives on either end.
+		static constexpr uint64_t HANDSHAKE_TIMEOUT_SECONDS = 10;
+
 		// Whether unreliable messages are offered at all.
 		//
 		// Off means no `max_datagram_frame_size` in the transport parameters,
@@ -163,6 +170,27 @@ namespace engine::net::quic {
 		// is control traffic and goes out ahead of unreliable messages; a bulk
 		// channel takes turns with them instead. Zero makes every channel control.
 		uint16_t BulkChannels = 0;
+
+		// Seeds the transport's own scheduling draws: which packet numbers it
+		// skips and when it probes for more bandwidth. Zero, the default, draws
+		// them from the operating system. A lab sets it so that a run on a
+		// virtual clock repeats. Keys, connection ids and tokens never use it.
+		//
+		// @since v0.28
+		uint32_t ScheduleSeed = 0;
+
+		// Whether streams and unreliable messages carry bytes as they are, for a
+		// peer that speaks HTTP/3 rather than this engine's channels.
+		//
+		// What arrives on a stream is an `Arrival` with its `Stream`, cut wherever
+		// the packets were. A `Send` adds no channel and no length, and a datagram
+		// has no channel byte. Packets may be as large as
+		// `Transport::MAXIMUM_WRAPPED_BYTES`, and the peer may open one two-way
+		// stream. A client that connects so names itself with an empty connection
+		// id, as browsers do.
+		//
+		// @since v0.30
+		bool RawStreams = false;
 	};
 
 	// What arrived from the peer.
@@ -178,6 +206,25 @@ namespace engine::net::quic {
 
 		// The message.
 		std::vector<std::byte> Bytes;
+
+		// The stream it came on, and whether the peer said its last word there.
+		// Only with `ConnectionSettings::RawStreams`, where `Channel` is 0.
+		//@{
+		int64_t Stream = -1;
+		bool Ended = false;
+		//@}
+	};
+
+	// What a client's second Initial proved about its first.
+	//
+	// The connection id the client opened with, which a Retry replaced. It has to
+	// travel in the server's transport parameters, and the server kept nothing,
+	// so the token carries it.
+	//
+	// @since v0.28
+	struct RetryAnswer {
+		std::array<std::byte, 20> Original{};
+		size_t OriginalBytes = 0;
 	};
 
 	// One end of a QUIC connection.
@@ -218,6 +265,8 @@ namespace engine::net::quic {
 		// @param datagram   The client's first datagram, whole.
 		// @param nowSeconds The current time.
 		// @param settings   How to configure it. Needs an identity seed.
+		// @param retried    What `AnswersRetry` said about this datagram, when
+		//        the client was sent a Retry first.
 		// @return The connection, or nothing when the datagram is not an
 		//         acceptable Initial packet.
 		static std::unique_ptr<Connection> Accept(
@@ -225,7 +274,8 @@ namespace engine::net::quic {
 			const Endpoint &peer,
 			std::span<const std::byte> datagram,
 			double nowSeconds,
-			ConnectionSettings settings
+			ConnectionSettings settings,
+			const std::optional<RetryAnswer> &retried = std::nullopt
 		);
 
 		~Connection();
@@ -249,6 +299,18 @@ namespace engine::net::quic {
 		// @since v0.19
 		bool Receive(std::span<const std::byte> datagram, double nowSeconds);
 
+		// Makes a channel speak on a two-way stream, before anything is sent on it.
+		//
+		// A channel otherwise opens a one-way stream of its own. Only with
+		// `ConnectionSettings::RawStreams`.
+		//
+		// @param channel Which channel, below `MAXIMUM_CHANNELS`.
+		// @param stream  The peer's stream to answer on, or -1 to open one.
+		// @return The stream, or -1 when the channel has one already, `stream` is
+		//         not a two-way stream of the peer's, or none may be opened yet.
+		// @since v0.30
+		int64_t UseTwoWayStream(uint8_t channel, int64_t stream = -1);
+
 		// Queues a message on a reliable channel.
 		//
 		// The bytes are held until they are acknowledged, which is what makes
@@ -259,7 +321,8 @@ namespace engine::net::quic {
 		// @param message    The encoded message.
 		// @param nowSeconds The current time.
 		// @return `false` when the channel is out of range, the message is over
-		//         `MaximumMessageBytes`, or the connection is not established.
+		//         `MaximumMessageBytes`, the connection is not established, or
+		//         `MAXIMUM_BACKLOG_BYTES` are already waiting for the peer.
 		// @since v0.19
 		bool Send(uint8_t channel, std::span<const std::byte> message, double nowSeconds);
 
@@ -281,12 +344,36 @@ namespace engine::net::quic {
 		//
 		// **The one place this connection does I/O**, and the one place its
 		// clock advances. Call it once a tick, and again whenever
-		// `ExpirySeconds` has passed.
+		// `ExpirySeconds` has passed. One with nothing to say costs next to
+		// nothing.
 		//
 		// @param nowSeconds The current time.
 		// @return The number of datagrams handed to the transport.
 		// @since v0.19
 		size_t Flush(double nowSeconds);
+
+		// `Flush` in two halves, for a host with many connections on one wire.
+		//
+		// `Write` fills and seals this tick's packets and touches this connection
+		// alone, so a host may run it for many at once. `SendWritten` hands them
+		// to the transport, which has one owner and one thread: call it there,
+		// for one connection after another in an order that does not depend on
+		// which `Write` ended first. `DroppedAtFlush` is known after `Write`.
+		//
+		// A packet the wire has no room for waits, and goes before anything
+		// newer.
+		//
+		// @since v0.28
+		//@{
+		void Write(double nowSeconds);
+		size_t SendWritten();
+		//@}
+
+		// How many unreliable messages the last `Flush` dropped because the path
+		// would not take them yet. They are the last ones queued.
+		//
+		// @since v0.28
+		size_t DroppedAtFlush() const;
 
 		// When the next timer expires.
 		//
@@ -327,6 +414,13 @@ namespace engine::net::quic {
 		// @since v0.19
 		void ClearInbound();
 
+		// Moves the arrived messages to the end of `messages`, for a caller that
+		// does not ask which channel each came on.
+		//
+		// @param[out] messages Where they go.
+		// @since v0.28
+		void TakeInbound(std::vector<std::vector<std::byte>> &messages);
+
 		// What this connection is doing.
 		//
 		// @return The state.
@@ -339,16 +433,29 @@ namespace engine::net::quic {
 		// @since v0.19
 		bool IsServer() const;
 
-		// Whether the far end said it does not speak QUIC.
+		// Whether the far end said it does not speak QUIC, or not this protocol.
 		//
 		// **A refusal is not a timeout and a caller must not treat it as one.**
 		// A Version Negotiation packet listing nothing this build offers is the
 		// far end answering in one round trip, so a client that reads this falls
-		// back now instead of waiting out a handshake deadline.
+		// back now instead of waiting out a handshake deadline. So does a server
+		// that serves none of the `TlsSettings::Protocol` this end offers.
 		//
 		// @return `true` once such a packet has arrived.
 		// @since v0.19
 		bool Refused() const;
+
+		// Whether `Refused` is for `TlsSettings::Protocol`: the far end speaks QUIC
+		// and another version of what goes in it.
+		//
+		// @since v0.28
+		bool OtherProtocol() const;
+
+		// What the far end speaks instead, as it named it: printable ASCII with no
+		// space, at most 64 bytes. Empty when it did not say.
+		//
+		// @since v0.28
+		std::string_view PeerProtocol() const;
 
 		// The peer this talks to.
 		//
@@ -403,7 +510,8 @@ namespace engine::net::quic {
 			// Datagrams handed to the transport.
 			uint64_t Sent = 0;
 
-			// Datagrams the transport refused - full, closed or unreachable.
+			// Datagrams the transport refused for good - closed, unreachable or
+			// too large. One it was too full for waits and is sent later.
 			uint64_t Undeliverable = 0;
 
 			// Datagrams refused as not being a packet for this connection, or
@@ -437,11 +545,36 @@ namespace engine::net::quic {
 			// measure.
 			double RoundTripMilliseconds = 0.0;
 
+			// How much the round trip moves about, and the least it has been.
+			// Zero means unknown.
+			//
+			// @since v0.28
+			//@{
+			double RoundTripVarianceMilliseconds = 0.0;
+			double LeastRoundTripMilliseconds = 0.0;
+			//@}
+
 			// The congestion window ngtcp2 is pacing against, in bytes.
 			uint64_t CongestionWindow = 0;
 
+			// How much of it is in use: sent, and neither acknowledged nor given
+			// up on.
+			//
+			// @since v0.28
+			uint64_t BytesInFlight = 0;
+
 			// Packets the loss detector gave up on.
 			uint64_t PacketsLost = 0;
+
+			// QUIC packets both ways and their bytes, without the UDP header.
+			// `Received` leaves out what would not decrypt.
+			//
+			// @since v0.28
+			//@{
+			uint64_t Received = 0;
+			uint64_t BytesSent = 0;
+			uint64_t BytesReceived = 0;
+			//@}
 		};
 
 		// What this connection has done.
@@ -462,7 +595,7 @@ namespace engine::net::quic {
 		struct Internals;
 
 	  private:
-		Connection(Transport &transport, const Endpoint &peer, ConnectionSettings settings);
+		Connection(Transport &transport, const Endpoint &peer);
 
 		Transport *Wire = nullptr;
 		Endpoint Address;
@@ -524,4 +657,45 @@ namespace engine::net::quic {
 	//         packet this can answer or `out` is too small.
 	// @since v0.19
 	size_t WriteVersionNegotiation(std::span<const std::byte> initial, std::span<std::byte> out);
+
+	// The largest Retry packet `WriteRetry` produces: a long header with two
+	// connection ids, a token holding the client's first id beside a cookie, and
+	// the integrity tag.
+	inline constexpr size_t RETRY_BYTES =
+		1 + 4 + 1 + 20 + 1 + CONNECTION_ID_BYTES + 1 + 20 + Cookie::COOKIE_BYTES + 16;
+
+	// Asks a client to prove it can hear its own address before it costs
+	// anything, RFC 9000 §8.1.2.
+	//
+	// The same bargain the datagram wire's challenge makes: nothing is
+	// remembered, and the reply is a tenth of the question. An Initial is one
+	// spoofable datagram, and standing a connection up from it costs a signature
+	// and a slot, so a listener short of slots sends this instead.
+	//
+	// @param initial    The client's datagram, whole.
+	// @param from       Where it came from.
+	// @param nowSeconds The current time.
+	// @param cookie     The listener's own secret.
+	// @param out        Where the packet goes, `RETRY_BYTES` or more.
+	// @return How many bytes were written, or zero when nothing should be sent.
+	// @since v0.28
+	size_t WriteRetry(
+		std::span<const std::byte> initial,
+		const Endpoint &from,
+		double nowSeconds,
+		Cookie &cookie,
+		std::span<std::byte> out
+	);
+
+	// Whether an Initial carries the token this listener put in a Retry to that
+	// same address.
+	//
+	// @param initial    The client's datagram, whole.
+	// @param from       Where it came from.
+	// @param nowSeconds The current time.
+	// @param cookie     The listener's own secret.
+	// @return What to hand `Connection::Accept`, or nothing.
+	// @since v0.28
+	std::optional<RetryAnswer>
+	AnswersRetry(std::span<const std::byte> initial, const Endpoint &from, double nowSeconds, Cookie &cookie);
 }

@@ -142,7 +142,6 @@ namespace engine::gui::detail {
 		std::span<const ecs::Entity> Selection() const {
 			return Flat;
 		}
-		void Select(const ecs::Store &store, ecs::Entity canvas, std::vector<ecs::Entity> nodes);
 		// Drops selected nodes that were destroyed or moved off their canvas,
 		// releases the history of a canvas that was destroyed, and destroys the
 		// backups an editor that no longer exists left in this store.

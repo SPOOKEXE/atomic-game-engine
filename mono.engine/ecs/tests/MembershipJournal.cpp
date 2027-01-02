@@ -27,6 +27,8 @@ using engine::ecs::ComponentId;
 using engine::ecs::Components;
 using engine::ecs::Entity;
 using engine::ecs::MembershipJournal;
+using engine::ecs::MembershipStamp;
+using engine::ecs::RowStamp;
 using engine::ecs::Store;
 using engine::ecs::TakeMembership;
 
@@ -63,6 +65,12 @@ namespace {
 		}
 	};
 
+	std::set<uint64_t> Carriers(Store &store) {
+		std::set<uint64_t> found;
+		store.Each<const Motion>([&](Entity entity, const Motion &) { found.insert(entity.Id); });
+		return found;
+	}
+
 	void Ready() {
 		(void)ClassTree();
 		Components::Register<Motion>("test.Motion");
@@ -86,6 +94,10 @@ TEST_CASE("a cache fed by the membership journal agrees with a walk of the world
 	}
 	CHECK_FALSE(cache.Update(store));
 	CHECK(cache.Held.size() == 64);
+	const ComponentId motion[]{Components::Of<Motion>()};
+	RowStamp stamp = MembershipStamp(store, motion);
+	std::set<uint64_t> carriers = Carriers(store);
+	int stayed = 0;
 
 	for (int round = 0; round < 400; round++) {
 		for (size_t times = pick(6); times > 0; times--) {
@@ -121,12 +133,23 @@ TEST_CASE("a cache fed by the membership journal agrees with a walk of the world
 		}
 		REQUIRE(cache.Update(store));
 		REQUIRE(cache.Held == Cache::Walk(store));
+		// A stamp that stayed says the same rows carry the component still.
+		const RowStamp now = MembershipStamp(store, motion);
+		const std::set<uint64_t> carrying = Carriers(store);
+		if (now == stamp) {
+			REQUIRE(carrying == carriers);
+			stayed++;
+		}
+		stamp = now;
+		carriers = carrying;
 		// A reader that looks less often still hears of everything.
 		if (round % 37 == 0) {
 			CHECK(late.Update(store) == (round != 0));
 			REQUIRE(late.Held == cache.Held);
 		}
 	}
+
+	CHECK(stayed > 40);
 
 	// A write to a row that stays where it is says nothing.
 	REQUIRE(cache.Update(store));
@@ -136,6 +159,21 @@ TEST_CASE("a cache fed by the membership journal agrees with a walk of the world
 	store.Set<Motion>(writer, Motion{2.0f});
 	REQUIRE(cache.Update(store));
 	CHECK(cache.Changed.empty());
+
+	// Nor to a stamp, and neither does a component it was not asked about, one
+	// row at a time or a whole table. The one it was asked about does.
+	stamp = MembershipStamp(store, motion);
+	CHECK(stamp != RowStamp{});
+	store.Set<Motion>(writer, Motion{3.0f});
+	store.Set(writer, Still{});
+	store.TagEach<Still>(live);
+	store.UntagEach<Still>(live);
+	store.Remove<Still>(writer);
+	CHECK(MembershipStamp(store, motion) == stamp);
+	store.Remove<Motion>(writer);
+	CHECK(MembershipStamp(store, motion) != stamp);
+	store.Set<Motion>(writer, Motion{});
+	REQUIRE(cache.Update(store));
 
 	// Out of the world and back under the same handle.
 	ByteWriter shelf;
@@ -151,9 +189,17 @@ TEST_CASE("a cache fed by the membership journal agrees with a walk of the world
 	// A loaded world has no reader, so the next take asks for a walk.
 	ByteWriter saved;
 	REQUIRE(store.Save(saved));
+	// Nor does a reader change what is saved.
+	store.RemoveResource<MembershipJournal>();
+	ByteWriter unread;
+	REQUIRE(store.Save(unread));
+	CHECK(std::ranges::equal(saved.Bytes(), unread.Bytes()));
+	CHECK_FALSE(cache.Update(store));
+	stamp = MembershipStamp(store, motion);
 	store.DestroyInstance(writer);
 	ByteReader reader(saved.Bytes());
 	REQUIRE(store.Load(reader));
+	CHECK(MembershipStamp(store, motion) != stamp);
 	CHECK_FALSE(cache.Update(store));
 	CHECK(cache.Held.contains(writer.Id));
 	CHECK(cache.Update(store));
@@ -176,12 +222,45 @@ TEST_CASE("a promoted row is listed under both of its handles", "[ecs][journal]"
 	replica.Set<Motion>(guess, Motion{});
 	Cache cache{Name("first"), {}, {}};
 	CHECK_FALSE(cache.Update(replica));
+	const ComponentId motion[]{Components::Of<Motion>()};
+	const RowStamp guessed = MembershipStamp(replica, motion);
 
 	Store authority("authority");
 	const Entity real = authority.Create();
 	REQUIRE(replica.Promote(guess, real));
 	REQUIRE(cache.Update(replica));
 	CHECK(cache.Held == std::set<uint64_t>{real.Id});
+	CHECK(MembershipStamp(replica, motion) != guessed);
+}
+
+TEST_CASE("a promoted row's writes are listed under the handle it has now", "[ecs][journal]") {
+	Ready();
+	Store replica("replica");
+	replica.SetAdoptOnly(true);
+	replica.Observe<Motion>();
+	const Entity guess = replica.CreatePredicted(), other = replica.CreatePredicted();
+	replica.Set<Motion>(guess, Motion{});
+	replica.Set<Motion>(other, Motion{});
+	replica.ClearChanges();
+	replica.Set<Motion>(guess, Motion{});
+
+	Store authority("authority");
+	const Entity real = authority.Create(), quiet = authority.Create();
+	REQUIRE(replica.Promote(guess, real));
+	REQUIRE(replica.Promote(other, quiet));
+	const auto visited = [&] {
+		std::vector<Entity> seen;
+		replica.EachChanged<Motion>([&](Entity entity, Motion &) { seen.push_back(entity); });
+		return seen;
+	};
+	// Once, however often it is written, and not the row nobody wrote.
+	CHECK(visited() == std::vector<Entity>{real});
+	replica.Set<Motion>(real, Motion{});
+	CHECK(visited() == std::vector<Entity>{real});
+	replica.ClearChanges();
+	CHECK(visited().empty());
+	replica.Set<Motion>(quiet, Motion{});
+	CHECK(visited() == std::vector<Entity>{quiet});
 }
 
 TEST_CASE("a write is listed once it is cleared, for the reader that asked", "[ecs][journal]") {
@@ -216,4 +295,42 @@ TEST_CASE("a write is listed once it is cleared, for the reader that asked", "[e
 	store.ClearChanges();
 	REQUIRE(TakeMembership(store, Name("writes"), motion, changed, motion, still));
 	CHECK(changed.empty());
+}
+
+TEST_CASE("many cleared writes come in the order they were made, dead rows left out", "[ecs][journal]") {
+	Ready();
+	Store store("journal.many");
+	store.Observe<Motion>();
+	const ComponentId motion[]{Components::Of<Motion>()};
+	const ComponentId still = Components::Of<Still>();
+	constexpr size_t MANY = 20'000;
+	std::vector<Entity> rows(MANY);
+	for (size_t at = 0; at < MANY; at++) {
+		rows[at] = store.Create();
+		store.Set(rows[at], Motion{});
+		if (at % 3 == 0) store.Set(rows[at], Still{});
+	}
+	std::vector<Entity> all, loose;
+	(void)TakeMembership(store, Name("all"), {}, all, motion);
+	(void)TakeMembership(store, Name("loose"), {}, loose, motion, still);
+	store.ClearChanges();
+	(void)TakeMembership(store, Name("all"), {}, all, motion);
+	(void)TakeMembership(store, Name("loose"), {}, loose, motion, still);
+
+	std::vector<Entity> written = rows, wantedAll, wantedLoose;
+	std::shuffle(written.begin(), written.end(), std::mt19937(7));
+	for (const Entity entity : written)
+		store.Set(entity, Motion{});
+	for (size_t at = 0; at < MANY; at += 7)
+		store.Destroy(rows[at]);
+	for (const Entity entity : written) {
+		if (!store.Alive(entity)) continue;
+		wantedAll.push_back(entity);
+		if (!store.Has<Still>(entity)) wantedLoose.push_back(entity);
+	}
+	store.ClearChanges();
+	REQUIRE(TakeMembership(store, Name("all"), {}, all, motion));
+	REQUIRE(TakeMembership(store, Name("loose"), {}, loose, motion, still));
+	CHECK(all == wantedAll);
+	CHECK(loose == wantedLoose);
 }

@@ -429,6 +429,19 @@ namespace engine::ecs {
 				case PropertyType::Reference:
 					static_cast<Entity *>(value)->Id = reader.ReadUInt64();
 					break;
+				case PropertyType::NumberSequence:
+				case PropertyType::ColorSequence: {
+					// The count comes with the bytes, and `Evaluate` indexes by it.
+					reader.ReadRaw(value, field.Size);
+					uint32_t &count = field.Type == PropertyType::NumberSequence
+										  ? static_cast<core::NumberSequence *>(value)->Count
+										  : static_cast<core::ColorSequence *>(value)->Count;
+					if (count > core::SEQUENCE_CAPACITY) {
+						count = 0;
+						reader.Fail();
+					}
+					break;
+				}
 				default:
 					reader.ReadRaw(value, field.Size);
 					break;
@@ -1194,20 +1207,6 @@ namespace engine::ecs {
 			ids.push_back(schema.Slot);
 		}
 		return ids;
-	}
-
-	void Schemas::Clear() {
-		auto &registry = SchemaRegistryOf();
-		std::lock_guard lock(registry.Guard);
-
-		for (size_t index = 0; index < registry.Entries.size(); index++) {
-			Live()[index].store(nullptr, std::memory_order_release);
-		}
-
-		registry.Entries.clear();
-		registry.ByName.clear();
-		registry.ByComponent.clear();
-		registry.Revision.fetch_add(1, std::memory_order_release);
 	}
 
 	uint64_t Schemas::Revision() {

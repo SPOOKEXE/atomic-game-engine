@@ -13,9 +13,6 @@
 #include <vector>
 
 namespace engine::graph {
-	// Scope blocks retain their native frame/world/view invocation boundaries.
-	enum class RenderStageBlock : uint8_t { Shared, PerView, Final };
-
 	// Cached owner-thread invocation plan, with original render identity mapping.
 	struct RenderStageProjection {
 		// Named nodes/resources for inspection, never recompiled to infer versions.

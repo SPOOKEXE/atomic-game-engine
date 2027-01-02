@@ -78,8 +78,11 @@ TEST_CASE("Studio plays the heard world's sounds and knows every world's lengths
 
 	const std::unique_ptr<audio::Device> device(audio::OpenNullDevice({}));
 	REQUIRE(device);
-	sounds.Sync(first, *device, {});
+	// Turned a quarter to the left: what its right ear points at is -Z.
+	const core::CFrame camera = core::CFrame::Angles(0.0f, 1.5707963f, 0.0f);
+	sounds.Sync(first, *device, camera);
 	device->Mixer().ApplyPending();
+	CHECK(device->Mixer().Graph().Listener().RightZ < -0.99f);
 	REQUIRE(sounds.Stages.at(first.Identity()).Find(heard) != nullptr);
 	const audio::NodeId player = sounds.Stages.at(first.Identity()).Find(heard)->Player;
 	CHECK(device->Mixer().Graph().Find(player) != nullptr);

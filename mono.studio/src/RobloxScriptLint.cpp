@@ -13,6 +13,8 @@
 // Comments are skipped. Each script reports a given name once, at its first
 // line. Scripts are scanned in parallel and their findings joined in order.
 
+#include "WorkMeter.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -23,6 +25,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -283,7 +286,29 @@ namespace studio {
 		}
 	}
 
+	namespace {
+		// Source bytes scanned for each step told to the caller, about the time
+		// the analysis takes for one instance.
+		constexpr size_t LINT_BYTES_PER_STEP = 256;
+		// Source bytes scanned between two looks at the caller's answer.
+		constexpr size_t LINT_BATCH_BYTES = 512 * 1024;
+	}
+
+	size_t LintSteps(const engine::bake::RobloxModel &model) {
+		size_t steps = 0;
+		for (const engine::bake::RobloxScript &script : model.Scripts)
+			steps += script.Source.size() / LINT_BYTES_PER_STEP + 1;
+		return steps;
+	}
+
 	std::vector<RobloxScriptFinding> LintRobloxScripts(const engine::bake::RobloxModel &model) {
+		const RobloxProgress nobody;
+		WorkMeter meter(nobody, 1);
+		return LintRobloxScripts(model, meter);
+	}
+
+	std::vector<RobloxScriptFinding>
+	LintRobloxScripts(const engine::bake::RobloxModel &model, WorkMeter &meter) {
 		std::vector<RobloxScriptFinding> findings;
 		if (model.Scripts.empty()) {
 			return findings;
@@ -291,6 +316,7 @@ namespace studio {
 
 		engine::game::RegisterGameClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::vegetation::RegisterVegetationClasses();
 		// A fresh world's roots are the services a script will find by name.
 		Checker checker;
 		{
@@ -302,13 +328,24 @@ namespace studio {
 			});
 		}
 
-		// One findings list per script, filled in parallel, joined in order.
+		// One findings list per script, filled in parallel, joined in order. The
+		// batches bound how long the caller waits to be asked again.
 		std::vector<std::vector<RobloxScriptFinding>> perScript(model.Scripts.size());
-		engine::parallel::Jobs::For(model.Scripts.size(), 8, [&](size_t begin, size_t end) {
-			for (size_t index = begin; index < end; index++) {
-				LintScript(model.Scripts[index], checker, perScript[index]);
+		for (size_t first = 0; first < model.Scripts.size();) {
+			size_t last = first;
+			size_t steps = 0;
+			for (size_t bytes = 0; last < model.Scripts.size() && bytes < LINT_BATCH_BYTES; last++) {
+				bytes += model.Scripts[last].Source.size();
+				steps += model.Scripts[last].Source.size() / LINT_BYTES_PER_STEP + 1;
 			}
-		});
+			engine::parallel::Jobs::For(last - first, 8, [&](size_t begin, size_t end) {
+				for (size_t index = first + begin; index < first + end; index++) {
+					LintScript(model.Scripts[index], checker, perScript[index]);
+				}
+			});
+			if (!meter.Step(steps)) break;
+			first = last;
+		}
 		for (std::vector<RobloxScriptFinding> &found : perScript) {
 			findings.insert(
 				findings.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end())

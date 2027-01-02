@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -49,6 +51,65 @@ namespace {
 		return root;
 	}
 
+	// Every first-party C and C++ file, for the rules that read text. Vendored
+	// code, fixtures and hidden directories are not ours to repair.
+	std::vector<buildoverlap::SourceText> ReadSources(const fs::path &root) {
+		static const std::set<std::string> extensions = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".inl"};
+		std::vector<buildoverlap::SourceText> texts;
+		const auto options = fs::directory_options::skip_permission_denied;
+		for (const fs::directory_entry &top : fs::directory_iterator(root, options)) {
+			const std::string name = top.path().filename().string();
+			if (!top.is_directory() || name.rfind("mono.", 0) != 0 || name == "mono.vendor") {
+				continue;
+			}
+			for (auto it = fs::recursive_directory_iterator(top.path(), options);
+				 it != fs::recursive_directory_iterator();
+				 ++it) {
+				const std::string entry = it->path().filename().string();
+				if (it->is_directory()) {
+					if (entry.front() == '.' || entry == "fixtures" || entry == "node_modules") {
+						it.disable_recursion_pending();
+					}
+					continue;
+				}
+				buildoverlap::SourceText text;
+				if (extensions.count(it->path().extension().string()) != 0 &&
+					ReadFile(it->path(), text.Text)) {
+					text.Path = it->path().lexically_relative(root).generic_string();
+					texts.push_back(std::move(text));
+				}
+			}
+		}
+		std::sort(texts.begin(), texts.end(), [](const auto &left, const auto &right) {
+			return left.Path < right.Path;
+		});
+		return texts;
+	}
+
+	// A depfile naming every file the check read, so Ninja repeats it when one
+	// changes and skips it otherwise.
+	bool WriteDepfile(
+		const fs::path &depfile,
+		const std::string &output,
+		const std::string &root,
+		const std::vector<buildoverlap::SourceText> &texts
+	) {
+		std::ofstream file(depfile, std::ios::binary);
+		const auto escaped = [](const std::string &path) {
+			std::string out;
+			for (const char c : path) {
+				out += c == ' ' ? "\\ " : std::string(1, c);
+			}
+			return out;
+		};
+		file << escaped(output) << ":";
+		for (const buildoverlap::SourceText &text : texts) {
+			file << " \\\n  " << escaped(root + "/" + text.Path);
+		}
+		file << "\n";
+		return file.good();
+	}
+
 }
 
 int main(int argc, char **argv) {
@@ -61,8 +122,14 @@ int main(int argc, char **argv) {
 		"\n"
 		"Inside each tree it lists sources that reach more than one object. For each\n"
 		"pair of trees it counts the sources whose ccache key agrees (one tree can\n"
-		"reuse the other's object) and ranks the flags that keep the rest apart."
+		"reuse the other's object) and ranks the flags that keep the rest apart.\n"
+		"\n"
+		"With --check it lists every cause of repeated compiling in each tree at once\n"
+		"and exits 1 when there is one. The build runs that itself."
 	);
+	arguments.Flag("check", "List every cause of repeated compiling and exit 1 if any");
+	arguments.Value("stamp", "FILE", "With --check: file to touch when nothing was found");
+	arguments.Value("depfile", "FILE", "With --stamp: dependency file for Ninja");
 	arguments.Value("target", "NAME", "Ninja target to walk in every tree (default all)");
 	arguments.Value("causes", "N", "Causes listed per pair of trees (default 6)");
 	arguments.Value("examples", "N", "Sources listed under each cause (default 2)");
@@ -90,6 +157,10 @@ int main(int argc, char **argv) {
 	}
 
 	const std::string target(arguments.Get("target").value_or("all"));
+	const bool check = arguments.Has("check");
+	// Source root -> its first-party text, read once for every tree under it.
+	std::map<std::string, std::vector<buildoverlap::SourceText>> texts;
+	size_t findingCount = 0;
 	std::vector<buildoverlap::Tree> trees;
 	for (std::string_view given : arguments.Positional()) {
 		std::error_code error;
@@ -128,7 +199,38 @@ int main(int argc, char **argv) {
 			}
 			buildoverlap::Add(tree, compile, members, treeDir, sourceRoot);
 		}
+		if (check) {
+			if (texts.count(sourceRoot) == 0) {
+				texts[sourceRoot] = ReadSources(sourceRoot);
+			}
+			const std::vector<buildoverlap::Finding> findings =
+				buildoverlap::Check(tree, sourceRoot, texts[sourceRoot]);
+			findingCount += findings.size();
+			if (!findings.empty()) {
+				std::cerr << "buildoverlap: " << findings.size() << " cause(s) of repeated compiling in "
+						  << given << "\n"
+						  << buildoverlap::Describe(findings);
+			}
+			continue;
+		}
 		trees.push_back(std::move(tree));
+	}
+
+	if (check) {
+		if (findingCount > 0) {
+			return 1;
+		}
+		const std::string stamp(arguments.Get("stamp").value_or(""));
+		const std::string depfile(arguments.Get("depfile").value_or(""));
+		if (!depfile.empty() && !WriteDepfile(depfile, stamp, texts.begin()->first, texts.begin()->second)) {
+			std::cerr << "buildoverlap: cannot write " << depfile << "\n";
+			return 1;
+		}
+		if (!stamp.empty() && !(std::ofstream(stamp) << "ok\n")) {
+			std::cerr << "buildoverlap: cannot write " << stamp << "\n";
+			return 1;
+		}
+		return 0;
 	}
 
 	const auto count = [&](std::string_view name, int64_t fallback) {

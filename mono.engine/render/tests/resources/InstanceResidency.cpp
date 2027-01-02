@@ -3,7 +3,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <map>
+#include <random>
 #include <resources/InstanceResidency.hpp>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.instanceresidency")
@@ -39,6 +45,9 @@ TEST_CASE("an exact source row reuses its slot until a packing input changes", "
 	const uint32_t original = rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh);
 	rows.EndFrame();
 	rows.AcknowledgeDirty();
+	const uint32_t written = rows.WritesOf(original);
+	CHECK(written != 0);
+	CHECK(rows.WritesOf(original + 1) == 0);
 
 	rows.BeginFrame();
 	uint32_t slot = 0;
@@ -55,6 +64,8 @@ TEST_CASE("an exact source row reuses its slot until a packing input changes", "
 	CHECK(slot == original);
 	CHECK(rows.DirtyCount() == 0);
 
+	CHECK(rows.WritesOf(original) == written);
+
 	// Each source, mesh, feature and label input invalidates exact reuse and
 	// dirties exactly the one row.
 	rows.BeginFrame();
@@ -63,6 +74,7 @@ TEST_CASE("an exact source row reuses its slot until a packing input changes", "
 	CHECK(rows.Upsert(Key(1), ToGpu(source, mesh), source, mesh) == original);
 	rows.EndFrame();
 	CHECK(rows.DirtyCount() == 1);
+	CHECK(rows.WritesOf(original) != written);
 	rows.AcknowledgeDirty();
 
 	rows.BeginFrame();
@@ -314,6 +326,42 @@ TEST_CASE("materialized upload ranges follow later camera edits and resets", "[r
 	CHECK(rows.DirtyRanges().empty());
 }
 
+TEST_CASE("upload ranges cover the written rows, few or many of them", "[render][residency]") {
+	constexpr uint32_t ROWS = 3000;
+	InstanceResidency rows;
+	std::vector<float> at(ROWS, 1.0f);
+	const auto pack = [&](uint32_t row) { return rows.Upsert(Key(row + 1), Row(at[row])); };
+	rows.BeginFrame(1);
+	for (uint32_t row = 0; row < ROWS; row++)
+		REQUIRE(pack(row) == row);
+	rows.AcknowledgeDirty();
+	uint32_t random = 11;
+	for (const uint32_t each : {2000u, 300u, 40u, 5u, 2u, 1u}) {
+		std::vector<uint8_t> written(ROWS, 0);
+		// From the back, so that they do not come in the order of their slots.
+		for (uint32_t row = ROWS; row-- > 0;) {
+			random = random * 1664525u + 1013904223u;
+			if ((random >> 8) % each != 0) continue;
+			at[row] += 1.0f;
+			written[row] = 1;
+			pack(row);
+		}
+		std::vector<uint8_t> covered(ROWS, 0);
+		uint32_t behind = 0;
+		for (const InstanceUploadRange &range : rows.DirtyRanges()) {
+			// Apart from the one before it, or they would be one.
+			REQUIRE((range.First > behind || behind == 0));
+			REQUIRE(range.Count > 0);
+			behind = range.First + range.Count;
+			REQUIRE(behind <= ROWS);
+			std::fill_n(covered.begin() + range.First, range.Count, uint8_t{1});
+		}
+		CHECK(covered == written);
+		CHECK(rows.DirtyCount() == uint32_t(std::ranges::count(written, 1)));
+		rows.AcknowledgeDirty();
+	}
+}
+
 TEST_CASE("materialized upload ranges remove retired rows before slot reuse", "[render][residency]") {
 	InstanceResidency rows;
 	rows.BeginFrame(1);
@@ -466,4 +514,151 @@ TEST_CASE("a parallel refresh of held slots matches serial updates", "[render][r
 	CHECK(rows.Holds(first, Key(1)));
 	CHECK(rows.Holds(second, Key(2)));
 	CHECK_FALSE(rows.Holds(third, Key(3)));
+}
+
+TEST_CASE("touching a whole view keeps its rows and releases what it left out", "[render][residency]") {
+	InstanceResidency rows;
+	std::vector<uint32_t> slots;
+	uint64_t covered = 0;
+	rows.BeginFrame(1);
+	for (uint64_t source = 1; source <= 4; source++)
+		slots.push_back(rows.Upsert(Key(source), Row(static_cast<float>(source))));
+
+	const auto view = [&](uint64_t frame) {
+		rows.BeginFrame(frame);
+		rows.TouchAll(slots, rows.SeenNone(), covered);
+	};
+	view(2);
+	CHECK(covered != 0);
+	const uint64_t remembered = covered;
+	const uint64_t generation = rows.Generation();
+	for (uint64_t frame = 3; frame < 6; frame++)
+		view(frame);
+	CHECK(covered == remembered);
+	CHECK(rows.LiveCount() == 4);
+	CHECK(rows.Generation() == generation);
+
+	// A row another view added is not this view's, so it goes once nobody shows it.
+	rows.Upsert(Key(9), Row(9.0f));
+	view(6);
+	CHECK(rows.LiveCount() == 5);
+	CHECK(covered == 0);
+	view(7);
+	CHECK(rows.LiveCount() == 4);
+	CHECK(rows.Holds(slots[0], Key(1)));
+	view(8);
+	CHECK(rows.LiveCount() == 4);
+	CHECK(covered != 0);
+
+	// A slot the view no longer has, of which the caller tells by setting `covered` back.
+	slots.pop_back();
+	covered = 0;
+	view(9);
+	CHECK(covered == 0);
+	view(10);
+	CHECK(rows.LiveCount() == 3);
+	CHECK(covered != 0);
+
+	// A second view of the frame that shows only some rows does not pass for all of them.
+	const std::vector<uint32_t> few{slots[0]};
+	uint64_t coveredFew = 0;
+	rows.TouchAll(few, rows.SeenNone(), coveredFew);
+	CHECK(coveredFew == 0);
+	rows.BeginFrame(11);
+	rows.TouchAll(few, rows.SeenNone(), coveredFew);
+	CHECK(coveredFew == 0);
+	rows.BeginFrame(12);
+	CHECK(rows.LiveCount() == 1);
+	CHECK(rows.Holds(slots[0], Key(1)));
+
+	// What one table was covered by says nothing about another.
+	InstanceResidency other;
+	other.BeginFrame(1);
+	const std::vector<uint32_t> theirs{other.Upsert(Key(1), Row(1.0f)), other.Upsert(Key(2), Row(2.0f))};
+	uint64_t mixed = remembered;
+	other.BeginFrame(2);
+	other.TouchAll(few, other.SeenNone(), mixed);
+	other.BeginFrame(3);
+	CHECK(other.LiveCount() == 1);
+}
+
+TEST_CASE("views that let go of rows keep the ones a walk over all keeps", "[render][residency]") {
+	// Rows come and go in two views of one table, of which the second one is not always drawn.
+	// Each frame has what was shown in it, no more and no less.
+	std::mt19937 random(7);
+	for (const bool second : {false, true}) {
+		InstanceResidency rows;
+		struct View {
+			std::map<uint64_t, uint32_t> Slots;
+			uint64_t Covered = 0;
+			uint64_t Generation = 0;
+			bool Drawn = false;
+		};
+		std::array<View, 2> views;
+		uint64_t frame = 1;
+		size_t named = 0;
+		rows.BeginFrame(frame);
+		for (int step = 0; step < 1500; step++) {
+			CAPTURE(second, step);
+			std::set<uint64_t> shown;
+			for (size_t at = 0; at < views.size(); at++) {
+				View &view = views[at];
+				view.Drawn = at == 0 || (second && random() % 3 != 0);
+				if (!view.Drawn) continue;
+				const bool alone = rows.SeenNone();
+				// What a view knows of its slots, by the few that went since or by all of them.
+				bool remade = false;
+				if (view.Generation != rows.Generation()) {
+					const bool held = std::ranges::all_of(view.Slots, [&](const auto &row) {
+						return rows.Holds(row.second, Key(row.first));
+					});
+					if (const auto released = rows.ReleasedSince(view.Generation)) {
+						const bool free = std::ranges::none_of(view.Slots, [&](const auto &row) {
+							return std::ranges::find(*released, row.second) != released->end();
+						});
+						CHECK(free == held);
+					}
+					if (!held) {
+						remade = true;
+						view.Covered = 0;
+						for (auto &[source, slot] : view.Slots)
+							slot = rows.Upsert(Key(source), Row(float(source)));
+					}
+				}
+				const bool covers = rows.Covers(view.Covered);
+				std::vector<uint32_t> left;
+				std::set<uint64_t> edited;
+				const size_t edits = remade ? 0 : random() % 4;
+				for (size_t edit = 0; edit < edits; edit++) {
+					const uint64_t source = 1 + random() % 40;
+					if (!edited.insert(source).second) continue;
+					if (const auto held = view.Slots.find(source); held != view.Slots.end()) {
+						left.push_back(held->second);
+						view.Slots.erase(held);
+					} else
+						view.Slots[source] = rows.Upsert(Key(source), Row(float(source)));
+				}
+				if (covers) {
+					rows.TouchAllBut(left, view.Covered);
+					named += left.size();
+				} else {
+					std::vector<uint32_t> slots;
+					for (const auto &[source, slot] : view.Slots)
+						slots.push_back(slot);
+					if (edits != 0) view.Covered = 0;
+					rows.TouchAll(slots, alone, view.Covered);
+				}
+				view.Generation = rows.Generation();
+				for (const auto &[source, slot] : view.Slots)
+					shown.insert(source);
+			}
+			rows.BeginFrame(++frame);
+			REQUIRE(rows.LiveCount() == shown.size());
+			for (const View &view : views)
+				for (const auto &[source, slot] : view.Slots)
+					REQUIRE((!view.Drawn || rows.KeyOf(slot) == Key(source)));
+		}
+		// Without that the rest says nothing about `TouchAllBut`.
+		CHECK(named > 50);
+	}
 }

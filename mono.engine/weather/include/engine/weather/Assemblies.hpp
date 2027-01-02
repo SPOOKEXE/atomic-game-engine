@@ -82,18 +82,6 @@ namespace engine::weather {
 		//@}
 	};
 
-	// Logical payload comparison between a dense child block and its summary.
-	struct AssemblyStorage {
-		// Dense encoded children, aligned summary, and separately retained winds.
-		//@{
-		size_t DenseBytes = ASSEMBLY_CHILDREN * ENCODED_CELL_BYTES;
-		size_t SummaryBytes = sizeof(AssemblySummary);
-		size_t RetainedWindBytes = ASSEMBLY_CHILDREN * 3;
-		//@}
-		// Dense payload divided by summary payload; excludes allocator overhead.
-		float DenseToSummaryRatio = static_cast<float>(DenseBytes) / static_cast<float>(SummaryBytes);
-	};
-
 	// Per-child physical conversion weights for mass-conserving water totals.
 	struct WaterWeights {
 		// Child volume and dry-air density used by physical samples.

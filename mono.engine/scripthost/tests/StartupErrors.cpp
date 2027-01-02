@@ -7,6 +7,7 @@
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <spdlog/logger.h>
@@ -92,6 +93,48 @@ TEST_CASE("a script that fails as it starts is logged with its name and stack", 
 		// The stack names the function that threw.
 		CHECK(line.find("explode") != std::string::npos);
 		CHECK(store.Has<script::Disabled>(broken));
+	}
+}
+
+TEST_CASE("a client starts a script once what it is inside has arrived", "[scripting][startup]") {
+	scene::RegisterSceneClasses();
+	for (const auto language : {script::Language::Luau, script::Language::JavaScript}) {
+		CAPTURE(static_cast<int>(language));
+		const bool luau = language == script::Language::Luau;
+		const std::string path = luau ? "inside.luau" : "inside.js";
+
+		ecs::Store store("script.arriving");
+		scene::InstallServices(store);
+		const ecs::Entity player = scene::AddPlayer(store, "me", true, 1);
+		store.SetResource(scene::LocalPlayer{player});
+		script::SourceCache sources;
+		sources.Set(
+			core::Name(path),
+			luau ? "Instance.new('Folder', workspace).Name = 'In ' .. script.Parent.Name\n"
+				 : "Instance.new('Folder', workspace).Name = 'In ' + script.Parent.Name;\n"
+		);
+		store.SetResource(sources);
+		const ecs::Entity inside = script::MakeScript(store, path, "Inside", true);
+		const ecs::Entity holder = store.CreateInstance(ecs::Classes::Find(core::Name("Folder")), "Holder");
+		REQUIRE(store.SetParent(holder, store.FindFirstRoot("ReplicatedFirst")));
+		REQUIRE(store.SetParent(inside, holder));
+		store.SetResource(world::Replica{});
+		store.ResourceMutable<world::Replica>()->Arriving = {holder.Id};
+		store.SetAdoptOnly(true);
+
+		script::RuntimeLimits limits;
+		limits.Role = script::HostRole::OfClient();
+		limits.EmptyLanguage = language;
+		const auto runtime = script::MakeRuntime(store, language, limits);
+		CHECK(runtime->UpdateScripts() == 0);
+		CHECK(runtime->UpdateScripts() == 0);
+		CHECK_FALSE(store.Has<script::Disabled>(inside));
+
+		store.ResourceMutable<world::Replica>()->Arriving.clear();
+		CHECK(runtime->UpdateScripts() == 1);
+		INFO(runtime->LastError());
+		CHECK(store.FindFirstChild(scene::WorkspaceOf(store), "In Holder") != ecs::NULL_ENTITY);
+		CHECK(runtime->UpdateScripts() == 0);
 	}
 }
 

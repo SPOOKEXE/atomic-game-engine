@@ -6,6 +6,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -18,6 +19,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <regex>
 #include <unordered_map>
 #include <unordered_set>
@@ -59,27 +61,6 @@ namespace engine::scene {
 			return lines;
 		}
 
-		// The names a source declares with `#pragma keyword`, at most eight.
-		std::vector<std::string> Keywords(std::string_view source) {
-			std::vector<std::string> names;
-			for (size_t at = 0; at < source.size();) {
-				size_t end = source.find('\n', at);
-				if (end == std::string_view::npos) end = source.size();
-				std::string_view line = source.substr(at, end - at);
-				at = end + 1;
-				constexpr std::string_view LEAD = "#pragma keyword ";
-				if (!line.starts_with(LEAD)) continue;
-				line.remove_prefix(LEAD.size());
-				while (!line.empty() && (line.back() == ' ' || line.back() == '\r'))
-					line.remove_suffix(1);
-				const bool word = !line.empty() && std::all_of(line.begin(), line.end(), [](char letter) {
-					return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_';
-				});
-				if (word && names.size() < 8) names.emplace_back(line);
-			}
-			return names;
-		}
-
 		// `layer` over `o`, for a colour-like value.
 		std::string Blended(LayerBlend blend, const std::string &from, const std::string &to) {
 			switch (blend) {
@@ -97,6 +78,47 @@ namespace engine::scene {
 		}
 	}
 
+	std::vector<std::string> DeclaredKeywords(std::string_view source) {
+		std::vector<std::string> names;
+		for (size_t at = 0; at < source.size();) {
+			size_t end = source.find('\n', at);
+			if (end == std::string_view::npos) end = source.size();
+			std::string_view line = source.substr(at, end - at);
+			at = end + 1;
+			constexpr std::string_view LEAD = "#pragma keyword ";
+			if (!line.starts_with(LEAD)) continue;
+			line.remove_prefix(LEAD.size());
+			while (!line.empty() && (line.back() == ' ' || line.back() == '\r'))
+				line.remove_suffix(1);
+			const bool word = !line.empty() && std::all_of(line.begin(), line.end(), [](char letter) {
+				return std::isalnum(static_cast<unsigned char>(letter)) || letter == '_';
+			});
+			if (word && names.size() < 8) names.emplace_back(line);
+		}
+		return names;
+	}
+
+	std::string ShaderKeywordSet(std::string_view source, std::string_view keywords, std::string *unknown) {
+		const std::vector<std::string> declared = DeclaredKeywords(source);
+		std::vector<bool> on(declared.size(), false);
+		while (!keywords.empty()) {
+			const size_t end = std::min(keywords.find(','), keywords.size());
+			std::string word(keywords.substr(0, end));
+			std::erase(word, ' ');
+			keywords = end < keywords.size() ? keywords.substr(end + 1) : std::string_view{};
+			if (word.empty()) continue;
+			const auto found = std::find(declared.begin(), declared.end(), word);
+			if (found != declared.end())
+				on[static_cast<size_t>(found - declared.begin())] = true;
+			else if (unknown != nullptr && unknown->empty())
+				*unknown = word;
+		}
+		std::string set;
+		for (size_t index = 0; index < declared.size(); ++index)
+			if (on[index]) set += (set.empty() ? "" : ",") + declared[index];
+		return set;
+	}
+
 	LayeredSurface ComposeLayers(
 		std::string_view base,
 		std::span<const LayerSource> layers,
@@ -104,20 +126,18 @@ namespace engine::scene {
 		bool constantOpacity
 	) {
 		LayeredSurface result;
+		// Only what the shader declares, so the permutations are its author's.
+		std::string unknown;
+		const std::string set = ShaderKeywordSet(base, keywords, &unknown);
+		if (!unknown.empty()) {
+			result.Error = "the shader declares no keyword '" + unknown + "'";
+			return result;
+		}
 		std::string defines;
-		const std::vector<std::string> switches = Keywords(base);
-		while (!keywords.empty()) {
-			const size_t end = std::min(keywords.find(','), keywords.size());
-			std::string word(keywords.substr(0, end));
-			std::erase(word, ' ');
-			keywords = end < keywords.size() ? keywords.substr(end + 1) : std::string_view{};
-			if (word.empty()) continue;
-			// Only what the shader declares, so the permutations are its author's.
-			if (std::find(switches.begin(), switches.end(), word) == switches.end()) {
-				result.Error = "the shader declares no keyword '" + word + "'";
-				return result;
-			}
-			defines += "#define " + word + " 1\n";
+		for (size_t at = 0; at < set.size();) {
+			const size_t end = std::min(set.find(',', at), set.size());
+			defines += "#define " + set.substr(at, end - at) + " 1\n";
+			at = end + 1;
 		}
 		// The base's declarations come first and in order, so its parameters keep
 		// the floats they have without layers.
@@ -224,6 +244,8 @@ namespace engine::scene {
 			// Reflectance follows roughness and coverage follows colour, so a
 			// wet or dropped layer can set water's F0 and a soaked sheer one its alpha.
 			mix("Specular", LAYER_ROUGHNESS, false);
+			mix("Scattering", LAYER_ROUGHNESS, false);
+			mix("Sparkle", LAYER_ROUGHNESS, false);
 			mix("Alpha", LAYER_ALBEDO, false);
 			blend += "\t\to.Height = mix(o.Height, l.Height, w);\n";
 			if ((layer.Channels & LAYER_NORMAL) != 0)
@@ -242,6 +264,11 @@ namespace engine::scene {
 	}
 
 	namespace {
+		// Where the surfaces generated from one base shader are filed.
+		std::string LayeredPrefix(const core::Name &base) {
+			return "layers/" + std::string(base.Text()) + "/";
+		}
+
 		ecs::PropertyDescriptor LayerBlendProperty() {
 			ecs::PropertyDescriptor property;
 			property.Name = core::Name("Blend");
@@ -258,12 +285,12 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *layer = store.GetMutable<MaterialLayer>(instance);
 				const core::Name named = *static_cast<const core::Name *>(value);
-				for (size_t index = 0; layer != nullptr && index < BLENDS.size(); ++index) {
+				for (size_t index = 0; index < BLENDS.size(); ++index) {
 					if (named != core::Name(BLENDS[index])) continue;
-					layer->Blend = static_cast<LayerBlend>(index);
-					return true;
+					return ecs::WriteField<&MaterialLayer::Blend>(
+						store, instance, static_cast<LayerBlend>(index)
+					);
 				}
 				return false;
 			};
@@ -295,27 +322,28 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				auto *layer = store.GetMutable<MaterialLayer>(instance);
-				if (layer == nullptr) return false;
-				std::string_view text = *static_cast<const std::string *>(value);
-				uint8_t channels = 0;
-				while (!text.empty()) {
-					const size_t end = std::min(text.find(','), text.size());
-					std::string_view word = text.substr(0, end);
-					while (!word.empty() && word.front() == ' ')
-						word.remove_prefix(1);
-					while (!word.empty() && word.back() == ' ')
-						word.remove_suffix(1);
-					text = end < text.size() ? text.substr(end + 1) : std::string_view{};
-					if (word.empty()) continue;
-					const auto found = std::find_if(CHANNELS.begin(), CHANNELS.end(), [&](const auto &entry) {
-						return entry.first == word;
-					});
-					if (found == CHANNELS.end()) return false;
-					channels = static_cast<uint8_t>(channels | found->second);
-				}
-				layer->Channels = channels == 0 ? LAYER_ALL : channels;
-				return true;
+				return ecs::EditComponent<MaterialLayer>(store, instance, [&](MaterialLayer &layer) {
+					std::string_view text = *static_cast<const std::string *>(value);
+					uint8_t channels = 0;
+					while (!text.empty()) {
+						const size_t end = std::min(text.find(','), text.size());
+						std::string_view word = text.substr(0, end);
+						while (!word.empty() && word.front() == ' ')
+							word.remove_prefix(1);
+						while (!word.empty() && word.back() == ' ')
+							word.remove_suffix(1);
+						text = end < text.size() ? text.substr(end + 1) : std::string_view{};
+						if (word.empty()) continue;
+						const auto found =
+							std::find_if(CHANNELS.begin(), CHANNELS.end(), [&](const auto &entry) {
+								return entry.first == word;
+							});
+						if (found == CHANNELS.end()) return false;
+						channels = static_cast<uint8_t>(channels | found->second);
+					}
+					layer.Channels = channels == 0 ? LAYER_ALL : channels;
+					return true;
+				});
 			};
 			return property;
 		}
@@ -418,9 +446,19 @@ namespace engine::scene {
 		bool found = false;
 		store.EachChild(part, [&](ecs::Entity child) {
 			const auto *layer = store.Get<MaterialLayer>(child);
-			found = found || (layer != nullptr && layer->Enabled && layer->Shader.IsValid());
+			const auto *wetness = store.Get<SurfaceWetness>(child);
+			found = found || (layer != nullptr && layer->Enabled && layer->Shader.IsValid()) ||
+					(wetness != nullptr && wetness->Enabled);
 		});
 		return found;
+	}
+
+	KeywordSurface
+	SurfaceWithKeywords(const core::Name &base, std::string_view source, std::string_view set) {
+		if (set.empty()) return {base, std::string(source)};
+		return {
+			core::Name(LayeredPrefix(base) + TextKey(std::string(set))), ComposeLayers(source, {}, set).Source
+		};
 	}
 
 	void ResolveMaterialLayers(ecs::Store &store) {
@@ -434,6 +472,14 @@ namespace engine::scene {
 			const ecs::Entity part = store.ParentOf(entity);
 			if (part == ecs::NULL_ENTITY || store.Get<SurfaceAppearance>(part) == nullptr) return;
 			parts[part.Id].push_back({entity, layer});
+		});
+		// A fluid that nothing on its part reads would never be seen.
+		std::unordered_map<uint64_t, ecs::Entity> wetted;
+		store.Each<const SurfaceWetness>([&](ecs::Entity entity, const SurfaceWetness &wetness) {
+			const ecs::Entity part = store.ParentOf(entity);
+			if (!wetness.Enabled || part == ecs::NULL_ENTITY || !store.Has<SurfaceAppearance>(part)) return;
+			wetted.emplace(part.Id, entity);
+			(void)parts[part.Id];
 		});
 		// A material with keywords is a stack of none, on every part wearing it.
 		std::unordered_set<uint64_t> keyworded;
@@ -453,6 +499,10 @@ namespace engine::scene {
 					if (keyworded.contains(binding.Material.Id)) (void)parts[part.Id];
 				}
 			);
+		if (!keyworded.empty())
+			EachFurredByModel(store, [&](ecs::Entity part, ecs::Entity fur) {
+				if (keyworded.contains(fur.Id)) (void)parts[part.Id];
+			});
 		LayeredShaders *held = store.ResourceMutable<LayeredShaders>();
 		if (held == nullptr) {
 			if (parts.empty()) return;
@@ -492,11 +542,42 @@ namespace engine::scene {
 			if (added) text->second = ShaderModuleTextOf(store, name);
 			return text->second;
 		};
+		// Whether a surface or a layer looks at the fluid by itself.
+		const auto readsWetness = [](const std::string &code) {
+			return code.find("engine/wet") != std::string::npos ||
+				   code.find("engine/raindrops") != std::string::npos;
+		};
+		// Files one generated surface under the name of its stack, which a later edit
+		// of the same stack keeps.
+		const auto file = [&](const std::string &prefix,
+							  const std::string &stack,
+							  std::string source,
+							  ecs::Entity reporter) {
+			const core::Name name(prefix + TextKey(stack));
+			LayeredShaders::Entry &entry = held->Surfaces[name.Id()];
+			++entry.Uses;
+			entry.Reporter = reporter;
+			if (entry.Revision == 0 || entry.Source != source) {
+				entry.Source = std::move(source);
+				entry.Revision = ++held->Edits;
+			}
+			return name;
+		};
 		// The surfaces composed this pass for parts with no layers, which differ
 		// only by base and keywords.
 		std::unordered_map<uint64_t, core::Name> plain;
 		for (auto &[id, rows] : parts) {
 			const ecs::Entity part{id};
+			if (const auto wet = wetted.find(id); wet != wetted.end()) {
+				static const core::Name WET("Wet");
+				if (!readsWetness(baseTextOf(MaterialShaderOf(store, MaterialOf(store, part))).Code) &&
+					std::ranges::none_of(rows, [&](const Row &row) {
+						return readsWetness(moduleTextOf(row.Layer.Shader).Code);
+					}))
+					rows.push_back(
+						{wet->second, {.Shader = WET, .Order = std::numeric_limits<int32_t>::max()}}
+					);
+			}
 			// The look under the layers; their shader and opacities go on top.
 			SurfaceAppearance next = ResolvedAppearance(store, part);
 			next.Dressed = true;
@@ -578,6 +659,15 @@ namespace engine::scene {
 				}
 				const std::string_view switches =
 					keywords.IsValid() ? std::string_view(keywords.Text()) : std::string_view{};
+				std::string unknown;
+				std::string stack = ShaderKeywordSet(baseText.Code, switches, &unknown);
+				if (!unknown.empty()) stack = switches;
+				// One layer as part of a stack's identity. A written-in opacity is text.
+				const auto describe = [&stack](const LayerSource &layer, bool constantOpacity) {
+					stack += "\n" + layer.Module + "\n" + layer.Mask + "\n" +
+							 std::to_string(int(layer.Blend)) + " " + std::to_string(int(layer.Channels));
+					if (constantOpacity) stack += " " + Float(layer.Opacity);
+				};
 				// The prefix bakes over the base; the live stack reads the bake.
 				core::Name bakeShader;
 				if (baking) {
@@ -597,11 +687,15 @@ namespace engine::scene {
 					if (!bake.Error.empty())
 						bake.Source = "#error " + bake.Error +
 									  "\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n";
-					bakeShader = core::Name("bake/" + TextKey(bake.Source));
-					auto &entry = held->Surfaces[bakeShader.Id()];
-					++entry.Uses;
-					entry.Source = std::move(bake.Source);
-					entry.Reporter = baked.front().Entity;
+					for (const LayerSource &layer : prefix)
+						describe(layer, true);
+					bakeShader = file(
+						"bake/",
+						std::string(base.Text()) + "\n" + stack,
+						std::move(bake.Source),
+						baked.front().Entity
+					);
+					stack += "\nlive";
 				}
 				const std::string bakedBase = baking ? BakedBase(baseText.Code) : std::string();
 				LayeredSurface composed = ComposeLayers(
@@ -613,19 +707,27 @@ namespace engine::scene {
 									  "\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n";
 					composed.Opacities.clear();
 				}
-				const core::Name shader(
-					"layers/" + std::string(base.Text()) + "/" + TextKey(composed.Source)
+				for (size_t index = 0; index < sources.size(); ++index)
+					describe(
+						sources[index], index < composed.Opacities.size() && composed.Opacities[index].empty()
+					);
+				const core::Name shader = file(
+					LayeredPrefix(base),
+					stack,
+					std::move(composed.Source),
+					baseText.Found || rows.empty() ? baseText.Source : rows.front().Entity
 				);
-				auto &surface = held->Surfaces[shader.Id()];
-				++surface.Uses;
-				surface.Source = std::move(composed.Source);
-				surface.Reporter = baseText.Found || rows.empty() ? baseText.Source : rows.front().Entity;
 				if (state.Shader.IsValid()) release(state.Shader);
 				if (state.BakeShader.IsValid()) release(state.BakeShader);
-				state = {signature, shader, std::move(composed.Opacities), {}, {}, 0, 0};
+				state = {
+					.Signature = signature, .Shader = shader, .Opacities = std::move(composed.Opacities)
+				};
 				state.BakeShader = bakeShader;
 				state.BakeOutput = baking ? core::Name("bake/" + std::to_string(id)) : core::Name{};
 			}
+			state.Base = base;
+			state.Keywords = keywords;
+			state.Stacked = !layerless || baking;
 			if (layerless) plain.emplace(signature, state.Shader);
 			next.Shader = state.Shader;
 			if (state.BakeShader.IsValid()) {

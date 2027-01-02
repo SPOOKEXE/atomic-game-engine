@@ -22,17 +22,21 @@
 
 #include <engine/bake/RobloxModel.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.bake.robloxmodel")
@@ -1122,6 +1126,7 @@ TEST_CASE("the value types an rbxmx spells differently come back the same", "[ba
 		R"xml(<NumberRange name="Lifetime">1 1.5 </NumberRange>)xml"
 		R"xml(<Vector2 name="SpreadAngle"><X>5</X><Y>6</Y></Vector2>)xml"
 		R"xml(<Color3 name="Color3"><R>0.5</R><G>0.25</G><B>0</B></Color3>)xml"
+		R"xml(<Color3uint8 name="Color">4282810623</Color3uint8>)xml"
 		R"xml(<int64 name="SourceAssetId">-1</int64>)xml"
 		R"xml(<double name="Weight">2.5</double>)xml"
 		R"xml(<Content name="Texture"><url>rbxassetid://1</url></Content>)xml"
@@ -1173,6 +1178,21 @@ TEST_CASE("the value types an rbxmx spells differently come back the same", "[ba
 	CHECK(texture->As<std::string>() == "rbxassetid://1");
 	CHECK(Find(part, "LinkedSource")->As<std::string>().empty());
 	CHECK(Find(part, "Tags")->As<std::string>() == "hi");
+
+	// Its numbers are sRGB, as the bytes of a `Color3uint8` are.
+	const RobloxValue *tint = Find(part, "Color3");
+	REQUIRE(tint != nullptr);
+	CHECK(tint->As<engine::core::Color3>().R == Approx(0.21404f).epsilon(0.001));
+	CHECK(tint->As<engine::core::Color3>().G == Approx(0.05088f).epsilon(0.001));
+	CHECK(tint->As<engine::core::Color3>().B == 0.0f);
+	// 0xFF4680FF, opaque and then the three bytes below.
+	const auto bytes = Find(part, "Color")->As<engine::core::Color3>();
+	CHECK(bytes == engine::core::Color3::FromRGB(70, 128, 255));
+	const auto floats = engine::bake::RobloxColour(70.0f / 255.0f, 128.0f / 255.0f, 1.0f);
+	CHECK(floats.R == Approx(bytes.R));
+	CHECK(floats.G == Approx(bytes.G));
+	CHECK(floats.B == Approx(bytes.B));
+	CHECK(engine::bake::RobloxColour(2.0f, 0.0f, 0.0f).R > 2.0f);
 }
 
 TEST_CASE("a shared string is resolved out of the table that follows it", "[bake][rbxmx]") {
@@ -1285,6 +1305,7 @@ TEST_CASE("the complete roblox reader analyzes assets scripts and lost propertie
 				<Item class="LocalScript" referent="RBX1">
 					<Properties>
 						<string name="Name">Driver</string>
+						<token name="RunContext">2</token>
 						<ProtectedString name="Source"><![CDATA[
 							local texture = "https://www.roblox.com/asset/?id=67890"
 						]]></ProtectedString>
@@ -1314,6 +1335,9 @@ TEST_CASE("the complete roblox reader analyzes assets scripts and lost propertie
 	const auto *material = Find(model.Roots[0], "Material");
 	REQUIRE(material != nullptr);
 	CHECK(material->As<std::string>() == "Plastic");
+	const auto *context = Find(model.Roots[0].Children.at(0), "RunContext");
+	REQUIRE(context != nullptr);
+	CHECK(context->As<std::string>() == "Client");
 	REQUIRE(model.LostProperties.size() == 1);
 	CHECK(model.LostProperties[0].PropertyName == "TopSurface");
 	CHECK(model.LostProperties[0].RobloxType == "EnumValue");
@@ -1379,6 +1403,113 @@ TEST_CASE("the complete roblox reader sniffs binary and leaves output alone on f
 	REQUIRE(sentinel.Notes.size() == 1);
 	CHECK(sentinel.Notes[0] == "unchanged");
 	CHECK_FALSE(failure.empty());
+}
+
+TEST_CASE("the complete roblox reader reports progress and stops when asked", "[bake][rbxl]") {
+	const Blob binary = Fixture();
+	const std::string_view xml = R"xml(<roblox version="4"><Item class="Folder"><Properties>
+		<string name="Name">Only</string></Properties></Item></roblox>)xml";
+	for (const auto bytes : {Bytes(binary.Bytes), Bytes(xml)}) {
+		const std::thread::id caller = std::this_thread::get_id();
+		std::vector<float> heard;
+		RobloxModel model;
+		std::string failure;
+		REQUIRE(ReadRobloxFile(bytes, model, failure, [&](float fraction) {
+			CHECK(std::this_thread::get_id() == caller);
+			heard.push_back(fraction);
+			return true;
+		}));
+		REQUIRE(heard.size() >= 2);
+		CHECK(heard.front() == 0.0f);
+		CHECK(heard.back() == 1.0f);
+		CHECK(std::is_sorted(heard.begin(), heard.end()));
+
+		// Stopped at each report in turn, the last one included.
+		for (size_t stop = 0; stop < 2; stop++) {
+			RobloxModel sentinel;
+			sentinel.Notes.push_back("unchanged");
+			size_t calls = 0;
+			CHECK_FALSE(ReadRobloxFile(bytes, sentinel, failure, [&](float fraction) {
+				calls++;
+				return stop == 0 ? false : fraction < 1.0f;
+			}));
+			CHECK(failure == engine::bake::ROBLOX_READ_STOPPED);
+			CHECK((stop == 1 || calls == 1));
+			CHECK(sentinel.Roots.empty());
+			CHECK(sentinel.Notes == std::vector<std::string>{"unchanged"});
+		}
+	}
+}
+
+TEST_CASE("a roblox place reads the same inside a background task as without workers", "[bake][rbxl]") {
+	// More instances than one bundle holds, half of them two levels down, so the
+	// read uses the pool in both its halves.
+	constexpr int32_t PARTS = 4'000;
+	std::vector<int32_t> children;
+	std::vector<int32_t> parents;
+	Blob names = Property(0, "Name", 0x01);
+	Blob anchored = Property(0, "Anchored", 0x02);
+	Blob unknown = Property(0, "Archivable", 0x02);
+	for (int32_t part = 0; part < PARTS; part++) {
+		children.push_back(part);
+		parents.push_back(part < 40 ? -1 : part % 40);
+		names.Text("Part number " + std::to_string(part));
+		anchored.U8(part % 2 == 0);
+		unknown.U8(1);
+	}
+	Blob file;
+	Header(file, 1, PARTS);
+	Chunk(file, "INST", Instances(0, "Part", children));
+	Chunk(file, "PROP", names);
+	Chunk(file, "PROP", anchored);
+	Chunk(file, "PROP", unknown);
+	Blob tree;
+	tree.U8(0);
+	tree.I32(PARTS);
+	tree.Referents(children);
+	tree.Referents(parents);
+	Chunk(file, "PRNT", tree);
+	Chunk(file, END_TAG, {});
+
+	const auto listing = [&](std::string &failure) {
+		RobloxModel model;
+		std::string text;
+		if (!ReadRobloxFile(Bytes(file.Bytes), model, failure, [](float) { return true; })) return text;
+		const auto walk = [&](const auto &self, const RobloxInstance &instance) -> void {
+			text += instance.Name + "(";
+			for (const auto &property : instance.Properties) {
+				text += property.Name + (property.Value.As<bool>() ? "=1 " : "=0 ");
+			}
+			for (const RobloxInstance &child : instance.Children) {
+				self(self, child);
+			}
+			text += ")";
+		};
+		for (const RobloxInstance &root : model.Roots) {
+			walk(walk, root);
+		}
+		return text;
+	};
+
+	std::string failure;
+	const std::string alone = listing(failure);
+	REQUIRE(failure.empty());
+	CHECK(Mentions(alone, "Part number 3999(Anchored=0 Archivable=1 )"));
+
+	struct Pool {
+		Pool() {
+			engine::parallel::Jobs::Start(3);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	} pool;
+	std::string taskFailure;
+	engine::parallel::TaskScope scope("bake.test", engine::parallel::TaskLane::Background);
+	const auto read = scope.Start("read", [&] { return listing(taskFailure); });
+	scope.Join();
+	CHECK(taskFailure.empty());
+	CHECK(read.Value() == alone);
 }
 
 TEST_CASE(

@@ -1,3 +1,8 @@
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/inputactions/World.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -134,6 +139,49 @@ TEST_CASE("export preflight counts worlds and protects destinations", "[studio][
 			studio::PreflightExport(singleWorld, universe, content, nullptr, remoteWorld);
 		CHECK(remotePreflight.LocalWorlds == 0);
 		CHECK(remotePreflight.RemoteWorlds == 1);
+	}
+
+	SECTION("an input action map the game would ignore stops the export, by name") {
+		engine::scene::RegisterSceneClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::world::Universe universe;
+		engine::world::WorldSettings local;
+		local.Name = engine::core::Name("Local");
+		const auto world = universe.Create(local);
+		REQUIRE(world.IsValid());
+		engine::ecs::Entity map = engine::ecs::NULL_ENTITY;
+		const auto write = [&](std::string source) {
+			REQUIRE(universe.Enter(world, [&](engine::ecs::Store &store) {
+				if (map == engine::ecs::NULL_ENTITY) {
+					engine::scene::InstallServices(store);
+					map = store.CreateInstance(
+						engine::ecs::Classes::Find(engine::core::Name(engine::inputactions::MAP_CLASS)),
+						"Controls"
+					);
+					REQUIRE(store.SetParent(map, store.FindFirstRoot("ReplicatedStorage")));
+				}
+				REQUIRE(store.SetProperty(map, engine::core::Name("Value"), &source, sizeof(source)));
+			}) == engine::world::WorldStatus::Ok);
+		};
+		studio::ContentSources content;
+		studio::ExportRequest request;
+		request.Product = engine::game::ExportProduct::WorldFile;
+		request.Destination = "input-map-preflight.aworld";
+		const auto check = [&] {
+			return studio::PreflightExport(request, universe, content, nullptr, world);
+		};
+
+		write(R"({"version":1,"actions":[{"name":"Horn","bindings":["keyboard/h"]}]})");
+		CHECK(check().Validation.Passed());
+
+		write(R"({"version":1,"actions":[{"name":"Horn","bindings":["keyboard/nothing"]}]})");
+		const auto refused = check();
+		CHECK_FALSE(refused.Validation.Passed());
+		REQUIRE(Has(refused.Validation, "export.input-map"));
+		const auto &finding = refused.Validation.Findings.front();
+		INFO(finding.Path << " / " << finding.Explanation);
+		CHECK(finding.Path.starts_with("Local/Controls: "));
+		CHECK_FALSE(finding.Explanation.empty());
 	}
 
 	SECTION("preflight protects document sidecar and recovery destinations") {

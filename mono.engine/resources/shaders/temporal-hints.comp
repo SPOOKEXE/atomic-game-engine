@@ -1,0 +1,202 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// What the temporal upscaler needs to know about each drawn pixel before it
+// looks at the history: which way the nearest surface around it moved, whether
+// something stood in front of it last frame, and how much of it is translucent.
+// Also stores what the next frame asks the same questions of.
+
+#include "projection.glsl"
+#include "temporal-common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D sourceImage;
+layout(set = 0, binding = 1) uniform sampler2D opaqueImage;
+layout(set = 0, binding = 2) uniform sampler2D depthImage;
+layout(set = 0, binding = 3) uniform sampler2D velocityImage;
+layout(set = 0, binding = 4) uniform sampler2D previousSurface;
+layout(set = 0, binding = 5) uniform sampler2D markImage;
+layout(set = 0, binding = 6) uniform sampler2D glassImage;
+// What this pass said of the frame before.
+layout(set = 0, binding = 7) uniform sampler2D previousHints;
+// xy the motion, z 1 where the history belongs to something else, w what has no motion
+// of its own: to 1 how translucent the pixel is, and to 2 how much of it is marked. Under
+// nought it is bare, and what `Passed` remembers of it is for this pass alone.
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
+// x the distance from the eye, y how far the surface around moved by itself, in
+// drawn pixels, z the nearest depth around, w how far that surface moved in one of the
+// frames before, fading while it stands.
+layout(set = 1, binding = 1, rgba32f) uniform writeonly image2D surfaceImage;
+layout(set = 2, binding = 0) uniform Hints {
+	// This frame's clip space to the last one's, neither jittered.
+	mat4 Reprojection;
+	// Dot with a clip position over its w gives one over that w.
+	vec4 Distance;
+	// xy the drawn size, zw its reciprocal.
+	vec4 Size;
+	// xy the jitter in drawn pixels, z 1 with a history, w 1 with an opaque image.
+	vec4 Jitter;
+	// x 1 with a mark image. y plus z times a depth of the last frame is that depth now. w 1
+	// with an image of what rays found at the glass.
+	vec4 Marked;
+	// xy the last frame's jitter in drawn pixels.
+	vec4 Previous;
+} hints;
+
+// How much nearer something must have been last frame, as a part of the
+// distance, to have hidden this surface. Under it lie rounding and slopes.
+const float HIDDEN = 0.04;
+
+// A pixel at the edge of a moving thing follows it and takes some of its colour.
+// Once the thing has gone by, the pixel moves differently from the frame before by
+// this many drawn pixels, and that colour goes too.
+const float LEFT_BEHIND = 0.15;
+
+// How much of a motion is remembered from one frame to the next. A picture drawn more
+// often than its world steps shows a moving thing standing still in between, and it
+// must be known as a moving one when it goes on.
+const float REMEMBERED = 0.8;
+
+// How far a point that stands still went on the screen since the last frame, right
+// and down, as a part of the image.
+vec2 CameraMotion(vec2 ndc, float depth) {
+	vec4 was = hints.Reprojection * vec4(ndc, depth, 1.0);
+	return was.w > 0.0 ? (ndc - was.xy / was.w) * vec2(0.5, -0.5) : vec2(1.0);
+}
+
+float DistanceAt(vec2 ndc, float depth) {
+	return 1.0 / max(dot(hints.Distance, vec4(ndc, depth, 1.0)), 1e-9);
+}
+
+// How translucent a drawn pixel is, to 1, and to 2 how much of it is marked.
+float Translucent(ivec2 pixel) {
+	float translucent = 0.0;
+	if (hints.Jitter.w > 0.5) {
+		vec3 all = Compress(texelFetch(sourceImage, pixel, 0).rgb);
+		vec4 behind = texelFetch(opaqueImage, pixel, 0);
+		// Traced glass is as solid a picture as what it covers, so only smoke before it counts.
+		if (hints.Marked.w > 0.5) {
+			vec4 glass = texelFetch(glassImage, pixel, 0);
+			if (glass.a > 0.0) behind = glass;
+		}
+		vec3 solid = Compress(behind.rgb);
+		vec3 change = abs(all - solid);
+		translucent = smoothstep(0.01, 0.2, max(change.r, max(change.g, change.b)));
+	}
+	// What moves with no motion to follow says so itself.
+	if (hints.Marked.x > 0.5) translucent = max(translucent, 2.0 * clamp(texelFetch(markImage, pixel, 0).r, 0.0, 1.0));
+	return translucent;
+}
+
+// Under this much translucency a pixel is bare.
+const float BARE = 0.05;
+
+// What has no motion, such as a spark, may be gone from a pixel whose history still holds it.
+// The jitter alone takes an edge over a pixel too, and then a sample beyond the one that saw the
+// thing still sees it. Until that one does not either, a bare pixel beside the thing remembers
+// it, as a value under nought. `translucent` becomes what to store, and the result is how much of
+// the pixel left or came since the last frame. `before` is where in the last frame's pixels this
+// one was.
+float Passed(ivec2 pixel, vec2 before, inout float translucent) {
+	ivec2 last = ivec2(hints.Size.xy) - 1, corner = ivec2(floor(before));
+	float now = min(translucent, 1.0), was[4], most = 0.0;
+	for (int tap = 0; tap < 4; ++tap) {
+		ivec2 at = clamp(corner + ivec2(tap & 1, tap >> 1), ivec2(0), last);
+		was[tap] = clamp(texelFetch(previousHints, at, 0).w, 0.0, 1.0);
+		most = max(most, was[tap]);
+	}
+	ivec2 same = clamp(ivec2(round(before)), ivec2(0), last);
+	float kept = max(-texelFetch(previousHints, same, 0).w, 0.0);
+	float came = max(now - max(most, kept), 0.0);
+	if (max(most, kept) < now + 0.02) return came;
+	float around[9], beside = 0.0;
+	for (int tap = 0; tap < 9; ++tap) {
+		ivec2 to = ivec2(tap % 3, tap / 3) - 1;
+		around[tap] = tap == 4 ? now : min(Translucent(clamp(pixel + to, ivec2(0), last)), 1.0);
+		beside = max(beside, around[tap]);
+	}
+	float left = kept - beside;
+	for (int tap = 0; tap < 4; ++tap) {
+		// From this sample to where that one was, and the three samples beyond.
+		vec2 away = vec2(corner + ivec2(tap & 1, tap >> 1)) - before;
+		ivec2 to = ivec2(greaterThanEqual(away, vec2(0.0))) * 2 - 1;
+		float beyond = max(now, max(around[4 + to.x], max(around[4 + 3 * to.y], around[4 + to.x + 3 * to.y])));
+		left = max(left, was[tap] - beyond);
+	}
+	float remembered = min(max(most, kept), beside);
+	if (translucent < BARE && remembered > translucent) translucent = -remembered;
+	return max(came, left);
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 last = ivec2(hints.Size.xy) - 1;
+	if (any(greaterThan(pixel, last))) return;
+
+	float own = texelFetch(depthImage, pixel, 0).r;
+	float nearest = own;
+	ivec2 from = pixel;
+	for (int y = -1; y <= 1; ++y)
+		for (int x = -1; x <= 1; ++x) {
+			ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
+			float depth = texelFetch(depthImage, at, 0).r;
+			if (Nearer(depth, nearest)) {
+				nearest = depth;
+				from = at;
+			}
+		}
+	vec2 velocity = texelFetch(velocityImage, from, 0).rg;
+
+	vec2 uv = (vec2(pixel) + 0.5 - hints.Jitter.xy) * hints.Size.zw;
+	vec2 ndc = ClipCoordinates(uv);
+	float distance = DistanceAt(ndc, own);
+	// The nearest surface around, because its motion fetches the history.
+	vec2 around = ClipCoordinates((vec2(from) + 0.5 - hints.Jitter.xy) * hints.Size.zw);
+	vec4 was = hints.Reprojection * vec4(around, nearest, 1.0);
+	vec2 camera = CameraMotion(around, nearest);
+	float itself = was.w > 0.0 ? length((velocity - camera) * hints.Size.xy) : 0.0;
+	float moves = itself;
+
+	float hidden = 0.0;
+	vec2 before = vec2(pixel);
+	if (hints.Jitter.z > 0.5) {
+		float expected = was.w * DistanceAt(around, nearest);
+		// Where the last frame drew it, jitter included: half a pixel off is the pixel
+		// beside it, and what that one says about an edge is not true here.
+		before = (uv - velocity) * hints.Size.xy + hints.Previous.xy - 0.5;
+		ivec2 corner = ivec2(floor(before));
+		// The farthest of the four: a history pixel that saw this surface at all
+		// is worth keeping, and the colour clip trims the rest.
+		float farthest = 0.0;
+		for (int tap = 0; tap < 4; ++tap) {
+			ivec2 at = clamp(corner + ivec2(tap & 1, tap >> 1), ivec2(0), last);
+			farthest = max(farthest, texelFetch(previousSurface, at, 0).r);
+		}
+		hidden = smoothstep(HIDDEN, 2.0 * HIDDEN, 1.0 - farthest / max(expected, 1e-6));
+		ivec2 same = clamp(ivec2(round(before)), ivec2(0), last);
+		vec4 there = texelFetch(previousSurface, same, 0);
+		there.b = hints.Marked.y + hints.Marked.z * there.b;
+		float moved = there.g;
+		float left = abs(moved - itself) / (1.0 + 0.5 * max(moved, itself));
+		// The same for a still thing the camera moves past: what was nearest here
+		// slides over what is behind it now.
+		if (Nearer(there.b, nearest))
+			left = max(left, length((CameraMotion(around, there.b) - camera) * hints.Size.xy));
+		// What stood nearer and moved lately has gone from here, though it did not move in
+		// the frame before.
+		if (DistanceAt(around, there.b) < (1.0 - HIDDEN) * DistanceAt(around, nearest))
+			left = max(left, there.a);
+		else
+			moves = max(moves, REMEMBERED * there.a);
+		hidden = max(hidden, smoothstep(LEFT_BEHIND, 2.0 * LEFT_BEHIND, left));
+	}
+	imageStore(surfaceImage, pixel, vec4(distance, itself, nearest, moves));
+
+	float translucent = Translucent(pixel);
+	if (hints.Jitter.z > 0.5) {
+		float passed = Passed(pixel, before, translucent);
+		hidden = max(hidden, passed);
+	}
+	imageStore(hintsImage, pixel, vec4(velocity, hidden, translucent));
+}

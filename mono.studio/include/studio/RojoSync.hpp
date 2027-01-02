@@ -27,7 +27,7 @@
 // | `X.json` | a `ModuleScript` returning that document as a table |
 // | `X.model.json` | the class, properties and children it describes |
 // | `X.meta.json` | properties patched onto whatever `X` built |
-// | `init.meta.json` in `D/` | the same, patched onto `D` |
+// | `init.meta.json` in `D/` | the same, patched onto `D`; its `className` is the class of a plain `D` |
 // | `X.project.json` | that project, built under the node that named it |
 // | `default.project.json` in `D/` | `D` **is** that project, and `D` is not also walked |
 // | `X.txt` | a `StringValue` holding the file |
@@ -93,21 +93,13 @@
 //
 // ## What this does not do
 //
-// **One row of Rojo's table is still reported rather than built, and it names a
-// dependency this repository does not vendor:**
+// **Only a folder without an `init` script takes a class from metadata**, read
+// before the instance is made. Every other `className` in a `.meta.json` is
+// ignored, as in Rojo: the file it sits beside already says the class.
 //
-// - **`.rbxmx`** is the same tree as XML, and **nothing here parses XML**.
-//   `mono.vendor` holds JSON and no XML library, so this is a vendor decision
-//   before it is a feature.
-//
-// It is named in the report by what Rojo says it is, so a gap reads as a gap
-// rather than as an unrecognised file, and `D00104` carries what closing it
-// would take. `.toml` closed at v0.13 and `.rbxm` at v0.15.
-//
-// **A `.meta.json` cannot change a class.** A class is the archetype an entity
-// was created in, and `Store` offers no way to move a live row between class
-// trees - so `init.meta.json`'s `className` is reported as a property the
-// instance does not have. Everything else in a patch is applied.
+// **`$properties`, `$attributes` and `$ignoreUnknownInstances` in a project file
+// are read past.** Nothing is ever deleted here, so the last one has nothing to
+// guard.
 //
 // **It builds, it does not watch.** A file watcher is a thread, a debounce and a
 // decision about what happens when a sync lands mid-tick - and the last of those
@@ -225,6 +217,12 @@ namespace studio {
 	// **Additive, and it says what it created.** Nothing is deleted: a sync that
 	// removed whatever it did not recognise would be a sync that ate an author's
 	// hand-placed scene the first time they ran it against a partial project.
+	//
+	// A script or folder that is already there under the same parent, name and
+	// class is updated in place, so a second sync, or a sync over an imported
+	// place, does not double it. A script that ran another program until then
+	// starts enabled unless its metadata says otherwise. Model, text and data
+	// files are built anew.
 	//
 	// @param project The parsed project.
 	// @param root    The directory the project file sits in. `$path` is relative

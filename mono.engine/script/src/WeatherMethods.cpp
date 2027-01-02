@@ -1,5 +1,7 @@
 #include "WeatherMethods.hpp"
 
+#include "ArgumentScratch.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -22,7 +24,7 @@ namespace engine::script {
 	namespace {
 		// The call's first argument, for a method named `method`.
 		core::Vector3 PositionArgument(ScriptCall &call, const char *method) {
-			ecs::AttributeValue position;
+			ecs::AttributeValue &position = ArgumentScratch();
 			call.ReadAttribute(0, position);
 			if (position.Type != ecs::PropertyType::Vector3 || !std::isfinite(position.Vector3.X) ||
 				!std::isfinite(position.Vector3.Y) || !std::isfinite(position.Vector3.Z))

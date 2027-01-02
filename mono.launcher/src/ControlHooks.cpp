@@ -107,7 +107,7 @@ namespace launcher {
 								 modes.push_back({
 									 {"id", mode.Id},
 									 {"program", mode.Program},
-									 {"available", ProgramPresent(ProgramPath(Stage, mode.Program))},
+									 {"available", ProgramPresent(Programs.Path(mode.Program))},
 								 });
 							 }
 							 json commandLine = json::array();
@@ -162,7 +162,7 @@ namespace launcher {
 							 }
 							 const std::string modeId = arguments["mode"].get<std::string>();
 							 const Mode *mode = FindMode(Catalogue, modeId);
-							 if (mode == nullptr || !ProgramPresent(ProgramPath(Stage, mode->Program))) {
+							 if (mode == nullptr || !ProgramPresent(Programs.Path(mode->Program))) {
 								 failure = "mode is unknown or its program is not staged";
 								 return json();
 							 }

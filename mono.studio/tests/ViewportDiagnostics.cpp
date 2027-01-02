@@ -17,13 +17,16 @@ TEST_CASE("a locked virtual camera holds its whole pose and lens", "[studio][vie
 		engine::core::Vector3{9.0f, 8.0f, 7.0f}, engine::core::CFrame::Angles(-0.3f, 1.1f, 0.0f).Rotation()
 	);
 
-	diagnostics.LockFrustum(locked, 1.2f, 1.5f);
+	engine::scene::Camera lens;
+	lens.FieldOfViewRadians = 1.2f;
+	diagnostics.LockFrustum(locked, lens, 1.5f);
 	CHECK(diagnostics.FrustumLocked);
 	// The inspection camera moves; the virtual camera and its marker do not.
 	CHECK(diagnostics.EffectiveFrustum(inspected).Position == locked.Position);
 	CHECK(diagnostics.EffectiveFrustum(inspected).LookVector() == locked.LookVector());
 	CHECK(diagnostics.EffectiveFrustum(inspected).UpVector() == locked.UpVector());
-	CHECK(diagnostics.FrozenFieldOfView == 1.2f);
+	REQUIRE(diagnostics.FrozenLens.has_value());
+	CHECK(diagnostics.FrozenLens->FieldOfViewRadians == 1.2f);
 	CHECK(diagnostics.FrozenAspectRatio == 1.5f);
 
 	diagnostics.FrustumLocked = false;

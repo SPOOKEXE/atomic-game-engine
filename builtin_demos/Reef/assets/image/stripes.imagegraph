@@ -1,0 +1,9 @@
+{"version":3,"precision":"wide","nodes":[
+{"id":"lines","kind":"image.phasor","inputs":[],"position":[0,0],"properties":{"width":512,"height":512,"scale":4,"frequency":3,"bandwidth":0.8,"impulses":8,"degrees":90,"turn":26,"turn_scale":3,"profile":"sine","seed":51,"seamless":true}},
+{"id":"voronoi1","kind":"image.voronoi","inputs":[],"position":[0,150],"properties":{"width":512,"height":512,"scale":12,"randomness":0.7,"feature":"f1","seed":52,"seamless":true}},
+{"id":"levels1","kind":"image.levels","inputs":["voronoi1"],"position":[220,0],"properties":{"input_minimum":0.42,"input_maximum":0.3,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"normal1","kind":"image.normal","inputs":["lines"],"position":[220,150],"properties":{"strength":4,"height":"red","flip_y":false,"seamless":true}},
+{"id":"relief","kind":"image.channels","inputs":["normal1","lines","levels1"],"position":[440,0],"properties":{"picks":["0.r","0.g","1.r","2.r"]}}
+],"outputs":[
+{"name":"relief","node":"relief","space":"linear","format":"rgba8"}
+],"parameters":[],"bindings":[]}

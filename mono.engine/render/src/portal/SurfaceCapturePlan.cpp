@@ -1,5 +1,6 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
@@ -32,12 +33,16 @@ namespace engine::render {
 		// One camera on the path from the view to the capture being planned.
 		struct PathLevel {
 			core::CFrame Frame;
+			// How far in front of it its picture starts: `scene::Viewer::Back`.
+			float Back = 0.0f;
 			glm::mat4 ViewProjection{1};
 			uint32_t Width = 0;
 			uint32_t Height = 0;
 			// Captures and mirror captures this camera may still nest.
 			uint32_t Depth = 0;
 			uint32_t MirrorDepth = 0;
+			// How far this camera's captures are scaled below their authored size.
+			float Ceiling = 1.0f;
 			// The slot the walk looks at next.
 			uint32_t NextSlot = 0;
 			// The mirror this camera reflects, which its own picture leaves out.
@@ -58,8 +63,8 @@ namespace engine::render {
 			pane.Normal = mirror.PaneNormal;
 			pane.First = mirror.PaneFirst;
 			pane.Second = mirror.PaneSecond;
-			pane.NearPlane = mirror.PaneNear;
-			pane.FarPlane = mirror.PaneFar;
+			pane.NearPlane = mirror.PaneNear + level.Back;
+			pane.FarPlane = mirror.PaneFar + level.Back;
 			pane.DoubleSided = mirror.DoubleSided;
 			const auto reflected = scene::ReflectCamera(pane, level.Frame, {});
 			if (!reflected.Renders) {
@@ -79,22 +84,32 @@ namespace engine::render {
 			);
 		}
 
+		uint32_t Scaled(uint32_t extent, float scale) {
+			if (scale >= 1.0f || extent == UINT32_MAX) return extent;
+			return std::max(1u, uint32_t(std::ceil(double(extent) * double(scale))));
+		}
+
 		// Sized to the pane's footprint on the image it appears in, with the
-		// authored size as the ceiling and the parent's image as the bound.
+		// authored size as the ceiling and the parent's image as the bound, all
+		// `scale` smaller than the level that shows it.
 		void SizeCapture(
 			const PathLevel &level,
 			const SurfaceView &mirror,
 			uint32_t held,
+			float scale,
 			uint32_t &width,
 			uint32_t &height
 		) {
-			const uint32_t authored = std::max(mirror.Width, mirror.Height);
-			const uint32_t extent = MirrorCaptureExtent(authored, ExtentOn(level, mirror), held);
-			width = mirror.Width;
-			height = mirror.Height;
+			const uint32_t fullWidth = Scaled(mirror.Width, level.Ceiling * scale);
+			const uint32_t fullHeight = Scaled(mirror.Height, level.Ceiling * scale);
+			const uint32_t authored = std::max(fullWidth, fullHeight);
+			const uint32_t extent =
+				MirrorCaptureExtent(authored, Scaled(ExtentOn(level, mirror), scale), held);
+			width = fullWidth;
+			height = fullHeight;
 			if (extent < authored) {
-				width = std::max(1u, uint32_t(uint64_t(mirror.Width) * extent / authored));
-				height = std::max(1u, uint32_t(uint64_t(mirror.Height) * extent / authored));
+				width = std::max(1u, uint32_t(uint64_t(fullWidth) * extent / authored));
+				height = std::max(1u, uint32_t(uint64_t(fullHeight) * extent / authored));
 			}
 			if (width > level.Width || height > level.Height) {
 				if (uint64_t(width) * level.Height > uint64_t(height) * level.Width) {
@@ -107,9 +122,10 @@ namespace engine::render {
 			}
 		}
 
-		// Empties the slots of `mirrors` whose root capture does not fit `limit`.
+		// Empties the slots of `mirrors` whose root capture is not among the largest
+		// `request.RootLimit`, or with `fill`, among the largest that fit the budget.
 		void LimitRoots(
-			const SurfaceCaptureRequest &request, const PathLevel &view, uint32_t limit, MirrorSlots &mirrors
+			const SurfaceCaptureRequest &request, const PathLevel &view, bool fill, MirrorSlots &mirrors
 		) {
 			static thread_local std::vector<std::pair<uint32_t, uint16_t>> ranked;
 			ranked.clear();
@@ -121,18 +137,35 @@ namespace engine::render {
 					}
 				}
 			}
-			if (ranked.size() <= limit) {
-				return;
-			}
-			std::nth_element(
-				ranked.begin(),
-				ranked.begin() + limit,
-				ranked.end(),
-				[](const auto &left, const auto &right) {
-					return left.first != right.first ? left.first > right.first : left.second < right.second;
+			const auto larger = [](const auto &left, const auto &right) {
+				return left.first != right.first ? left.first > right.first : left.second < right.second;
+			};
+			size_t kept = std::min(ranked.size(), size_t(request.RootLimit));
+			if (fill) {
+				std::sort(ranked.begin(), ranked.end(), larger);
+				uint64_t left = request.PixelBudget;
+				for (size_t index = 0; index < kept; ++index) {
+					const uint16_t slot = ranked[index].second;
+					uint32_t width = 0;
+					uint32_t height = 0;
+					SizeCapture(
+						view,
+						request.Mirrors[mirrors[slot]],
+						slot < request.Held.size() ? request.Held[slot] : 0,
+						request.Scale,
+						width,
+						height
+					);
+					const uint64_t pixels = uint64_t(width) * height;
+					if (pixels > left) kept = index;
+					left -= std::min(left, pixels);
 				}
-			);
-			for (size_t index = limit; index < ranked.size(); ++index) {
+			} else if (kept < ranked.size()) {
+				std::nth_element(
+					ranked.begin(), ranked.begin() + static_cast<ptrdiff_t>(kept), ranked.end(), larger
+				);
+			}
+			for (size_t index = kept; index < ranked.size(); ++index) {
 				mirrors[ranked[index].second] = NO_SURFACE_CAPTURE;
 			}
 		}
@@ -304,13 +337,22 @@ namespace engine::render {
 		if (count > packed.size()) {
 			return false;
 		}
+		ENGINE_DELTA("render.captures.slots.bound");
 		Slots.reserve(count);
 		for (uint32_t slot = 0; slot < count; ++slot) {
 			if (packed[slot] >= instances.size()) {
 				Clear();
 				return false;
 			}
-			Add(graph::BoundsOf(instances[packed[slot]]));
+			const scene::DrawInstance &row = instances[packed[slot]];
+			core::AABB box = graph::BoundsOf(row);
+			if (row.SkinCount != 0) {
+				// As `graph::MaySee` has it.
+				const float reach = 2.0f * row.HalfExtent.Magnitude();
+				const core::Vector3 room{reach, reach, reach};
+				box = box.Union({row.Frame.Position - room, row.Frame.Position + room});
+			}
+			Add(box, graph::ShowsWhenSmall(row));
 		}
 		return true;
 	}
@@ -318,31 +360,71 @@ namespace engine::render {
 	void CaptureSlotBounds::Clear() {
 		Slots.clear();
 		Blocks.clear();
+		ShowsSmall.clear();
+		Widest.clear();
 	}
 
-	void CaptureSlotBounds::Add(const core::AABB &box) {
+	void CaptureSlotBounds::Add(const core::AABB &box, bool showsSmall) {
+		const float wide =
+			showsSmall ? std::numeric_limits<float>::infinity() : (box.Maximum - box.Minimum).Magnitude();
+		ShowsSmall.push_back(showsSmall);
 		if (Slots.size() % BLOCK == 0) {
 			Blocks.push_back(box);
+			Widest.push_back(wide);
 		} else {
 			Blocks.back() = Blocks.back().Union(box);
+			Widest.back() = std::max(Widest.back(), wide);
 		}
 		Slots.push_back(box);
 	}
 
-	uint32_t CullCaptureSlots(
-		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
+	CaptureSight CaptureSight::Of(const glm::mat4 &viewProjection, uint32_t width, uint32_t height) {
+		// The height at which a unit up covers as many pixels as the longer of a unit across and
+		// a unit up do here.
+		const glm::mat4 rows = glm::transpose(viewProjection);
+		const float across = glm::length(glm::vec3(rows[0])), up = glm::length(glm::vec3(rows[1]));
+		const float pixels = up > 0.0f ? std::max(float(height), float(width) * across / up) : 0.0f;
+		return {
+			graph::Frustum::FromViewProjection(viewProjection),
+			graph::SmallestSeen::Of(viewProjection, pixels, graph::SMALLEST_PIXELS)
+		};
+	}
+
+	bool CaptureSight::Sees(const scene::DrawInstance &row) const {
+		const core::AABB box = graph::BoundsOf(row);
+		if (!graph::MaySee(Frustum, row, box)) return false;
+		return Smallest.Width <= 0.0f || !Smallest.LeavesOut(box) || graph::ShowsWhenSmall(row);
+	}
+
+	void KeepSeen(
+		std::span<const scene::DrawInstance> instances,
+		const CaptureSight &sight,
+		std::vector<CaptureBlendSlot> &order
 	) {
+		std::erase_if(order, [&](const CaptureBlendSlot &slot) {
+			return !sight.Sees(instances[slot.Source]);
+		});
+	}
+
+	uint32_t
+	CullCaptureSlots(const CaptureSlotBounds &bounds, const CaptureSight &sight, std::vector<uint8_t> &mask) {
+		const graph::Frustum &frustum = sight.Frustum;
+		const graph::SmallestSeen &smallest = sight.Smallest;
+		const bool sized = smallest.Width > 0.0f;
 		const size_t count = bounds.Slots.size();
 		mask.assign(count, 0u);
 		uint32_t seen = 0;
 		for (size_t block = 0; block < bounds.Blocks.size(); ++block) {
-			if (!frustum.Intersects(bounds.Blocks[block])) {
+			if (!frustum.Intersects(bounds.Blocks[block]) ||
+				(sized && smallest.LeavesOutAll(bounds.Blocks[block], bounds.Widest[block]))) {
 				continue;
 			}
 			const size_t first = block * CaptureSlotBounds::BLOCK;
 			const size_t last = std::min(first + CaptureSlotBounds::BLOCK, count);
 			for (size_t slot = first; slot < last; ++slot) {
-				if (frustum.Intersects(bounds.Slots[slot])) {
+				const core::AABB &box = bounds.Slots[slot];
+				const bool small = sized && bounds.ShowsSmall[slot] == 0 && smallest.LeavesOut(box);
+				if (!small && frustum.Intersects(box)) {
 					mask[slot] = 1u;
 					++seen;
 				}
@@ -362,6 +444,8 @@ namespace engine::render {
 		signature = scene::MixSignature(signature, request.Depth);
 		signature = scene::MixSignature(signature, request.MirrorDepth);
 		signature = scene::MixSignature(signature, request.RootLimit);
+		signature = MixCaptureFloat(signature, request.Scale);
+		signature = scene::MixSignature(signature, request.PixelGoal);
 		signature = scene::MixSignature(signature, request.Held.size());
 		for (const uint32_t held : request.Held) {
 			signature = scene::MixSignature(signature, held);
@@ -397,6 +481,7 @@ namespace engine::render {
 		if (uint64_t(first) + count > packed.size()) {
 			return false;
 		}
+		ENGINE_DELTA("render.captures.blended.order");
 		for (uint32_t offset = 0; offset < count; ++offset) {
 			const uint32_t slot = first + offset;
 			const uint32_t source = packed[slot];
@@ -423,8 +508,10 @@ namespace engine::render {
 		return true;
 	}
 
-	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan) {
-		ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Portals);
+	// One walk of the visible mirrors, refused as soon as it passes a budget. With
+	// `fill` it starts from the largest roots the budget holds and leaves out the rest.
+	static SurfaceCaptureStatus
+	PlanWalk(const SurfaceCaptureRequest &request, bool fill, SurfaceCapturePlan &plan) {
 		const auto refuse = [&plan](SurfaceCaptureStatus status) {
 			plan.Entries.clear();
 			plan.Postorder.clear();
@@ -434,8 +521,8 @@ namespace engine::render {
 		};
 		refuse(SurfaceCaptureStatus::Ok);
 		if (request.Width == 0 || request.Height == 0 || request.Depth > MAX_CAPTURE_DEPTH ||
-			request.MirrorDepth > MAX_CAPTURE_DEPTH || !Finite(request.Projection) ||
-			!Finite(request.Frame.ToMatrix())) {
+			request.MirrorDepth > MAX_CAPTURE_DEPTH || !(request.Scale > 0.0f && request.Scale <= 1.0f) ||
+			!Finite(request.Projection) || !Finite(request.Frame.ToMatrix())) {
 			return SurfaceCaptureStatus::Invalid;
 		}
 		MirrorSlots mirrors;
@@ -451,8 +538,12 @@ namespace engine::render {
 
 		std::array<PathLevel, MAX_CAPTURE_DEPTH> path;
 		size_t levels = 0;
+		const scene::Viewer viewer = scene::ViewerOf(request.Frame, request.Projection);
+		core::CFrame eye = request.Frame;
+		eye.Position = viewer.Position;
 		path[levels++] = {
-			.Frame = request.Frame,
+			.Frame = eye,
+			.Back = viewer.Back,
 			.ViewProjection = request.Projection * glm::inverse(request.Frame.ToMatrix()),
 			.Width = request.Width,
 			.Height = request.Height,
@@ -461,8 +552,8 @@ namespace engine::render {
 		};
 		// The slots the view's own walk may capture; nested captures see every mirror.
 		MirrorSlots roots = mirrors;
-		if (request.RootLimit < request.Mirrors.size()) {
-			LimitRoots(request, path[0], request.RootLimit, roots);
+		if (fill || request.RootLimit < request.Mirrors.size()) {
+			LimitRoots(request, path[0], fill, roots);
 		}
 
 		while (levels > 0) {
@@ -501,6 +592,7 @@ namespace engine::render {
 				level,
 				mirror,
 				root && size_t(slot) < request.Held.size() ? request.Held[slot] : 0,
+				request.Scale,
 				width,
 				height
 			);
@@ -515,7 +607,6 @@ namespace engine::render {
 			const auto index = uint16_t(plan.Entries.size());
 			const int16_t rootSlot = root ? slot : plan.Entries[level.Capture].RootSlot;
 			SurfaceCaptureEntry &entry = plan.Entries.emplace_back();
-			entry.Children.fill(NO_SURFACE_CAPTURE);
 			entry.Frame = reflected->Frame;
 			entry.Matrices = matrices;
 			entry.Width = width;
@@ -529,7 +620,7 @@ namespace engine::render {
 			if (root) {
 				plan.Roots[slot] = index;
 			} else {
-				plan.Entries[level.Capture].Children[slot] = index;
+				entry.Sibling = std::exchange(plan.Entries[level.Capture].Child, index);
 			}
 			if (level.Depth == 1) {
 				plan.Postorder.push_back(index);
@@ -537,15 +628,43 @@ namespace engine::render {
 			}
 			path[levels++] = {
 				.Frame = entry.Frame,
+				.Back = level.Back,
 				.ViewProjection = entry.Matrices.Projection * glm::inverse(entry.Frame.ToMatrix()),
 				.Width = width,
 				.Height = height,
 				.Depth = level.Depth - 1,
 				.MirrorDepth = level.MirrorDepth - 1,
+				.Ceiling = level.Ceiling * request.Scale,
 				.Arrival = slot,
 				.Capture = index,
 			};
 		}
+		return SurfaceCaptureStatus::Ok;
+	}
+
+	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan) {
+		ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Portals);
+		ENGINE_DELTA("render.captures.plan");
+		SurfaceCaptureRequest fitted = request;
+		if (request.PixelGoal != 0) {
+			fitted.PixelBudget = std::min(request.PixelBudget, request.PixelGoal);
+			// The levels a walk can reach, so each step down leaves one out.
+			fitted.MirrorDepth = std::min(request.MirrorDepth, request.Depth);
+		}
+		SurfaceCaptureStatus status = PlanWalk(fitted, false, plan);
+		const float leastScale = request.Scale * 0.125f;
+		bool fill = false;
+		while (request.PixelGoal != 0 && status == SurfaceCaptureStatus::BudgetExceeded && !fill) {
+			if (fitted.MirrorDepth > 1)
+				--fitted.MirrorDepth;
+			else if (fitted.Scale > leastScale)
+				fitted.Scale *= 0.5f;
+			else
+				fill = true;
+			status = PlanWalk(fitted, fill, plan);
+			if (fill && plan.Entries.empty()) status = SurfaceCaptureStatus::BudgetExceeded;
+		}
+		if (status != SurfaceCaptureStatus::Ok) return status;
 		core::FrameGraph::Count(
 			"surface captures", core::ProfileCategory::Portals, static_cast<double>(plan.Entries.size())
 		);

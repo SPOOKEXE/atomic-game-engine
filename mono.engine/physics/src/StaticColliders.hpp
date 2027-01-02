@@ -13,6 +13,8 @@
 // built; the grid's old entry for such a slot is skipped. Once the tree or
 // the skipped entries grow to half the grid, the grid is built again from the
 // records, which costs what the edits since the last time have already earned.
+// So it is when one sync moves an eighth of it, a crater in voxel ground: one
+// build is cheaper than that many inserts.
 //
 // @tier L8 · shared
 
@@ -24,7 +26,7 @@
 #include <cstddef>
 
 namespace engine::scene {
-	struct CollisionShapes;
+	class ColliderShapes;
 }
 
 namespace engine::physics {
@@ -51,13 +53,13 @@ namespace engine::physics {
 	//
 	// @param expected How many there should be, counted from the archetypes. A
 	//                 difference after the edits gathers them all again.
-	// @param baked    The shape table, or null.
+	// @param baked    What geometry each collider has.
 	void SyncStaticColliders(
 		ecs::Store &store,
 		const PhysicsScope &scope,
 		const ColliderAdmission &admitted,
 		size_t expected,
-		const scene::CollisionShapes *baked
+		const scene::ColliderShapes &baked
 	);
 
 	// Takes what changed under the ViewportFrame roots since their last step, in

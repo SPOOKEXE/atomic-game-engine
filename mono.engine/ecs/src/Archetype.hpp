@@ -24,6 +24,7 @@
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -32,6 +33,9 @@ namespace engine::ecs {
 	// The rows of every entity sharing one component set.
 	class Archetype {
 	  public:
+		// The place of a column that a table does not have.
+		static constexpr uint16_t NO_COLUMN = 0xFFFF;
+
 		// Creates an empty table for one component set.
 		//
 		// @param set The interned set this table holds, which outlives it.
@@ -61,6 +65,15 @@ namespace engine::ecs {
 		// @return The row count.
 		size_t Rows() const {
 			return Ids.size();
+		}
+
+		// Where a component's column stands, which is also the place of its bit in
+		// `DirtyBits`. Looked up by the component's index.
+		//
+		// @param id The component to find.
+		// @return The place, or `NO_COLUMN` when this table has no such component.
+		uint16_t PlaceOf(ComponentId id) const {
+			return id.Index < Places.size() ? Places[id.Index] : NO_COLUMN;
 		}
 
 		// The column for one component, or null when this table has no such
@@ -232,6 +245,10 @@ namespace engine::ecs {
 		// One per component in Members, in the set's sorted order - so a term
 		// resolved to a position stays valid for every table sharing the set.
 		std::vector<Column> Columns;
+
+		// Where a component's column stands, by the component's index and as
+		// long as the highest one here. About a kilobyte a table.
+		std::vector<uint16_t> Places;
 
 		std::vector<Entity> Ids;
 	};

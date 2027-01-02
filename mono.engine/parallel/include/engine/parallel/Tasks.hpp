@@ -9,7 +9,9 @@
 // captured can die before the task does.
 //
 // Tasks and `Jobs` share one set of threads, and a `Jobs` batch always goes
-// first. With no workers, or under `SetForceSerialCompute`, the thread that
+// first. In a lane the names of scopes take turns, a task each, and tasks of one
+// name run in the order they were started. So name a scope after its system, by
+// a fixed text. With no workers, or under `SetForceSerialCompute`, the thread that
 // joins or polls a scope runs its tasks.
 //
 // @code
@@ -65,7 +67,7 @@ namespace engine::parallel {
 		// Joined inside the tick or frame that started it. Any worker runs it,
 		// ahead of background work.
 		Frame,
-		// May take many frames. A third of the pool runs it, at least one, so a
+		// May take many frames. Half of the pool runs it, at least one, so a
 		// tick always has the other workers.
 		Background,
 	};

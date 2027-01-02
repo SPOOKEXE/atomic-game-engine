@@ -20,6 +20,8 @@ namespace engine::render {
 		uint64_t CacheHits = 0;
 		// Actual recorded compute work and successfully submitted command buffers.
 		uint64_t ComputeDispatches = 0;
+		// Those of them that drew several nodes with a shader of their own.
+		uint64_t FusedDispatches = 0;
 		// Successfully submitted buffers used for graph evaluation.
 		uint64_t CommandBuffers = 0;
 		// Logical graph texture allocations, publications and current residency.

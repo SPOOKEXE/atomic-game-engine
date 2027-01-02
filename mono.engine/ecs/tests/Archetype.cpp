@@ -276,6 +276,23 @@ TEST_CASE("a column position is the same for every table sharing a set", "[ecs]"
 	}
 }
 
+TEST_CASE("a table finds a component's column by its id and no other", "[ecs]") {
+	// Asked for in this order, so there are ids below, between and above.
+	const std::vector<ComponentId> all{P(), S(), H(), Components::Of<Sleeping>(), L()};
+	for (uint32_t held = 0; held < (1u << all.size()); held++) {
+		std::vector<ComponentId> members;
+		for (size_t at = 0; at < all.size(); at++)
+			if ((held >> at & 1) != 0) members.push_back(all[at]);
+		Archetype table(ComponentSet::Intern(members));
+		for (size_t at = 0; at < all.size(); at++) {
+			const Column *column = table.Find(all[at]);
+			REQUIRE((column != nullptr) == ((held >> at & 1) != 0));
+			if (column != nullptr) REQUIRE(column->Type() == all[at]);
+		}
+		REQUIRE(table.Find(ComponentId{}) == nullptr);
+	}
+}
+
 TEST_CASE("a table reads its columns in the writer's order", "[ecs][archetype]") {
 	// **The cross-process case, reproduced in one.** `Write` emits columns in
 	// its own set order, which is ascending by *its* component ids, and

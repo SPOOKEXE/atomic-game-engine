@@ -2,9 +2,11 @@
 
 #include "RendererState.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "raytrace/RayScene.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/physics/Shapes.hpp>
@@ -321,6 +323,7 @@ namespace engine::render {
 
 		if (obstacles.Revision != Revision) {
 			Revision = obstacles.Revision;
+			ENGINE_DELTA("render.bodies.world.match");
 			std::vector<ecs::Entity> sources;
 			if (Sources != nullptr) sources = *Sources;
 			bool renamed = Sources == nullptr;
@@ -441,13 +444,17 @@ namespace engine::render {
 
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu body colliders");
 		const bool lent = Lend(state, command);
+		timing.End();
 		return SDL_SubmitGPUCommandBuffer(command) && lent;
 	}
 
 	bool BodyWorld::Lend(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
 		RayScene *const scene = Scene(state, World, false);
-		if (scene == nullptr || !scene->Upload(state, command) || !Send(state, command)) return false;
+		if (scene == nullptr) return false;
+		scene->Lends = true;
+		if (!scene->Upload(state, command) || !Send(state, command)) return false;
 		const std::array<SDL_GPUBuffer *, 4> trees = scene->TreeBuffers();
 		Buffers = {trees[0], trees[1], trees[2], trees[3], ColliderBuffer, ShapeBuffer};
 		return std::ranges::none_of(Buffers, [](SDL_GPUBuffer *buffer) { return buffer == nullptr; });

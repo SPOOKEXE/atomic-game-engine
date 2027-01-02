@@ -35,7 +35,10 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <studio/PlayLink.hpp>
+#include <vector>
 
 TEST_SUITE_ID("studio.playprediction")
 TEST_DEPENDS("studio.playlink")
@@ -148,9 +151,62 @@ namespace {
 		// One editor frame: the link, the universe's tick, then the client's
 		// presentation, in `Editor::Simulate` and `Editor::Present` order.
 		void Frame() {
+			Link.AdvanceNetwork(FRAME_SECONDS);
 			Link.Step(Worlds);
 			Worlds.Tick(FRAME_SECONDS);
 			Worlds.Present(Link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
+		}
+
+		// The same for a frame of any length, drawn at the time it shows.
+		void FrameOf(float seconds) {
+			Link.AdvanceNetwork(seconds);
+			Link.Step(Worlds);
+			Worlds.Tick(seconds);
+			Worlds.Present(Link.ReplicaWorld(), seconds, Worlds.AlphaOf(Link.ReplicaWorld()));
+		}
+
+		// Hangs a big solid part on the character's front, as an accessory whose
+		// author left `CanCollide` on.
+		void Wear() {
+			Worlds.Enter(Authority, [this](Store &store) {
+				engine::scene::PartDesc desc;
+				desc.Size = Vector3{3.0f, 3.0f, 1.0f};
+				desc.Simulated = false;
+				const CFrame offset(Vector3{0.0f, 0.5f, -1.25f});
+				desc.Frame = store.Get<Transform>(Root)->Frame * offset;
+				const Entity worn = engine::scene::MakePart(store, desc);
+				store.SetInstanceName(worn, "Worn");
+				store.Set(worn, engine::scene::CharacterLimb{.Root = Root, .Offset = offset});
+				REQUIRE(store.SetParent(worn, store.ParentOf(Root)));
+			});
+		}
+
+		// Holds a walk along a direction of the world.
+		void Walk(const Vector3 &direction) {
+			Worlds.Enter(Link.ReplicaWorld(), [&direction](Store &store) {
+				REQUIRE(engine::scene::SetLocalMove(store, direction, false));
+			});
+		}
+
+		// Where the client draws its root, which the camera follows as well.
+		Vector3 DrawnRoot() {
+			Vector3 at;
+			Worlds.Enter(Link.ReplicaWorld(), [&](Store &store) {
+				const auto *drawn = store.Resource<engine::scene::RenderPose>();
+				REQUIRE(drawn != nullptr);
+				REQUIRE(drawn->Root == Root);
+				at = drawn->Frame.Position;
+			});
+			return at;
+		}
+
+		// Puts the link on a simulated network, from here on.
+		void Network(std::string_view spec) {
+			std::string error;
+			const auto profile = engine::net::ParseProfileSpec(spec, {}, error);
+			INFO(error);
+			REQUIRE(profile);
+			Link.SetNetwork({*profile, {}, 7, {}});
 		}
 
 		// Sets `Workspace.Gravity` in a world, as a script would.
@@ -404,4 +460,174 @@ TEST_CASE(
 		session.Frame();
 		CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 5.0f);
 	}
+}
+
+TEST_CASE(
+	"a play client walks evenly every way it turns, however long its frames are",
+	"[studio][playlink][prediction]"
+) {
+	// Shorter than a tick, longer than one, and in no order.
+	const std::vector<std::vector<float>> paces{
+		{1.0f / 144.0f},
+		{1.0f / 75.0f},
+		{1.0f / 45.0f},
+		{1.0f / 25.0f},
+		{0.007f, 0.021f, 0.012f, 0.035f, 0.004f},
+	};
+	constexpr float SPEED = 16.0f;
+	constexpr int WAYS = 12;
+	for (const std::vector<float> &pace : paces) {
+		INFO("frames of " << pace.front() << " s, " << pace.size() << " lengths");
+		Session session;
+		session.Wear();
+		for (int frame = 0; frame < 45; frame++)
+			session.Frame();
+
+		size_t at = 0;
+		float slowest = 1.0f, fastest = 1.0f, furthest = 0.0f;
+		for (int way = 0; way < WAYS; way++) {
+			const float turn = 6.2831853f * static_cast<float>(way) / static_cast<float>(WAYS);
+			const Vector3 direction{std::cos(turn), 0.0f, std::sin(turn)};
+			session.Walk(direction);
+			std::optional<Vector3> before;
+			for (float walked = 0.0f; walked < 0.6f;) {
+				const float seconds = pace[at++ % pace.size()];
+				session.FrameOf(seconds);
+				walked += seconds;
+				// The turn itself takes a tick to be heard.
+				if (walked < 0.15f) continue;
+				const Vector3 drawn = session.DrawnRoot();
+				if (before) {
+					const Vector3 step = drawn - *before;
+					const float share = (step.X * direction.X + step.Z * direction.Z) / (SPEED * seconds);
+					slowest = std::min(slowest, share);
+					fastest = std::max(fastest, share);
+				}
+				before = drawn;
+				// The authority is on its last tick and the picture is part of one past it.
+				const float ahead =
+					SPEED * FRAME_SECONDS * session.Worlds.AlphaOf(session.Link.ReplicaWorld());
+				const Vector3 apart = drawn - (session.AuthorityRoot() + direction * ahead);
+				furthest = std::max(furthest, std::hypot(apart.X, apart.Z));
+			}
+		}
+		INFO("a frame's step was " << slowest << " to " << fastest << " of an even walk");
+		CHECK(slowest > 0.5f);
+		CHECK(fastest < 1.5f);
+		INFO("drawn at most " << furthest << " from the authority");
+		CHECK(furthest < 0.15f);
+	}
+}
+
+TEST_CASE(
+	"a play client on a simulated network walks at once and ends where the authority put it",
+	"[studio][playlink][prediction][network]"
+) {
+	SECTION("the walk starts on the key's frame and the authority hears of it later") {
+		Session session;
+		session.Network("off,latency-ms=100");
+		for (int frame = 0; frame < 90; frame++)
+			session.Frame();
+		const Vector3 authorityStart = session.AuthorityRoot();
+		const std::optional<Vector3> drawnStart = session.DrawnTorso();
+		REQUIRE(drawnStart.has_value());
+
+		session.Hold(true);
+		std::optional<int> authorityMoved;
+		std::optional<int> drawnMoved;
+		for (int frame = 1; frame <= 60; frame++) {
+			session.Frame();
+			if (!authorityMoved && (session.AuthorityRoot() - authorityStart).Magnitude() > 0.05f)
+				authorityMoved = frame;
+			if (!drawnMoved && (*session.DrawnTorso() - *drawnStart).Magnitude() > 0.05f) drawnMoved = frame;
+		}
+		REQUIRE(authorityMoved.has_value());
+		REQUIRE(drawnMoved.has_value());
+		INFO("authority moved on frame " << *authorityMoved << ", client drew it on frame " << *drawnMoved);
+		// Six frames is 100 ms at 60 Hz, one way.
+		CHECK(*authorityMoved >= *drawnMoved + 6);
+		CHECK(*drawnMoved <= 4);
+
+		session.Hold(false);
+		for (int frame = 0; frame < 90; frame++)
+			session.Frame();
+		const Vector3 authority = session.AuthorityRoot() - authorityStart;
+		const Vector3 drawn = *session.DrawnTorso() - *drawnStart;
+		CHECK(authority.Magnitude() > 10.0f);
+		CHECK((drawn - authority).Magnitude() < 0.1f);
+
+		const auto &history = session.Link.History();
+		REQUIRE(history.Size() > 10);
+		const auto &now = history.Ago(0);
+		CHECK(now.Link.RoundTripMilliseconds >= 199.0f);
+		CHECK(now.Link.RoundTripMilliseconds < 300.0f);
+		CHECK(now.Link.BytesReceived > 0);
+		CHECK(now.Link.BytesSent > 0);
+		CHECK(now.Received.Messages[static_cast<size_t>(engine::replication::MessageKind::Delta)] > 0);
+		CHECK(now.Sent.Messages[static_cast<size_t>(engine::replication::MessageKind::Input)] > 0);
+		CHECK(now.Prediction.Reconciles > 0);
+	}
+
+	SECTION(
+		"losses, a change part way and an interruption leave the two halves agreeing, the same each run"
+	) {
+		const auto play = [] {
+			Session session;
+			session.Network("poor");
+			std::vector<Vector3> path;
+			const auto run = [&](int frames) {
+				for (int frame = 0; frame < frames; frame++) {
+					session.Frame();
+					path.push_back(session.AuthorityRoot());
+				}
+			};
+			run(120);
+			session.Hold(true);
+			run(60);
+			session.Network("extreme");
+			run(60);
+			session.Link.InterruptNetwork(1.0);
+			run(30);
+			session.Hold(false);
+			session.Network("off");
+			run(600);
+			const auto &lost = session.Link.History().Ago(0);
+			CHECK(lost.Arriving.Dropped + lost.Leaving.Dropped > 0);
+			CHECK(lost.Arriving.DroppedInterrupted + lost.Leaving.DroppedInterrupted > 0);
+			path.push_back(*session.DrawnTorso());
+			return path;
+		};
+		const std::vector<Vector3> first = play();
+		const std::vector<Vector3> second = play();
+		REQUIRE(first.size() == second.size());
+		size_t agreed = 0;
+		while (agreed < first.size() && first[agreed] == second[agreed])
+			agreed++;
+		INFO("two runs agree for " << agreed << " of " << first.size() << " frames");
+		CHECK(agreed == first.size());
+
+		// The torso is over the root, so what is left is the level distance.
+		const Vector3 left = first.back() - first[first.size() - 2];
+		CHECK(std::hypot(left.X, left.Z) < 0.1f);
+	}
+}
+
+TEST_CASE("a play client walks a move once where the authority agrees", "[studio][playlink][prediction]") {
+	Session session;
+	for (int frame = 0; frame < 45; frame++)
+		session.Frame();
+	const auto confirmed = [&session] {
+		uint64_t count = 0;
+		session.Worlds.Enter(session.Link.ReplicaWorld(), [&count](Store &store) {
+			if (const auto *prediction = store.Resource<client::LocalPlayerPrediction>())
+				count = prediction->Confirmed;
+		});
+		return count;
+	};
+	const uint64_t before = confirmed();
+	session.Hold(true);
+	for (int frame = 0; frame < 120; frame++)
+		session.Frame();
+	INFO("confirmed " << confirmed() - before << " of 120 ticks");
+	CHECK(confirmed() > before);
 }

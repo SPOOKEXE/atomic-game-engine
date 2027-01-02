@@ -13,7 +13,8 @@ float WeatherHailSpeed(float diameterMetres) { return 114.5 * sqrt(max(diameterM
 struct PrecipitationMap {
 	// World position of the first node, then metres between columns.
 	vec4 Origin;
-	// Columns along X and along Z, heights, metres between heights.
+	// Columns along X and along Z, heights, metres between heights. W over zero is weather that is
+	// alike everywhere, without nodes: xyz here is its wind and `Origin` its rates.
 	vec4 Shape;
 };
 
@@ -36,6 +37,7 @@ struct LocalPrecipitation {
 // The map between its nodes, held beyond its edges. Blending columns turns the hard side of a
 // canonical cell into a curtain one cell wide.
 LocalPrecipitation PrecipitationAt(PrecipitationMap map, vec3 worldMetres) {
+	if (map.Shape.w > 0.0) return LocalPrecipitation(map.Origin.xyz, 0.0, map.Shape.xyz);
 	vec3 last = vec3(map.Shape.x, map.Shape.y, map.Shape.x) - 1.0;
 	vec3 at = clamp((worldMetres - map.Origin.xyz) / vec3(map.Origin.w, map.Shape.z, map.Origin.w), vec3(0.0), last);
 	vec3 low = min(floor(at), last - 1.0), fraction = at - low;

@@ -1,10 +1,12 @@
 #include "resources/Primitives.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/core/math/Raycast.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -21,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <new>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -207,35 +210,41 @@ namespace engine::render {
 				centre - canvas.AxisX * 0.5f - canvas.AxisY * 0.5f + normal * (SURFACE_BIAS + zOffset);
 		}
 
+		bool SameCanvas(const gui::SpatialCanvas &a, const gui::SpatialCanvas &b) {
+			return a.Size == b.Size && a.Origin == b.Origin && a.AxisX == b.AxisX && a.AxisY == b.AxisY &&
+				   a.WorldSize == b.WorldSize && a.BillboardStuds == b.BillboardStuds &&
+				   a.BillboardPixels == b.BillboardPixels && a.Normal == b.Normal &&
+				   a.LightInfluence == b.LightInfluence && a.Brightness == b.Brightness &&
+				   a.MaxDistance == b.MaxDistance && a.CurrentDistance == b.CurrentDistance &&
+				   a.Kind == b.Kind && a.AlwaysOnTop == b.AlwaysOnTop && a.Visible == b.Visible &&
+				   a.Interactive == b.Interactive;
+		}
+
 		// How many pixels one stud covers at a given distance from the camera.
 		//
-		// The vertical field of view spans `2 · d · tan(fov/2)` studs at distance
-		// `d`, and that span is the viewport's height in pixels. Vertical rather
+		// Half the picture's height covers `d / Zoom` studs at distance `d` from the
+		// viewer, and that is half the viewport's height in pixels. Vertical rather
 		// than horizontal because `scene::Camera` stores the vertical one and
 		// because a wider window is meant to show more world, not a bigger one.
 		//
 		// @return Zero when the camera is degenerate or the point is on top of
 		//         it, which the caller reads as "do not resolve this".
-		float PixelsPerStud(float fieldOfViewRadians, float distance, float height) {
-			const float span = 2.0f * distance * std::tan(fieldOfViewRadians * 0.5f);
-			if (!(span > 0.0f) || !(height > 0.0f)) {
+		float PixelsPerStud(const scene::Viewer &viewer, float distance, float height) {
+			if (!(distance > 0.0f) || !(viewer.Zoom > 0.0f) || !(height > 0.0f)) {
 				return 0.0f;
 			}
-			return height / span;
+			return height * 0.5f * viewer.Zoom / distance;
 		}
 		std::optional<gui::SpatialCanvas> ResolveSurfaceCanvas(
-			const Store &store,
-			Entity collector,
-			const gui::Surface &surface,
-			bool hasCamera,
-			const Vector3 &eye
+			const Store &store, Entity collector, const gui::Surface &surface, const scene::Viewer *viewer
 		) {
 			gui::SpatialCanvas canvas;
 
 			const Entity part = AttachedTo(store, collector, surface.Adornee);
 			const scene::Bounds *bounds = part != ecs::NULL_ENTITY ? store.Get<scene::Bounds>(part) : nullptr;
+			scene::Transform drawn;
 			const scene::Transform *placement =
-				part != ecs::NULL_ENTITY ? store.Get<scene::Transform>(part) : nullptr;
+				part != ecs::NULL_ENTITY && scene::DrawnCarrier(store, part, drawn.Frame) ? &drawn : nullptr;
 
 			// **Nothing to sit on draws at the origin.** An unset or dead
 			// `Adornee` under something that is not a part has no face, so the
@@ -283,10 +292,9 @@ namespace engine::render {
 			// against a distance of zero. That is the honest reading of "nobody
 			// has measured this yet", and it is what keeps a headless layout test
 			// asserting the same rectangle whether or not a camera exists.
-			if (hasCamera) {
+			if (viewer != nullptr) {
 				const Vector3 centre = canvas.Origin + canvas.AxisX * 0.5f + canvas.AxisY * 0.5f;
-				const Vector3 away = centre - eye;
-				canvas.CurrentDistance = std::sqrt(away.Dot(away));
+				canvas.CurrentDistance = (centre - viewer->Position).Magnitude() * viewer->DistanceScale();
 				canvas.Visible =
 					!(surface.MaxDistance > 0.0f && canvas.CurrentDistance > surface.MaxDistance);
 			}
@@ -299,16 +307,17 @@ namespace engine::render {
 			Entity collector,
 			const gui::Billboard &billboard,
 			const gui::Screen &screen,
-			bool hasCamera,
-			float fieldOfView,
-			const Vector3 &eye,
+			const scene::Viewer *viewer,
 			const core::CFrame &eyeFrame
 		) {
 			gui::SpatialCanvas canvas;
 
 			const Entity part = AttachedTo(store, collector, billboard.Adornee);
+			// Where the picture has the part or the attachment, which is between two ticks for one that
+			// moves. At the tick it shakes over a body that glides.
+			scene::Transform drawn;
 			const scene::Transform *frame =
-				part != ecs::NULL_ENTITY ? store.Get<scene::Transform>(part) : nullptr;
+				part != ecs::NULL_ENTITY && scene::DrawnParent(store, part, drawn.Frame) ? &drawn : nullptr;
 			const scene::Bounds *bounds = part != ecs::NULL_ENTITY ? store.Get<scene::Bounds>(part) : nullptr;
 
 			// Nothing placed to hang off anchors at the origin; the studs
@@ -319,19 +328,12 @@ namespace engine::render {
 				bounds = nullptr;
 			}
 
-			// An attachment is a point with no box, placed through its parent.
-			scene::Transform point;
-			if (part != ecs::NULL_ENTITY && store.Get<scene::Attachment>(part) != nullptr) {
-				point.Frame = scene::ResolveAttachment(store, part);
-				frame = &point;
-			}
-
-			if (!hasCamera) {
+			if (viewer == nullptr) {
 				return {};
 			}
 
-			const Vector3 to = frame->Frame.Position - eye;
-			const float measured = std::sqrt(to.X * to.X + to.Y * to.Y + to.Z * to.Z);
+			const float scale = viewer->DistanceScale();
+			const float measured = (frame->Frame.Position - viewer->Position).Magnitude() * scale;
 
 			// **The size is computed from the stepped distance and the range test
 			// from the measured one.** `DistanceStep` exists to stop text
@@ -350,7 +352,7 @@ namespace engine::render {
 			// job; folding them in here would make the canvas of a billboard
 			// with a world-space offset differ from the canvas of one without,
 			// for a difference the author expressed as a position.
-			const float perStud = PixelsPerStud(fieldOfView, distance, screen.Height);
+			const float perStud = PixelsPerStud(*viewer, distance / scale, screen.Height);
 			if (!(perStud > 0.0f)) {
 				return {};
 			}
@@ -421,16 +423,14 @@ namespace engine::render {
 			const core::CFrame *geometryFrame
 		) {
 			if (!store.Alive(collector) || ((camera == nullptr) != (geometryFrame == nullptr))) return {};
-			const bool hasCamera = camera != nullptr;
-			const Vector3 eye = hasCamera ? geometryFrame->Position : Vector3{};
-			const core::CFrame eyeFrame = hasCamera ? *geometryFrame : core::CFrame{};
-			const float fieldOfView = hasCamera ? camera->FieldOfViewRadians : 0.0f;
+			const core::CFrame eyeFrame = camera != nullptr ? *geometryFrame : core::CFrame{};
+			std::optional<scene::Viewer> viewer;
+			if (camera != nullptr) viewer = scene::ViewerOf(eyeFrame, *camera).Afar();
+			const scene::Viewer *const seen = viewer ? &*viewer : nullptr;
 			if (const auto *billboard = store.Get<gui::Billboard>(collector))
-				return ResolveBillboardCanvas(
-					store, collector, *billboard, screen, hasCamera, fieldOfView, eye, eyeFrame
-				);
+				return ResolveBillboardCanvas(store, collector, *billboard, screen, seen, eyeFrame);
 			if (const auto *surface = store.Get<gui::Surface>(collector))
-				return ResolveSurfaceCanvas(store, collector, *surface, hasCamera, eye);
+				return ResolveSurfaceCanvas(store, collector, *surface, seen);
 			if (const auto *canvas = store.Get<gui::SpatialCanvas>(collector)) return *canvas;
 			return {};
 		}
@@ -446,6 +446,8 @@ namespace engine::render {
 		const scene::Camera *requestedCamera,
 		const core::CFrame *requestedFrame
 	) {
+		ENGINE_PROFILE_CAT("gui canvases", engine::core::ProfileCategory::Interface);
+
 		// **Collected before anything is written**, which is `gui::Layout`'s own
 		// argument in as many words: adding `SpatialCanvas` to a collector that
 		// has never had one moves its row between archetypes, and moving a row
@@ -459,6 +461,8 @@ namespace engine::render {
 			// left to the authored-size fallback, which would draw it as screen
 			// space. See the loop below.
 			bool Hide = false;
+			// The canvas it has is this one to the bit.
+			bool Held = false;
 		};
 
 		std::vector<Pending> pending;
@@ -466,56 +470,125 @@ namespace engine::render {
 		// The camera, once. A world with no live camera resolves no billboard -
 		// there is nothing to measure a stud against - but its surface guis are
 		// unaffected, because a face's stud extent is a fact about the part.
-		float fieldOfView = 0.0f;
-		Vector3 eye;
+		std::optional<scene::Viewer> viewer;
 		core::CFrame eyeFrame;
-		bool hasCamera = false;
 
 		if (requestedCamera != nullptr && requestedFrame != nullptr) {
-			fieldOfView = requestedCamera->FieldOfViewRadians;
-			eye = requestedFrame->Position;
 			eyeFrame = *requestedFrame;
-			hasCamera = true;
+			viewer = scene::ViewerOf(eyeFrame, *requestedCamera).Afar();
 		} else if (const scene::ActiveCamera *active = store.Resource<scene::ActiveCamera>();
 				   active != nullptr && active->Entity != ecs::NULL_ENTITY) {
 			const scene::Camera *camera = store.Get<scene::Camera>(active->Entity);
 			const scene::Transform *frame = store.Get<scene::Transform>(active->Entity);
 
 			if (camera != nullptr && frame != nullptr) {
-				fieldOfView = camera->FieldOfViewRadians;
-				eye = frame->Frame.Position;
 				eyeFrame = frame->Frame;
-				hasCamera = true;
+				viewer = scene::ViewerOf(eyeFrame, *camera).Afar();
 			}
 		}
+		const scene::Viewer *const seen = viewer ? &*viewer : nullptr;
 
 		store.Each<const gui::Surface>([&](Entity collector, const gui::Surface &surface) {
-			const auto canvas = ResolveSurfaceCanvas(store, collector, surface, hasCamera, eye);
+			const auto canvas = ResolveSurfaceCanvas(store, collector, surface, seen);
+			const auto *held = store.Get<gui::SpatialCanvas>(collector);
 			// A surface needs no camera and a part-less one stands at the origin,
 			// so one that still does not resolve is never drawable.
-			pending.push_back(
-				{collector, canvas.value_or(gui::SpatialCanvas{}), canvas.has_value(), !canvas.has_value()}
-			);
-		});
-		store.Each<const gui::Billboard>([&](Entity collector, const gui::Billboard &billboard) {
-			const auto canvas = ResolveBillboardCanvas(
-				store, collector, billboard, screen, hasCamera, fieldOfView, eye, eyeFrame
-			);
-			// With no camera a billboard is only unmeasured, and keeps its offset.
-			// With a camera that still could not size it, it is never drawable.
 			pending.push_back(
 				{collector,
 				 canvas.value_or(gui::SpatialCanvas{}),
 				 canvas.has_value(),
-				 !canvas.has_value() && hasCamera}
+				 !canvas.has_value(),
+				 canvas && held != nullptr && SameCanvas(*held, *canvas)}
 			);
 		});
+		// With no camera a billboard is only unmeasured, and keeps its offset. With a camera that
+		// still could not size it, it is never drawable.
+		const auto unsized = [&](Entity collector) {
+			return Pending{.Collector = collector, .Canvas = {}, .Hide = seen != nullptr};
+		};
+
+		// Every billboard is another size from another place, and an imported town has thousands, so
+		// a camera that moves has them worked out on every core. Each worker writes the canvas a
+		// billboard already has where it lies, and what was written is marked after, in one go.
+		enum class Outcome : uint8_t { Same, Written, Unsized };
+		struct Row {
+			Entity Collector;
+			const gui::Billboard *Billboard;
+			// Only this call may write through it, and only until the marks below.
+			gui::SpatialCanvas *Canvas;
+			Outcome Result = Outcome::Unsized;
+		};
+		const size_t billboards = store.CountMatching<gui::Billboard>();
+		std::vector<Row> rows;
+		rows.reserve(billboards);
+		// Asked for as const, since a mutable term would tell the store that canvases can change
+		// without a mark from here on, and the interface would look all of them over each frame.
+		store.Each<const gui::Billboard, const gui::SpatialCanvas>(
+			[&](Entity collector, const gui::Billboard &billboard, const gui::SpatialCanvas &canvas) {
+				rows.push_back({collector, &billboard, const_cast<gui::SpatialCanvas *>(&canvas)});
+			}
+		);
+		if (rows.size() != billboards) {
+			store.Each<const gui::Billboard>([&](Entity collector, const gui::Billboard &billboard) {
+				if (store.Get<gui::SpatialCanvas>(collector) != nullptr) return;
+				const auto canvas =
+					ResolveBillboardCanvas(store, collector, billboard, screen, seen, eyeFrame);
+				pending.push_back(
+					canvas ? Pending{.Collector = collector, .Canvas = *canvas, .Resolved = true}
+						   : unsized(collector)
+				);
+			});
+		}
+		constexpr size_t BILLBOARD_GRAIN = 128, BILLBOARD_FLOOR = 512;
+		parallel::Jobs::For(
+			rows.size(),
+			BILLBOARD_GRAIN,
+			[&, &reader = std::as_const(store)](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; ++at) {
+					Row &row = rows[at];
+					const auto canvas =
+						ResolveBillboardCanvas(reader, row.Collector, *row.Billboard, screen, seen, eyeFrame);
+					if (!canvas) continue;
+					row.Result = SameCanvas(*row.Canvas, *canvas) ? Outcome::Same : Outcome::Written;
+					if (row.Result == Outcome::Written) *row.Canvas = *canvas;
+				}
+			},
+			BILLBOARD_FLOOR
+		);
 
 		size_t resolved = 0;
+		bool written = false;
+		for (const Row &row : rows) {
+			if (row.Result == Outcome::Unsized)
+				pending.push_back(unsized(row.Collector));
+			else
+				++resolved;
+			written = written || row.Result == Outcome::Written;
+		}
+		// A write tells everything that watches the interface to look again, so a still sign seen by
+		// a still camera makes none.
+		if (written) {
+			// The marks go through the tables in the order the rows were met in.
+			auto keep = [&rows, next = size_t{0}](Entity entity) mutable {
+				if (next >= rows.size() || rows[next].Collector != entity)
+					next =
+						static_cast<size_t>(std::ranges::find(rows, entity, &Row::Collector) - rows.begin());
+				return next < rows.size() && rows[next++].Result == Outcome::Written;
+			};
+			store.MarkChangedWhereRaw(
+				ecs::Components::Of<gui::SpatialCanvas>(),
+				ecs::Components::Of<gui::Billboard>(),
+				{},
+				[](void *context, Entity entity) {
+					return (*static_cast<decltype(keep) *>(context))(entity);
+				},
+				&keep
+			);
+		}
 
 		for (const Pending &entry : pending) {
 			if (entry.Resolved) {
-				store.Set(entry.Collector, entry.Canvas);
+				if (!entry.Held) store.Set(entry.Collector, entry.Canvas);
 				resolved++;
 				continue;
 			}
@@ -554,15 +627,6 @@ namespace engine::render {
 		const auto resolve = [&](Entity collector) -> std::optional<gui::SpatialCanvas> {
 			return ResolveCurrentSpatialCanvas(store, collector, screen, camera, geometryFrame);
 		};
-		const auto equal = [](const gui::SpatialCanvas &a, const gui::SpatialCanvas &b) {
-			return a.Size == b.Size && a.Origin == b.Origin && a.AxisX == b.AxisX && a.AxisY == b.AxisY &&
-				   a.WorldSize == b.WorldSize && a.BillboardStuds == b.BillboardStuds &&
-				   a.BillboardPixels == b.BillboardPixels && a.Normal == b.Normal &&
-				   a.LightInfluence == b.LightInfluence && a.Brightness == b.Brightness &&
-				   a.MaxDistance == b.MaxDistance && a.CurrentDistance == b.CurrentDistance &&
-				   a.Kind == b.Kind && a.AlwaysOnTop == b.AlwaysOnTop && a.Visible == b.Visible &&
-				   a.Interactive == b.Interactive;
-		};
 		try {
 			std::vector<uint64_t> displayed;
 			displayed.reserve(frame.SpatialCanvasCount());
@@ -571,7 +635,7 @@ namespace engine::render {
 				gui::SpatialCanvas saved;
 				if (!frame.SpatialCanvasAt(index, collector, saved)) return false;
 				const auto current = resolve(collector);
-				if (!current || !equal(saved, *current)) return false;
+				if (!current || !SameCanvas(saved, *current)) return false;
 				displayed.push_back(collector.Id);
 			}
 			std::sort(displayed.begin(), displayed.end());
@@ -631,26 +695,28 @@ namespace engine::render {
 		SpatialPickRay &ray
 	) {
 		if (!pointer.Inside || !(screen.Width > 0.0f) || !(screen.Height > 0.0f)) return false;
-		const glm::mat4 inverse = glm::inverse(frame.ViewProjection);
-		const auto derive = [&](double logicalX,
-								double logicalY,
-								Vector3 &origin,
-								Vector3 &direction,
-								float &length) {
-			const float x = static_cast<float>(logicalX / screen.Width * 2.0 - 1.0);
-			const float y = static_cast<float>(1.0 - logicalY / screen.Height * 2.0);
-			const glm::vec4 nearWorld = inverse * glm::vec4{x, y, 0.0f, 1.0f};
-			const glm::vec4 farWorld = inverse * glm::vec4{x, y, 1.0f, 1.0f};
-			if (!std::isfinite(nearWorld.w) || !std::isfinite(farWorld.w) ||
-				std::abs(nearWorld.w) <= 1.0e-6f || std::abs(farWorld.w) <= 1.0e-6f)
-				return false;
-			origin = {nearWorld.x / nearWorld.w, nearWorld.y / nearWorld.w, nearWorld.z / nearWorld.w};
-			const Vector3 farPoint{farWorld.x / farWorld.w, farWorld.y / farWorld.w, farWorld.z / farWorld.w};
-			length = (farPoint - origin).Magnitude();
-			if (!std::isfinite(length) || !(length > 0.0f)) return false;
-			direction = (farPoint - origin).Unit();
-			return true;
-		};
+		// In doubles: a lens far from the origin has its way ahead in the last digits.
+		const glm::dmat4 inverse = glm::inverse(glm::dmat4(frame.ViewProjection));
+		const auto derive =
+			[&](double logicalX, double logicalY, Vector3 &origin, Vector3 &direction, float &length) {
+				const double x = logicalX / screen.Width * 2.0 - 1.0;
+				const double y = 1.0 - logicalY / screen.Height * 2.0;
+				const glm::dvec4 near = inverse * glm::dvec4{x, y, 0.0, 1.0};
+				const glm::dvec4 far = inverse * glm::dvec4{x, y, 1.0, 1.0};
+				if (!std::isfinite(near.w) || !std::isfinite(far.w) || std::abs(near.w) <= 1.0e-6)
+					return false;
+				const glm::dvec3 from = glm::dvec3(near) / near.w;
+				// A lens far from the origin has no far plane, and one may be too far off to divide by.
+				const bool ends = std::abs(far.w) > 1.0e-6;
+				const glm::dvec3 along =
+					ends ? glm::dvec3(far) / far.w - from : glm::dvec3(far) - from * far.w;
+				const double reach = glm::length(along);
+				if (!std::isfinite(reach) || !(reach > 0.0)) return false;
+				origin = {float(from.x), float(from.y), float(from.z)};
+				direction = {float(along.x / reach), float(along.y / reach), float(along.z / reach)};
+				length = ends ? float(reach) : 1.0e9f;
+				return true;
+			};
 		SpatialPickRay candidate;
 		if (!derive(
 				pointer.Position.X,
@@ -692,7 +758,11 @@ namespace engine::render {
 		if (!spatial.Interactive || !spatial.Visible || !(spatial.Size.X > 0.0f) || !(spatial.Size.Y > 0.0f))
 			return false;
 		const core::CFrame &eye = frame.GeometryFrame;
-		if (spatial.MaxDistance > 0.0f && (eye.Position - spatial.Origin).Magnitude() > spatial.MaxDistance)
+		// The same range the draw keeps to, so what is seen can be clicked.
+		const scene::Viewer afar =
+			scene::ViewerOf(eye, frame.ViewProjection * frame.CameraFrame.ToMatrix()).Afar();
+		if (spatial.MaxDistance > 0.0f &&
+			(afar.Position - spatial.Origin).Magnitude() * afar.DistanceScale() > spatial.MaxDistance)
 			return false;
 		Vector3 origin = spatial.Origin;
 		Vector3 axisX = spatial.AxisX;

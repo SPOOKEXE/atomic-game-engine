@@ -88,7 +88,6 @@ namespace engine::graph {
 		static constexpr uint32_t MAXIMUM_NODES = RenderGraph::MAXIMUM_NODES;
 		static constexpr size_t MAXIMUM_RESOURCES = 512;
 		static constexpr size_t MAXIMUM_RESOURCE_USES = MAXIMUM_RESOURCES;
-		static constexpr size_t MAXIMUM_DEPENDENCIES = size_t{MAXIMUM_NODES} * (MAXIMUM_NODES - 1);
 		static constexpr size_t MAXIMUM_BARRIERS = 65536;
 		//@}
 

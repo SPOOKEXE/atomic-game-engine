@@ -128,7 +128,7 @@ namespace cell_cache_bench {
 				universe, id, error, nullptr, std::numeric_limits<size_t>::max(), true
 			);
 			Require(!Document.empty(), error);
-			Require(game::WriteBakedCells(Root / "content", "Town", baked, error), error);
+			Require(game::WriteBakedCells(Root / "content", baked, error), error);
 
 			const auto key = assets::SigningKey::FromSeed(std::array<std::byte, 32>{});
 			Require(key.has_value(), "no key");

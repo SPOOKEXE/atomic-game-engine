@@ -23,13 +23,18 @@
 #include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Supervisor.hpp>
+#include <engine/world/TickExchange.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
 #include <server/Server.hpp>
 #include <server/Simulation.hpp>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -139,6 +144,25 @@ namespace host_mode_test {
 		return false;
 	}
 
+	// Sends one phase of a frame and waits for the host's answer to it. Empty when the
+	// host refused the phase or did not answer.
+	std::optional<engine::world::TickExchangeResult>
+	Phase(Supervisor &supervisor, Name host, uint64_t frame, engine::world::TickExchangeOperation operation) {
+		using engine::world::TickExchangeOperation;
+		engine::world::TickExchangeCommand command;
+		command.Operation = operation;
+		command.Frame = frame;
+		command.FrameSeconds = operation == TickExchangeOperation::Begin ? 1.0f / 30 : 0.0f;
+		command.Round = operation == TickExchangeOperation::End ? 1 : 0;
+		if (!supervisor.SendTickExchange(host, command)) return std::nullopt;
+		std::optional<engine::world::TickExchangeResult> result;
+		(void)Settle(supervisor, host, [&](const HostStatus &) {
+			result = supervisor.TakeTickExchange(host);
+			return result.has_value();
+		});
+		return result && result->Success ? result : std::nullopt;
+	}
+
 	SupervisorSettings Settings() {
 		SupervisorSettings settings;
 		settings.Program = ServerProgram();
@@ -206,38 +230,101 @@ TEST_CASE(
 	REQUIRE(supervisor.AskToStop(host));
 }
 
+// Hidden, because it is the second process of the case below. The server program opens
+// no channel whose lost answer does harm, so this host opens one of its own.
+TEST_CASE("a host whose world waits for an answer", "[server][asking-host-child][.]") {
+	using namespace engine;
+	server::Options options;
+	options.HostName = "host.fault";
+	options.HostWorlds = {"fault.world"};
+	options.HostTickExchange = true;
+	options.Unpaced = true;
+	options.Entities = 4;
+	options.ControlPort = -1;
+	options.Seconds = 60;
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	world::TickExchangeChannel channel;
+	channel.Name = "test.asks.once";
+	channel.Collect = [](ecs::Store &, std::vector<world::TickExchangeRequest> &out) {
+		out.emplace_back().Stamp.DestinationWorld = "another.world";
+	};
+	channel.Serve = [](ecs::Store &, const world::TickExchangeRequest &, std::vector<std::byte> &) {
+		return world::TickExchangeStatus::Refused;
+	};
+	channel.Apply = [](ecs::Store &, std::span<const world::TickExchangeReply>) {};
+	REQUIRE(world::RegisterTickExchangeChannel(channel));
+	bool opened = false;
+	host.Enter([&](ecs::Store &store) { opened = world::OpenTickExchange(store, channel.Name, 1); });
+	REQUIRE(opened);
+	(void)host.Run();
+	host.Shutdown();
+}
+
 TEST_CASE("a host names a world of its that faulted", "[server][host-exchange]") {
+	using namespace engine::world;
+	auto settings = Settings();
+	settings.Program.clear();
+	Supervisor supervisor(settings);
+	const Name host("host.fault");
+	std::unique_ptr<engine::parallel::Channel> link;
+	supervisor.SetLauncher([&](const HostPlan &, engine::parallel::Process &child) {
+		auto channel = engine::parallel::MakeProcessChannel();
+		if (!channel.Valid()) return false;
+		link = std::move(channel.Local);
+		return child.Start(
+			engine::core::Paths::Base() / engine::core::Paths::Program("test_server"),
+			{"[asking-host-child]"},
+			std::move(channel.Remote)
+		);
+	});
+	REQUIRE(supervisor.Start({{host, {Name("fault.world")}}}) == 1);
+	REQUIRE(supervisor.Attach(host, std::move(link)));
+	REQUIRE(Settle(supervisor, host, [](const HostStatus &status) { return status.Ready; }));
+	CHECK(supervisor.HeldDown().empty());
+
+	// The world has asked another one something, and the answer is lost with the frame.
+	REQUIRE(Phase(supervisor, host, 1, TickExchangeOperation::Begin));
+	const auto asked = Phase(supervisor, host, 1, TickExchangeOperation::Collect);
+	REQUIRE(asked);
+	REQUIRE(asked->Requests.size() == 1);
+	CHECK(asked->Requests[0].Stamp.SourceWorld == "fault.world");
+	REQUIRE(Phase(supervisor, host, 1, TickExchangeOperation::Cancel));
+	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) { return !supervisor.HeldDown().empty(); }));
+	REQUIRE(supervisor.HeldDown().size() == 1);
+	CHECK(supervisor.HeldDown()[0] == Name("fault.world"));
+	CHECK(supervisor.StatusOf(host).Tick == 1);
+	REQUIRE(supervisor.AskToStop(host));
+}
+
+TEST_CASE("a world that asked nobody anything outlives a cancelled frame", "[server][host-exchange]") {
 	using namespace engine::world;
 	if (!ServerAvailable()) SKIP("the server program was not built into this preset");
 	auto settings = Settings();
 	settings.Arguments.push_back("--host-tick-exchange");
 	Supervisor supervisor(settings);
-	const Name host("host.fault");
-	REQUIRE(supervisor.Start({{host, {Name("fault.world")}}}) == 1);
+	const Name host("host.silent");
+	REQUIRE(supervisor.Start({{host, {Name("silent.world")}}}) == 1);
 	REQUIRE(Settle(supervisor, host, [](const HostStatus &status) { return status.Ready; }));
-	CHECK(supervisor.HeldDown().empty());
 
-	// A frame cancelled between its phases leaves a world half stepped, which
-	// is a fault nothing in the scene has to cause.
-	TickExchangeCommand command;
-	command.Frame = 1;
-	command.FrameSeconds = 1.0f / 30;
-	REQUIRE(supervisor.SendTickExchange(host, command));
-	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) {
-		return supervisor.TakeTickExchange(host).has_value();
-	}));
-	command.FrameSeconds = 0;
-	command.Operation = TickExchangeOperation::Collect;
-	REQUIRE(supervisor.SendTickExchange(host, command));
-	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) {
-		return supervisor.TakeTickExchange(host).has_value();
-	}));
-	command.Operation = TickExchangeOperation::Cancel;
-	REQUIRE(supervisor.SendTickExchange(host, command));
-	REQUIRE(Settle(supervisor, host, [&](const HostStatus &) { return !supervisor.HeldDown().empty(); }));
-	REQUIRE(supervisor.HeldDown().size() == 1);
-	CHECK(supervisor.HeldDown()[0] == Name("fault.world"));
+	REQUIRE(Phase(supervisor, host, 1, TickExchangeOperation::Begin));
+	const auto asked = Phase(supervisor, host, 1, TickExchangeOperation::Collect);
+	REQUIRE(asked);
+	CHECK(asked->Requests.empty());
+	REQUIRE(Phase(supervisor, host, 1, TickExchangeOperation::Cancel));
 	CHECK(supervisor.StatusOf(host).Tick == 1);
+
+	// A fault goes up ahead of anything the next frame sends, so a whole frame more
+	// is long enough to have heard of one.
+	for (const auto operation :
+		 {TickExchangeOperation::Begin,
+		  TickExchangeOperation::Collect,
+		  TickExchangeOperation::Serve,
+		  TickExchangeOperation::Apply,
+		  TickExchangeOperation::End})
+		REQUIRE(Phase(supervisor, host, 2, operation));
+	CHECK(supervisor.StatusOf(host).Tick == 2);
+	CHECK(supervisor.HeldDown().empty());
 	REQUIRE(supervisor.AskToStop(host));
 }
 

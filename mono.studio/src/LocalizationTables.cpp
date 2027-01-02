@@ -1,15 +1,18 @@
 #include "LocalizationTables.hpp"
 
+#include "InputActionMaps.hpp"
+#include "TextValues.hpp"
 #include "UiExternalImport.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/game/Values.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/TextResolution.hpp>
 #include <engine/gui/WorldLocalization.hpp>
+#include <engine/inputactions/Map.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/world/World.hpp>
 
@@ -47,6 +50,24 @@ namespace studio {
 			std::string Text;
 			std::string Where;
 		};
+
+		// What a prompt and the controls page call the actions of the project's maps. An
+		// action a player cannot meet by name is left out.
+		void CaptureActionNames(Store &store, std::vector<CapturedText> &captured) {
+			for (const Entity instance : engine::inputactions::InputActionMaps(store)) {
+				engine::inputactions::MapDefinition map;
+				std::vector<engine::inputactions::MapIssue> issues;
+				if (!ReadInputActionMap(store, instance, map, issues)) continue;
+				const std::string where = Describe(PathOf(store, instance)) + ", ";
+				for (const engine::inputactions::ActionDefinition &action : map.Actions) {
+					if (action.DisplayName.empty() && !action.Rebindable) continue;
+					const std::string &shown = action.DisplayName.empty() ? action.Name : action.DisplayName;
+					if (HasLetter(shown)) captured.push_back({{}, shown, where + action.Name});
+					if (HasLetter(action.Category))
+						captured.push_back({{}, action.Category, where + action.Name});
+				}
+			}
+		}
 	}
 
 	std::vector<Entity> LocalizationTablesOf(Store &store) {
@@ -95,26 +116,15 @@ namespace studio {
 			return false;
 		}
 		if (!edit(document)) return false;
-		const engine::ecs::PropertyDescriptor *value = nullptr;
-		for (const auto &property : store.PropertiesOf(table))
-			if (property.Name == Name("Value")) value = &property;
-		engine::game::PropertyValue before;
-		engine::game::PropertyValue after;
-		after.Type = engine::ecs::PropertyType::String;
-		after.String = engine::gui::EncodeLocalizationCsv(document);
-		if (after.String.size() > engine::gui::LocalizationDocument::MAXIMUM_CSV_BYTES) {
+		std::string text = engine::gui::EncodeLocalizationCsv(document);
+		if (text.size() > engine::gui::LocalizationDocument::MAXIMUM_CSV_BYTES) {
 			report.Issues.push_back({"$", "a localization table is at most 4 MiB", 0});
 			return false;
 		}
-		if (value == nullptr || !engine::game::ReadProperty(store, table, *value, before) ||
-			engine::game::ValuesEqual(before, after))
-			return false;
-		if (!engine::game::WriteAuthoredProperty(store, table, *value, after)) {
+		bool changed = false;
+		if (!WriteTextValue(store, world, table, commands, std::move(description), std::move(text), changed))
 			report.Issues.push_back({"$", "the localization table could not be written", 0});
-			return false;
-		}
-		commands.RecordProperty(world, table, Name("Value"), before, after, std::move(description));
-		return true;
+		return changed;
 	}
 
 	size_t CaptureLabelText(Store &store, engine::gui::LocalizationDocument &document) {
@@ -133,6 +143,8 @@ namespace studio {
 		std::ranges::sort(captured, [](const CapturedText &left, const CapturedText &right) {
 			return std::tie(left.Where, left.Key, left.Text) < std::tie(right.Where, right.Key, right.Text);
 		});
+		// After the labels, in the order the maps have: a text both have says where it is seen.
+		CaptureActionNames(store, captured);
 
 		std::unordered_set<std::string> keys;
 		std::unordered_set<std::string> sources;

@@ -6,6 +6,7 @@
 // @tier L9 · shared
 
 #include <engine/script/Bus.hpp>
+#include <engine/script/ScriptCall.hpp>
 #include <engine/script/Vocabulary.hpp>
 
 #include <algorithm>
@@ -37,6 +38,16 @@ namespace engine::script {
 			return {};
 		}
 		return found->second;
+	}
+
+	std::string ReadBusName(ScriptCall &call, size_t index, const char *method) {
+		std::string name = call.AsString(index);
+		if (name.empty() || name.size() > MAXIMUM_BUS_NAME_BYTES) {
+			call.Raise((std::string(method) + ": a name holds 1 to " +
+						std::to_string(MAXIMUM_BUS_NAME_BYTES) + " bytes")
+						   .c_str());
+		}
+		return name;
 	}
 
 	const char *DescribeStatus(world::BusStatus status) {

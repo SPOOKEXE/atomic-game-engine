@@ -8,8 +8,11 @@
 // one contract; `tests/portal/WormholeLens.cpp` pins this half. Nothing here
 // names a device type, so the budget is testable without a GPU.
 
+#include "SceneDepth.hpp"
+
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/render/interface/FrameOverlayHook.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/wormhole/LensTable.hpp>
@@ -17,10 +20,12 @@
 #include <engine/wormhole/Traverse.hpp>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -35,6 +40,10 @@ namespace engine::render {
 	// the cap the cube update cost allows.
 	inline constexpr uint32_t MIN_WORMHOLE_FACE = 16;
 	inline constexpr uint32_t MAX_WORMHOLE_FACE = 512;
+	// The largest face of a pair the eye is inside. Its cubes fill the whole view then, where a
+	// palm at the end of a beach is a few texels at 512. An eye is in one pair at a time, so that
+	// one is left out of WORMHOLE_PIXEL_BUDGET, and its mouths take turns to be drawn.
+	inline constexpr uint32_t INSIDE_WORMHOLE_FACE = 2 * MAX_WORMHOLE_FACE;
 	// Cube texels live in one view across every pair: one pair at the full
 	// face, or four at half of it, 3.1 Mpx. Past it the largest faces halve,
 	// farthest first, so mouths at one distance share it evenly.
@@ -136,7 +145,8 @@ namespace engine::render {
 	// needs to look as sharp as the scene around it), at most the larger
 	// mouth's screen extent, in powers of two with `MirrorCaptureExtent`'s
 	// hysteresis. Then the largest faces halve, farthest pair first, until
-	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped. A
+	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped. A pair
+	// the eye is inside may take INSIDE_WORMHOLE_FACE, outside that budget. A
 	// flat doorway (`IsFlatDoorway`) is never seen in its cubes, only lit by
 	// their lowest mips, so its faces stay at the floor.
 	//
@@ -167,7 +177,7 @@ namespace engine::render {
 	// The fragment block `wormhole.frag` reads. std140; every member is a vec4
 	// or mat4, so the C++ layout is the GLSL one.
 	struct WormholeUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		PassUnclip InverseViewProjection;
 		glm::vec4 Eye{0.0f};
 		glm::vec4 CameraDepth{0.0f};
 		// World to the drawn mouth's local frame.
@@ -200,7 +210,7 @@ namespace engine::render {
 		// drawn by the main pass, so the lens leaves it in front.
 		glm::vec4 Riders[8]{};
 		// x how many Riders are set; y 1 when the lens draw has a doorway body
-		// layer bound (sampler 8).
+		// layer bound (sampler 8), 2 when a ball has a layer of signs there, and their depth in 9.
 		glm::vec4 RiderCount{0.0f};
 		// The drawn mouth's and the other mouth's cube axes to the world
 		// (`CubeToWorld`): the rotation for the environment where a cube saw
@@ -227,12 +237,23 @@ namespace engine::render {
 		glm::vec4 CoverCount{0.0f};
 		// What a flat doorway's sampler 1 holds, in x: 0 the far world drawn at
 		// this view's size, 1 a doorway picture taken through this view's eye,
-		// 2 one taken through another, 3 nothing, the doorway is closed.
+		// 2 one taken through another, 3 nothing, the doorway is closed, 4 nothing
+		// and samplers 3 to 6 hold what rays saw through it.
 		glm::vec4 Picture{0.0f};
-		// Picture 1: UV scale and offset. Picture 3: the closed door's colour.
+		// Picture 1: UV scale and offset. Picture 3: the closed door's colour. Picture 4: x scene
+		// pixels a traced side, y how far behind a parallel view's middle its rays start, zw the
+		// fog's range.
 		glm::vec4 PictureRect{1.0f, 1.0f, 0.0f, 0.0f};
 		// Picture 2: world to the picture's clip space.
 		glm::mat4 PictureFromWorld{1.0f};
+		// xy `LensMiddle` of the view.
+		glm::vec4 Lens{0.0f};
+		// Picture 4: the fog's colour.
+		glm::vec4 TracedFog{0.0f};
+		// xyz: where the drawn and the other mouth's cubes were seen from, in their mouths' axes
+		// (`CubeStands`).
+		glm::vec4 OwnStand{0.0f};
+		glm::vec4 OtherStand{0.0f};
 	};
 
 	// Light the far world lets through a mouth onto nearby geometry: the gain
@@ -283,6 +304,33 @@ namespace engine::render {
 	// not in this world, so the lens never looks for it in the view's frame.
 	glm::mat4 CubeToWorld(const scene::WormholeState &pair, size_t side);
 
+	// Tells `eye`, which rides a throat, from the chart of the side it is on by now, if that is not the
+	// one it came in by. The camera's row stands at the other mouth from the middle on and keeps the
+	// rotation it came in with until it leaves. Turned by what this gives, it looks where the picture
+	// does, so the scene drawn from it is the one the throat shows on that side. Every ray of the turned
+	// camera starts as the same ray did before.
+	//
+	// @return What to turn the camera's rotation by in the world, or empty where it is right, or where
+	//         the other mouth stands for one in another world.
+	std::optional<glm::quat> TurnToOwnSide(const scene::WormholeState &pair, scene::WormholeEyeState &eye);
+
+	// Who looks through a ball, for `CubeStands`.
+	struct CubeStandRequest {
+		const scene::WormholeState *Pair = nullptr;
+		const wormhole::LensTable *Table = nullptr;
+		core::CFrame Camera;
+		// The tangents of half the view's angles across and up.
+		glm::vec2 Half{1.0f};
+		// An eye in the throat of this pair, else null.
+		const scene::WormholeEyeState *Throat = nullptr;
+	};
+
+	// Where to see the cubes of mouth A and mouth B of a ball from, in the axes of each mouth: where
+	// the lines come nearest to one another on which the view's rays leave there. A cube seen from
+	// beside those lines has never seen what stands behind a trunk, and the lens then shows trees in
+	// pieces. On the eye's own side it is the eye, and far from both mouths it is their middles.
+	std::array<glm::vec3, 2> CubeStands(const CubeStandRequest &request);
+
 	// Fills the shape and march members of `uniforms` for one mouth.
 	void FillShapeUniforms(
 		WormholeUniforms &uniforms, const wormhole::WormholeShape &shape, double lensRadius, bool sideB
@@ -304,6 +352,73 @@ namespace engine::render {
 	// of read from the other mouth's cube, and nothing is marched. A pair with a
 	// far world shows a `DoorwayPicture` there instead.
 	bool IsFlatDoorway(const scene::WormholeState &pair);
+
+	// A mouth as what may stand in the way of a sign: the sphere it bends light in, and for a thin
+	// one which way it faces.
+	struct MouthInWay {
+		core::Vector3 Centre;
+		core::Vector3 Axis;
+		float Radius = 0.0f;
+		bool Thin = false;
+		// A ball, which hides all that is in its sphere.
+		bool Ball = false;
+		// Which mouth of which pair of the snapshot it is.
+		size_t Pair = 0, Side = 0;
+	};
+	std::vector<MouthInWay> MouthsInWay(std::span<const scene::WormholeState> pairs);
+	// Where a sign, a sphere about its middle, comes among mouths that are drawn in the order of
+	// `mouths`, the farthest first. A lens is drawn over all that has no depth, so a sign that covers
+	// part of a mouth for `eye` and stands before it is drawn after it, and before the next mouth that
+	// it covers and is behind.
+	//
+	// @return The mouth it is drawn before, or how many there are for one behind none of them. None for
+	//         one that stands before no mouth, which is drawn with the scene.
+	std::optional<size_t> PlaceAmongMouths(
+		std::span<const MouthInWay> mouths, const core::Vector3 &eye, const core::Vector3 &middle, float reach
+	);
+	// Whether a ball hides what is at `middle` from `eye`: it is behind where the way there enters the
+	// sphere. None for a way that misses the sphere, or a mouth that is no ball.
+	std::optional<bool>
+	HiddenByBall(const MouthInWay &mouth, const core::Vector3 &eye, const core::Vector3 &middle);
+	// How far from a part of a body the sign over it may be, in metres.
+	inline constexpr float SIGN_OVER_BODY = 4.0f;
+	// Whether a sign at `middle` is over a body whose parts are at `parts`.
+	bool SignOver(std::span<const core::Vector3> parts, const core::Vector3 &middle);
+
+	// Who looks into which mouth of a ball, for the signs seen in it. A cube of the other mouth cannot
+	// show them: the lens moves what a cube has by its depth, and never finds a thing as small as a
+	// letter that hangs in the air. So a sign is drawn whole, once, where the lens puts its middle.
+	struct BallLook {
+		const wormhole::LensTable *Table = nullptr;
+		// The eye in the axes of the mouth's chart, those axes and the mouth's place in the world.
+		glm::dvec3 Eye{0.0};
+		double Away = 0.0;
+		glm::dmat3 ChartToWorld{1.0};
+		glm::dvec3 Centre{0.0};
+		glm::dmat4 FarToChart{1.0};
+		bool SideB = false;
+		// Where on the ball's surface the rays start, and the widest angle at which one goes through.
+		double Length = 0.0;
+		double Radius = 0.0;
+		double Slope = 1.0;
+		bool Inside = false;
+		double Widest = 0.0;
+		// Pixels of the view a radian.
+		double Pixels = 0.0;
+	};
+	BallLook LookIntoBall(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const wormhole::LensTable &table,
+		const core::Vector3 &eye,
+		float pixelsPerRadian
+	);
+	// Where to draw a sign that stands at `sign` and reaches `reach` from there, as it is seen through
+	// the ball: along the ray that comes to it, as far from the eye as the eye and it are from the two
+	// mouths together. Its depth is 1 / (1 + metres from the other mouth), as wormhole.frag reads it. None
+	// for one that would not be a pixel large, or that no ray comes to.
+	std::optional<BillboardImage>
+	SignThroughBall(const BallLook &look, const core::Vector3 &sign, float reach);
 
 	// The view's camera carried through one mouth of a flat doorway.
 	struct DoorwayView {

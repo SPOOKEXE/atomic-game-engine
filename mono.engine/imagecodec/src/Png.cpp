@@ -172,6 +172,13 @@ namespace engine::imagecodec {
 			std::vector<uint8_t> &out,
 			std::string &failure
 		) {
+			// Deflate expands by 1032 at most, so a file too small for its header is
+			// refused before the header sizes an allocation.
+			constexpr size_t MAXIMUM_DEFLATE_RATIO = 1032;
+			if (expected / MAXIMUM_DEFLATE_RATIO > compressed.size()) {
+				failure = "png: inflated size disagrees with the header";
+				return false;
+			}
 			out.resize(expected);
 			size_t consumed = compressed.size();
 			size_t inflatedBytes = expected;

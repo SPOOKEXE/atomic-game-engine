@@ -1,10 +1,15 @@
 // Byte-addressed editable mesh streams. Each stream starts on a word boundary;
 // values inside it stay tightly packed, including four-bit and one-bit tails.
-layout(set = 0, binding = 4, std430) readonly buffer PackedMeshBytes {
+// A compute stage names places of its own for both.
+#ifndef PACKED_MESH_BYTES
+#define PACKED_MESH_BYTES set = 0, binding = 4
+#define PACKED_MESH_DESCRIPTOR set = 1, binding = 1
+#endif
+layout(PACKED_MESH_BYTES, std430) readonly buffer PackedMeshBytes {
 	uint packedMeshWords[];
 } packedMeshBytes;
 
-layout(set = 1, binding = 1) uniform PackedMeshDescriptor {
+layout(PACKED_MESH_DESCRIPTOR) uniform PackedMeshDescriptor {
 	uvec4 positionStream;
 	uvec4 normalStream;
 	uvec4 uvStream;

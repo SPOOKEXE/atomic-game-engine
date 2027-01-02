@@ -209,7 +209,11 @@ namespace studio {
 			{&material.HeightMap, &appearance.HeightMap},
 			{&material.MetalnessMap, &appearance.MetalnessMap},
 			{&material.EmissiveMap, &appearance.EmissiveMap},
+			{&material.ScatterMap, &appearance.ScatterMap},
 		};
+		appearance.Scattering = material.Scattering;
+		appearance.Sparkle = material.Sparkle;
+		appearance.SparkleGrains = material.SparkleGrains;
 
 		// Resolve every sheet before uploading any. A remote material may be
 		// missing several maps, and partial registration would make its preview
@@ -226,13 +230,13 @@ namespace studio {
 				continue;
 			}
 			const engine::core::Name key(*map);
-			if (ContentClient && ContentAsked.insert(key.Id()).second) {
+			if (SourcedContentClient() != nullptr && ContentAsked.insert(key.Id()).second) {
 				DownloadAsset(*map);
 			}
 			pending = true;
 		}
 		if (pending) {
-			return ContentClient ? PreviewState::Pending : PreviewState::Unavailable;
+			return SourcedContentClient() != nullptr ? PreviewState::Pending : PreviewState::Unavailable;
 		}
 
 		for (const auto &[map, destination] : maps) {
@@ -432,6 +436,10 @@ namespace studio {
 		instance.HeightMap = bounds->second.Appearance.HeightMap;
 		instance.MetalnessMap = bounds->second.Appearance.MetalnessMap;
 		instance.EmissiveMap = bounds->second.Appearance.EmissiveMap;
+		instance.ScatterMap = bounds->second.Appearance.ScatterMap;
+		instance.Scattering = bounds->second.Appearance.Scattering;
+		instance.Sparkle = bounds->second.Appearance.Sparkle;
+		instance.SparkleGrains = bounds->second.Appearance.SparkleGrains;
 		instance.Tint = instance.Texture.IsValid() ? engine::core::Color3{1.0f, 1.0f, 1.0f}
 												   : engine::core::Color3{0.92f, 0.92f, 0.94f};
 		instance.Mesh = engine::core::Name(PreviewMeshName(PreviewWanted));

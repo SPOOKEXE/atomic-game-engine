@@ -4,6 +4,8 @@
 // it, a vertex can be pinned and dragged, a reset puts it back, and only a
 // presenting step draws it and applies PreviewMode.
 
+#include "HeavyCloth.hpp"
+
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -18,6 +20,7 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -59,7 +62,7 @@ namespace {
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(1, 1, 1);
 			// The source part itself must not shove its own soft copy.
 			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
-			Body = Store.CreateInstance(scene::SoftBodyClass());
+			Body = engine::deform::test::MakeHeavy(Store, scene::SoftBodyClass());
 			auto *body = Store.GetMutable<scene::SoftBody>(Body);
 			body->Mesh = Part;
 			body->Gravity = Vector3();
@@ -210,6 +213,42 @@ TEST_CASE("in place, a soft body dents its Mesh's own EditableMesh and gives the
 	CHECK(world.Store.Get<scene::EditableMeshFit>(editable) == nullptr);
 }
 
+TEST_CASE("in place, the particles of a body are moved and look as if drawn anew", "[deform]") {
+	World moved, built;
+	for (World *world : {&moved, &built}) {
+		auto *body = world->Store.GetMutable<scene::SoftBody>(world->Body);
+		body->DeformInPlace = true;
+		body->ShowParticles = true;
+	}
+	const uint32_t *triangles = nullptr;
+	for (int tick = 0; tick < 12; ++tick) {
+		if (tick == 2)
+			for (World *world : {&moved, &built})
+				deform::Poke(world->Store, world->Body, Vector3(1, 5, 0), 0.5f, Vector3(-30, 0, 0));
+		moved.Run(1, true);
+		built.Run(1, tick == 11);
+		const auto &held = moved.Store.Get<scene::EditableMesh>(moved.Body)->Indices.Read();
+		if (tick == 0) triangles = held.data();
+		CHECK(held.data() == triangles);
+	}
+	const auto &left = *moved.Store.Get<scene::EditableMesh>(moved.Body);
+	const auto &right = *built.Store.Get<scene::EditableMesh>(built.Body);
+	REQUIRE_FALSE(left.Positions.empty());
+	CHECK(left.Positions == right.Positions);
+	CHECK(left.Normals == right.Normals);
+	CHECK(left.Indices == right.Indices);
+	CHECK(
+		moved.Store.Get<scene::Bounds>(moved.Body)->HalfExtent ==
+		built.Store.Get<scene::Bounds>(built.Body)->HalfExtent
+	);
+
+	// Drawn as a copy again, it is no longer only its particles.
+	moved.Store.GetMutable<scene::SoftBody>(moved.Body)->DeformInPlace = false;
+	moved.Run(1, true);
+	const size_t copy = moved.Store.Get<scene::EditableMesh>(moved.Body)->Positions.size();
+	CHECK(copy > right.Positions.size());
+}
+
 TEST_CASE("turning DeformInPlace off writes the rest shape back", "[deform]") {
 	World world;
 	world.Store.GetMutable<scene::SoftBody>(world.Body)->DeformInPlace = true;
@@ -250,7 +289,7 @@ TEST_CASE("in place on a skinned mesh, a turned bone leaves the rest positions a
 	store.Set<scene::Skeleton>(part, scene::Skeleton{core::Name("rig"), 1});
 	const ecs::Entity bone = store.CreateInstance(scene::BoneClass());
 	store.SetParent(bone, part);
-	const ecs::Entity soft = store.CreateInstance(scene::SoftBodyClass());
+	const ecs::Entity soft = engine::deform::test::MakeHeavy(store, scene::SoftBodyClass());
 	auto *row = store.GetMutable<scene::SoftBody>(soft);
 	row->Mesh = part;
 	row->Gravity = Vector3();
@@ -417,7 +456,7 @@ namespace {
 			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Vector3(0, 10, 0));
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(2, 0.01f, 2);
 			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
-			Cloth = Store.CreateInstance(scene::MeshClothClass());
+			Cloth = engine::deform::test::MakeHeavy(Store, scene::MeshClothClass());
 			Store.SetParent(Cloth, Part);
 			for (int x = 0; x < 9; ++x) {
 				const ecs::Entity pin = Store.CreateInstance(scene::ClothPinClass());
@@ -469,7 +508,7 @@ TEST_CASE("a MeshCloth with no pins falls, and on a primitive draws a split copy
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	store.GetMutable<scene::MeshCloth>(cloth)->Resolution = 1;
 	for (int i = 0; i < 30; ++i)
@@ -504,7 +543,7 @@ TEST_CASE("a SoftTissue region lags behind its bone and settles, the rest follow
 	store.Set<scene::Skeleton>(part, scene::Skeleton{core::Name("rig"), 1});
 	const ecs::Entity bone = store.CreateInstance(scene::BoneClass());
 	store.SetParent(bone, part);
-	const ecs::Entity tissue = store.CreateInstance(scene::SoftTissueClass());
+	const ecs::Entity tissue = engine::deform::test::MakeHeavy(store, scene::SoftTissueClass());
 	store.SetParent(tissue, part);
 	store.GetMutable<scene::SoftTissue>(tissue)->Gravity = Vector3();
 	const ecs::Entity region = store.CreateInstance(scene::SoftTissueRegionClass());
@@ -609,7 +648,7 @@ TEST_CASE("a MeshCloth vertex no triangle uses stays with the part", "[deform]")
 	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2.5f, 2.5f, 2.5f);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	const auto before = [&] {
 		std::vector<Vector3> posed;
@@ -861,7 +900,7 @@ namespace {
 		sheet.Store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10.4f, 0));
 		sheet.Store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
 		sheet.Store.GetMutable<scene::Collider>(part)->Trigger = true;
-		const ecs::Entity outer = sheet.Store.CreateInstance(scene::MeshClothClass());
+		const ecs::Entity outer = engine::deform::test::MakeHeavy(sheet.Store, scene::MeshClothClass());
 		sheet.Store.SetParent(outer, part);
 		auto *row = sheet.Store.GetMutable<scene::MeshCloth>(outer);
 		row->Body = ball;
@@ -947,7 +986,7 @@ TEST_CASE("a MeshCloth with a proxy edge simulates fewer particles and draws its
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	store.GetMutable<scene::MeshCloth>(cloth)->Gravity = Vector3();
 	store.GetMutable<scene::ClothLimits>(cloth)->ProxyEdge = 0.5f;
@@ -1066,7 +1105,7 @@ TEST_CASE("cloth pinched in a fold of its Body lies on the middle of the fold", 
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(0.01f, 0.4f, 0.4f);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	auto *row = store.GetMutable<scene::MeshCloth>(cloth);
 	row->Body = body;
@@ -1153,7 +1192,7 @@ namespace {
 			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Vector3(0, 5, 0));
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(1, 2, 1);
 			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
-			Body = Store.CreateInstance(scene::SoftTissueClass());
+			Body = engine::deform::test::MakeHeavy(Store, scene::SoftTissueClass());
 			Store.SetParent(Body, Part);
 			Store.GetMutable<scene::SoftTissue>(Body)->Gravity = Vector3();
 			Region = Store.CreateInstance(scene::SoftTissueRegionClass());
@@ -1257,4 +1296,190 @@ TEST_CASE("a lattice region's rest offset for straight-down gravity is where it 
 	const auto drawn = deform::DeformedVertices(tissue.Store, tissue.Body);
 	REQUIRE(drawn);
 	CHECK((*drawn)[0].Y == Approx(7.0f - 0.2f * (1.0f - 1.0f / 1.3f) * 3.0f).margin(1e-3));
+}
+
+TEST_CASE("a world with no soft body in it costs the soft body step nothing", "[deform][idle]") {
+	World world;
+	const auto step = [&] { world.Run(1); };
+	CHECK(testing::CountWork(step)["deform.softbodies.step"].Changed == 1);
+	world.Store.Destroy(world.Body);
+	// The step after the last body forgets it, those after that have nothing to do.
+	CHECK(testing::CountWork(step)["deform.softbodies.step"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.softbodies.step"].Hits == 0);
+	World again;
+	CHECK(testing::CountWork([&] { again.Run(1); })["deform.softbodies.step"].Changed == 1);
+}
+
+namespace {
+	// The turntable of the SoftBodies demo: a soft ball of radius 1.5 on an
+	// anchored part, swung once every three seconds round a circle of radius 5
+	// through four posts that stand in its way.
+	struct Turntable {
+		ecs::Store Store{"turntable"};
+		ecs::Entity Part, Body;
+		std::vector<ecs::Entity> Posts;
+		std::vector<std::array<uint32_t, 2>> Edges;
+		std::vector<Vector3> Rest;
+		float Elapsed = 0.0f;
+		// The worst seen: how much longer an edge was than at rest, and how far a
+		// vertex was from its place on the part.
+		float Longer = 0.0f, Away = 0.0f;
+
+		explicit Turntable(float tear = 0.0f) {
+			scene::EnsureClassTree();
+			scene::RegisterSceneClasses();
+			scene::EditableMeshGeometry geometry;
+			constexpr uint32_t RINGS = 12, SIDES = 20;
+			geometry.Positions.push_back({0, -1, 0});
+			for (uint32_t ring = 1; ring < RINGS; ++ring)
+				for (uint32_t side = 0; side < SIDES; ++side) {
+					const float up = -1.5707963f + 3.1415927f * float(ring) / float(RINGS);
+					const float round = 6.2831853f * float(side) / float(SIDES);
+					geometry.Positions.push_back(
+						{std::cos(up) * std::cos(round), std::sin(up), std::cos(up) * std::sin(round)}
+					);
+				}
+			geometry.Positions.push_back({0, 1, 0});
+			auto at = [](uint32_t ring, uint32_t side) { return 1 + (ring - 1) * SIDES + side % SIDES; };
+			const uint32_t top = uint32_t(geometry.Positions.size()) - 1;
+			auto face = [&](uint32_t a, uint32_t b, uint32_t c) {
+				geometry.Indices.insert(geometry.Indices.end(), {a, b, c});
+				Edges.push_back({a, b});
+				Edges.push_back({b, c});
+				Edges.push_back({c, a});
+			};
+			for (uint32_t side = 0; side < SIDES; ++side) {
+				face(0, at(1, side), at(1, side + 1));
+				face(top, at(RINGS - 1, side + 1), at(RINGS - 1, side));
+				for (uint32_t ring = 1; ring + 1 < RINGS; ++ring) {
+					face(at(ring, side), at(ring + 1, side), at(ring + 1, side + 1));
+					face(at(ring, side), at(ring + 1, side + 1), at(ring, side + 1));
+				}
+			}
+			const size_t count = geometry.Positions.size();
+			geometry.Normals = geometry.Positions;
+			geometry.UVs.assign(count, core::Vector2());
+			geometry.Colours.assign(count, core::Color3(1, 1, 1));
+			geometry.Alphas.assign(count, 1.0f);
+			for (const Vector3 &p : geometry.Positions)
+				Rest.push_back(p * 1.5f);
+			const ecs::Entity mesh = Store.CreateInstance(ecs::Classes::Find(core::Name("EditableMesh")));
+			REQUIRE(scene::ReplaceEditableMesh(Store, mesh, geometry) == scene::EditableMeshCommit::Applied);
+			Part = Store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+			Store.GetMutable<scene::Visual>(Part)->Mesh = scene::EditableMeshContentName(Store, mesh);
+			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(1.5f, 1.5f, 1.5f);
+			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
+			Body = Store.CreateInstance(scene::SoftBodyClass());
+			auto *body = Store.GetMutable<scene::SoftBody>(Body);
+			body->Mesh = Part;
+			body->Gravity = Vector3();
+			body->Stiffness = 0.4f;
+			body->ShapeRetention = 0.06f;
+			body->Damping = 0.8f;
+			body->TearStretch = tear;
+			for (int k = 0; k < 4; ++k) {
+				const float angle = (float(k) + 0.5f) * 1.5707963f;
+				const ecs::Entity post = Store.CreateInstance(scene::PartClass());
+				Posts.push_back(post);
+				Store.GetMutable<scene::Transform>(post)->Frame =
+					core::CFrame(Vector3(5 * std::cos(angle), 2, 5 * std::sin(angle)));
+				Store.GetMutable<scene::Bounds>(post)->HalfExtent = Vector3(0.3f, 2, 0.3f);
+				Store.GetMutable<scene::Collider>(post)->Extent = Vector3(0.3f, 2, 0.3f);
+			}
+			Place();
+		}
+
+		Vector3 Centre() const {
+			const float angle = Elapsed * 6.2831853f / 3.0f;
+			return Vector3(5 * std::cos(angle), 2, 5 * std::sin(angle));
+		}
+
+		void Place() {
+			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Centre());
+		}
+
+		void Tick(float dt) {
+			Elapsed += dt;
+			Place();
+			deform::StepSoftBodies(Store, dt, false);
+			const auto vertices = deform::DeformedVertices(Store, Body);
+			REQUIRE(vertices);
+			for (const auto &[a, b] : Edges)
+				Longer = std::max(
+					Longer,
+					std::sqrt(((*vertices)[b] - (*vertices)[a]).MagnitudeSquared()) -
+						std::sqrt((Rest[b] - Rest[a]).MagnitudeSquared())
+				);
+			for (size_t v = 0; v < Rest.size(); ++v)
+				Away = std::max(Away, std::sqrt(((*vertices)[v] - Rest[v] - Centre()).MagnitudeSquared()));
+		}
+	};
+}
+
+TEST_CASE("a soft ball swung through posts keeps its size and comes with its part", "[deform]") {
+	// At three tick rates, with a stall of 0.7 s on the way, whole and torn.
+	const auto [rate, seconds] =
+		GENERATE(table<float, float>({{30.0f, 9.0f}, {60.0f, 30.0f}, {144.0f, 6.0f}}));
+	const float tear = GENERATE(0.0f, 1.8f);
+	CAPTURE(rate, tear);
+	Turntable world(tear);
+	const int ticks = int(rate * seconds);
+	for (int tick = 0; tick < ticks; ++tick)
+		world.Tick(tick == ticks / 3 ? 0.7f : 1.0f / rate);
+	// A fifth of its radius past the rest length: drawn over a post and off it.
+	if (tear == 0.0f) CHECK(world.Longer < 0.32f);
+	// Never further from its place than across the ball, scraps and all.
+	CHECK(world.Away < 3.01f);
+	if (tear > 0.0f) {
+		CHECK(deform::TornEdges(world.Store, world.Body) > 0);
+		CHECK(deform::MendSoftBody(world.Store, world.Body) > 0);
+	}
+
+	// With nothing in its way it is the ball it was.
+	for (const ecs::Entity post : world.Posts)
+		world.Store.Destroy(post);
+	for (int tick = 0; tick < int(rate); ++tick)
+		world.Tick(1.0f / rate);
+	world.Longer = world.Away = 0.0f;
+	world.Tick(1.0f / rate);
+	CHECK(world.Longer < 0.05f);
+	CHECK(world.Away < 1.0f);
+}
+
+TEST_CASE("a press goes as deep into a finely meshed soft body as it is pushed", "[deform]") {
+	// The cylinder of the SoftBodies demo, with a block of 1.2 let 1.2 into its
+	// lid: the lid goes down with the block and does not climb its sides.
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	ecs::Store store{"press"};
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("MeshPart")));
+	store.GetMutable<scene::Visual>(part)->Mesh = core::Name("engine.Cylinder");
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 1.5f, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1.5f, 1.5f, 1.5f);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	const ecs::Entity body = store.CreateInstance(scene::MeshSoftBodyClass());
+	store.SetParent(body, part);
+	auto *soft = store.GetMutable<scene::MeshSoftBody>(body);
+	soft->Stiffness = 0.3f;
+	soft->Rigidity = 0.1f;
+	soft->Recovery = 0.1f;
+	soft->Damping = 0.6f;
+	const ecs::Entity press = store.CreateInstance(scene::PartClass());
+	store.GetMutable<scene::Bounds>(press)->HalfExtent = Vector3(0.6f, 0.6f, 0.6f);
+	store.GetMutable<scene::Collider>(press)->Extent = Vector3(0.6f, 0.6f, 0.6f);
+	float deepest = 0.0f, highest = 0.0f;
+	for (int tick = 0; tick < 180; ++tick) {
+		const float bottom = 3.1f - 1.3f * std::sin(float(tick) / 180.0f * 3.1415927f);
+		store.GetMutable<scene::Transform>(press)->Frame = core::CFrame(Vector3(0, bottom + 0.6f, 0));
+		deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+		const auto vertices = deform::DeformedVertices(store, body);
+		REQUIRE(vertices);
+		for (const Vector3 &p : *vertices) {
+			highest = std::max(highest, p.Y);
+			if (tick == 90 && std::abs(p.X) < 0.4f && std::abs(p.Z) < 0.4f && p.Y > 1.0f)
+				deepest = std::max(deepest, 3.0f - p.Y);
+		}
+	}
+	CHECK(deepest > 1.1f);
+	CHECK(highest < 3.2f);
 }

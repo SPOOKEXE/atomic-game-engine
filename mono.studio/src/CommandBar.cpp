@@ -115,6 +115,8 @@ namespace studio {
 			return false;
 		}
 
+		CommandHost.Vm->SetBreakpointHost(&BreakpointsHost());
+
 		// The same surface a plugin gets, so completion and execution see the
 		// same globals and members.
 		CommandHost.Surface = MakePluginSurface(*this, CommandHost, store);

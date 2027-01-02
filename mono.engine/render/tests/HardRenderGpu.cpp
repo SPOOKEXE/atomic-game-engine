@@ -8,6 +8,7 @@
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -348,6 +349,28 @@ TEST_CASE("dedicated tessellation expands and draws a GPU mesh", "[render][gpu][
 			target.Height
 		) > 0
 	);
+
+	// A camera that stands sends no plan again, and one that goes away needs fewer triangles.
+	const auto planned = [&] {
+		return engine::testing::CountWork([&] {
+			(void)fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		})["render.tessellation.plan"];
+	};
+	const auto picture = [&] {
+		return CaptureRgba16(
+			fixture.Render, core::Name("hard-tessellated-colour"), view.Slot, target.Width, target.Height
+		);
+	};
+	CHECK(planned().Changed == 0);
+	CHECK(planned().Visited == 1);
+	const auto near = picture();
+	view.CameraFrame.Position.Z = 25.0f;
+	CHECK(planned().Changed == 1);
+	CHECK(planned().Changed == 0);
+	CHECK(picture() != near);
+	view.CameraFrame.Position.Z = 0.0f;
+	CHECK(planned().Changed == 1);
+	CHECK(picture() == near);
 }
 
 TEST_CASE("bounded GI and raytrace write retained GPU images", "[render][gpu][hard-render][.]") {

@@ -13,8 +13,8 @@ Two things that share a folder and no code:
 
 - The solvers stay in `mono.engine`. Never copy one here to test it.
 - `just sims-test` configures `physics`, `deform` and what they link, and nothing
-  above them, then runs both suites. `just sims-bench` does the same for a
-  benchmark. A new dependency of `deform` goes in the `MONO_SIMS_ONLY` list in
+  above them, then runs both suites. `--preset sims-bench` does the same for a
+  benchmark, `just bench suite.engine.deform.* --preset sims-bench`. A new dependency of `deform` goes in the `MONO_SIMS_ONLY` list in
   `mono.engine/CMakeLists.txt`, or that configure stops.
 - Every other preset with tests builds the same files as `test_physics` and
   `test_deform`, so `just test` and `check-pr` still run them.
@@ -25,6 +25,10 @@ Two things that share a folder and no code:
   that module: `examples/tests/e2e`, `scripthost/tests`, `render/tests`.
 - `sims` compiles with -O3 and `dev` with -O0. A simulation test must pass on
   both.
+- `ClothSystem.cpp` runs its cases at their whole size only when optimised
+  (`WHOLE`): on `dev` a case has less cloth and fewer combinations of solver, tick
+  rate and settings. Its long cases (`SIMS_CASE`) run in `just sims-test` alone, so
+  run that before you commit a cloth change.
 
 ## What the lab is
 

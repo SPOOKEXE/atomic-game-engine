@@ -182,6 +182,26 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("a statistic brings its own busy time and category totals", "[panelshares]") {
+	// Picked one by one, so neither follows from the spans or from each other.
+	engine::core::FrameReading reading;
+	reading.BusyMilliseconds = 4.0f;
+	reading.Categories[static_cast<size_t>(ProfileCategory::Render)] = 3.0f;
+	const std::vector<FrameSpan> spans{Span(ProfileCategory::Render, 1.0f)};
+
+	DebugPanelData data;
+	data.Reading = &reading;
+	data.Spans = spans;
+	data.FrameMilliseconds = 10.0f;
+	data.IdleMilliseconds = 9.0f;
+	data.UnmarkedMilliseconds = 2.0f;
+	CHECK(data.BusyMilliseconds() == Approx(4.0f));
+	const auto shares = CategoryShares(data);
+	CHECK(shares[static_cast<size_t>(ProfileCategory::Render)] == Approx(0.75f));
+	CHECK(shares[UNMARKED_BAR] == Approx(0.5f));
+	CHECK(BusyShares(data).front() == Approx(0.25f));
+}
+
 TEST_CASE("span shares stay bounded on nested, reported and cyclic trees", "[panelshares]") {
 	{
 		// A wait inside a wait: subtracting inclusive time at both levels would remove the

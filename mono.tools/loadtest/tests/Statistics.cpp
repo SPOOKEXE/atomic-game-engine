@@ -140,3 +140,36 @@ TEST_CASE("a run with no sessions summarises to nothing rather than dividing by 
 	REQUIRE(summary.SmallestReplica == 0);
 	REQUIRE_FALSE(loadtest::Describe(summary).empty());
 }
+
+TEST_CASE("clients on a bad network are not averaged into those on a good one", "[loadtest]") {
+	std::vector<SessionReport> reports(4);
+	for (size_t index = 0; index < reports.size(); index++) {
+		SessionReport &report = reports[index];
+		const bool poor = index % 2 == 1;
+		report.Network = poor ? "poor" : "wifi";
+		report.Final = index == 3 ? Stage::TimedOut : Stage::Playing;
+		report.JoinSeconds = index == 3 ? 0.0 : (poor ? 4.0 : 0.5);
+		report.RoundTripMilliseconds = poor ? 300.0 : 20.0;
+		report.PacketsSent = 100;
+		report.SendsLost = poor ? 10 : 0;
+		report.Applied = poor ? 50 : 100;
+	}
+	const loadtest::Summary summary = Summarise(reports, 1.0);
+	REQUIRE(summary.Networks.size() == 2);
+	const loadtest::NetworkGroup &wifi = summary.Networks[0];
+	const loadtest::NetworkGroup &poor = summary.Networks[1];
+	CHECK(wifi.Name == "wifi");
+	CHECK(wifi.Playing == 2);
+	CHECK(wifi.JoinP95Seconds == 0.5);
+	CHECK(poor.Sessions == 2);
+	CHECK(poor.Playing == 1);
+	CHECK(poor.JoinP95Seconds == 4.0);
+	CHECK(poor.RoundTripP50Milliseconds == 300.0);
+	CHECK(poor.SendsLostShare == 0.1);
+	CHECK(poor.MeanApplied == 50.0);
+	CHECK(loadtest::Describe(summary).find("poor") != std::string::npos);
+
+	// With one real network there is nothing to split.
+	const std::vector<SessionReport> plain(2);
+	CHECK(loadtest::Describe(Summarise(plain, 1.0)).find("by simulated network") == std::string::npos);
+}

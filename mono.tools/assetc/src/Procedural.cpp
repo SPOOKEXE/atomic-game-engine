@@ -1,3 +1,5 @@
+#include "SourceReads.hpp"
+
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/assets/ProceduralDescription.hpp>
@@ -70,6 +72,7 @@ namespace assetc {
 			file.read(reinterpret_cast<char *>(candidate.data()), length);
 			if (file.gcount() != length || file.bad())
 				return RefuseProcedural(failure, "procedural bake: source read failed");
+			SourceReads::Note(path, Dependency::Way::Bytes, BytesState(candidate));
 			out = std::move(candidate);
 			return true;
 		}

@@ -33,7 +33,6 @@
 // regroups and sorts system includes and sorts "windows.h" ahead of
 // "winsock2.h". An ordering kept by a comment is one the formatter eventually
 // undoes.
-#define WIN32_LEAN_AND_MEAN
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -156,6 +155,7 @@ namespace engine::parallel {
 		HANDLE HandoverPipe() {
 			wchar_t text[32] = {};
 			const DWORD written =
+				// arch-waiver environment-read: a handle from the parent process, and no setting
 				GetEnvironmentVariableW(platform::INHERITED_VARIABLE, text, ARRAYSIZE(text));
 			if (written == 0 || written >= ARRAYSIZE(text)) {
 				return nullptr;

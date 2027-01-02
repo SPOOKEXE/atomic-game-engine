@@ -4,6 +4,7 @@
 // The cloud march and its bake variant share every field read. The march
 // is `weather-clouds.comp`; `weather-bake.comp` defines WEATHER_BAKE.
 
+#include "projection.glsl"
 #include "weather-common.glsl"
 // The bake variant (`weather-bake.comp`) has no samplers, so its buffers
 // start at binding 0.
@@ -60,8 +61,9 @@ layout(set = 2, binding = 0) uniform Pass {
 	uvec4 ImageExtent;
 	WeatherSunShadow SunShadow;
 	// The baked density box: canonical cell origin and cell size, then the
-	// voxel counts and whether it is in use. Voxel v holds the field at
-	// canonical cell (origin + v), so hardware trilinear matches the field's.
+	// voxel counts and the cells in the height of a voxel, zero when not in use.
+	// With one cell to a voxel, voxel v holds the field at canonical cell
+	// (origin + v), so hardware trilinear matches the field's.
 	vec4 BakeOrigin;
 	vec4 BakeVoxels;
 	// Clipmap levels (`weather-detail.comp`), finest first: origin in the
@@ -73,7 +75,8 @@ layout(set = 2, binding = 0) uniform Pass {
 	// `WeatherRayUniforms::Frame`.
 	uvec4 Frame;
 	// The drawing cloud's `WeatherLook`: canonical y = presented y * x + y,
-	// then the texture's scale, strength and drift, and x of `LookKeys` its seed key.
+	// then the texture's scale, strength and drift, and x of `LookKeys` its seed key and y the
+	// bits of how far light spreads through it.
 	vec4 Vertical;
 	vec4 Texture;
 	uvec4 LookKeys;
@@ -95,11 +98,11 @@ layout(set = 2, binding = 0) uniform Pass {
 #define MEDIUM_SHADOW_BINDING 2
 #define MEDIUM_SHADOW_SAMPLER 6
 #include "medium-lighting.glsl"
+#include "medium-scatter.glsl"
 #endif
 
 WeatherField effectiveField;
 
-#define WEATHER_FIELD_CELLS inputField.cells
 #define WEATHER_FIELD_PAGES pageTable.keys
 #include "weather-field.glsl"
 
@@ -359,10 +362,14 @@ void main() {
 	if (any(greaterThanEqual(column, voxels.xz))) return;
 	// Exact cell values: the LOD guard accepts no approximation error.
 	allowedDensityError = 0.0;
+	// A tall layer takes one cell in every few up a column. The field changes
+	// slowly over cells, so the march's filter fills the rest in closer than an
+	// average of them would.
+	ivec3 stride = ivec3(1, int(pass.BakeVoxels.w), 1);
 	for (int y = 0; y < voxels.y; ++y) {
 		ivec3 voxel = ivec3(column.x, y, column.y);
 		float density = 0.0;
-		if (effectiveField.Phase.z != 0xffffffffu) density = BakedCellDensity(ivec3(pass.BakeOrigin.xyz) + voxel);
+		if (effectiveField.Phase.z != 0xffffffffu) density = BakedCellDensity(ivec3(pass.BakeOrigin.xyz) + voxel * stride);
 		imageStore(bakeImage, voxel, vec4(density));
 	}
 }
@@ -374,17 +381,19 @@ void main() {
 // the baked counts, and voxel clouds, which keep their blocks, use trilinear.
 float BakedDensity(vec3 world, uint profile) {
 	if (pass.BakeVoxels.w == 0.0) return -1.0;
-	vec3 voxel = world / pass.BakeOrigin.w - pass.BakeOrigin.xyz;
+	vec3 voxel = (world / pass.BakeOrigin.w - pass.BakeOrigin.xyz) / vec3(1.0, pass.BakeVoxels.w, 1.0);
 	if (any(lessThan(voxel, vec3(0.0))) || any(greaterThan(voxel, pass.BakeVoxels.xyz - 1.0))) return -1.0;
 	if (profile != PROFILE_VOXEL && all(greaterThanEqual(voxel, vec3(1.5))) &&
 		all(lessThanEqual(voxel, pass.BakeVoxels.xyz - 2.5)))
 		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, pass.BakeVoxels.xyz), 0.0);
-	return texture(bakedDensity, (voxel + 0.5) / vec3(textureSize(bakedDensity, 0))).r;
+	vec3 at = min(voxel + 0.5, WeatherLastTexel(pass.BakeVoxels.xyz));
+	return texture(bakedDensity, at / vec3(textureSize(bakedDensity, 0))).r;
 }
 
 // Finished density from one clipmap level, and how much of it to use: one
 // inside, falling to zero over the outer tenth of the level so the switch to
-// the next does not show as a line. Zero weight outside. Voxel clouds keep
+// the next does not show as a line. The bottom and top fade only where the
+// level stops short of the layer's own. Zero weight outside. Voxel clouds keep
 // their blocks, so they never read a level. Level 0's voxels are a quarter
 // cell and read trilinear; the coarser levels' voxels reach a whole cell, where
 // trilinear shows the voxel grid as blocks in distant cloud edges, so they
@@ -397,12 +406,15 @@ vec2 DetailSample(uint level, vec3 world) {
 	vec3 fraction = voxel / counts.xyz;
 	if (any(lessThan(fraction, vec3(0.0))) || any(greaterThan(fraction, vec3(1.0)))) return vec2(0.0);
 	float density = level == 0u
-		? texture(detailDensity0, min(voxel, counts.xyz - 0.5) / vec3(textureSize(detailDensity0, 0))).r
+		? texture(detailDensity0, min(voxel, WeatherLastTexel(counts.xyz)) / vec3(textureSize(detailDensity0, 0))).r
 		: level == 1u ? WeatherSmoothDensity(detailDensity1, voxel, counts.xyz)
 					  : WeatherSmoothDensity(detailDensity2, voxel, counts.xyz);
 	if (density < 0.0) return vec2(0.0);
 	vec2 horizontal = min(fraction.xz, 1.0 - fraction.xz);
-	return vec2(density, smoothstep(0.0, 0.1, min(horizontal.x, horizontal.y)));
+	float inside = min(horizontal.x, horizontal.y);
+	if (origin.y * origin.w > pass.Minimum.y) inside = min(inside, fraction.y);
+	if ((origin.y + counts.y) * origin.w < pass.Maximum.y) inside = min(inside, 1.0 - fraction.y);
+	return vec2(density, smoothstep(0.0, 0.1, inside));
 }
 
 // The coarse path: the baked box, or the field itself outside it, shaped by
@@ -458,8 +470,9 @@ float LocalCloudTransmittance(uint profile, vec3 point, vec3 lamp) {
 }
 
 // What the lights in `reaching` scatter to the eye from one step of the march,
-// by the same single and multiple scattering terms the sun uses.
-vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float end) {
+// by the same single and multiple scattering terms the sun uses. `spread` is how far light
+// spreads through the cloud.
+vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float end, float spread) {
 	vec3 total = vec3(0.0);
 	while (reaching != 0u) {
 		int index = findLSB(reaching);
@@ -475,7 +488,8 @@ vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float e
 		float cosine = dot(ray, lamp - point) / max(length(lamp - point), 1e-4);
 		float phase = mix(CloudPhase(0.6, cosine), CloudPhase(-0.3, cosine), 0.35);
 		total += mediumLights.Colour[index].rgb * falloff * visibility *
-			(phase * transmittance + 0.25 * sqrt(sqrt(transmittance)));
+			(phase * transmittance + 0.25 * sqrt(sqrt(transmittance)) +
+				spread * 0.25 * MediumGlow(transmittance, cosine));
 	}
 	return total;
 }
@@ -520,8 +534,8 @@ void main() {
 	float sceneDepth = texelFetch(depthImage, depthPixel, 0).r;
 	vec3 delta = FromEye(uv, sceneDepth);
 	float rayLength = length(delta);
-	float maximum = sceneDepth >= 0.9999995 ? max(pass.Maximum.w, rayLength) : rayLength;
-	vec4 metadata = vec4(sceneDepth >= .9999995 ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
+	float maximum = NothingDrawn(sceneDepth) ? max(pass.Maximum.w, rayLength) : rayLength;
+	vec4 metadata = vec4(NothingDrawn(sceneDepth) ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
 	imageStore(outputImage, pixel, vec4(0.0, 0.0, 0.0, 1.0));
 	imageStore(cloudDepthImage, pixel, metadata);
 	// A stateful replay awaiting validation publishes a neutral initialized layer.
@@ -538,7 +552,7 @@ void main() {
 	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
-	enter = max(enter, max(0.0, dot(FromEye(uv, 0.0), ray)));
+	enter = max(enter, max(0.0, dot(FromEye(uv, DEPTH_NEAR), ray)));
 	if (!(exit > enter)) return;
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);
@@ -570,9 +584,12 @@ void main() {
 	// a thick cloud white: roughly a diffuse reflector's share of the sun,
 	// reaching deeper than the direct beam does.
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
+	float spread = uintBitsToFloat(pass.LookKeys.y);
 	// Only the lights that reach this ray inside the layer are looked at per step.
 	uint reaching = 0u;
-	for (int index = 0; index < min(int(mediumLights.Count.x), MAX_LIGHTS); ++index) {
+	// The count is read before the loop. llvmpipe crashes when the loop's end reads it with every ray done.
+	int lights = min(int(mediumLights.Count.x), MAX_LIGHTS);
+	for (int index = 0; index < lights; ++index) {
 		float lightEnter = enter;
 		float lightExit = exit;
 		if (MediumLightInterval(index, pass.Eye.xyz, ray, lightEnter, lightExit)) reaching |= 1u << uint(index);
@@ -604,8 +621,14 @@ void main() {
 		// The shadow map covers the drawn band, so it is read at the drawn position.
 		float sunShadow = WeatherShadowFactor(pass.Eye.xyz + ray * distance);
 		vec3 light = ambientLight + sunLight * sunShadow + multipleLight * sqrt(sqrt(sunShadow));
+		if (spread > 0.0) {
+			// The whole depth of the cloud, however strongly it is told to shade the ground.
+			float through = clamp(1.0 - (1.0 - sunShadow) / max(weatherShadow.Controls.x * weatherShadow.Receiver.w, 1e-3), 0.0, 1.0);
+			light = mix(light, ambientLight * MediumSky(through) + sunLight * through +
+				multipleLight * (0.5 * sqrt(through) + MediumGlow(through, cosine)), spread);
+		}
 		if (reaching != 0u)
-			light += pass.ColourExtinction.rgb * LocalCloudLight(profile, reaching, ray, stepStart, segmentEnd);
+			light += pass.ColourExtinction.rgb * LocalCloudLight(profile, reaching, ray, stepStart, segmentEnd, spread);
 		scattered += contribution * light * ProfileLight(profile, height);
 		weightedDistance += contribution * distance;
 		opacityWeight += contribution;

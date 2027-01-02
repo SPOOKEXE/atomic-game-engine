@@ -1,0 +1,112 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Bakes what one piece of a stack looks like, once. It has a row for each of its variants, and in it a
+// square tile for each layer from its foot up: what a slice there cuts out of it. A slice of a
+// piece on the screen is then a look into its tile (`ReadScatterPoint`) and works no shape out.
+//
+// The first sheet has the shape. All times how much of the texel is covered, which its alpha says: how
+// far up in the layer the surface is, so that a slice between two baked ones has its own cut, and the
+// slope. The second one has the colour's root and the light. It is smooth, so half the texels do.
+//
+// Every level is baked and not made out of the finer one: far off there are fewer slices, so a leaf has
+// to be thicker or it would fall between two of them.
+//
+// Blades are too fine for texels, and all layers of a tuft have the same ones, only further apart. So
+// a tuft has no more than two. One is seen from its roots: the way to the nearest blade in cells, its
+// random number and its height. The next tile has the size of a cell, how wide a blade is, how far they
+// fall and how wide the tuft is. In the second sheet a blade's colour runs from its root at the left to
+// its tip.
+
+#include "engine-scatter-shape.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D stack;
+layout(set = 0, binding = 1) uniform sampler2D pictures;
+layout(set = 1, binding = 0, rgba8) uniform writeonly image2D sheet;
+layout(set = 2, binding = 0) uniform Job {
+	float Height;  // of the tallest piece, where a length of 1 is a metre
+	float Tile;    // texels on a side at this level
+	float Level;
+	int Piece;
+	int Pictured;
+	int Look;      // 1 bakes the second sheet, with half the texels to a tile
+} job;
+
+const vec3 RIGHT = vec3(1.0, 0.0, 0.0), AHEAD = vec3(0.0, 1.0, 0.0), OUT = vec3(0.0, 0.0, 1.0);
+
+// Puts on what the piece has at `top`. @return Whether its picture has no hole there.
+bool Wear(ScatterPiece p, ScatterTop top, float texel, float large, out vec4 worn) {
+	Scattered made = Scattered(false, vec3(0.0), vec3(0.0), 0.0, 1.0, vec4(0.0));
+	bool pictured = job.Pictured != 0;
+	bool hit = ScatterWear(stack, pictures, pictured, p, top, texel, large, 0.5, vec3(0.0), RIGHT, AHEAD, made);
+	if (p.Picture == 0 || !pictured) made.Colour = ScatterSpeckled(made.Colour, top.Speck, top.Other);
+	worn = vec4(sqrt(clamp(made.Colour, 0.0, 1.0)), made.Open);
+	return hit;
+}
+
+vec4 Tuft(ScatterPiece p, int layer, vec2 at, float own) {
+	float wide = max(p.Width, 0.1), cell = 1.0 / (max(p.Count, 2.0) * 0.65 * wide);
+	if (job.Look != 0) {
+		ScatterTop top = SCATTER_NOTHING;
+		top.Colour = mix(p.Root, p.Tip, smoothstep(0.0, 0.95, at.x * 0.5 + 0.5));
+		top.Sheet = vec2(at.x * 0.5 + 0.5, 0.5);
+		vec4 worn;
+		Wear(p, top, 2.0 * p.Tall / job.Tile, p.Tall, worn);
+		return worn;
+	}
+	if (layer > 0) return vec4(1.0 / (1.0 + cell), p.Leaf * 0.5, p.Lean * SCATTER_POINT_LEAN * 0.6, wide * 0.5);
+	vec4 blade = ShellSeat(vec3(at / cell, 0.0) + own * 87.0, OUT, 0.9);
+	float far = length(at) * 1.3 * wide;
+	float high = (1.0 - p.Uneven * fract(blade.w * 61.7) * 0.75) * (1.0 - 0.45 * far * far * p.Uneven);
+	return vec4(blade.xy / SCATTER_SHAPE_NEAR * 0.5 + 0.5, blade.w, high);
+}
+
+void main() {
+	int tile = int(job.Tile);
+	ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+	int layer = at.x / tile, variant = at.y / tile;
+	if (layer >= int(SCATTER_SHAPE_LAYERS) || variant >= int(SCATTER_SHAPE_VARIANTS)) return;
+	int texel = SCATTER_PIECE + job.Piece * SCATTER_PIECE_TEXELS;
+	ScatterPiece p = ReadPiece(stack, texel, texelFetch(stack, ivec2(texel, 0), 0), 1.0, job.Height);
+	ReadShape(stack, texel, p);
+	// Not by where it is in the stack, as others share it.
+	vec3 own = LookHash3(vec3(3.0, float(variant) + 11.0, 7.0));
+	vec2 inside = vec2(at % tile);
+	if (p.Shape == SHELL_SHAPE_TUFT) {
+		imageStore(sheet, at, Tuft(p, layer, (inside + 0.5) / job.Tile * 2.0 - 1.0, own.x));
+		return;
+	}
+	bool scaled = p.Shape == SHELL_SHAPE_SCALE;
+	float spread, stalk, thin, reach = ScatterReach(p, spread, stalk, thin);
+	float large = (scaled ? 0.66 : 0.4) * p.Width * p.Spacing;
+	float step_ = exp2(job.Level), gap = p.Tall / SCATTER_SHAPE_LAYERS * step_;
+	float h = (floor(float(layer) / step_) + 1e-3) * gap;
+	// The second sheet looks as far beside its texel as a filter may, so that it has a colour wherever
+	// the first one is covered. What is in the texel counts most.
+	const int SAMPLES = job.Look == 0 ? 4 : 9;
+	float across = job.Look == 0 ? 1.0 : 3.0;
+	vec4 sum = vec4(0.0);
+	float all = 0.0;
+	for (int index = 0; index < SAMPLES * SAMPLES; index++) {
+		vec2 beside = ((vec2(index % SAMPLES, index / SAMPLES) + 0.5) / float(SAMPLES) - 0.5) * across;
+		vec2 off = ((inside + 0.5 + beside) / job.Tile * 2.0 - 1.0) * reach;
+		// A scale runs along x: the point says which way that is.
+		ScatterTop top = ScatterShape(stack, p, off, large, p.Tall, scaled ? vec3(own.x, 0.5, 0.5) : own, vec2(1.0, 0.0), h, gap);
+		vec4 worn;
+		if (top.Z < 0.0 || !Wear(p, top, 2.0 * reach / job.Tile, large, worn)) continue;
+		if (job.Look != 0) {
+			float weight = max(abs(beside.x), abs(beside.y)) < 0.5 ? 1.0 : 1e-3;
+			sum += worn * weight;
+			all += weight;
+			continue;
+		}
+		// A stalk goes on through all of its layer.
+		float up = top.Z <= h ? 1.0 : clamp((top.Z - h) / gap, 0.0, 1.0);
+		sum += vec4(up, clamp(top.Slope / SCATTER_SHAPE_SLOPE, -1.0, 1.0) * 0.5 + 0.5, 1.0);
+	}
+	if (job.Look == 0) sum /= float(SAMPLES * SAMPLES);
+	else sum = all > 0.0 ? sum / all : vec4(sqrt(mix(p.Root, p.Tip, 0.5)), 0.6);
+	imageStore(sheet, at, sum);
+}

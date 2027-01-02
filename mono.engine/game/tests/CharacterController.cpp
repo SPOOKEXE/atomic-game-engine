@@ -19,6 +19,7 @@
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -33,6 +34,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -203,6 +205,23 @@ TEST_CASE(
 	CHECK(facing.Pose(world).Position.X > 5.0f);
 }
 
+// A pointer that escaped makes replication compare every row of the component on every tick, so one
+// character would cost each still part of the world a comparison for each of them. The bodies' own
+// queries hand out `Transform`, which is why it is not among them.
+TEST_CASE("a character that walks keeps no pointer to the rows parts have", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	World world;
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(2);
+	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f}, true);
+	world.Tick(30);
+	CHECK(walker.Pose(world).Position.X > 5.0f);
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Collider>()));
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::RigidBody>()));
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Visual>()));
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Bounds>()));
+}
+
 TEST_CASE("a dead character does not walk and Died fires once", "[game][charactercontroller]") {
 	using namespace game_character_controller_test;
 	World world;
@@ -221,6 +240,41 @@ TEST_CASE("a dead character does not walk and Died fires once", "[game][characte
 	CHECK(walker.State(world) == "Dead");
 	CHECK((walker.Pose(world).Position - before).Magnitude() == Approx(0.0f).margin(0.01f));
 	CHECK(world.Luau(R"(assert(workspace.Walker.Humanoid:GetAttribute("Deaths") == 1))"));
+}
+
+TEST_CASE(
+	"a standing character is not written, and readers of changes may trust what is written to a Humanoid",
+	"[game][charactercontroller]"
+) {
+	using namespace game_character_controller_test;
+	World world;
+	world.Systems.Add("capture-previous", ecs::Phase::PreSimulation, scene::CapturePreviousTransforms);
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(90);
+	world.Store.Observe<scene::Motion>();
+	world.Store.Observe<scene::Transform>();
+	world.Tick();
+	world.Store.ClearChanges();
+	world.Tick();
+	CHECK_FALSE(world.Store.Changed<scene::Motion>(walker.Root));
+	CHECK_FALSE(world.Store.Changed<scene::Transform>(walker.Root));
+	// Whoever trusts the write counts of `Humanoid` may still do so.
+	CHECK_FALSE(world.Store.ComponentMutationEscaped(ecs::Components::Of<scene::Humanoid>()));
+
+	// A row that came another way is still held inside its ceiling.
+	scene::Humanoid raw = walker.Row(world);
+	raw.Health = 2.0f * raw.MaxHealth;
+	world.Store.Set(walker.Humanoid, raw);
+	const uint64_t writes = world.Store.ComponentMutationVersion(ecs::Components::Of<scene::Humanoid>());
+	world.Tick();
+	CHECK(walker.Row(world).Health == walker.Row(world).MaxHealth);
+	CHECK(world.Store.ComponentMutationVersion(ecs::Components::Of<scene::Humanoid>()) > writes);
+
+	walker.Steer(world, Vector3{1.0f, 0.0f, 0.0f});
+	world.Store.ClearChanges();
+	world.Tick();
+	CHECK(world.Store.Changed<scene::Motion>(walker.Root));
+	CHECK(world.Store.Changed<scene::Transform>(walker.Root));
 }
 
 TEST_CASE("requests and disabled states reach the policy", "[game][charactercontroller]") {
@@ -289,6 +343,27 @@ TEST_CASE("an error in Step leaves the rows and is reported once", "[game][chara
 	// The failed step drives nothing; a millimetre covers solver residue.
 	CHECK(walker.Pose(world).Position.X == Approx(before.Position.X).margin(1e-3f));
 	CHECK(world.Binding().LastError().find("readonly") != std::string::npos);
+}
+
+TEST_CASE("a controller binds once its modules have all arrived", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	World world;
+	world.Tick();
+	REQUIRE(world.Binding().Refresh(world.Store));
+	const Entity motor = ControllerModule(world, "Motor");
+	const Entity controller = world.Store.ParentOf(motor);
+
+	// A client meets the module while its rows are on the way. `Animate` asks for
+	// `script.Parent.Parent` as it loads, which reads as nil until they are there.
+	for (const Entity late : {controller, motor}) {
+		world.Store.SetResource(world::Replica{});
+		world.Store.ResourceMutable<world::Replica>()->Arriving = {late.Id};
+		CHECK_FALSE(world.Binding().Refresh(world.Store));
+		CHECK(world.Binding().LastError().empty());
+		world.Store.ResourceMutable<world::Replica>()->Arriving.clear();
+		CHECK(world.Binding().Refresh(world.Store));
+		CHECK(world.Binding().LastError().empty());
+	}
 }
 
 TEST_CASE("editing the Motor module changes the next tick", "[game][charactercontroller]") {

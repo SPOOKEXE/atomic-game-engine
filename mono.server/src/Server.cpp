@@ -1,21 +1,21 @@
 #include "CellInterest.hpp"
 #include "CellOpening.hpp"
+#include "FrameProfiler.hpp"
 #include "ObservationSink.hpp"
 #include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
+#include "ShardClients.hpp"
 #include "ViewerRegion.hpp"
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/control/DataScriptPackage.hpp>
 #include <engine/control/Surface.hpp>
-#include <engine/control/features/DataScene.hpp>
-#include <engine/control/features/PhysicsObservation.hpp>
-#include <engine/control/features/Script.hpp>
-#include <engine/control/features/Universe.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -34,7 +34,9 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/LimbPose.hpp>
+#include <engine/game/PlanetContent.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/game/PlayerAccount.hpp>
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/game/RootMotion.hpp>
@@ -45,7 +47,10 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Endpoint.hpp>
+#include <engine/net/PageTransport.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -71,7 +76,13 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
@@ -84,14 +95,17 @@
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Lifecycle.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cdn/Origin.hpp>
 #include <cdn/Service.hpp>
@@ -106,6 +120,7 @@
 #include <server/ContentRelay.hpp>
 #include <server/PortalJournal.hpp>
 #include <server/Server.hpp>
+#include <server/Settings.hpp>
 #include <server/Simulation.hpp>
 #include <server/TestHooks.hpp>
 #include <span>
@@ -114,6 +129,15 @@
 namespace server {
 
 	namespace {
+		// A client by the number `TerrainInterest` knows it by, and one that stands for all who
+		// have no player.
+		//@{
+		uint64_t TerrainViewerOf(engine::replication::ClientId client) {
+			return uint64_t(client.Generation) << 32 | client.Index;
+		}
+		constexpr uint64_t TERRAIN_VISITOR = 0xFFFF'FFFF'FFFF'FFFFull;
+		//@}
+
 		std::filesystem::path PortalJournalPath(const Options &settings, engine::core::Name world) {
 			const std::string_view name = world.Text();
 			const auto digest =
@@ -234,6 +258,12 @@ namespace server {
 
 		// How long a join waits for its client to ask for a player.
 		constexpr double PLAYER_WAIT_SECONDS = 1.0;
+
+		// How long somebody who is here already has to be silent before a new
+		// connection with the same key takes their place, and the packets that may
+		// still be under way from the old one. A live client sends several a tick.
+		constexpr double RETURNING_SECONDS = 1.0;
+		constexpr uint64_t RETURNING_STRAYS = 4;
 
 		// The session a relay's own grant is issued under.
 		//
@@ -368,12 +398,11 @@ namespace server {
 
 		// This executable, for spawning hosts of itself.
 		//
-		// `Paths::Base()` is the directory the binary sits in, which is where
-		// it is staged. Deriving it rather than taking it from `argv[0]` means
-		// a server started through a shell alias or a symlink still finds
-		// itself.
+		// From the platform rather than from `argv[0]`, so a server started through a
+		// shell alias or a symlink still finds itself, and so does a download that was
+		// given another name.
 		std::filesystem::path ThisProgram() {
-			return engine::core::Paths::Base() / engine::core::Paths::Program("server");
+			return engine::core::Paths::Executable();
 		}
 
 		bool ReadFile(const std::filesystem::path &path, std::vector<std::byte> &bytes) {
@@ -401,7 +430,7 @@ namespace server {
 		}
 	}
 
-	Server::Server() = default;
+	Server::Server() : Profiler(std::make_unique<FrameProfiler>()) {}
 
 	// Out of line so CDN types remain incomplete in the public header.
 	Server::~Server() {
@@ -411,11 +440,13 @@ namespace server {
 		ContentShapes.reset();
 		ContentRootMotion.reset();
 		ContentSoundLengths.reset();
+		ContentPlanetMaps.reset();
 		ContentLink.reset();
 		ContentService.reset();
 		ContentOrigin.reset();
 		ContentGrantSecret.reset();
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -440,15 +471,15 @@ namespace server {
 		if (ContentRootMotion) {
 			engine::game::MergeRootMotionClips(store, *ContentRootMotion);
 		}
+		if (ContentPlanetMaps) {
+			engine::scene::MergePlanetMaps(store, *ContentPlanetMaps);
+		}
 		engine::scene::PublishSoundLengths(store, HeldSoundLengths());
 	}
 
 	engine::scene::SoundLengths &Server::HeldSoundLengths() {
 		if (!ContentSoundLengths) {
 			ContentSoundLengths = std::make_unique<engine::scene::SoundLengths>();
-			(void)engine::game::AddPackagedSoundLengths(
-				*ContentSoundLengths, engine::game::PackagedAudioDirectory()
-			);
 		}
 		return *ContentSoundLengths;
 	}
@@ -466,6 +497,8 @@ namespace server {
 		// bootstrap runs no source and releases its VM before its store.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 		(void)engine::script::ScriptClass();
 		engine::world::WorldSettings bootstrap;
 		bootstrap.Name = engine::core::Name("server.bootstrap");
@@ -568,6 +601,11 @@ namespace server {
 		if (sounds != 0) {
 			ENGINE_INFO("server: read the length of {} sound(s)", sounds);
 		}
+		ContentPlanetMaps = std::make_unique<engine::scene::PlanetMaps>();
+		const size_t planets = engine::game::AddPlanetMapsFrom(*ContentPlanetMaps, *store, *manifest);
+		if (planets != 0) {
+			ENGINE_INFO("server: read {} map(s) of planets", planets);
+		}
 		if (!ContentOrigin->Publish(
 				std::make_shared<const cdn::Publication>(*mounted, std::move(*manifest))
 			)) {
@@ -595,6 +633,7 @@ namespace server {
 			Worlds().Enter(id, [this](engine::ecs::Store &store) {
 				engine::game::MergeCollisionShapes(store, *ContentShapes);
 				engine::game::MergeRootMotionClips(store, *ContentRootMotion);
+				engine::scene::MergePlanetMaps(store, *ContentPlanetMaps);
 				engine::scene::PublishSoundLengths(store, *ContentSoundLengths);
 			});
 		}
@@ -605,13 +644,6 @@ namespace server {
 			ContentService->Local().Port
 		);
 		return true;
-	}
-
-	std::optional<uint16_t> Server::ContentPort() const {
-		if (!ContentService) {
-			return std::nullopt;
-		}
-		return ContentService->Local().Port;
 	}
 
 	std::optional<std::vector<std::byte>>
@@ -714,6 +746,17 @@ namespace server {
 
 		if (Settings.ContentDelivery != ContentMode::Relay) {
 			ENGINE_INFO("server: content mode {}", Describe(Settings.ContentDelivery));
+			// A grant covers the bundles of a publication this server has read, so
+			// the key alone issues none and an origin refuses every bundle.
+			const std::vector<engine::delivery::Source> named = ConfiguredContentSources();
+			const bool namesOrigin = std::any_of(named.begin(), named.end(), [](const auto &source) {
+				return source.Kind == engine::delivery::SourceKind::Http;
+			});
+			if (namesOrigin && !IssueContentGrant(RELAY_SESSION, WallSeconds()))
+				ENGINE_WARN(
+					"server: sending clients to an origin needs --content-store and --content-grant-key so "
+					"this server can issue them a grant - bundles will be refused without one"
+				);
 			return true;
 		}
 
@@ -858,9 +901,14 @@ namespace server {
 			ENGINE_ERROR("--benchmark-wait-for-client requires --benchmark-report and --listen");
 			return false;
 		}
-		if (!Settings.BenchmarkReport.empty() && (!std::isfinite(Settings.BenchmarkSeconds) ||
-												  Settings.BenchmarkSeconds <= 0.0 || Settings.DataFactory)) {
-			ENGINE_ERROR("benchmark reports require a positive finite duration and a simulation world");
+		if (!Settings.BenchmarkReport.empty() &&
+			(!std::isfinite(Settings.BenchmarkSeconds) || Settings.BenchmarkSeconds <= 0.0 ||
+			 !std::isfinite(Settings.BenchmarkWarmup) || Settings.BenchmarkWarmup < 0.0 ||
+			 Settings.DataFactory)) {
+			ENGINE_ERROR(
+				"benchmark reports require a positive finite duration, a warm-up of zero or more and a "
+				"simulation world"
+			);
 			return false;
 		}
 		if (!Settings.BenchmarkReport.empty() && !engine::core::HeapProfile::IsCompiledIn()) {
@@ -909,6 +957,8 @@ namespace server {
 		if (!Settings.AssetsDirectory.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.AssetsDirectory);
 			ENGINE_INFO("assets from {}", Settings.AssetsDirectory.string());
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!Settings.GamePath.empty()) {
@@ -963,6 +1013,7 @@ namespace server {
 		driver.Universe = universe;
 		driver.CoordinateHostTicks =
 			!IsHost() && (!Settings.RemoteWorlds.empty() || Settings.ReservedServers > 0 || Split);
+		if (Split) driver.Balance.BudgetMilliseconds = static_cast<float>(Settings.ShardBudgetMilliseconds);
 		// A listening host is one replication authority and one UDP endpoint.
 		// Keeping one world in it makes the process, physics state, ECS store,
 		// and listener share the same failure and restart boundary.
@@ -1048,7 +1099,20 @@ namespace server {
 				 "--max-viewers",
 				 std::to_string(Settings.MaximumViewers)}
 			);
+			for (const std::string &origin : Settings.PageOrigins)
+				driver.Hosts.Arguments.insert(driver.Hosts.Arguments.end(), {"--page-origin", origin});
+			if (Settings.PageWebTransport) driver.Hosts.Arguments.push_back("--page-webtransport");
+			driver.Hosts.Arguments.insert(
+				driver.Hosts.Arguments.end(),
+				Settings.Network.Arguments.begin(),
+				Settings.Network.Arguments.end()
+			);
 		}
+		// A script reaches the same places whichever process its world is in.
+		for (std::string &word : Settings.ScriptAccess.CommandLine())
+			driver.Hosts.Arguments.push_back(std::move(word));
+		for (std::string &word : UpscaleArguments(Settings.Upscale))
+			driver.Hosts.Arguments.push_back(std::move(word));
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
 		if (Split) {
 			driver.Hosts.Arguments.emplace_back("--split-world");
@@ -1100,6 +1164,12 @@ namespace server {
 		if (!Settings.HeapReport.empty()) {
 			driver.Hosts.Arguments.emplace_back("--heap-report");
 			driver.Hosts.Arguments.emplace_back(Settings.HeapReport.string());
+		}
+		if (!Settings.UpdatesReport.empty()) {
+			driver.Hosts.Arguments.emplace_back("--updates-report");
+			driver.Hosts.Arguments.emplace_back(Settings.UpdatesReport.string());
+			driver.Hosts.Arguments.emplace_back("--updates-after");
+			driver.Hosts.Arguments.emplace_back(std::to_string(Settings.UpdatesAfter));
 		}
 		if (Settings.ProfileWindowTicks > 0) {
 			driver.Hosts.Arguments.emplace_back("--profile-window");
@@ -1287,6 +1357,8 @@ namespace server {
 			engine::scene::RegisterSceneClasses();
 			engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::inputactions::RegisterInputActionClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 			std::vector<std::byte> bytes;
 			if (!ReadFile(Settings.ReplayPath, bytes)) {
@@ -1321,8 +1393,19 @@ namespace server {
 
 			PrimaryWorld = Worlds().Find(engine::core::Name(PRIMARY));
 
-			// The same order as a live start: snapshot, then scripts.
-			if (!BeginRecording() || !StartScripts()) {
+			if (Replayer_->OfHost()) {
+				// Its scripts start when the first command opens its shards.
+				if (!Settings.RecordPath.empty()) {
+					ENGINE_ERROR("the replay of a host cannot be recorded again");
+					return false;
+				}
+				HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+				if (!PrimaryWorld.IsValid() && !Worlds().Worlds().empty())
+					PrimaryWorld = Worlds().Worlds().front();
+			} else if (!BeginRecording() || !StartScripts()) {
+				// The same order as a live start: snapshot, then scripts.
 				return false;
 			}
 
@@ -1331,6 +1414,11 @@ namespace server {
 			ENGINE_INFO(
 				"replaying {} barrier(s) from {}", Replayer_->Barriers(), Settings.ReplayPath.string()
 			);
+			if (!Settings.ScriptAccess.IsEmpty())
+				ENGINE_WARN(
+					"a replay makes no requests and opens no WebSockets, so the ones allowed to scripts are "
+					"ignored"
+				);
 			return true;
 		}
 
@@ -1422,6 +1510,8 @@ namespace server {
 		if (!BeginAnnouncing()) {
 			return false;
 		}
+
+		PrintStartupBanner();
 
 		if (!BeginServingContent()) {
 			return false;
@@ -1861,6 +1951,7 @@ namespace server {
 				(void)engine::scene::InstallServices(store);
 				(void)engine::gui::InstallGuiServices(store);
 				(void)engine::script::InstallDefaultPlayerScripts(store);
+				SetUpscaling(store);
 
 				// **Before the scripts, because a script may create a
 				// part.** `PreparePhysicsWorld` calls `Store::Observe`,
@@ -1897,6 +1988,9 @@ namespace server {
 		const bool scene = HostedProject == nullptr && Replayer_ == nullptr;
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfServer();
+		// What came from outside is not in a recording, so a replay's scripts are
+		// told the host allows nothing.
+		if (Replayer_ == nullptr) Settings.ScriptAccess.Allow(limits);
 
 		const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 		std::string failure;
@@ -1960,10 +2054,42 @@ namespace server {
 				return false;
 			}
 		}
+		SetUpscaling(store);
 		if (Settings.Chatter) {
 			store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
 		}
 		return true;
+	}
+
+	void Server::SetUpscaling(engine::ecs::Store &store) const {
+		if (!Settings.ReplayPath.empty()) return;
+		static const engine::core::Name LIGHTING("Lighting");
+		const engine::ecs::Entity lighting =
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(LIGHTING));
+		if (lighting == engine::ecs::NULL_ENTITY) return;
+		const auto *held = store.Get<engine::scene::UpscaleOptions>(lighting);
+		const engine::scene::UpscaleOptions before =
+			held == nullptr ? engine::scene::UpscaleOptions{} : *held;
+		engine::scene::UpscaleOptions next = before;
+		(void)engine::scene::ApplyUpscaleWords(next, Settings.Upscale);
+		if (next != before) store.Set(lighting, next);
+	}
+
+	void Server::TellPages() {
+		const int64_t now = int64_t(WallSeconds());
+		if (PageCertificateAt == nullptr || !Identity || now < PagesToldUntil) return;
+		// This week's certificate and the next one's, so what is logged works for a week at least.
+		const auto shown = PageCertificateAt(now);
+		const auto next = PageCertificateAt(now + engine::net::quic::PageCertificate::PERIOD_SECONDS);
+		if (shown == nullptr || next == nullptr) return;
+		PagesToldUntil = shown->ShownUntil();
+		ENGINE_INFO(
+			"a web page joins over WebTransport with ?server=ADDRESS:{}&key={}&cert={}&cert={}",
+			ListeningOn().Port,
+			Identity->Public().ToHex(),
+			engine::assets::ContentHash{std::bit_cast<std::array<uint8_t, 32>>(shown->Hash())}.ToHex(),
+			engine::assets::ContentHash{std::bit_cast<std::array<uint8_t, 32>>(next->Hash())}.ToHex()
+		);
 	}
 
 	bool Server::BeginListening() {
@@ -1971,11 +2097,60 @@ namespace server {
 			return true;
 		}
 
-		Socket = engine::net::MakeUdpTransport(Settings.ListenPort);
-		if (Socket == nullptr) {
+		// **The identity is read before the socket is bound rather than after it.** Under QUIC the
+		// seed is the TLS one, so it is part of how the listener is built, and the certificate that web
+		// pages are shown follows from it.
+		std::array<std::byte, engine::assets::SigningKey::SEED_BYTES> seed{};
+		if (!Settings.IdentityKey.empty()) {
+			if (!ParseHex(Settings.IdentityKey, seed)) {
+				ENGINE_ERROR("server: --identity-key is not {} hex characters", seed.size() * 2);
+				return false;
+			}
+		} else {
+			const auto ephemeral = network::SessionKey::Draw();
+			if (!ephemeral) return false;
+			seed = ephemeral->Tag({});
+		}
+
+		engine::net::TransportSettings socket;
+		PageCertificateAt = nullptr;
+		if (Settings.PageWebTransport && Settings.PageOrigins.empty())
+			ENGINE_WARN("--page-webtransport does nothing without a --page-origin to let in");
+		const bool tunnels = Settings.PageWebTransport && !Settings.PageOrigins.empty();
+		if (tunnels) socket.MaximumDatagram = engine::net::Transport::MAXIMUM_WRAPPED_BYTES;
+		std::unique_ptr<engine::net::Transport> bound =
+			engine::net::MakeUdpTransport(Settings.ListenPort, socket);
+		if (bound == nullptr) {
 			ENGINE_ERROR("could not bind UDP port {}", Settings.ListenPort);
 			return false;
 		}
+		if (!Settings.PageOrigins.empty()) {
+			engine::net::PageSettings pages;
+			pages.Origins = Settings.PageOrigins;
+			// A page that reconnects holds two for a while.
+			pages.MaximumPages = 2 * (size_t(Settings.MaximumClients) + Settings.MaximumViewers);
+			if (tunnels) {
+				pages.Datagrams = engine::net::WebTransportSettings{
+					seed, [] { return engine::core::Clock::Seconds(); }, [] { return int64_t(WallSeconds()); }
+				};
+				PagesToldUntil = 0;
+				PageCertificateAt = [seed](int64_t at) {
+					return engine::net::quic::PageCertificate::Make(seed, at);
+				};
+			}
+			std::string refused;
+			bound = engine::net::MakePageTransport(std::move(bound), pages, &refused);
+			// A port the system chose for UDP can be taken for TCP, so another one is asked for.
+			for (int attempt = 0; bound == nullptr && Settings.ListenPort == 0 && attempt < 8; attempt++)
+				bound =
+					engine::net::MakePageTransport(engine::net::MakeUdpTransport(0, socket), pages, &refused);
+			if (bound == nullptr) {
+				ENGINE_ERROR("no web page can join: {}", refused);
+				return false;
+			}
+			ENGINE_INFO("web pages may join on TCP port {}", bound->Local().Port);
+		}
+		Socket = engine::net::Condition(std::move(bound), Settings.Network, engine::net::LinkEnd::Server);
 
 		// **The anti-entropy audit is on for a real server and off by default in
 		// the library**, and the split is deliberate rather than timid. What it
@@ -1989,21 +2164,6 @@ namespace server {
 		engine::replication::ListenerSettings streaming;
 		streaming.Authority.Audit.Enabled = true;
 		streaming.MaximumClients = size_t(Settings.MaximumClients) + Settings.MaximumViewers;
-
-		// **The identity is read before the listener rather than after it**, and
-		// under QUIC it has to be: the seed is the TLS one, so it is part of how
-		// the listener is built rather than something set on it afterwards.
-		std::array<std::byte, engine::assets::SigningKey::SEED_BYTES> seed{};
-		if (!Settings.IdentityKey.empty()) {
-			if (!ParseHex(Settings.IdentityKey, seed)) {
-				ENGINE_ERROR("server: --identity-key is not {} hex characters", seed.size() * 2);
-				return false;
-			}
-		} else {
-			const auto ephemeral = network::SessionKey::Draw();
-			if (!ephemeral) return false;
-			seed = ephemeral->Tag({});
-		}
 
 		streaming.Wire = Settings.Transport;
 		if (engine::net::Serves(Settings.Transport, engine::net::WireKind::Quic)) {
@@ -2276,7 +2436,7 @@ namespace server {
 
 		// Transport admission alone creates no player. Repeated fresh requests
 		// return the assigned player without spawning another character.
-		const auto admitFresh = [this](engine::replication::ClientId client, uint64_t attempt) {
+		AdmitFresh = [this](engine::replication::ClientId client, uint64_t attempt) {
 			engine::game::PortalSessionMessage response;
 			response.Kind = engine::game::PortalSessionKind::Refused;
 			response.Attempt = attempt;
@@ -2288,7 +2448,9 @@ namespace server {
 				ReplyToAdmission(client, engine::game::EncodePortalSession(response));
 				return;
 			}
-			Worlds().Enter(PrimaryWorld, [this, client, &response](engine::ecs::Store &store) {
+			const auto key = Replication->IdentityOf(client);
+			if (WaitForReturning(client, attempt)) return;
+			Worlds().Enter(PrimaryWorld, [this, client, &response, &key](engine::ecs::Store &store) {
 				const auto assigned = Players.find(client.Index);
 				if (assigned != Players.end()) {
 					if (assigned->second.Generation == client.Generation &&
@@ -2314,7 +2476,8 @@ namespace server {
 				// A name a client chose is a field of an inbound message, and
 				// this one ends up in the world tree where scripts index by it.
 				const std::string name = "Player" + std::to_string(client.Index + 1);
-				const engine::ecs::Entity player = engine::scene::AddPlayer(store, name);
+				const engine::ecs::Entity player =
+					engine::scene::AddPlayer(store, name, false, key ? engine::game::UserIdOf(*key) : 0);
 				if (player == engine::ecs::NULL_ENTITY) {
 					// **A world at `Players.MaxPlayers` is the case worth
 					// saying out loud.** The transport admitted the socket -
@@ -2322,7 +2485,9 @@ namespace server {
 					// and a different question - so a silent return here is a
 					// connected client watching a world it can never enter,
 					// with nothing anywhere saying why.
-					ENGINE_WARN("server: '{}' got no player - the world is full or has no Players", name);
+					ENGINE_WARN_EVERY(
+						1.0, "server: '{}' got no player - the world is full or has no Players", name
+					);
 					return;
 				}
 
@@ -2365,7 +2530,8 @@ namespace server {
 					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
 				if (settings != nullptr && !settings->CharacterAutoLoads) {
 					ENGINE_INFO("server: {} joined without a body - CharacterAutoLoads is off", name);
-				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY) {
+				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY &&
+						   !store.Has<engine::scene::ShardBirth>(player)) {
 					ENGINE_WARN("server: '{}' has no character - the world has no Workspace", name);
 				}
 
@@ -2378,10 +2544,12 @@ namespace server {
 			ReplyToAdmission(client, engine::game::EncodePortalSession(response));
 		};
 
-		Replication->OnUserMessage([this, admitFresh](
+		Replication->OnUserMessage([this](
 									   engine::replication::ClientId client,
 									   std::span<const std::byte> payload
 								   ) {
+			// One that stands by for a player has to go on without a world.
+			if (ReceiveShardFollow(client, payload)) return;
 			// The first thing a client says is who it plays, if anybody. Whatever it
 			// is gets its answer below, before the next publish.
 			AwaitingPlayer.insert_or_assign(client.Index, PlayerWait{client.Generation, 0.0});
@@ -2400,7 +2568,7 @@ namespace server {
 			engine::game::PortalSessionMessage admission;
 			if (engine::game::DecodePortalSession(payload, admission)) {
 				if (admission.Kind == engine::game::PortalSessionKind::Fresh) {
-					admitFresh(client, admission.Attempt);
+					AdmitFresh(client, admission.Attempt);
 				} else if (admission.Kind == engine::game::PortalSessionKind::Proceed ||
 						   admission.Kind == engine::game::PortalSessionKind::Refused) {
 					ProceedThroughPortal(client, admission);
@@ -2525,6 +2693,7 @@ namespace server {
 		// somebody who has gone.
 		Replication->OnDropped([this](engine::replication::ClientId client) {
 			AwaitingPlayer.erase(client.Index);
+			if (Following) Following->Forget(client);
 			Viewers.erase(client.Index);
 			std::erase_if(PlayerPresentations, [client](const auto &peer) { return peer->Client == client; });
 			const auto departure = PortalDepartures.find(client.Index);
@@ -2571,6 +2740,8 @@ namespace server {
 			ForgetClientViewpoint(client);
 
 			Worlds().Enter(PrimaryWorld, [player](engine::ecs::Store &store) {
+				// It is on its way to another shard, which lets it go in time.
+				if (!engine::scene::IsHere(store, player)) return;
 				// A neutral move under the current possession, which also stops
 				// any portal forwarding this player still had open.
 				engine::game::MoveInput stop;
@@ -2678,6 +2849,10 @@ namespace server {
 				accepted[index] = visible;
 			}
 			if (Cells) Cells->Narrow(client, candidates, accepted);
+			if (TerrainEdits) {
+				const bool plays = player != engine::ecs::NULL_ENTITY;
+				TerrainEdits->Narrow(plays ? TerrainViewerOf(client) : TERRAIN_VISITOR, candidates, accepted);
+			}
 			if (Region && player == engine::ecs::NULL_ENTITY) {
 				const auto viewer = Viewers.find(client.Index);
 				if (viewer != Viewers.end() && viewer->second.Generation == client.Generation)
@@ -2732,6 +2907,7 @@ namespace server {
 				Worlds().OpenPresentation(PrimaryWorld, engine::core::Name("portal-sessions"));
 			if (endpoint.Status != engine::world::PresentationStatus::Ok) return false;
 			PortalSessionEndpoint = endpoint.Address;
+			if (!OpenShardClients()) return false;
 			bool configured = false;
 			Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
 				configured = engine::script::ConfigurePortalTransfers(
@@ -2785,6 +2961,7 @@ namespace server {
 			*Visibility = {};
 			return;
 		}
+		ENGINE_DELTA("server.visibility.survey");
 		(void)engine::scene::RefreshClientVisibility(store, *Visibility);
 	}
 
@@ -2800,6 +2977,20 @@ namespace server {
 		}
 		Cells->Prepare(store, viewers, store.Time().Tick);
 		Cells->WritePasses(store, viewers, Replication->Authority());
+	}
+
+	void Server::SurveyTerrainEdits(engine::ecs::Store &store) {
+		if (!TerrainEdits) TerrainEdits = std::make_unique<engine::scene::TerrainInterest>();
+		std::vector<engine::scene::TerrainInterest::Viewer> viewers{{TERRAIN_VISITOR, {}}};
+		for (const auto &[slot, occupant] : Players) {
+			const engine::replication::ClientId client{slot, occupant.Generation};
+			viewers.push_back(
+				{TerrainViewerOf(client),
+				 occupant.Instance,
+				 Replication->Authority().StatusOf(client).Streaming}
+			);
+		}
+		TerrainEdits->Prepare(store, viewers);
 	}
 
 	void Server::SurveyViewers(engine::ecs::Store &store, double nowSeconds) {
@@ -2893,7 +3084,8 @@ namespace server {
 		// move from a `PlayLink` with no socket in the middle - two copies of
 		// "which field does a move touch" is the shape that drifts, and drifts
 		// first in the editor.
-		Worlds().Enter(PrimaryWorld, [player, &move, inputTick](engine::ecs::Store &store) {
+		Worlds().Enter(PrimaryWorld, [this, player, &move, inputTick](engine::ecs::Store &store) {
+			if (Following && !TakesInput(store, player, inputTick)) return;
 			(void)engine::game::ApplyMoveInput(store, player, move, inputTick);
 		});
 	}
@@ -2970,6 +3162,41 @@ namespace server {
 
 	engine::net::Endpoint Server::ListeningOn() const {
 		return Socket == nullptr ? engine::net::Endpoint{} : Socket->Local();
+	}
+
+	void Server::PrintStartupBanner() {
+		const engine::net::Endpoint bound = ListeningOn();
+		if (!bound.IsValid()) {
+			ENGINE_INFO("server: not listening (pass --listen to serve clients)");
+			return;
+		}
+		const std::string name =
+			Settings.SessionName.empty() ? std::string("atomic server") : Settings.SessionName;
+		const std::string detail = Settings.GamePath.empty()
+									   ? std::string()
+									   : std::filesystem::path(Settings.GamePath).stem().string();
+		ENGINE_INFO(
+			"server '{}'{} listening on {} ({}, {:.1f} Hz)",
+			name,
+			detail.empty() ? std::string() : " - " + detail,
+			bound.Text(),
+			engine::net::Describe(Settings.Transport),
+			Settings.TickRate
+		);
+		for (const engine::net::Endpoint &address : engine::net::Endpoint::LocalAddresses()) {
+			engine::net::Endpoint reachable = address;
+			reachable.Port = bound.Port;
+			ENGINE_INFO("  connect: {}", reachable.Text());
+		}
+		if (Settings.Advertise) {
+			ENGINE_INFO("  discovery: announcing on the local subnet");
+		}
+		if (!Settings.RendezvousAddress.empty()) {
+			ENGINE_INFO("  discovery: rendezvous {}", Settings.RendezvousAddress);
+		}
+		if (!Settings.Advertise && Settings.RendezvousAddress.empty()) {
+			ENGINE_INFO("  discovery: manual only (no --advertise or --rendezvous)");
+		}
 	}
 
 	bool Server::BeginAnnouncing() {
@@ -3241,6 +3468,55 @@ namespace server {
 		AdmissionReplies.insert_or_assign(client.Index, AdmissionReply{client, std::move(bytes)});
 	}
 
+	uint64_t Server::PacketsHeardFrom(engine::replication::ClientId client) const {
+		for (const auto &link : Replication->Links())
+			if (link.Client == client) return link.Link.PacketsReceived;
+		return 0;
+	}
+
+	bool Server::WaitForReturning(engine::replication::ClientId client, uint64_t attempt) {
+		const auto waiting = std::ranges::find(Returning, client, &ReturningPlayer::Client);
+		// The second time round it is settled.
+		if (waiting != Returning.end()) return PollNow < waiting->Until;
+		const auto key = Replication->IdentityOf(client);
+		if (!key || Players.contains(client.Index)) return false;
+		const auto before = std::ranges::find_if(Players, [&](const auto &entry) {
+			return Replication->IdentityOf({entry.first, entry.second.Generation}) == key;
+		});
+		if (before == Players.end()) return false;
+		const engine::replication::ClientId held{before->first, before->second.Generation};
+		const double until = PollNow + RETURNING_SECONDS;
+		Returning.push_back({held, client, attempt, PacketsHeardFrom(held), until});
+		// Its world waits for its player, as at any join.
+		AwaitingPlayer.insert_or_assign(
+			client.Index, PlayerWait{client.Generation, until + PLAYER_WAIT_SECONDS}
+		);
+		return true;
+	}
+
+	void Server::SettleReturning(double nowSeconds) {
+		for (ReturningPlayer &returning : Returning) {
+			const auto held = Players.find(returning.Before.Index);
+			const bool gone = held == Players.end() || held->second.Generation != returning.Before.Generation;
+			if (!gone && nowSeconds < returning.Until) continue;
+			if (!gone && PacketsHeardFrom(returning.Before) <= returning.Heard + RETURNING_STRAYS) {
+				ENGINE_INFO(
+					"server: client {} is back as client {}", returning.Before.Index, returning.Client.Index
+				);
+				// Its player leaves, and a game saves it, before the new one arrives.
+				Replication->Disconnect(returning.Before, nowSeconds);
+			}
+			returning.Until = 0.0;
+			// It may have given up as well.
+			if (Replication->IdentityOf(returning.Client)) AdmitFresh(returning.Client, returning.Attempt);
+			AwaitingPlayer.insert_or_assign(
+				returning.Client.Index, PlayerWait{returning.Client.Generation, 0.0}
+			);
+			returning.Client = {};
+		}
+		std::erase_if(Returning, [](const ReturningPlayer &returning) { return returning.Until == 0.0; });
+	}
+
 	void Server::ResumePortalSession(
 		engine::replication::ClientId client, const engine::game::PortalSessionMessage &request
 	) {
@@ -3401,12 +3677,11 @@ namespace server {
 		std::vector<std::pair<replication::ClientId, script::PortalTransferReceipt>> receipts;
 		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
 			const auto history = script::PortalTransferReceipts(store);
-			if (const char *diagnostic = std::getenv("PORTAL_RETURN_DIAGNOSTIC");
-				diagnostic && *diagnostic == '1' && store.Name() == "walk.destination" && !history.empty()) {
+			if (world::Traced(world::PortalTrace::Transfer) && !history.empty()) {
 				static std::atomic<uint32_t> emitted{0};
 				if (emitted.fetch_add(1, std::memory_order_relaxed) < 8)
 					ENGINE_INFO(
-						"portal return departure scan: tick={} players={} receipts={} pending={} "
+						"portal departure scan: tick={} players={} receipts={} pending={} "
 						"first_stage={} first_subject={}",
 						store.Time().Tick,
 						Players.size(),
@@ -3468,13 +3743,12 @@ namespace server {
 			}
 			auto &departure = found->second;
 			if (departure.Client != client || departure.Request.Claim.Transfer != receipt.Id) continue;
-			if (const char *diagnostic = std::getenv("PORTAL_RETURN_DIAGNOSTIC");
-				diagnostic && *diagnostic == '1' && receipt.Id.SourceWorld == "walk.destination" &&
-				receipt.Id.Sequence == 1 && (receipt.Fence.H.SourceTick % 10 == 0 || !departure.Route)) {
+			if (world::Traced(world::PortalTrace::Transfer) && receipt.Id.Sequence == 1 &&
+				(receipt.Fence.H.SourceTick % 10 == 0 || !departure.Route)) {
 				static std::atomic<uint32_t> emitted{0};
 				if (emitted.fetch_add(1, std::memory_order_relaxed) < 16)
 					ENGINE_INFO(
-						"portal return lease: attempt={} stage={} route={} notified={} accepted={} "
+						"portal departure lease: attempt={} stage={} route={} notified={} accepted={} "
 						"crossed={} destination_endpoint={} now={} retry={}",
 						departure.Request.Attempt,
 						static_cast<int>(receipt.Stage),
@@ -3773,7 +4047,9 @@ namespace server {
 				if (occupant == Players.end()) continue;
 				const replication::ClientId client{occupant->first, occupant->second.Generation};
 				const game::TeleportHandoff answer = *std::exchange(waiting.Answer, std::nullopt);
-				if (!Replication->SendTo(client, game::EncodeTeleportHandoff(answer), nowSeconds)) {
+				// Behind the events already on their way, which go with the
+				// connection the client drops on this.
+				if (!Replication->SendAfterWorld(client, game::EncodeTeleportHandoff(answer), nowSeconds)) {
 					(void)script::FailTeleport(
 						store, waiting.Player, script::TeleportOutcome::Failure, "the client is not reachable"
 					);
@@ -3836,7 +4112,7 @@ namespace server {
 			const char *why = reserved == TeleportReservations.end() ? "no arrival holds its token"
 							  : !keyMatches							 ? "the arrival is for another key"
 																	 : "it already has a player";
-			ENGINE_WARN("server: refused a teleport claim from client {}: {}", client.Index, why);
+			ENGINE_WARN_EVERY(1.0, "server: refused a teleport claim from client {}: {}", client.Index, why);
 			ReplyToAdmission(client, game::EncodePortalSession(response));
 			return;
 		}
@@ -4005,11 +4281,13 @@ namespace server {
 		PollNow = nowSeconds;
 		PumpPortalSessions(nowSeconds);
 		PumpTeleportHandoffs(nowSeconds);
+		PumpShardClients(nowSeconds);
 		RetireWhenEmpty(nowSeconds);
 
 		// Inbound first, so an acknowledgement that arrived this tick is counted
 		// before this tick's delta is built against it.
 		Replication->Poll(nowSeconds);
+		SettleReturning(nowSeconds);
 
 		// Retain refused bytes without requiring the client to repeat an already
 		// delivered request. Ahead of the publish, so a client knows its player
@@ -4142,6 +4420,7 @@ namespace server {
 				PublishFirst.Holds = PublishFirst.Service != engine::ecs::NULL_ENTITY &&
 									 store.HasChildren(PublishFirst.Service);
 				SurveyCells(store);
+				SurveyTerrainEdits(store);
 				SurveyViewers(store, nowSeconds);
 				Publishing = &store;
 				Replication->Publish(store, store.Time().Tick, nowSeconds);
@@ -4161,20 +4440,19 @@ namespace server {
 					occupant.MotionSentTick = store.Time().Tick;
 					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
 				}
-				// RemoteEvent pushes, after this tick's delta for the same reason as
-				// chat below: an event never outruns the instances it names.
+				// RemoteEvent pushes, after this tick's delta and heard only after
+				// the client has it: an event never outruns the instances it names.
 				for (const auto &[index, occupant] : Players) {
 					const engine::replication::ClientId client{index, occupant.Generation};
 					engine::script::DeliverRemoteEvents(
 						store,
 						occupant.Instance,
 						[this, client, nowSeconds](std::span<const std::byte> message) {
-							return Replication->SendTo(client, message, nowSeconds);
+							return Replication->SendAfterWorld(client, message, nowSeconds);
 						}
 					);
 				}
-				// Chat for each connected player, after this tick's delta so a
-				// message never outruns the world it was said in. A link with no
+				// Chat for each connected player, by the same rule. A link with no
 				// room keeps the rest for the next tick, in order.
 				engine::script::ReachTextChat(store).Fanout = true;
 				for (const auto &[index, occupant] : Players) {
@@ -4184,7 +4462,7 @@ namespace server {
 						occupant.Instance,
 						[this, client, nowSeconds](const engine::script::TextChatMessage &message) {
 							const std::vector<std::byte> bytes = engine::game::EncodeTextChatMessage(message);
-							return bytes.empty() || Replication->SendTo(client, bytes, nowSeconds);
+							return bytes.empty() || Replication->SendAfterWorld(client, bytes, nowSeconds);
 						}
 					);
 				}
@@ -4219,8 +4497,31 @@ namespace server {
 		Replication->ClearInputs();
 
 		Replication->Advance(nowSeconds);
+		// Only for a server somebody can ask: a sample reads every client.
+		if (Settings.ControlPort >= 0 && LinkRecord.Due(nowSeconds)) {
+			uint64_t tick = 0;
+			Worlds().Enter(PrimaryWorld, [&tick](engine::ecs::Store &store) { tick = store.Time().Tick; });
+			engine::replication::LinkSample sample =
+				engine::replication::SampleOf(*Replication, tick, nowSeconds);
+			if (const auto *conditions = engine::net::ConditionsOf(Socket.get())) {
+				sample.Arriving = conditions->Stats();
+				sample.Leaving = conditions->OutboundStats();
+			}
+			LinkRecord.Add(sample);
+		}
 		// Advance frees the next send allowance.
 		sendReplies();
+	}
+
+	void Server::SampleDashboard() {
+		engine::dashboard::HostSample sample;
+		sample.Worlds = engine::dashboard::ReadWorlds(Worlds(), Web.Wanted().WorldDetails);
+		if (Replication)
+			for (const auto &one : Replication->Links())
+				sample.Links.push_back(
+					engine::dashboard::ReadLink("client " + std::to_string(one.Client.Index), one.Link)
+				);
+		Web.Give(std::move(sample));
 	}
 
 	bool Server::ConfigureWorldPlacement() {
@@ -4437,7 +4738,10 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
-			if (Split) HostExchange->SetShardOpener(ShardOpening());
+			if (Split) {
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+			}
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;
@@ -4493,10 +4797,18 @@ namespace server {
 					asked = true;
 					break;
 				}
+				// Its worlds are built by now, and no script of a shard has run.
+				if (Split && !Recorder_ && !BeginRecording()) {
+					asked = true;
+					break;
+				}
 				engine::world::HostFrame response;
 				response.Signal = engine::world::HostSignal::TickExchangeResult;
 				response.ExchangeResult = HostExchange->Handle(frame.ExchangeCommand);
+				if (Recorder_) Recorder_->NoteCommand(frame.ExchangeCommand, response.ExchangeResult.Success);
 				const auto operation = frame.ExchangeCommand.Operation;
+				if (operation == engine::world::TickExchangeOperation::Begin)
+					BegunAt = engine::core::Clock::Seconds();
 				if (response.ExchangeResult.Success && PublishedHostFrame != frame.ExchangeCommand.Frame &&
 					(operation == engine::world::TickExchangeOperation::End ||
 					 operation == engine::world::TickExchangeOperation::Cancel)) {
@@ -4524,6 +4836,7 @@ namespace server {
 
 			case engine::world::HostSignal::Deliveries:
 				for (const engine::world::HostDelivery &delivery : frame.Deliveries) {
+					if (Recorder_) Recorder_->NoteDelivery({{}, delivery.World, delivery.Message});
 					if (!Worlds().Deliver(delivery.World, delivery.Message)) {
 						ENGINE_WARN(
 							"host '{}': a delivery for '{}', which is not one of mine.",
@@ -4664,6 +4977,11 @@ namespace server {
 		}
 
 		ENGINE_INFO("recording to {}", Settings.RecordPath.string());
+		if (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty())
+			ENGINE_WARN(
+				"scripts may reach other machines and what those answer is not recorded, so a replay of this "
+				"run reaches none and is not checked against how it ended"
+			);
 		return true;
 	}
 
@@ -4676,9 +4994,12 @@ namespace server {
 		}
 
 		if (Recorder_ && Recorder_->Recording_() && !Settings.RecordPath.empty()) {
-			// No end state for a server that listens: what its clients sent is
-			// not recorded, and serving them leaves rows a replay never has.
-			if (!Settings.Listening && (!Replayer_ || Replayer_->RecordedEnd())) {
+			// No end state for a server that listens, or whose scripts reach
+			// other machines: what arrived is not recorded, and serving it leaves rows a
+			// replay never has.
+			const bool heardOutside =
+				Settings.Listening || (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty());
+			if (!heardOutside && (!Replayer_ || Replayer_->RecordedEnd())) {
 				Recorder_->End(Worlds());
 			}
 			engine::core::ByteWriter writer;
@@ -4715,6 +5036,7 @@ namespace server {
 		// dangling reference in a destructor, which is the least debuggable
 		// place for one.
 		Replication.reset();
+		Following.reset();
 		AdmissionReplies.clear();
 		PortalLeases = {};
 		PortalDepartures.clear();
@@ -4728,6 +5050,7 @@ namespace server {
 		}
 
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -4839,6 +5162,10 @@ namespace server {
 			engine::core::FrameGraph::SetFoldingEnabled(true);
 		}
 
+		// A child host shares its driver's terminal, and two readers would each
+		// get half of the keys.
+		if (Settings.WatchFrames) Profiler->Start(!IsHost());
+
 		// From the first tick rather than from when somebody asks, because a
 		// slope is only as good as the window under it and a host's first
 		// minute is when it decides what it is going to hold.
@@ -4849,6 +5176,20 @@ namespace server {
 					"--heap-report was given and this build has no allocator hooks. Configure with "
 					"MONO_HEAP_PROFILE=ON, the dev preset, or the -dev archive of this release."
 				);
+			}
+		}
+
+		if (Settings.DashboardPort >= 0 && !IsHost()) {
+			const double rate = Settings.TickRate;
+			if (Web.Start(
+					{.Port = static_cast<uint16_t>(Settings.DashboardPort),
+					 .Program = "server",
+					 .Unit = "tick",
+					 .BudgetMilliseconds = rate > 0.0 ? static_cast<float>(1000.0 / rate) : 0.0f}
+				)) {
+				engine::core::FrameGraph::SetEnabled(true);
+				// A benchmark reads each tick's spans as soon as it ends.
+				engine::core::FrameGraph::SetBackgroundAnalysis(Settings.BenchmarkReport.empty());
 			}
 		}
 
@@ -4876,33 +5217,56 @@ namespace server {
 		// card says.
 		StartDiscord();
 
-		std::optional<engine::core::BenchmarkReport> benchmark;
-		auto benchmarkStarted = std::chrono::steady_clock::now();
-		const auto benchmarkWaitStarted = benchmarkStarted;
+		using engine::core::BenchmarkSchedule;
+		using engine::core::BenchmarkState;
+		const bool benchmarking = !Settings.BenchmarkReport.empty();
+		engine::core::BenchmarkReport benchmark;
+		BenchmarkSchedule schedule(Settings.BenchmarkWarmup);
+		const auto benchmarkRunStarted = std::chrono::steady_clock::now();
+		bool measuring = false;
+		// Set when the measured time is over.
+		std::optional<BenchmarkState> measured;
+		std::vector<engine::core::BenchmarkMetric> totals;
 		uint64_t benchmarkInitialOverruns = 0;
-		if (!Settings.BenchmarkReport.empty()) {
+		// What every connection carried so far, added up.
+		const auto carried = [this] {
+			engine::net::ConnectionStats all;
+			if (!Replication) return all;
+			for (const auto &one : Replication->Links()) {
+				all.BytesSent += one.Link.BytesSent;
+				all.PacketsSent += one.Link.PacketsSent;
+				all.BytesReceived += one.Link.BytesReceived;
+				all.PacketsReceived += one.Link.PacketsReceived;
+			}
+			return all;
+		};
+		engine::net::ConnectionStats initialLinks;
+		if (benchmarking) {
 			engine::core::FrameGraph::SetEnabled(true);
-			if (!Settings.BenchmarkWaitForClient) benchmark.emplace(engine::core::HeapProfile::Totals());
+			engine::core::HeapProfile::SetSamplingEnabled(true);
 		}
+		// The update profiler goes by who reads it now, and is switched here alone.
+		bool reportingUpdates = false;
+		const auto followUpdates = [&] {
+			using engine::core::DeltaProfile;
+			const double elapsed =
+				static_cast<double>(engine::core::Clock::Nanoseconds() - started) / 1'000'000'000.0;
+			const bool begins =
+				!Settings.UpdatesReport.empty() && !reportingUpdates && elapsed >= Settings.UpdatesAfter;
+			reportingUpdates = reportingUpdates || begins;
+			DeltaProfile::SetEnabled(
+				Profiler->IsRunning() || Web.IsRunning() || reportingUpdates || UpdatesAsked ||
+				(benchmarking && schedule.CountsUpdates())
+			);
+			// Another reader may have collected since the start, and the report leaves that out.
+			if (begins) DeltaProfile::Reset();
+		};
+		followUpdates();
 
 		while (Running && !StopRequested.load()) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
 				ENGINE_INFO("server: the process that started this one has ended; stopping");
 				break;
-			}
-			if (!benchmark && Settings.BenchmarkWaitForClient) {
-				if (Replication && Replication->Carrying() > 0) {
-					benchmark.emplace(engine::core::HeapProfile::Totals());
-					benchmarkStarted = std::chrono::steady_clock::now();
-					benchmarkInitialOverruns = summary.Overruns;
-				} else if (std::chrono::duration<double>(
-							   std::chrono::steady_clock::now() - benchmarkWaitStarted
-						   )
-							   .count() >= 60.0) {
-					ENGINE_ERROR("benchmark: no client admitted within 60 seconds");
-					summary.Failed = true;
-					break;
-				}
 			}
 			const uint64_t tickStarted = engine::core::Clock::Nanoseconds();
 
@@ -4934,6 +5298,8 @@ namespace server {
 			// reproduce, so it belongs where the frame is bookkept rather than
 			// where the world is simulated.
 			PumpDiscord(engine::core::Clock::Seconds());
+
+			TellPages();
 
 			// Beside the control surface, and for the same reason it is here:
 			// content delivery is not part of the tick. A fetch that completes
@@ -4995,7 +5361,8 @@ namespace server {
 				// The recording decides the frame time as well as the traffic:
 				// replaying with a different one would run a different number
 				// of ticks and stop being the same run.
-				if (!Replayer_->Step(Worlds())) {
+				if (!(HostExchange ? Replayer_->Step(Worlds(), *HostExchange) : Replayer_->Step(Worlds()))) {
+					summary.Failed = summary.Failed || Replayer_->Diverged();
 					const auto recorded = Replayer_->RecordedEnd();
 					if (recorded && engine::world::FingerprintOf(Worlds()) != recorded) {
 						ENGINE_ERROR("the replay did not reach the state the recorded run ended in");
@@ -5026,6 +5393,7 @@ namespace server {
 						linked = false;
 						break;
 					}
+					(void)StopServingWithoutDriver(engine::core::Clock::Seconds());
 					ENGINE_PROFILE_CAT("host driver phase wait", engine::core::ProfileCategory::Idle);
 					Link->Wait(std::chrono::milliseconds(1));
 				} while (true);
@@ -5177,6 +5545,10 @@ namespace server {
 
 			engine::core::FrameGraph::EndFrame();
 			ENGINE_PROFILE_FRAME();
+			// Every world's tick has joined by here, so none is cut in two.
+			engine::core::DeltaProfile::EndFrame();
+			Profiler->AfterTick(Worlds());
+			if (Web.Due()) SampleDashboard();
 
 			// **Counted, because a partial flamegraph must not look complete.**
 			// The collector's per-frame budgets are `MAXIMUM_SPANS` and
@@ -5187,21 +5559,37 @@ namespace server {
 
 			const uint64_t tickEnded = engine::core::Clock::Nanoseconds();
 			const auto spent = static_cast<double>(tickEnded - tickStarted) / 1e9;
-			if (benchmark && Settings.BenchmarkWaitForClient &&
-				(!Replication || Replication->Carrying() == 0)) {
-				ENGINE_ERROR("benchmark: client disconnected before measurement finished");
-				summary.Failed = true;
-				break;
-			}
-			if (benchmark) {
-				benchmark->AddFrame(
-					engine::core::FrameGraph::Spans(),
-					spent * 1000.0,
-					engine::core::FrameGraph::Dropped(),
-					engine::core::HeapProfile::Totals(),
-					engine::core::FrameGraph::OffThreadDropped()
+			if (benchmarking && !measured) {
+				const auto phase = schedule.Advance(
+					std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkRunStarted)
+						.count(),
+					!Settings.BenchmarkWaitForClient || (Replication && Replication->Carrying() > 0)
 				);
+				if (phase == BenchmarkSchedule::Phase::Failed) {
+					ENGINE_ERROR(
+						"benchmark: no client was admitted within {:.0f} seconds, or it left again",
+						BenchmarkSchedule::LONGEST_WAIT_SECONDS
+					);
+					summary.Failed = true;
+					break;
+				}
+				if (measuring) {
+					benchmark.AddTurn(
+						engine::core::FrameGraph::Spans(),
+						spent * 1000.0,
+						engine::core::FrameGraph::Dropped(),
+						engine::core::FrameGraph::OffThreadDropped()
+					);
+					benchmark.EndFrame();
+				} else if (phase == BenchmarkSchedule::Phase::Measuring) {
+					measuring = true;
+					benchmarkInitialOverruns = summary.Overruns;
+					initialLinks = carried();
+					benchmark.Begin(BenchmarkState::Read(true));
+				}
 			}
+			// After the benchmark took what was counted, and before it measures.
+			followUpdates();
 
 			totalTickSeconds += spent;
 			tickMilliseconds.push_back(static_cast<float>(spent * 1000.0));
@@ -5233,7 +5621,7 @@ namespace server {
 			// After the tick, so a reading covers whole ticks. Sampling inside
 			// one would catch every scratch buffer the simulation holds for the
 			// length of a tick and report the sawtooth as the shape of the heap.
-			engine::core::HeapProfile::SampleIfDue();
+			if (engine::core::HeapProfile::SampleIfDue()) Profiler->AfterHeapSample();
 
 			// **Against wall time rather than against a tick count**, because
 			// the interval somebody typed is in seconds and an unpaced run does
@@ -5263,9 +5651,35 @@ namespace server {
 			if (Settings.Seconds > 0.0 && elapsed >= Settings.Seconds) {
 				break;
 			}
-			if (benchmark &&
-				std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkStarted).count() >=
-					Settings.BenchmarkSeconds) {
+			if (measuring && !measured && schedule.Measured() >= Settings.BenchmarkSeconds) {
+				measured = BenchmarkState::Read(false, schedule.Measured());
+				totals = {
+					{"tick_overruns", static_cast<double>(summary.Overruns - benchmarkInitialOverruns)}
+				};
+				if (Replication) {
+					// A client that left took its totals with it, which fails a run that waited for it.
+					const engine::net::ConnectionStats links = carried();
+					const auto since = [&](uint64_t engine::net::ConnectionStats::*total) {
+						return links.*total < initialLinks.*total
+								   ? 0.0
+								   : static_cast<double>(links.*total - initialLinks.*total);
+					};
+					totals.push_back(
+						{"clients_admitted", static_cast<double>(Replication->Stats().Admitted)}
+					);
+					totals.push_back({"net_sent_bytes", since(&engine::net::ConnectionStats::BytesSent)});
+					totals.push_back({"net_sent_packets", since(&engine::net::ConnectionStats::PacketsSent)});
+					totals.push_back(
+						{"net_received_bytes", since(&engine::net::ConnectionStats::BytesReceived)}
+					);
+					totals.push_back(
+						{"net_received_packets", since(&engine::net::ConnectionStats::PacketsReceived)}
+					);
+				}
+			}
+			// The client may still be measuring this server's world, so it is served until it leaves.
+			if (measured &&
+				(!Settings.BenchmarkWaitForClient || !Replication || Replication->Carrying() == 0)) {
 				break;
 			}
 
@@ -5295,24 +5709,19 @@ namespace server {
 			}
 		}
 
-		if (benchmark) {
-			const engine::core::HeapTotals finalHeap = engine::core::HeapProfile::Totals();
-			const double durationSeconds =
-				std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkStarted).count();
-			const std::array<engine::core::BenchmarkMetric, 4> observations{{
-				{"tick_count", static_cast<double>(benchmark->FrameCount())},
-				{"tick_rate_hz", Settings.TickRate},
-				{"tick_overruns", static_cast<double>(summary.Overruns - benchmarkInitialOverruns)},
-				{"clients_admitted", Replication ? static_cast<double>(Replication->Stats().Admitted) : 0.0},
-			}};
-			if (summary.Failed ||
-				!benchmark->Write(
-					Settings.BenchmarkReport,
-					durationSeconds,
-					Settings.BenchmarkSeconds,
-					finalHeap,
-					engine::core::HeapProfile::IsCompiledIn(),
-					std::span(observations).first(Replication ? observations.size() : observations.size() - 1)
+		if (benchmarking) {
+			const std::array<engine::core::BenchmarkMetric, 1> levels{{{"tick_rate_hz", Settings.TickRate}}};
+			const engine::core::BenchmarkRun run{
+				.Program = "server",
+				.WarmupSeconds = Settings.BenchmarkWarmup,
+				.DurationSeconds = schedule.Measured(),
+				.RequiredSeconds = Settings.BenchmarkSeconds,
+				.Totals = totals,
+				.Levels = levels,
+			};
+			if (summary.Failed || !measured ||
+				!benchmark.Write(
+					Settings.BenchmarkReport, run, *measured, engine::core::HeapProfile::IsCompiledIn()
 				)) {
 				ENGINE_ERROR(
 					"benchmark: incomplete measurement or could not write '{}'",
@@ -5320,9 +5729,6 @@ namespace server {
 				);
 				summary.Failed = true;
 			}
-		} else if (!Settings.BenchmarkReport.empty()) {
-			ENGINE_ERROR("benchmark: run ended before a client was admitted");
-			summary.Failed = true;
 		}
 
 		summary.Ticks = ticksSoFar();
@@ -5396,6 +5802,22 @@ namespace server {
 		// on. It costs one snapshot at the end of a run that is already over,
 		// and it says nothing when nothing was counted.
 		ReportMetrics("run total");
+
+		if (!Settings.UpdatesReport.empty()) {
+			engine::core::DeltaSample updates;
+			engine::core::DeltaProfile::Read(updates);
+			std::string failure;
+			if (engine::core::WriteDeltaReport(Settings.UpdatesReport, updates, "server", "tick", failure)) {
+				ENGINE_INFO(
+					"updates of {} tick(s) written to '{}'",
+					updates.ClosedFrames,
+					Settings.UpdatesReport.string()
+				);
+			} else {
+				ENGINE_ERROR("updates report: {}", failure);
+				summary.Failed = true;
+			}
+		}
 
 		if (!Settings.HeapReport.empty()) {
 			const engine::core::HeapTotals heap = engine::core::HeapProfile::Totals();

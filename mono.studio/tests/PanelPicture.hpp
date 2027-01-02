@@ -113,21 +113,34 @@ namespace panelpicture {
 		};
 	}
 
-	inline void SavePanelPicture(const std::string &name) {
+	// What a texture holds, for a panel that shows one the GPU owns. RGBA, 8 bits each.
+	struct Texture {
+		ImTextureID Id{};
+		int Width = 0;
+		int Height = 0;
+		const unsigned char *Pixels = nullptr;
+	};
+
+	inline void SavePanelPicture(const std::string &name, const Texture &shown = {}) {
 		const char *folder = std::getenv("STUDIO_PANEL_PICTURES");
 		const ImDrawData *data = ImGui::GetDrawData();
 		if (folder == nullptr || data == nullptr) return;
 		const int width = static_cast<int>(data->DisplaySize.x);
 		const int height = static_cast<int>(data->DisplaySize.y);
 		std::vector<float> pixels(static_cast<size_t>(width) * height * 3);
-		unsigned char *atlas = nullptr;
-		int atlasWidth = 0;
-		int atlasHeight = 0;
-		ImGui::GetIO().Fonts->GetTexDataAsRGBA32(&atlas, &atlasWidth, &atlasHeight);
-
 		for (const ImDrawList *list : data->CmdLists) {
 			for (const ImDrawCmd &command : list->CmdBuffer) {
 				if (command.UserCallback != nullptr) continue;
+				const ImTextureData *font = command.TexRef._TexData;
+				const bool picture =
+					font == nullptr && shown.Pixels != nullptr && command.GetTexID() == shown.Id;
+				const unsigned char *pixelsOf = picture			  ? shown.Pixels
+												: font != nullptr ? font->Pixels
+																  : nullptr;
+				if (pixelsOf == nullptr) continue;
+				const int atlasWidth = picture ? shown.Width : font->Width;
+				const int atlasHeight = picture ? shown.Height : font->Height;
+				const int stride = picture ? 4 : font->BytesPerPixel;
 				for (unsigned at = 0; at + 2 < command.ElemCount; at += 3) {
 					const ImDrawVert *corner[3];
 					for (unsigned which = 0; which < 3; which++)
@@ -166,7 +179,14 @@ namespace panelpicture {
 								wa * corner[0]->uv.y + wb * corner[1]->uv.y + wc * corner[2]->uv.y;
 							const int tx = std::clamp(static_cast<int>(u * atlasWidth), 0, atlasWidth - 1);
 							const int ty = std::clamp(static_cast<int>(v * atlasHeight), 0, atlasHeight - 1);
-							const unsigned char *texel = atlas + 4 * (ty * atlasWidth + tx);
+							const unsigned char *stored = pixelsOf + stride * (ty * atlasWidth + tx);
+							// A one byte font holds coverage alone.
+							const unsigned char texel[4] = {
+								stride == 4 ? stored[0] : static_cast<unsigned char>(255),
+								stride == 4 ? stored[1] : static_cast<unsigned char>(255),
+								stride == 4 ? stored[2] : static_cast<unsigned char>(255),
+								stored[stride - 1]
+							};
 							const auto blend = [&](int shift) {
 								return wa * static_cast<float>((corner[0]->col >> shift) & 255u) +
 									   wb * static_cast<float>((corner[1]->col >> shift) & 255u) +

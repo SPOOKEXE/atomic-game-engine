@@ -336,3 +336,38 @@ TEST_CASE("the groups sit beside Luau's own math and neither can be changed", "[
 			workspace.Name = `${Math.floor(2.5)} ${changed}`;
 		)") == "2 false");
 }
+
+TEST_CASE("a hostile layout is refused and leaves its buffers alone", "[scripting][math]") {
+	// 2^53 times 2048 is 2^64, and an offset is a whole number up to 2^53.
+	CHECK(Answer(Language::Luau, R"(
+		local from, to, rows = buffer.create(16), buffer.create(16), buffer.create(4)
+		buffer.writeu32(from, 0, 0xFFFFFFFF)
+		buffer.writeu32(rows, 0, 2048)
+		local near = { Offset = 0, Stride = 4, Type = "u32" }
+		local far = { Offset = 0, Stride = 2 ^ 53, Type = "u32" }
+		local read = math.streams.interleave(to, near, from, far, 1, 1, rows)
+		local write = math.streams.interleave(to, far, from, near, 1, 2049)
+		workspace.Name = `{read} {write} {buffer.readu32(to, 0)}`
+	)") == "false false 0");
+	CHECK(Answer(Language::JavaScript, R"(
+		const near = { Offset: 0, Stride: 4, Type: "u32" }, far = { Offset: 0, Stride: 2 ** 53, Type: "u32" };
+		const rows = new Uint32Array([2048]);
+		workspace.Name = `${math.streams.interleave(new Uint32Array(4), near, new Uint32Array(4), far, 1, 1, rows)}`;
+	)") == "false");
+
+	// A getter that runs while the record is read takes the vertices away.
+	CHECK(Answer(Language::JavaScript, R"(
+		const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices = new Uint32Array([0, 1, 2]);
+		const mesh = {
+			Positions: positions, Indices: indices,
+			get VertexCount() { positions.buffer.transfer?.(); this.Positions = null; return 3; },
+		};
+		let said = "answered";
+		try { math.mesh.normals(mesh); } catch (_) { said = "raised"; }
+		workspace.Name = "survived " + (said === "answered" || said === "raised");
+	)") == "survived true");
+
+	const std::string ring = "local path = table.create(20000, Vector3.zero) ";
+	CHECK(Raises(Language::Luau, ring + "math.mesh.tube(path, 1, 256)", "4194304"));
+	CHECK(Raises(Language::Luau, ring + "math.mesh.lathe(path, 256)", "4194304"));
+}

@@ -20,16 +20,19 @@
 // would be comparing one lossy file against another. `ecs/TypeDescriptor.hpp`
 // carries the rest of that argument.
 //
-// **The grid is a world-size decision, not a constant.** A step of 6.25
-// centimetres over a four-kilometre world is a different number over a 128-metre
-// one, so the grid below is stated as *the world's extent divided into steps*
-// and the error it introduces is stated in metres rather than hoped for.
-// `WorldBounds::HalfExtent` is the world's half of that pair; `WireCoversWorld`
-// says whether a world of that size fits the grid.
+// **The grid's step is a sixteenth of a metre**, so what stands on whole, half
+// and quarter metres is where the server has it, and a floor and the wall on it
+// meet. A step that is no power of two would move every one of them.
+// `WorldBounds::HalfExtent` says how far a world goes; `WireCoversWorld` says
+// whether a world of that size fits the grid.
 //
-// **A position outside the grid crosses as three floats, marked by the one
-// axis code the grid never uses.** Only the rows out there pay for it, and they
-// arrive where they are instead of against a wall at the grid's edge. A
+// **Two kinds of position cross as three floats, marked by the one axis code the
+// grid never uses.** One outside the grid arrives where it is instead of against a
+// wall at the grid's edge. And one that somebody chose, in thousandths or in
+// 512ths of a metre, with a rotation the four bytes hold as it is: what is built
+// from such parts would else be up to three centimetres apart on a client, for a
+// body to trip over. What moves passes such a place by chance alone, so it stays
+// in the short form. A
 // velocity outside its grid is clamped and never wrapped. Every decode clamps
 // as well as every encode, because the bits arriving from a peer are not the
 // bits an encoder wrote.
@@ -54,13 +57,14 @@ namespace engine::scene {
 	// bound with an exception in it.
 	inline constexpr int32_t WIRE_STEPS = 32767;
 
-	// How far the position grid reaches from the origin, in metres. A position
-	// past it on any axis crosses in the wide form.
-	inline constexpr float WIRE_POSITION_HALF_EXTENT_METRES = 2048.0f;
+	// Metres between two adjacent position codes. A power of two, so a place on the
+	// grid is exact at both ends.
+	inline constexpr float WIRE_POSITION_STEP_METRES = 0.0625f;
 
-	// Metres between two adjacent position codes: 6.250 cm at 2048 m.
-	inline constexpr float WIRE_POSITION_STEP_METRES =
-		WIRE_POSITION_HALF_EXTENT_METRES / static_cast<float>(WIRE_STEPS);
+	// How far the position grid reaches from the origin, in metres: 2047.9375. A
+	// position past it on any axis crosses in the wide form.
+	inline constexpr float WIRE_POSITION_HALF_EXTENT_METRES =
+		static_cast<float>(WIRE_STEPS) * WIRE_POSITION_STEP_METRES;
 
 	// The farthest from the origin a position may cross at, in metres, on each
 	// axis. A float is already 64 m coarse here. It bounds what a peer can put
@@ -147,7 +151,7 @@ namespace engine::scene {
 	// does not: the position error is the one it started with plus
 	// `WIRE_LINEAR_ERROR_METRES_PER_SECOND` times the seconds since, so it grows
 	// linearly and the bound is a function of time rather than of the grid.
-	// The position grid reaches 2048 m so that the authored NonEuclidean worlds
+	// The position grid reaches 2 km so that the authored NonEuclidean worlds
 	// fit. Keeping the 256 m/s velocity grid preserves useful local movement
 	// precision: over this quarter-second cap it adds 0.98 mm, well below the
 	// 3.125 cm positional uncertainty. Per axis and on a 3D distance alike.
@@ -163,13 +167,21 @@ namespace engine::scene {
 	// store: three sixteen-bit axes and one packed rotation.
 	inline constexpr uint32_t WIRE_TRANSFORM_BYTES = 10;
 
-	// Bytes one occupies when its position is outside the grid: the mark, three
-	// floats and one packed rotation.
+	// Bytes one occupies in the wide form, for a position outside the grid or one
+	// somebody chose: the mark, three floats and one packed rotation.
 	inline constexpr uint32_t WIRE_TRANSFORM_WIDE_BYTES = 18;
+
+	// The most bytes one occupies when it must arrive with no loss: a wide position
+	// and four rotation floats. See `ecs::WireFormat::WriteExact`.
+	inline constexpr uint32_t WIRE_TRANSFORM_EXACT_BYTES = 34;
 
 	// Bytes one `Motion` occupies on the wire, against twenty-four in the
 	// store: six sixteen-bit axes.
 	inline constexpr uint32_t WIRE_MOTION_BYTES = 12;
+
+	// Bytes one `Attachment` occupies on the wire, against fifty-six in the store:
+	// the authored frame as seven floats.
+	inline constexpr uint32_t WIRE_ATTACHMENT_BYTES = 28;
 
 	// Whether the position grid covers a world of this size.
 	//
@@ -186,11 +198,19 @@ namespace engine::scene {
 	// The compact form `Transform` crosses a replication wire in.
 	//
 	// @return Ten bytes, three quantised axes and one packed rotation, or
-	//         `WIRE_TRANSFORM_WIDE_BYTES` for a position outside the grid.
+	//         `WIRE_TRANSFORM_WIDE_BYTES` in the wide form. `WriteExact` takes up
+	//         to `WIRE_TRANSFORM_EXACT_BYTES`.
 	ecs::WireFormat TransformWire();
 
 	// The compact form `Motion` crosses a replication wire in.
 	//
 	// @return Twelve bytes: three quantised linear axes and three angular ones.
 	ecs::WireFormat MotionWire();
+
+	// The form `Attachment` crosses a replication wire in: what was authored, with no
+	// loss. Each machine works the world frame out from its own parts, so a read leaves
+	// that field as it found it.
+	//
+	// @return Twenty-eight bytes: a position and a rotation in floats.
+	ecs::WireFormat AttachmentWire();
 }

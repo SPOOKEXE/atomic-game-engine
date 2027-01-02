@@ -65,10 +65,6 @@ TEST_CASE("every wire value, order and name is fixed", "[network][enums]") {
 	CHECK(std::string_view(network::Describe(Access::Public)) == "public");
 	CHECK(std::string_view(network::Describe(Access::Private)) == "private");
 
-	CHECK(std::string_view(network::Describe(Purpose::Game)) == "game");
-	CHECK(std::string_view(network::Describe(Purpose::Studio)) == "studio");
-	CHECK(std::string_view(network::Describe(Purpose::Content)) == "content");
-
 	// A value from outside the list - what a hostile datagram would carry if
 	// anything cast one without checking. It names itself as unknown rather
 	// than reading past the end of a table.

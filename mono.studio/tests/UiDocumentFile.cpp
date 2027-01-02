@@ -346,14 +346,14 @@ TEST_CASE("Studio UI import redo rebinds an external theme resource", "[studio][
 	// even when the other store happens to have a live entity with that handle.
 	REQUIRE(commands.Undo());
 	REQUIRE(commands.Undo());
-	const studio::Command &undoneImport = commands.Redoable().back();
+	studio::Command foreignImport = commands.Redoable().back();
 	const auto other = universe.Create({.Name = engine::core::Name("ui.document.other")});
 	engine::ecs::Entity foreignParent;
 	universe.Enter(other, [&](engine::ecs::Store &store) {
 		foreignParent = store.CreateInstance(engine::gui::GuiClass("Frame"), "Foreign parent");
 	});
-	commands.Adopt(undoneImport.Import.Parents.front(), other, foreignParent);
-	CHECK_FALSE(commands.Redo());
+	foreignImport.Import.Parents.front() = commands.Track(other, foreignParent);
+	CHECK_FALSE(commands.ApplyForeignCommand(foreignImport));
 }
 
 TEST_CASE("Studio drops an import whose whole membership already went away", "[studio][ui_document]") {

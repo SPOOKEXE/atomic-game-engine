@@ -30,19 +30,24 @@ mono_add_library(scriptluau
 		Engine::world
 	VENDOR
 		# Package submission checks source before it can reach a scratch world.
-		# This is not the normal game-script path, which remains compiler and VM
-		# only.
+		# Normal game scripts do not go through it.
 		Vendor::luau_analysis
-		# Native code for plugin runtimes only; see `MonoVendor.cmake`.
+		# Native code for scripts that ask for it; see `MonoVendor.cmake`.
 		Vendor::luau_codegen
 		Vendor::luau_compiler
 		Vendor::luau_vm
 	# Includes the VM's own headers.
 	NO_UNITY
+		src/LuauBreakpoints.cpp
+		src/LuauDirect.cpp
+		src/LuauNativeVector.cpp
 		src/LuauTraceback.cpp
 )
-# For `LuauTraceback.cpp` alone, which reads the VM's call frames.
-target_include_directories(engine_scriptluau SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/mono.vendor/luau/VM/src")
+# For the three sources above alone: one reads the VM's call frames, one also
+# places breakpoints in its code, and one works on its stack slots. The patched
+# header comes first, and the rest are upstream's.
+target_include_directories(engine_scriptluau SYSTEM PRIVATE
+	"${MONO_LUAU_PATCHED}/VM/src" "${CMAKE_SOURCE_DIR}/mono.vendor/luau/VM/src")
 
 # The package checker reads the generated binding contract rather than keeping a
 # second handwritten type vocabulary. Configure also watches the source file, so
@@ -73,7 +78,7 @@ configure_file(
 	@ONLY)
 target_include_directories(engine_scriptluau PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
-# The runtime suite asks `luau_codegen_supported` what a plugin runtime should
+# The runtime suite asks `luau_codegen_supported` what a runtime should
 # report, so it reads the backend's C header.
 if(TARGET test_scriptluau)
 	target_link_libraries(test_scriptluau PRIVATE Vendor::luau_codegen)

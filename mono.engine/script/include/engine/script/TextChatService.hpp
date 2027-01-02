@@ -17,8 +17,12 @@
 // the sender alone. A client host hands each delivered message to
 // `AcceptTextChatMessage`.
 //
+// In a split world every shard passes what its players and scripts say to the home
+// shard, which checks it, numbers it and tells each shard who hears it. So there is
+// one order and one rate, and each shard has the same log.
+//
 // What it deliberately is not: hosted moderation, block, report and direct
-// conversations from phase 6 of `docs/system-plans/session-and-social.md`.
+// conversations, which `docs/system-plans/session-and-social.md` plans.
 // A refusal never reaches anyone but its sender, and raw text is never
 // forwarded before the authority accepts it.
 //
@@ -122,6 +126,8 @@ namespace engine::script {
 	struct TextChatDelivery {
 		TextChatMessage Message;
 		std::vector<ecs::Entity> Recipients;
+		// `WorldTime::Elapsed` of this world when it came in, for its expiry.
+		double QueuedAt = 0.0;
 	};
 
 	// One client send waiting for its host's transport.
@@ -171,6 +177,9 @@ namespace engine::script {
 	// The authority's send path for one player's message. On `Success` the
 	// message is logged and, with fan-out, queued for every member. A refusal
 	// is queued for the sender alone with fan-out, or logged locally without.
+	//
+	// In a split world the home shard decides, and the others are told. In one of
+	// those this asks it and answers `Sending`.
 	TextChatStatus
 	SubmitTextChat(ecs::Store &store, ecs::Entity player, std::string_view channel, std::string_view text);
 
@@ -189,9 +198,6 @@ namespace engine::script {
 	// Moves out the queued client sends.
 	std::vector<TextChatSendRequest> TakeTextChatOutbox(ecs::Store &store);
 
-	// Moves out the queued authority deliveries.
-	std::vector<TextChatDelivery> TakeTextChatOutgoing(ecs::Store &store);
-
 	// Hands each queued delivery addressed to `player` to `send`, oldest first.
 	// A delivery `send` accepts stops naming the player and is dropped once it
 	// names nobody; the first refusal stops the walk so order is kept for the
@@ -202,10 +208,6 @@ namespace engine::script {
 
 	// Logs one message the authority delivered to this client.
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message);
-
-	// The `ChatChannel` names under this world's `ChatService`, in tree order.
-	// A client sees the replicated rows.
-	std::vector<std::string> TextChatChannelNames(const ecs::Store &store);
 
 	// The recent log, oldest first. Empty when the world has no chat state.
 	std::span<const TextChatMessage> TextChatLogOf(const ecs::Store &store);

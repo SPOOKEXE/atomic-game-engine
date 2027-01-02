@@ -1,4 +1,5 @@
-# Prepare an immutable, shared copy of the pinned ImGui tree with our patch.
+# Prepare an immutable, shared copy of the pinned ImGui tree with our patch, and
+# with the patches named after `output`, which only some builds want.
 # The lock serializes publication, while content-addressed paths let builds using
 # older copies continue while another preset configures a different revision.
 function(mono_prepare_patched_imgui output)
@@ -20,6 +21,10 @@ function(mono_prepare_patched_imgui output)
 	endforeach()
 	set(git_environment ${git})
 	list(APPEND git "${GIT_EXECUTABLE}")
+	# For the copy and the patches: LF line ends on Windows too. ImGui marks its
+	# files as text, so `core.eol` counts there and not only `core.autocrlf`. The
+	# search for local edits keeps the settings that made the checkout.
+	set(lf_ends -c core.autocrlf=false -c core.eol=lf)
 	set(source "${CMAKE_SOURCE_DIR}/mono.vendor/imgui")
 	set(patch "${CMAKE_SOURCE_DIR}/mono.vendor/patches/imgui/before-input-callback.patch")
 	if(EXISTS "${source}/.git")
@@ -111,6 +116,11 @@ function(mono_prepare_patched_imgui output)
 		string(SHA256 head "${source_manifest}")
 	endif()
 	file(SHA256 "${patch}" patch_hash)
+	set(patches "${patch}" ${ARGN})
+	foreach(extra IN LISTS ARGN)
+		file(SHA256 "${extra}" extra_hash)
+		string(APPEND patch_hash ";${extra_hash}")
+	endforeach()
 	string(SHA256 key "${head};${patch_hash}")
 	set(relative ".cache/vendor/imgui/objects/${key}")
 	set(destination "${CMAKE_SOURCE_DIR}/${relative}")
@@ -125,7 +135,7 @@ function(mono_prepare_patched_imgui output)
 		file(REMOVE_RECURSE "${stage}")
 		file(MAKE_DIRECTORY "${stage}")
 		if(EXISTS "${source}/.git")
-			execute_process(COMMAND ${git} -C "${source}" archive --format=tar "--output=${archive}" "${head}"
+			execute_process(COMMAND ${git} ${lf_ends} -C "${source}" archive --format=tar "--output=${archive}" "${head}"
 				RESULT_VARIABLE result)
 			if(NOT result EQUAL 0)
 				message(FATAL_ERROR "Could not archive the pinned ImGui tree.")
@@ -156,13 +166,17 @@ function(mono_prepare_patched_imgui output)
 			# Do not let an unrelated enclosing repository change patch paths.
 			set(apply_git ${git_environment} "GIT_CEILING_DIRECTORIES=${CMAKE_SOURCE_DIR}" "${GIT_EXECUTABLE}")
 		endif()
-		execute_process(COMMAND ${apply_git} apply "--directory=${relative}.tmp" "${patch}"
+		execute_process(COMMAND ${apply_git} ${lf_ends} apply "--directory=${relative}.tmp" ${patches}
 			WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" RESULT_VARIABLE result)
 		if(NOT result EQUAL 0)
 			file(REMOVE_RECURSE "${stage}")
 			message(FATAL_ERROR "The ImGui patch no longer applies to its pinned revision.")
 		endif()
-		file(SHA256 "${patch}" current_patch_hash)
+		set(current_patch_hash "")
+		foreach(applied IN LISTS patches)
+			file(SHA256 "${applied}" applied_hash)
+			list(APPEND current_patch_hash "${applied_hash}")
+		endforeach()
 		if(NOT current_patch_hash STREQUAL patch_hash)
 			file(REMOVE_RECURSE "${stage}")
 			message(FATAL_ERROR "The ImGui patch changed during preparation; retry configuration.")

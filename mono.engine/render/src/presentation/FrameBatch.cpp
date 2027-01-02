@@ -1,8 +1,10 @@
 #include "presentation/FrameBatch.hpp"
 
+#include "EnvironmentModes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "portal/WormholeLens.hpp"
 #include "presentation/FramePreparation.hpp"
 #include "weather/DomeCloudShadows.hpp"
 
@@ -98,6 +100,8 @@ namespace engine::render {
 			return false;
 		}
 		if (test_support::FrameBatchSubmitFailure.Consume()) {
+			if (test_support::FrameBatchSubmitFailure.Value() == test_support::LOST_DEVICE)
+				NoteRefusal("vkQueueSubmit VK_ERROR_DEVICE_LOST");
 			FinishPortalImports(command, false);
 			DropStagedSceneFrames();
 			if (GpuQueues.Active())
@@ -140,14 +144,14 @@ namespace engine::render {
 			Render.State->VisibilityCompleted = {};
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
 		};
-		if (Render.State->Device == nullptr || Render.State->BatchActive) return skip();
+		if (Render.State->Device == nullptr || !Render.State->DeviceLoss.empty() || Render.State->BatchActive)
+			return skip();
 		FrameRecording recording(Render.State->Recorder, Render.State->Device, views);
 		// Inside the record, so a frame reports this work. Streaming advances with
 		// every call, also one without views.
 		Render.State->RunSurfaceBakes(views);
 		if (Render.State->MeshDeform) Render.State->MeshDeform->Run(views);
-		for (const View &view : views)
-			Render.State->RequestTextureDetail(view);
+		Render.State->RequestTextureDetail(views);
 		Render.State->Textures.UpdateStreaming();
 		if (views.empty()) return skip();
 		const auto finish = [&](FrameBatchOutcome outcome) -> FrameBatchResult {
@@ -328,6 +332,9 @@ namespace engine::render {
 			presentationPrepared = Render.State->PendingPresentationPrepared;
 			Render.State->TakeFrame(command, swapchain, width, height);
 		} else {
+			// `BeginFrame` does this for a frame that is presented, and some hosts never
+			// present one.
+			gpu::AgeTargets(Render.State->Device);
 			command = SDL_AcquireGPUCommandBuffer(Render.State->Device);
 			if (command == nullptr) {
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (view batch): {}", SDL_GetError());
@@ -396,6 +403,7 @@ namespace engine::render {
 		Render.State->DataCaptureSources.clear();
 		Render.State->MeshResidencyRecorded = false;
 		Render.State->PreparedScopes.Clear();
+		Render.State->BatchSun.reset();
 		Render.State->BatchFailed = false;
 		Render.State->BatchWidth = width;
 		Render.State->BatchHeight = height;
@@ -406,19 +414,21 @@ namespace engine::render {
 			const auto &environment =
 				view.OverrideLighting ? view.Lighting.EnvironmentState : previousLighting.EnvironmentState;
 			if ((!environment.HasWeatherCompute || !environment.Weather.Enabled) &&
-				!DomeCloudCastsShadow(environment))
+				!DomeCloudCastsShadow(environment) && !EnvironmentModesOf(environment).PlanetClouds)
 				continue;
 			const uint32_t viewHeight =
 				view.Target && view.Target->IsValid() ? view.Target->Height : std::max(height, 1u);
 			const float projection =
-				view.Projection
+				view.Projection && (*view.Projection)[2][3] != 0.0f
 					? std::abs((*view.Projection)[1][1])
 					: 1.0f / std::tan(std::clamp(view.Camera.FieldOfViewRadians, 0.01f, 3.0f) * 0.5f);
 			WeatherResidencyView demand;
 			demand.View.Key = view.Slot;
 			demand.View.CameraPositionMetres = view.VisibilityCameraFrame().Position;
-			demand.View.PortalRevision = view.CameraCut ? view.CameraTemporalSequence : 0;
 			demand.ProjectionPixelsPerRadian = static_cast<float>(viewHeight) * 0.5f * projection;
+			demand.View.PortalRevision = WeatherViewRevision(
+				view.CameraCut ? view.CameraTemporalSequence : 0, demand.ProjectionPixelsPerRadian
+			);
 			demand.MaximumDistanceMetres = std::max(
 				view.Camera.FarPlane,
 				std::max(environment.Weather.ExtentMetres.X, environment.Weather.ExtentMetres.Z)
@@ -426,6 +436,8 @@ namespace engine::render {
 			Render.State->WeatherViews.push_back({view.World, demand});
 		}
 		Render.State->BatchTimingSlot = VulkanTimestamps::NO_SLOT;
+		Render.State->BatchDrawsWorld =
+			std::ranges::any_of(views, [](const View &view) { return view.Damage.Scene; });
 
 		auto &restorations = scratch.Restorations;
 		size_t position = 0;
@@ -462,11 +474,31 @@ namespace engine::render {
 					active = &mutated;
 					restorations.push_back(identity);
 				}
+				// An eye past the middle of a throat looks out of the other mouth.
+				const scene::WorldLighting &lit =
+					active->OverrideLighting ? active->Lighting : previousLighting;
+				std::optional<View> turned;
+				std::optional<scene::WormholeEyeState> riding;
+				if (lit.WormholeEye.Inside && lit.WormholeEye.Pair < lit.WormholeCount) {
+					scene::WormholeEyeState eye = lit.WormholeEye;
+					if (const auto turn = TurnToOwnSide(lit.Wormholes[eye.Pair], eye)) {
+						turned = *active;
+						const auto apply = [&](core::CFrame &frame) {
+							frame = core::CFrame(frame.Position, glm::normalize(*turn * frame.Rotation()));
+						};
+						apply(turned->CameraFrame);
+						if (turned->VisibilityFrame) apply(*turned->VisibilityFrame);
+						turned->Lighting.WormholeEye = eye;
+						riding = eye;
+						active = &*turned;
+					}
+				}
 				const View &view = *active;
 				Render.State->ActiveDataCaptureSource = {
 					view.SnapshotId, view.WorldName, view.CameraFrame, view.Camera
 				};
 				Render.SetLighting(view.OverrideLighting ? view.Lighting : previousLighting);
+				if (riding) Render.State->WormholeEye = *riding;
 
 				Render.State->BatchFirst = position == 0;
 				Render.State->BatchFinal = position + 1 == order.size();
@@ -611,6 +643,7 @@ namespace engine::render {
 			}
 			Render.State->ClearSubmittedGraphHistoryWrites();
 			Render.State->CompleteResidentUploads(submitted);
+			if (!submitted) Render.State->ForgetSunMaps();
 
 			outcome = completed	  ? FrameBatchOutcome::Submitted
 					  : submitted ? FrameBatchOutcome::SubmittedAfterViewFailure
@@ -621,6 +654,7 @@ namespace engine::render {
 			Render.State->BatchFinal = false;
 			Render.State->BatchShared = false;
 			Render.State->PreparedScopes.Clear();
+			Render.State->BatchSun.reset();
 			Render.State->BatchFailed = false;
 			Render.State->BatchSwapchain = nullptr;
 			Render.State->BatchPresentationCommand = nullptr;

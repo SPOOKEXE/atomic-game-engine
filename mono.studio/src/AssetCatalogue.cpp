@@ -1,5 +1,6 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/content/StockShaders.hpp>
@@ -97,6 +98,8 @@ namespace studio {
 
 		std::vector<CatalogueEntry> entries;
 		for (const engine::assets::PublishedEntry &published : engine::assets::PublishedContents(paths)) {
+			// Copies for one machine and generated levels follow their asset.
+			if (!engine::assets::IsAuthored(published.Name)) continue;
 			entries.push_back(
 				CatalogueEntry{
 					.Name = published.Name,

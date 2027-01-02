@@ -1,0 +1,409 @@
+title = "Characters and animation"
+order = 4
+summary = "Characters, the things they hold and wear, rigs, animation clips, motion matching, IK, ragdolls, faces and the starter containers."
+
+[classes.Humanoid]
+summary = "The part of a character model that makes it walk, jump, take damage and hold a state."
+details = """
+A `Humanoid` sits in a character `Model` with an invisible root and six R6 limbs. `CharacterService:CreateCharacter` builds all of it. The character moves on the authority's fixed tick.
+
+State names are strings such as `Idle`, `Running`, `Jumping`, `Freefall` and `Dead`. A game can use names of its own. Changes to state and health belong to the server.
+"""
+example = '''
+local CharacterService = game:GetService("CharacterService")
+
+local model = CharacterService:CreateCharacter({ Name = "Guard" })
+local humanoid = model:FindFirstChildWhichIsA("Humanoid") :: Humanoid
+humanoid.WalkSpeed = 6
+humanoid.StateChanged:Connect(function(old: string, new: string)
+	print(`state {old} -> {new}`)
+end)
+humanoid.Died:Connect(function()
+	print("the guard died")
+end)
+humanoid:Move(Vector3.new(1, 0, 0))
+'''
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+[classes.Humanoid.members]
+AddAccessory = "Puts an `Accessory` on the character. Returns false when the humanoid is not this model's own, or when no single pair of attachments with one name matches."
+ChangeState = "Asks for a state on the next step and returns true when the request is taken. `PlatformStanding` sets `PlatformStand` instead. Server only, except that a client can start and end `PlatformStanding` on its own character."
+Died = "Fires when the state becomes `Dead`."
+FreeFalling = "Fires with true when the character enters `Freefall` and with false when it leaves."
+GetState = "Returns the name of the current state. A new character is in `Idle`."
+GetStateEnabled = "Returns whether the state is enabled. Every state is enabled until a script disables it."
+Jumping = "Fires with true when the character enters `Jumping` and with false when it leaves."
+Move = "Walks in a world direction through a script driver lease, which it takes when the character has none. Another driver's lease makes it do nothing. With `relativeToCamera` true, the direction turns with the camera, if the world has one. Server only."
+PlatformStanding = "Fires with true when the character starts to stand as a platform and with false when it stops."
+Running = "Fires with the horizontal speed when the character starts to run, and with 0 when it stops and becomes `Idle`."
+SetStateEnabled = "Enables or disables a state for the controller. Raises when too many states are disabled. Server only."
+StateChanged = "Fires with the old and the new state name after each change."
+
+[classes.CharacterService]
+summary = "The service that creates characters, gives out driver leases and controls how much work far characters cost."
+details = """
+A driver is what steers a character: a player, a script, a bot or a replay. Only one holds a character at a time. Take a lease with `AcquireDriver`, then call `SetIntent` each tick with the token it returns.
+
+Far characters step less often. The tiers are Full, Reduced, Coarse and Dormant.
+"""
+example = '''
+local CharacterService = game:GetService("CharacterService")
+local RunService = game:GetService("RunService")
+
+local model = CharacterService:CreateCharacter({ Name = "Walker", Outfit = "Explorer" })
+local lease = CharacterService:AcquireDriver(model, "Bot")
+assert(lease ~= nil)
+
+RunService.Heartbeat:Connect(function()
+	CharacterService:SetIntent(model, lease, Vector3.new(1, 0, 0), false)
+end)
+'''
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+[classes.CharacterService.members]
+AcquireDriver = "Takes the driver lease of a character and returns its token. Returns nil when anybody else holds it, another script too. A second call by the same script makes the old token stale. Server only."
+CreateCharacter = "Builds a character model in the Workspace, or under `Parent`, and returns it. Raises on an unknown option or outfit. Server only."
+GetDriver = "Returns who holds the lease: `None`, `Player`, `Script`, `Bot` or `Replay`."
+GetFidelity = "Returns the character's simulation tier, the reason for it and the number of ticks between its steps."
+GetFidelitySettings = "Returns the distances, hysteresis, promotion time and on switch that choose the tiers."
+GetOutfits = "Returns the names of the outfit presets."
+GetStatistics = "Returns how many characters are in each tier, how many stepped and how long the step took in microseconds."
+Promote = "Holds a character at full rate for a number of seconds, from 0 to 86400. Server only."
+ReleaseDriver = "Gives the lease back and stops the character's intent. A stale token does nothing. Server only."
+SetFidelitySettings = "Changes the settings you name and keeps the others. Distances are in metres and must rise from Reduced to Coarse to Dormant. Raises on an unknown setting. Server only."
+SetImportant = "Keeps a character at full rate while `important` is true. Server only."
+SetIntent = "Writes where the character walks, whether it jumps and where it faces. A move longer than 1 is cut to length 1. A jump stays until a step uses it. Returns false for a stale token. Server only."
+
+[classes.AffordanceService]
+summary = "The service that finds and uses parts with a gameplay meaning, such as parts to climb or to interact with."
+details = """
+A part gets its meaning from the `AffordanceId`, `AffordanceKind` and `AffordanceEnabled` properties. `Interact` works within 10 studs of the part and fires the part's `Interacted` signal.
+"""
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+[classes.AffordanceService.members]
+FindAffordance = "Returns the part with the enabled affordance of this id, or nil."
+GetClimbing = "Returns the affordance id of the part the character climbs, or nil."
+GetNearestInteractable = "Returns the nearest interactable affordance in reach of the character, or nil."
+Interact = "Uses an interactable affordance and returns the result as a string. It refuses an unknown id, a character with no body and a part that is too far."
+
+[classes.Tool]
+summary = "A model that a character holds and uses."
+details = """
+Parent a `Tool` to a character model to equip it, and to the player's `Backpack` to stow it. A direct child part named `Handle` goes in the right hand. A left click uses the held tool. The server decides whether a client's use counts.
+"""
+example = '''
+local tool = Instance.new("Tool")
+tool.Name = "Torch"
+
+local handle = Instance.new("Part")
+handle.Name = "Handle"
+handle.Size = Vector3.new(0.3, 2, 0.3)
+handle.Parent = tool
+
+tool.Activated:Connect(function()
+	print("torch used")
+end)
+tool.Parent = workspace
+'''
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+[classes.Tool.members]
+Activate = "Uses the tool, as a click does. Does nothing when the tool is disabled or no character holds it. A client can use only its own held tool."
+Activated = "Fires when a use starts."
+Deactivate = "Ends the use, as the release of the button does."
+Deactivated = "Fires when a use ends."
+
+[classes.Accessory]
+summary = "A model that a character wears, such as a hat."
+details = """
+Give the accessory a part named `Handle` with an `Attachment`. Put an attachment of the same name on the character's root or a limb. Then call `Humanoid:AddAccessory`.
+"""
+
+[classes.Bone]
+summary = "One joint of a skinned mesh's skeleton."
+
+[classes.RigKeypoint]
+summary = "A named point that follows a joint of a rig, for the export of a rig's pose as data."
+
+[classes.AnimationBuffer]
+summary = "A holder for the bytes of one animation clip, made or changed by scripts."
+details = """
+`BakeAnimation` takes fixed records of `KeyframeBytes` (36) bytes each, little-endian: joint u16, a zero u16, time f32, position x y z as f32, and quaternion x y z w as f32. Point an `Animation` at the buffer to play it.
+"""
+example = '''
+local clip = Instance.new("AnimationBuffer")
+local frames = buffer.create(clip.KeyframeBytes * 2)
+for index = 0, 1 do
+	local at = index * clip.KeyframeBytes
+	buffer.writeu16(frames, at, 4) -- joint
+	buffer.writef32(frames, at + 4, index * 0.5) -- time
+	buffer.writef32(frames, at + 32, 1) -- quaternion w
+end
+assert(clip:BakeAnimation(0.5, frames))
+assert(clip:SetMarkers({ { Name = "Half", Time = 0.25 } }))
+
+local animation = Instance.new("Animation")
+animation.AnimationBuffer = clip
+'''
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+[classes.AnimationBuffer.members]
+BakeAnimation = "Replaces the clip with one built from keyframe records, with a duration in seconds. Returns false when the duration or a record is not valid."
+SetAnimationData = "Replaces the clip with encoded clip bytes. Returns false when the bytes are not a readable clip."
+GetAnimationData = "Returns the encoded bytes of the clip."
+ClearAnimationData = "Removes the clip and returns true when it did."
+SetMarkers = "Replaces the named times of the clip. Raises when the buffer holds no clip, or a time is outside the clip."
+GetMarkers = "Returns the markers in time order. An empty buffer gives an empty list."
+CompressClip = "Packs the clip so that no joint moves more than `maximumError` metres, 0.01 by default. Returns the largest error it measured. Without a rig it uses the built-in locomotion rig."
+
+[classes.Animation]
+summary = "A reference to a clip, by asset id or by an `AnimationBuffer`, that an `Animator` can load."
+
+[classes.Animator]
+summary = "The object that poses a rig from its animation tracks."
+details = """
+Load a clip to get an `AnimationTrack`, and keep the track: each load makes a new one. A server cannot load onto a client's local animator. A client's own load is visible to that client only.
+"""
+guides = ["skills/atomic-characters-animation/SKILL.md", "docs/engine/MOTION.md"]
+[classes.Animator.members]
+LoadAnimation = "Makes a new track for an `Animation` and returns it. Raises when the clip was made for another rig."
+LoadMotionMatcher = "Makes a `MotionMatcher` track that picks clips from a `MotionDatabase` and returns it."
+
+[classes.AnimationTrack]
+summary = "One loaded clip on an animator, with its own weight, speed and place in time."
+details = """
+A client can change only the tracks it loaded itself. Markers follow the authority's clock, so they also fire with no window. A jump in `TimePosition` fires no marker.
+"""
+example = '''
+local CharacterService = game:GetService("CharacterService")
+
+local model = CharacterService:CreateCharacter({ Name = "Waver" })
+local humanoid = model:FindFirstChildWhichIsA("Humanoid") :: Humanoid
+local animator = humanoid:FindFirstChildWhichIsA("Animator") :: Animator
+
+local animation = Instance.new("Animation")
+animation.AnimationId = "wave"
+local track = animator:LoadAnimation(animation) :: AnimationTrack
+track.Priority = Enum.AnimationPriority.Action
+track:SetMask({ "Torso" }, true)
+track.Stopped:Connect(function()
+	print("done")
+end)
+track:Play(0.1)
+'''
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+[classes.AnimationTrack.members]
+Play = "Starts the track. The fade time is 0.1 seconds, the weight 1 and the speed 1 by default."
+Stop = "Fades the track out over a time in seconds, 0.1 by default."
+AdjustSpeed = "Changes the playback speed. 1 is the clip's own speed."
+AdjustWeight = "Fades the track to a new weight over a time in seconds, 0.1 by default. A weight of 0 keeps the track playing."
+GetMarkerReachedSignal = "Returns a signal that fires when playback reaches the marker of this name."
+SetMask = "Limits the track to the named bones, and to their descendants when `includeDescendants` is true. No list or an empty list removes the mask. Raises on a bone the rig does not have."
+GetMask = "Returns the bone names of the mask. An empty list means no mask."
+DidLoop = "Fires each time a looped track starts again."
+Stopped = "Fires when the track ends, or when its weight reaches 0 after `Stop`."
+
+[classes.IKHierarchyBoneController]
+summary = "A solver that bends a chain of bones, found from a root bone and a length, toward a target."
+details = """
+Set `RootBone`, `ChainLength` and `Target`. The `TwoBone` solver needs a chain of exactly three joints. With `AutoTick` off, the chain moves only when a script calls `Solve`.
+"""
+[classes.IKHierarchyBoneController.members]
+Solve = "Solves the chain once and returns whether it did."
+GetChain = "Returns the bones of the chain from root to tip."
+GetTargetError = "Returns the distance in metres from the chain's tip to its target, or nil when there is none to measure."
+GetBoneInterpolations = "Returns the previous and current frame of each bone of the last solve. With `alpha` from 0 to 1, each row also has a blend of the two. `Index` is the place in `GetChain()`."
+
+[classes.IKCustomBoneController]
+summary = "A solver that bends a chain of bones that a script lists toward a target."
+example = '''
+local bones: { Instance } = {}
+local parent: Instance = workspace
+for index = 1, 3 do
+	local bone = Instance.new("Bone")
+	bone.RestCFrame = CFrame.new(0, 2, 0)
+	bone.Parent = parent
+	parent = bone
+	bones[index] = bone
+end
+
+local arm = Instance.new("IKCustomBoneController")
+arm:SetChain(bones)
+arm.Solver = Enum.IKSolver.TwoBone
+arm.Target = workspace:FindFirstChild("Target") :: Instance
+arm.AutoTick = false
+arm.Parent = workspace
+print(arm:Solve())
+'''
+[classes.IKCustomBoneController.members]
+SetChain = "Replaces the chain with these bones, root first. Returns whether the chain was accepted."
+GetChain = "Returns the bones of the chain from root to tip."
+AddBone = "Adds a bone at the tip. Returns whether the new chain was accepted."
+ClearChain = "Removes every bone from the chain."
+Solve = "Solves the chain once and returns whether it did."
+GetTargetError = "Returns the distance in metres from the chain's tip to its target, or nil when there is none to measure."
+GetBoneInterpolations = "Returns the previous and current frame of each bone of the last solve. With `alpha` from 0 to 1, each row also has a blend of the two. `Index` is the place in `GetChain()`."
+
+[classes.SpringBoneController]
+summary = "A controller that lets the bones under a root bone swing, for hair, tails and antennae."
+
+[classes.MotionDatabase]
+summary = "A library of clips, baked into poses, that a `MotionMatcher` searches."
+details = """
+The engine ships no captured motion. `BuildLocomotion` fills the database with walking clips made in code. For clips of your own, parent `Animation` instances to the database and call `BuildFromClips`.
+"""
+example = '''
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local database = Instance.new("MotionDatabase")
+database.Parent = ReplicatedStorage
+database:BuildLocomotion()
+
+for _, clip in database:GetClips() do
+	print(clip.Name, clip.Duration, clip.Looped)
+end
+'''
+guides = ["docs/engine/MOTION.md"]
+[classes.MotionDatabase.members]
+BuildLocomotion = "Fills the database with the built-in walking clips, moved onto `rig` by bone names. `maximumError` is in metres, 0.005 by default."
+BuildFromClips = "Bakes the `Animation` children for a rig. Joint 0 must carry the clip's travel over the ground. Raises on an unknown option or a clip it cannot use."
+GetClips = "Returns the name, duration, loop flag and frame count of each baked clip."
+GetLocomotionRig = "Returns the joints of the built-in walking rig. `Parent` is the index of the parent joint in this list, or 0 for the root."
+
+[classes.MotionMatcher]
+summary = "An animation track that picks the clip and time that best follow the wanted movement."
+details = """
+It is an `AnimationTrack`, so weight, speed and masks work on it. With `FollowCharacter` on, it reads the humanoid's movement. Turn it off and set `DesiredVelocity` and `DesiredFacing` to steer it from a script. The authority does the search.
+"""
+guides = ["docs/engine/MOTION.md"]
+[classes.MotionMatcher.members]
+GetMatchInfo = "Returns the current clip and time, the planned velocity and the cost and counts of the last search."
+
+[classes.RetargetProfile]
+summary = "A map from the bones of one rig to the bones of another, used to move clips between them."
+guides = ["docs/engine/MOTION.md"]
+[classes.RetargetProfile.members]
+MatchRigs = "Pairs bones by the names that common rigs use and returns the number of pairs. A missing rig means the built-in walking rig."
+SetBone = "Pairs one source bone with a target bone, with an optional correction. A nil target removes the pair. Call `MatchRigs` first."
+GetBones = "Returns the pairs. Call `MatchRigs` first."
+RetargetClip = "Makes a new `Animation` for the target rig under `parent`, or under the profile, and returns it. Travel scales with leg length."
+
+[classes.FaceController]
+summary = "An object under a part that moves its morph targets for expressions, mouth shapes and blinks."
+details = """
+The built-in poses use ARKit target names. A target the mesh does not have moves nothing. The engine does not listen to audio, so your script gives the times of the mouth shapes.
+"""
+example = '''
+local head = workspace:FindFirstChild("Head") :: Instance
+local face = Instance.new("FaceController")
+face.Expression = "Smile"
+face.BlinkRate = 14
+face.Parent = head
+
+face:SayLine({
+	{ Time = 0, Viseme = "aa" },
+	{ Time = 0.2, Viseme = "ou", Weight = 0.6 },
+}, 0.5)
+'''
+guides = ["docs/engine/MOTION.md"]
+[classes.FaceController.members]
+SetPose = "Changes a pose, or adds one, as target names with weights from -4 to 4."
+GetPose = "Returns the target weights of a pose."
+GetPoses = "Returns the names of the built-in poses and of your own."
+SayLine = "Speaks timed mouth shapes. Times are in seconds, up to 3600, and weights go from 0 to 4. A line has at most 4096 cues."
+IsSpeaking = "Returns whether a line is being spoken."
+
+[classes.FootLockController]
+summary = "A controller that holds a planted foot where it landed and fits the stride to the body's speed."
+details = """
+Put it under the rig. It reads the `LeftFootContact` and `RightFootContact` curves and does nothing to clips without them.
+"""
+guides = ["docs/engine/MOTION.md"]
+
+[classes.RagdollController]
+summary = "An object under a character that lets it go limp and get up again."
+details = """
+Set `Active` to true on the server to drop the character. It gets up only when there is room to stand.
+"""
+guides = ["skills/atomic-characters-animation/SKILL.md"]
+
+[classes.RagdollLimb]
+summary = "The shape and joint limits of one limb, for a ragdoll of a rig that is not the R6 body."
+
+[classes.StarterPlayer]
+summary = "The service that holds the settings each new player and character starts with."
+
+[classes.StarterPlayerScripts]
+summary = "The container of the client scripts that each player gets once."
+
+[classes.StarterCharacterScripts]
+summary = "The container of the scripts that go into each new character."
+
+[classes.StarterPack]
+summary = "The container of the tools that each player starts with."
+
+[enums.AnimationBlendMode]
+summary = "How a track combines with the other tracks."
+[enums.AnimationBlendMode.items]
+Override = "Blends with the other tracks of its priority."
+Additive = "Adds the clip's change from its first keyframe on top of the blended result."
+
+[enums.AnimationPriority]
+summary = "Which track wins when two tracks move the same joint. Later items in this list win."
+[enums.AnimationPriority.items]
+Core = "The lowest level, for a resting idle."
+Idle = "Above `Core`."
+Movement = "Above `Idle`."
+Action = "A one-off action that the game asks for."
+Override = "The highest level."
+
+[enums.CameraMode]
+summary = "How the player's camera can zoom."
+[enums.CameraMode.items]
+Classic = "Zooms between third person and first person."
+LockFirstPerson = "Stays in first person."
+
+[enums.DevComputerMovementMode]
+summary = "How the default scripts move a character with a keyboard and mouse."
+[enums.DevComputerMovementMode.items]
+UserChoice = "Walks with the keys."
+KeyboardMouse = "Walks with the keys."
+ClickToMove = "Walks with the keys and also to a left-clicked point."
+Scriptable = "Leaves movement to your scripts."
+
+[enums.DevTouchMovementMode]
+summary = "How the default scripts move a character on a touch screen."
+[enums.DevTouchMovementMode.items]
+UserChoice = "Puts the stick where the thumb lands."
+Thumbstick = "Keeps the stick in one place."
+DynamicThumbstick = "Puts the stick where the thumb lands."
+ClickToMove = "Walks to a tapped point."
+Scriptable = "Draws no controls and reads no touches."
+
+[enums.HumanoidStateType]
+summary = "Names of character states, accepted where a state name is."
+[enums.HumanoidStateType.items]
+FallingDown = "Accepted as a name. No built-in walk rule enters it."
+Ragdoll = "The body is limp."
+GettingUp = "Accepted as a name. No built-in walk rule enters it."
+Swimming = "The character floats or dives in water deeper than its chest. See [Water](../engine/WATER.md#swimming)."
+Freefall = "The character falls."
+Flying = "Accepted as a name. No built-in walk rule enters it."
+RunningNoPhysics = "Accepted as a name. No built-in walk rule enters it."
+StrafingNoPhysics = "Accepted as a name. No built-in walk rule enters it."
+PlatformStanding = "The character does not walk and rides as a platform."
+Dead = "The character has no health."
+Physics = "Accepted as a name. No built-in walk rule enters it."
+None = "Accepted as a name. No built-in walk rule enters it."
+Idle = "Stands still. This name is the engine's own."
+
+[enums.IKSolver]
+summary = "The method that an IK controller uses."
+[enums.IKSolver.items]
+TwoBone = "Solves a chain of exactly three joints."
+Fabrik = "Iterates along a chain of any length."
+Ccd = "Turns one joint at a time, for a chain of any length."
+
+[types]
+NpcCadenceDomain = "The kind of update an NPC asks a turn for."
+NpcCadenceReason = "Why an NPC got or did not get its turn."
+AffordancePoint = "An affordance near a character: its id, its position and its distance."
+AffordanceInteractionResult = "The result string of `AffordanceService:Interact`."
+MotionBuildOptions = "The options of `MotionDatabase:BuildFromClips`: looped clips, sample rate, weights, and foot, hip and contact names."
+MotionMatchInfo = "What a motion matcher plays and what its last search cost."

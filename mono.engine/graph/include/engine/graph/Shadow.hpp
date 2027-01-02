@@ -20,12 +20,15 @@
 // @tier L9 · shared
 
 #include <engine/core/types/AABB.hpp>
+#include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -53,9 +56,19 @@ namespace engine::graph {
 	//                  light-space centre and quantises its radius so movement
 	//                  below one texel cannot make the map crawl. Zero keeps an
 	//                  exact fit for callers that do not own a raster target.
+	// @param sizes     How many sizes the map has between one radius and twice that. Zero
+	//                  has one for each texel, which suits bounds of a fixed size. For
+	//                  bounds that things move in, see `DIRECTIONAL_SHADOW_SIZES`.
 	// @return `Projection * View` for the light.
-	glm::mat4
-	FitDirectionalLight(const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels = 0);
+	glm::mat4 FitDirectionalLight(
+		const core::AABB &bounds, const core::Vector3 &direction, uint32_t texels = 0, uint32_t sizes = 0
+	);
+
+	// The sizes a map of a whole world has. Another size is another raster, and with it the
+	// edge of every shadow lies elsewhere. One thing that walks along the edge of a world, or
+	// falls off it, would change a map with a size for each texel in every frame. With these
+	// the texels are 4.5 % wider at most, and the map changes a few times in such a fall.
+	constexpr uint32_t DIRECTIONAL_SHADOW_SIZES = 16;
 
 	// How far from the eye a focused directional shadow map reaches, in studs.
 	// `FitDirectionalLight` over the matching domain is a map `2 * reach` wide,
@@ -64,11 +77,10 @@ namespace engine::graph {
 
 	// The box a view's directional shadow map is fitted to.
 	//
-	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, and
-	// the shadow bias is a fixed fraction of the fitted depth range, so feet stop
-	// casting at all. A world whose bounding sphere is wider than twice `reach`
-	// therefore gets a cube centred on the eye instead, sized so the fitted map
-	// is exactly `reach` either side of it. The cube is never clipped to the
+	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, which
+	// is too coarse for feet to cast at all. A world whose bounding sphere is wider
+	// than twice `reach` therefore gets a cube centred on the eye instead, sized so
+	// the fitted map is exactly `reach` either side of it. The cube is never clipped to the
 	// world: a constant size keeps the map radius constant, and the texel snap in
 	// `FitDirectionalLight` then keeps the raster still while the eye moves.
 	// This is the near cascade: the renderer keeps the whole-world fit as a far
@@ -82,6 +94,65 @@ namespace engine::graph {
 	core::AABB DirectionalShadowDomain(
 		const core::AABB &world, const core::Vector3 &eye, float reach = DIRECTIONAL_SHADOW_REACH
 	);
+
+	// Whether a thing can darken a map of `FitDirectionalLight`: it is within the
+	// map's four sides, and spans at least so many texels of it one way or the other.
+	// What lies nearer the light than the map or beyond it still counts, because the
+	// shadow pipeline clamps depth.
+	class ShadowCasterTest {
+	  public:
+		// @param light  The map's view-projection, which has to be a directional one.
+		// @param texels Width of the map.
+		// @param least  Texels a thing must span. Zero lets any size through.
+		ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least);
+
+		bool Casts(const scene::DrawInstance &instance) const;
+
+		// The same for a list that keeps the boxes and not the rows.
+		//
+		// @param radius Half the box from corner to corner.
+		bool Casts(const core::CFrame &frame, const core::Vector3 &half, float radius) const {
+			// The sphere around the box first, which needs no rotation. It answers for
+			// nearly everything.
+			if (radius * Longest < Least || !Within(Across, frame.Position, radius) ||
+				!Within(Up, frame.Position, radius))
+				return false;
+			return std::min({half.X, half.Y, half.Z}) * Shortest >= Least || Spans(frame, half);
+		}
+
+		// Whether anything inside a box may cast into the map, of whatever size it is. A box
+		// that holds one this is true of has it true as well.
+		bool Reaches(const core::AABB &box) const {
+			const core::Vector3 middle = (box.Minimum + box.Maximum) * 0.5f;
+			const core::Vector3 half = (box.Maximum - box.Minimum) * 0.5f;
+			const auto in = [&](const Axis &axis) {
+				const float at = axis.Way.Dot(middle) + axis.Offset;
+				const float wide = std::abs(axis.Way.X) * half.X + std::abs(axis.Way.Y) * half.Y +
+								   std::abs(axis.Way.Z) * half.Z;
+				// A little more, for the rounding of what is far from the middle of the world.
+				return !(std::abs(at) > 1.001f + wide);
+			};
+			return in(Across) && in(Up);
+		}
+
+	  private:
+		struct Axis {
+			core::Vector3 Way;
+			float Length = 0.0f, Offset = 0.0f;
+		};
+		// Across the map and up it, where the map is one either side of zero.
+		Axis Across, Up;
+		// The least half width of a thing on that scale, and the lengths of the two axes.
+		float Least = 0.0f, Shortest = 0.0f, Longest = 0.0f;
+
+		// Whether the box is wide enough along either axis.
+		bool Spans(const core::CFrame &frame, const core::Vector3 &half) const;
+
+		static bool Within(const Axis &axis, const core::Vector3 &at, float radius) {
+			const float middle = axis.Way.X * at.X + axis.Way.Y * at.Y + axis.Way.Z * at.Z + axis.Offset;
+			return !(std::abs(middle) > 1.0f + radius * axis.Length);
+		}
+	};
 
 	// The box every instance in a draw list occupies.
 	//

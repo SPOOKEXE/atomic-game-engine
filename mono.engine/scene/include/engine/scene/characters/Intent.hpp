@@ -62,8 +62,9 @@ namespace engine::scene {
 	//
 	// @since v0.26
 	struct CharacterIntent {
-		// The lease holder, for example the `Player`. Null for a script, bot or
-		// replay lease, which are identified by their generation alone.
+		// The lease holder: the `Player`, the script that asked, or the character
+		// itself when `UpdateCadenceService` steers it. Null for a lease nobody put
+		// a name to, such as the one `Humanoid:Move` takes.
 		ecs::Entity Holder;
 
 		// The tick this intent was last written, for player expiry.
@@ -118,8 +119,10 @@ namespace engine::scene {
 
 	// Takes the lease on `humanoid` for `kind` and `holder`.
 	//
-	// Granted when nobody holds it, or when the same kind and holder already do
-	// (the old token goes stale). Refused when another driver holds it, for a
+	// Granted when nobody holds it, when the same kind and holder already do (the
+	// old token goes stale), when the holder is gone, or when a lease of this kind
+	// has no holder. So give a holder: two bots without one take the character from
+	// each other. Refused when another driver holds it, for a
 	// `Player` kind (only the possession transaction grants those), on a replica,
 	// and for anything that is not a live humanoid. Granting writes neutral
 	// intent.
@@ -153,9 +156,13 @@ namespace engine::scene {
 	// The lease a script's `Humanoid:Move` or `Humanoid.Jump` writes through: the
 	// held `Script` lease, or a new one when nobody holds the humanoid.
 	//
+	// @param script The script that asks. One that took the lease by name keeps
+	//        other scripts out. Null where nobody knows who asks, as in a property
+	//        write, which then goes through any script's lease.
 	// @return The generation to write with, or zero when another driver holds
 	//         it or this is a replica.
-	uint32_t ImplicitScriptDriver(ecs::Store &store, ecs::Entity humanoid);
+	uint32_t
+	ImplicitScriptDriver(ecs::Store &store, ecs::Entity humanoid, ecs::Entity script = ecs::NULL_ENTITY);
 
 	// The generation of the `Player` lease `player` holds on `humanoid`, or zero
 	// when it holds none. A host writes a player's input with this.

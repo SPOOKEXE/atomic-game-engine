@@ -161,7 +161,9 @@ namespace engine::scene {
 	size_t SolveBoneControllers(ecs::Store &store);
 
 	// Advances every enabled spring bone chain's clock by `dt` seconds, and
-	// writes its bones. Returns how many.
+	// writes its bones; with no time passed they are drawn as they hung.
+	// `scene.ik` calls it once a frame with the time the world has moved on.
+	// Returns how many.
 	size_t StepSpringBones(ecs::Store &store, float dt);
 
 	ecs::ClassId SpringBoneControllerClass();

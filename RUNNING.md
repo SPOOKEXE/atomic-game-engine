@@ -7,6 +7,10 @@ This is the command index for this checkout: use `just` from the repository root
 `.cache/build/<preset>/`. Build and test outputs live under `.cache/`;
 documentation generators can update checked-in reference files.
 
+`dev` builds first-party code at `-O0`, so Studio from it is several times slower than
+from an optimised build. Judge speed in `just preset=release edit`, or in the client
+and server of the same preset.
+
 `just clean-build <preset>` previews the size of one build tree. Add `yes` to
 delete it, for example `just clean-build release yes`. Other presets and
 shared caches are untouched. `just build-prune` previews all non-default builds.
@@ -31,10 +35,13 @@ Roblox-file compression libraries. Set
 `-DMONO_THIN_VENDOR_ARCHIVES=OFF` to keep those archives standalone; setting
 `MONO_THIN_ARCHIVES=OFF` disables both kinds. Release and distribution presets
 leave vendor archives standalone.
-Full debug information is retained. Native GCC/Linux targets with at most eight
-source files skip the per-target precompiled header; other toolchains skip it
-for at most two. Larger targets use it when `MONO_PCH` is on, and unity builds
-retain precedence.
+Full debug information is retained. Native GCC/Linux builds share two precompiled
+headers, one for libraries and one for tests, about 300 MB in each build tree. They
+hold standard, glm and Catch2 headers, so an edit to one of those recompiles nearly
+every first-party object. Other toolchains build one for each target with more than
+two source files. `-DMONO_PCH=OFF` turns both off, and presets with a unity build use
+none. A source can compile only because the shared header has an include it lacks:
+build once with `-DMONO_PCH=OFF` to find those.
 
 Native GCC/Linux links also compress debug sections with zstd when the selected
 linker supports it. All locals and types remain available. Configure with
@@ -50,15 +57,31 @@ Selected vendor objects use the same compression when both the default and
 selected linkers support it. Set `-DMONO_COMPRESS_VENDOR_OBJECT_DEBUG=OFF` to
 disable it for those targets.
 
-Compiled SPIR-V is cached in `.cache/shaders/`, outside preset build trees so
-`just clean` preserves it. Cache keys hash source, compiler, flags and shared
-shader headers. Each source retains four recent variants. Delete
+Compiled SPIR-V is cached in `.cache/shaders/` of the main checkout, outside preset
+build trees so `just clean` preserves it. Every git worktree uses the same
+directory. Cache keys hash source, compiler, flags and shared shader headers, with
+paths relative to the checkout. Each source retains 16 recent variants. Delete
 `.cache/shaders/` to discard this cache; `just clean-all` removes all caches.
 
-Compiler-cache entries are scoped to the absolute source directory. Presets in
-one checkout can reuse matching objects, while another checkout compiles its own
-objects so debug paths point at the correct sources. With ccache older than 4.5
-or an unrecognized version, working-directory hashing stays enabled for safety.
+The programs do not read that cache. They carry the GLSL, compile a shader when it is
+first needed and keep the result in `~/Documents/atomic-game-engine/shaders-compiled/`.
+A program that ships as one file (`MONO_SINGLE_FILE`) also unpacks its small files into
+`~/Documents/atomic-game-engine/program-files/`. Both folders are safe to delete.
+
+What the NVIDIA driver makes of those shaders on Linux is kept in
+`~/.cache/atomic-game-engine/driver-shaders`, up to 4 GiB. The first start of a
+world after it is deleted, or after a driver update, compiles every pipeline again.
+Set `__GL_SHADER_DISK_CACHE_PATH` to keep it elsewhere.
+
+Every checkout and preset shares one compiler cache. Objects carry paths relative
+to the repository root, so run a debugger from there. A compile flag that names the
+checkout breaks the sharing for each object it reaches: a test finds the repository
+with `engine::testing::SourceRoot()` from `engine/testing/SourceRoot.hpp`.
+
+A build of `all` runs `buildoverlap --check` and fails when code would be compiled
+more than once: a source in two targets, an included `.cpp`, a flag that names the
+checkout, or a build time macro. It lists every occurrence in one run. Run it on
+its own with `just build-overlap --check`.
 
 ## Start here
 
@@ -69,9 +92,8 @@ just run --stats
 ```
 
 `just` with no arguments lists every recipe by group: `setup`, `build-check`,
-`test`, `check`, `run`, `integration`, `stress`, `fuzz`, `docs`, `bench`, and
-`bench-<area>` for render, portal, weather, physics, script, engine, network
-and UI benchmarks. `just --groups` prints the group names.
+`test`, `check`, `run`, `integration`, `stress`, `fuzz`, `docs` and `bench`.
+`just --groups` prints the group names.
 
 For a specific product, use `just client`, `just server`, `just cdn`,
 `just studio`, or `just launcher`. The executables are staged at:
@@ -83,6 +105,7 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | CDN | `.cache/build/<preset>/cdn/cdn` |
 | Studio | `.cache/build/<preset>/studio/studio` |
 | Launcher | `.cache/build/<preset>/launcher/launcher` |
+| Browser client | `.cache/build/browser/page/`, built by `just browser-page` |
 
 ## Presets
 
@@ -96,10 +119,11 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | `ci` | Strict CI build. |
 | `bench` | Optimized benchmark build. |
 | `sims` | Physics, deform and the modules they link, with their suites. Optimized, with asserts and test hooks, and no program. |
-| `sims-bench` | The same modules with the `bench` flags and the benchmark binaries. |
 | `bench-o0`, `bench-o1`, `bench-o2`, `bench-o3` | Benchmark compiler-optimization comparisons. |
 | `dist-dev` | Development distribution build. |
-| `windows-cross` | Windows cross-build. |
+| `windows-cross` | Windows cross-build with MinGW. |
+| `windows-msvc` | Windows build with Microsoft's compiler under Wine. Build it through `scripts/toolchain/msvc-wine.sh`. |
+| `browser` | The client as WebAssembly. Use `just browser-page`, which builds what it needs first. |
 
 Configure or build a preset directly:
 
@@ -117,6 +141,17 @@ For `windows-cross` from Linux, install MinGW and Wine with
 Then run `just preset=windows-cross configure` and
 `just preset=windows-cross build`.
 
+MinGW takes code that MSVC, the supported Windows compiler, refuses. To ask MSVC
+itself on Linux, unpack it as `mono.build/Toolchain-msvc-wine.cmake` says, then:
+
+```sh
+scripts/toolchain/msvc-wine.sh configure
+scripts/toolchain/msvc-wine.sh --target client studio server cdn launcher installer -- -k 0
+```
+
+On Windows, build on a Dev Drive, or exclude the checkout and the compiler cache from
+Defender's real-time scan: it reads every object and header a build touches.
+
 ## Setup and build
 
 | Recipe | Purpose |
@@ -133,12 +168,14 @@ Then run `just preset=windows-cross configure` and
 | `linker-check` | Check linker selection, archive formats and object rebuilds in a standalone CMake fixture. |
 | `compiler-cache-check` | Verify GCC PCH regeneration and compiler-cache hits. |
 | `header-batching-check` | Compile small, PCH and unity targets through the shared batching helper. |
+| `demo-assets-check` | Check that the bake of the demos' assets bakes only what changed and removes only its own files. |
 | `shader-cache-check` | Verify shader-cache reuse, invalidation, corruption recovery and parallel publication. |
 | `build-overlap [args...]` | Find sources compiled more than once, within or across build trees, without building. |
 | `cachemiss [args...]` | Name the hashed input behind repeated ccache misses. |
 | `clean-build-check` | Check clean-build preview and removal rules. |
 | `client-only-configuration-check` | Configure the client-only product and verify its publishing-tool dependencies. |
 | `luau-bump-check` | Check that a Luau bump moves both pins or neither. |
+| `device-feed-check` | Check the Python producer for virtual devices and its recorded hands. |
 | `patched-imgui-check` | Check patched ImGui cache publication, versioning and failure handling. |
 | `client` | Build the client. |
 | `server` | Build the server. |
@@ -174,6 +211,7 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 | `test-architecture` | Check declared dependency layers. |
 | `source-check` | Check source-level architecture rules. |
 | `deps-check` | Check dependency records. |
+| `skills-check [args...]` | Check the agent skills against the engine they describe. Names check those alone, `--run` plays their examples. |
 | `orphan-check` | Find generated files with no owner. |
 | `orphan-clean` | Remove generated orphan files. |
 | `shader-check` | Check shader resource bindings. |
@@ -223,7 +261,6 @@ tagged cases took 2,067 of the 2,519 case-seconds in the full run.
 | `serve [args...]` | Run the content origin. |
 | `materials [count]` | Fetch and publish PBR materials. Default: `100`. |
 | `demo-check [frames]` | Run staged scripts and worlds headlessly, then validate BMP captures. Default: `120`. |
-| `demo-profile [seconds] [interval] [only]` | Profile every staged demo on the release build with one frame-graph snapshot per interval, then rank the top spans per demo and across demos. Defaults: `10`, `1`, all demos. Output: `.cache/build/release/demo-profile/`. |
 | `mcp [port] [args...]` | Run Studio's MCP bridge. Defaults: `8738`, `--width 1600`. |
 | `luau-lsp` | Build the vendored Luau language server. |
 | `unified [args...]` | Run unified client/server arrangements. |
@@ -288,15 +325,76 @@ server --config server.ini --game game.agame --listen 7000 \
 Scripts start from their first line when a world comes back, so a script that builds
 the world must look for what is already there.
 
+### Let game scripts reach other machines
+
+Only server scripts can send HTTP requests and use WebSockets, and they reach
+nothing until the person running the program allows it. The server takes these
+options, and so does Studio for the server side of Run and Play. The client has
+none:
+
+| Flag | Setting | Purpose |
+|---|---|---|
+| `--http-request HOST[:PORT]` | `script.http-request` | A place scripts may send HTTP and HTTPS requests to. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
+| `--websocket-connect HOST[:PORT]` | `script.websocket-connect` | A place scripts may open a WebSocket to, `ws` or `wss`. `HOST` alone is ports 80 and 443, and `HOST:*` or `localhost` is any port. Repeat it for more. Default: none. |
+| `--websocket-listen PORT` | `script.websocket-listen` | A port scripts may listen on, on `127.0.0.1`. `ADDRESS:PORT` listens there instead, and `0` is any free port. Repeat it for more. Default: none. |
+| `--websocket-origin ORIGIN` | `script.websocket-origins` | A web origin whose pages may connect to a script's server, or `*`. Repeat it for more. Default: none. |
+| `--tls-ca FILE` | `script.tls-ca` | A certificate authority to believe for `https` and `wss` as well as the operating system's, in PEM or DER. It is for a private service. Repeat it for more. Default: none. |
+
+```sh
+server --game game.agame --listen 7000 --http-request api.example.com \
+  --websocket-connect bots.example.com:9001 --websocket-listen 0.0.0.0:8080
+```
+
+An option replaces what a settings file says for the same list. The driver passes
+its list to the host processes it starts; a host that joins from another machine
+uses its own. [SCRIPT_HTTP.md](docs/engine/SCRIPT_HTTP.md) and
+[SCRIPT_WEBSOCKETS.md](docs/engine/SCRIPT_WEBSOCKETS.md) have the script side and the
+limits.
+
+### The browser client
+
+The client as a web page, in desktop Chrome or Edge 137 and later. It is early: demos play and servers can be joined.
+
+```sh
+just browser-setup          # once: Emscripten and the rest, 1.8 GB in .cache/vendor
+just browser                # builds, then serves http://localhost:8080
+just browser-check          # plays demos in a headless Chrome (browser-setup --chrome fetches it)
+just browser-check "Lighting" 8126 --card   # the same on the graphics card, on Linux
+```
+
+| Address | What it does |
+|---|---|
+| `/` | Asks for a server or a demo |
+| `/?demo=Playground` | A built-in demo. `MONO_BROWSER_DEMOS` packs only some |
+| `/?server=127.0.0.1:27015` | Joins that server. `&key=HEX` pins its identity |
+| `&cert=HEX` | Joins over WebTransport. Repeat it for the certificate that follows |
+| `/?server=wss://play.example.com/` | Joins through a proxy that has TLS |
+| `&arg=--stats` | One more option of the client. Repeat it for more |
+
+A server takes pages only when it is told whose, and then also listens on TCP at its game port:
+
+```sh
+just host --listen 27015 --page-origin http://localhost:8080 --page-webtransport
+```
+
+`--page-webtransport` lets them use WebTransport on the UDP port too, where a lost packet holds up nothing. It is off by
+default. The server logs the rest of the page's address, `?server=ADDRESS:PORT&key=HEX&cert=HEX&cert=HEX`. The two
+certificates last for at least a week, and a server with an `--identity-key` shows the same ones after a restart. A page
+that cannot use WebTransport takes the WebSocket.
+
+A page on another machine needs HTTPS and the two headers in `mono.browserclient/serve.py`. With `&cert=` it then joins any
+server directly. Without, the server's TCP port needs a proxy with TLS in front of it: a browser refuses `ws://` from an
+`https://` page.
+
 ## Documentation and schemas
 
 | Recipe | Purpose |
 |---|---|
-| `docs` | Generate the API and project documentation site. |
-| `docs-serve [port]` | Generate and serve the site. Default port: `8000`. |
-| `docs-check` | Check generated documentation and public API coverage. |
-| `docs-pages` | Generate module pages. |
-| `docs-pages-check` | Check generated module pages. |
+| `docs` | Generate the documentation site with the C++ API. Needs `uv` and Doxygen. |
+| `docs-site` | Generate the site without the C++ API. Needs only `uv` and takes seconds. |
+| `docs-serve [port]` | Run `docs-site` and serve the result. Default port: `8000`. |
+| `docs-pages-check` | Fail on a name with no text, a dead link, a page with no place in the sidebar, or an example with a type error. |
+| `docs-check` | `docs-pages-check`, then the C++ comments and public API coverage. |
 | `schema-dump` | Write `docs/schema.toml` and `docs/schema-data.toml`. |
 | `hooks` | Write `docs/engine/HOOKS.md` from `docs/hooks.toml`. |
 | `hooks-check` | Check the hook registry, its page and the presets that ship without test hooks. |
@@ -305,17 +403,67 @@ the world must look for what is already there.
 | `linecount [args...]` | Run the source line-count tool. |
 | `dead-code [args...]` | Report functions no program can reach (`--list`, `--tests`, `--filter TEXT`, `--skip-destructors`). |
 
-Documentation is written to `.cache/build/<preset>/docs/`; use
-`just docs-serve` to browse it locally.
+The site is in `.cache/build/<preset>/docs/site/`. It also works from the folder, with no server:
+open `index.html`. `/` or Ctrl+K goes to the search, and `index.html?q=Humanoid:Move` opens with
+one done.
 
 ## Benchmarks and profiling
 
-Benchmark output is printed to the terminal unless a recipe names an output
-directory. Use the `bench` preset for comparable measurements.
+One command measures everything, by id:
 
-Select one benchmark by its exact original name with `--benchmark`; it combines
+```sh
+just bench                               # the ids, the tags and the last result of each
+just bench demo.terrain                  # a measured minute of a demo, and all it cost
+just bench 'suite.engine.physics.*'      # the function benchmarks of a module
+just bench @affected                     # the function benchmarks that a change reaches
+just bench @core --against v0.29.0       # in turns with a build kept by --keep v0.29.0
+just bench ID --env NAME=VALUE           # with a variable that its source reads
+just bench ID --preset bench-o0          # with another CMake preset
+just bench --page                        # the whole history as one HTML file
+```
+
+Results are kept under `.cache/bench/`: `history.jsonl` has every run and
+`last/<id>/` the files of the last one. `just bench --help` has the options and
+[PROFILING.md](docs/PROFILING.md) says how to read a result.
+
+`just updates ID [seconds]` finds what a program does again and again although nothing changed.
+It runs the entry without a window and prints, as Markdown, each place that updated something: how
+often, over how many rows, how many of them were new, and which are suspect.
+
+```sh
+just updates demo.terrain                # ten seconds, after ten that are left out for loading
+just updates link.rings 30               # thirty seconds of a server and a client
+just updates demo.oasis --preset dev --no-build --flag demo.attributes=View=NAME
+```
+
+The client and the server do the same by themselves. `--updates-report PATH` writes the report as
+the program ends, as JSON when the path ends in `.json`, and `--updates-after SECONDS` leaves the
+start out of it (default 5). The client's `--profile-seconds` count from there:
+
+```sh
+.cache/build/dev/client/client --headless --frames 1000000 --script SCENE.luau --profile-seconds 20 --updates-report updates.md
+.cache/build/dev/server/server --game SCENE.luau --seconds 20 --updates-report updates.json
+```
+
+In a running client they are in the `Updates` tab of F9 and in the report that F1 writes, and a
+running client or server answers them to the control tool `update_counts`.
+
+`--dashboard` shows the frame graphs, the memory, the worlds and the counters of a running client,
+server or Studio in a browser. In a running Studio, Windows > Engine > Web Dashboard starts and
+stops it. [PROFILING.md](docs/PROFILING.md#the-dashboard-in-a-browser) has the
+addresses.
+
+```sh
+.cache/build/dev/server/server --game SCENE.luau --dashboard          # http://127.0.0.1:8735
+.cache/build/dev/client/client --script SCENE.luau --dashboard        # http://127.0.0.1:8737
+.cache/build/dev/studio/studio --dashboard-port 9000                  # another port
+```
+
+A benchmark binary also runs by itself. Select one benchmark by its exact
+original name with `--benchmark`; it combines
 with `--suite`, and missing, empty or unmatched selections fail before any
-benchmark runs or report is printed. For example:
+benchmark runs or report is printed. So does an option or a suite the binary
+does not know. `--list` names the benchmarks and runs none. For example:
 
 ```sh
 .cache/build/bench/bench/bench_client --suite client.bench.update-cadence.native --benchmark 'Native complex authored cadence, whole harness' --samples 1 --warmup-samples 0
@@ -333,138 +481,30 @@ the backend submission call separately from engine submission bookkeeping.
 
 | Recipe | Purpose |
 |---|---|
-| `bench [args...]` | Run selected affected benchmarks. |
-| `bench-all [args...]` | Run every benchmark. |
-| `bench-accept [args...]` | Accept benchmark baselines. |
-| `domain-runtime-memory-bench [build_preset]` | Measure prepared image evaluation and audio mixing heap payload, per-call peaks, and full output checks. Default: `bench`, with heap hooks required. Diagnostic timings are invalid; output stays on stdout. |
-| `domain-render-memory-bench [build_preset]` | Run eight GPU imagegraph cases, eight populated-grid cases, and four blank-grid cases with tracked C++ heap diagnostics and logical GPU counters. Default: `bench`; timings are invalid and GPU driver commitments are excluded. |
-| `domain-runtime-latency-bench [trials] [warmups] [build_preset]` | Measure prepared audio mixing, image evaluation, and two offscreen Vulkan renderer suites. Defaults: `101`, `8`, `bench`; heap profiling is disabled. |
+| `bench [ids, 'patterns' or @tags] [options]` | Measure demos, servers, links and functions, keep every result and compare builds. Without words it lists the ids. See below. |
+| `updates ID [seconds] [options]` | Run a demo, a server or a link without a window and list what it updated for nothing. |
+| `bottlenecks [ids or @tags] [options]` | Dump the CPU and the GPU frame graph of demos for five seconds and list the bars with the longest reading in each second. `--parse` reads the dumps again. |
+| `bench-check` | Check the benchmark tool and its entries. Needs no GPU. |
 | `domain-runtime-verify [build_preset]` | Build and verify image/audio heap probes and cold/warm procedural delivery against their full output checks. Default: `bench`. The manual build workflow runs the same checks on Linux, Windows and macOS when `domain_benchmarks=true`; output stays on stdout and timings remain invalid. |
-| `procedural-delivery-bench [build_preset] [memory]` | Check cold and warm signed directory delivery for four procedural scenes, with full cache-byte and installed-scene parity. Defaults: `bench`, `0`; use `1` for heap counters, which invalidate timing. This is a diagnostic workload, not a performance measurement. Source bundle bytes exclude manifests and network traffic; output stays on stdout. |
-| `weather-bench [samples] [build_preset]` | Measure seeded weather, packing, clocks, assemblies, sparse residency, events and the stateful solver without graphics. Defaults: `5`, `bench`; use `bench-o0` for unoptimized costs. |
-| `weather-descriptor-bench [samples] [build_preset]` | Measure device-free weather GPU descriptor preparation. Defaults: `5`, `bench`. |
-| `weather-residency-bench [samples] [build_preset]` | Measure actual sparse cloud page selection, retained maintenance and teleports without graphics. Defaults: `5`, `bench`. |
-| `weather-temporal-bench [samples] [build_preset]` | Measure temporal invalidation, periodic displacement and cloud composition without graphics. Defaults: `5`, `bench`. |
-| `weather-shadow-bench [samples] [build_preset]` | Measure shadow caster bounds, cascades, low-sun fades and retained revisions without graphics. Defaults: `5`, `bench`. |
-| `weather-effects-bench [samples] [build_preset]` | Measure weather emission and roof/ground visibility against published geometry without graphics. Defaults: `5`, `bench`. |
-| `weather-gpu-bench [samples] [build_preset] [width] [height] [shadow_resolution] [scene] [frames] [profile]` | Open a GPU device and measure sparse weather generation, reuse, integration and tracked memory. Scenes: `inactive`, `empty`, `simple`, `busy`, `complex`. Profiles: `cumulus`, `stratus`, `storm`, `voxel`. Defaults: `3`, `bench`, `1920`, `1080`, `256`, `simple`, `512`, `cumulus`. Shadow resolution must be a power of two in `32..2048`. |
-| `ray-gpu-bench [samples] [build_preset] [width] [height] [family] [scene] [frames] [projection] [boundaries]` | Measure real renderer ray consumers. Families: `all`, `trace`, `volume`, `environment`, `fallback`, `god-rays`, `lens`, `capture`, `mirror`, `refraction`. Scenes: `all`, `inactive`, `empty`, `simple`, `busy`, `complex`. Projections: `perspective`, `orthographic`, `oblique`, one per invocation. Defaults: `1`, `bench`, `1920`, `1080`, `all`, `all`, `512`, `perspective`, `0`. Set `boundaries=1` for the untimed volume-complex boundary proof. |
-| `ray-volume-noise-bench [samples] [build_preset] [width] [height] [frames] [projection]` | Time the complex local-volume scene with `NoiseScale=4`, keeping 16 volumes, 64 view steps and 32 shadow steps. This higher-frequency control does not prove every cache lookup misses. Defaults: `1`, `bench`, `1920`, `1080`, `512`, `perspective`; untimed boundary subcases are off. |
-| `physics-raycast-bench [trials] [warmups] [build_preset] [memory]` | Measure public physics raycasts against mixed shapes and mesh geometry. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
-| `weather-ground-bench [trials] [warmups] [build_preset] [memory]` | Measure weather ground-height physics-ray callers. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
-| `character-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure character portal-query callers without graphics. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
-| `viewport-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure Studio viewport ray callers through the headless Studio ImGui benchmark; no GPU is needed. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
+| `input-fuzz [runs] [compiler]` | Fuzz the input map and profile readers and the action evaluator with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
+| `device-feed-fuzz [runs] [compiler]` | Fuzz the device bridge's message reader and its queue with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
 | `weather-fuzz [runs] [compiler]` | Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
+| `vegetation-fuzz [runs] [compiler]` | Fuzz the vegetation species recipe reader with libFuzzer, AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
+| `water-fuzz [runs] [compiler]` | Fuzz the saved water region reader with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
+| `peer-fuzz [runs] [compiler]` | Fuzz the readers of what scripts' WebSocket peers and HTTP servers send, with AddressSanitizer and UBSan. Defaults: `1000000`, `clang++-21`. |
+| `cell-fuzz [runs] [compiler]` | Fuzz the streaming cell bundle parser with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
+| `content-fuzz [runs] [compiler]` | Fuzz the FBX, Blender and Photoshop importers and the clip, pose, mesh and texture readers with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `video-fuzz [runs] [compiler]` | Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
-| `imagecodec-bench [samples]` | Measure CPU image imports at 1080p and print results to stdout. Default: `5`. |
-| `ui-headless-bench [samples]` | Measure ImGui layout and frozen draw signatures without a GPU. Default: `5`. |
-| `node-canvas-bench [samples]` | Measure a 1,000-node, 2,000-wire NodeCanvas: idle, pan, hover, press, drag and wire-pull frames, with real fonts and no GPU. Default: `7`. |
-| `studio-interface-bench [samples] [build_preset]` | Measure toolbar, Preferences, retained 250 ms CPU FrameGraph, and idle content scans without a window or GPU. Defaults: `5`, `bench`; use `bench-o0` for unoptimized engine costs. |
-| `studio-replication-stress-bench [samples] [build_preset]` | Measure the actual Studio link with 20,000 moving Parts, replica delivery, and acknowledgements. Defaults: `3`, `bench`. |
-| `client-frame-bench [samples] [build_preset]` | Measure idle content demand, visibility and actual PreRender systems. Defaults: `5`, `bench`; use `bench-o0` for unoptimized costs. |
-| `view-graph-lookup-bench [samples] [build_preset]` | Compare pipeline node scans and indexed lookup. Defaults: `5`, `bench`; use `bench-o0` for unoptimized costs. |
-| `instance-packing-bench [samples] [build_preset]` | Measure instance conversion and residency with centered and off-center meshes. Defaults: `5`, `bench`; inline conversion is optimized in the benchmark translation unit. |
-| `surface-capture-plan-bench [samples] [build_preset]` | Measure CPU planning for 320 visible mirror roots with one bounce and retained buffers. Defaults: `3`, `bench`; no GPU work is included. |
-| `frame-plan-bench [samples]` | Measure CPU frame planning, including the default PBR pipeline. Default: `5`. |
-| `frame-plan-cache-bench [samples]` | Compare installed-pipeline diagnostic cache misses and hits. Default: `5`. |
-| `render-preparation-bench [samples]` | Measure render-preparation work. Default: `5`. |
-| `render-recording-bench [samples]` | Measure moving 128x128 views with zero or 1,024 resident meshes. Default: `3`. The zero-mesh row always has no authored compute, even with `MONO_RENDER_RECORDING_COMPUTE=1`; that option applies to the 1,024-mesh rows. |
-| `keep-loaded-filter-bench [samples]` | Compare copying 100,000 default Parts with retaining their draw span, plus resident and missing named meshes. Default: `5`. |
-| `ordinary-particle-bench [samples]` | Measure ordinary emitter preparation, actual upload bytes, dispatch lanes, and delayed Vulkan pass timings. Default: `1`; waits are outside CPU recording spans. |
 | `volume-light-stress [frames]` | Check lighting stress scene, selection costs, and Vulkan fog stress. Default: `120`. |
 | `lighting-stress-scene [frames]` | Run the 256 point, 256 spot, 256 fog volume scene. Default: `720`. |
-| `data-capture-hook-bench [samples]` | Measure renderer data-capture hooks. Default: `5`. |
-| `gpu-texture-atlas-bench [samples]` | Measure GPU texture-atlas work. Default: `1`. |
-| `gpu-particle-field-bench [samples]` | Measure GPU particle-field presets. Default: `1`. |
-| `ray-trace-bench [samples]` | Measure geometry trees, 65,536-ray batches and the reference path tracer. Needs a GPU. Default: `5`. |
 | `check-bench-render-shaders` | Confirm benchmark shader staging. |
-| `medium-render-profile [seconds]` | Capture a medium render profile. Default: `15`. |
+| `scene-fuzz [runs] [compiler]` | Fuzz the readers of component rows, pipeline and material graphs, and baked shader programs. Defaults: `20000`, `clang++-21`. |
 | `shader-fuzz [runs] [compiler]` | Fuzz cooked shader parsing. Defaults: `10000`, `clang++-21`. |
 | `presentation-fuzz [runs] [compiler]` | Fuzz presentation-message parsing. Defaults: `10000`, `clang++-21`. |
 | `fuzz-ui [runs] [compiler]` | Fuzz GUI documents, text, bindings, and bake SVGs. Defaults: `1000`, `clang++-21`. |
-| `bakegraph-pipeline-set-bench [samples]` | Measure lookup across a large pipeline set. Default: `5`. |
-| `portal-exchange-bench [samples]` | Measure portal exchange. Default: `5`. |
-| `portal-ambient-bench [samples]` | Measure portal ambient codec work. Default: `5`. |
-| `portal-directional-bench [samples]` | Measure portal directional codec work. Default: `5`. |
-| `portal-ambient-profile [samples]` | Capture portal ambient profiling. Default: `5`. |
-| `script-binding-bench [samples]` | Measure Luau script bindings. Default: `5`. |
-| `particle-emit-bench [samples]` | Measure particle emission. Default: `5`. |
-| `spatial-hashgrid-bench [samples]` | Measure spatial hash-grid work. Default: `5`. |
-| `parallel-grid-bench [samples]` | Measure parallel grid work. Default: `5`. |
-| `kinematic-broadphase-bench [samples]` | Measure kinematic broad-phase work. Default: `5`. |
-| `persistent-island-bench [samples]` | Measure persistent physics islands. Default: `5`. |
-| `persistent-manifold-bench [samples]` | Measure persistent contact manifolds. Default: `5`. |
-| `speculative-contact-bench [samples]` | Measure speculative contacts. Default: `5`. |
-| `triangle-bvh-bench [samples]` | Measure triangle BVH work. Default: `5`. |
-| `terrain-collision-build-bench [samples]` | Measure terrain collision rebuilding. Default: `5`. |
-| `continuous-collision-bench [samples]` | Measure continuous collision. Default: `5`. |
-| `dynamic-bvh-bench [samples]` | Measure dynamic BVH work. Default: `5`. |
-| `simulation-sweep [samples]` | Measure simulation configurations. Default: `5`. |
-| `simulation-publish-sweep [samples]` | Measure simulation publication. Default: `3`. |
-| `priority-refinement-bench [samples]` | Measure refined multi-row replication publishing. Default: `5`. |
-| `changed-rows-bench [samples]` | Measure publish cost against changed rows. Default: `5`. |
-| `recovery-rows-bench [samples]` | Measure recovery-row re-offer work. Default: `5`. |
-| `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
-| `ab-bench --a CMD [--b CMD] [--pairs N] [--skip TICKS]` | Run two commands in interleaved pairs and report the paired change in wall time, user-mode instructions, cycles, cache misses and every span of a `{out}` capture. `--equal REGEX` fails on a differing hash. Without `--b` it reports on one. |
-| `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |
-| `sims-bench <suite> [args...]` | Build only `bench_physics` or `bench_deform` with the `bench` flags and run it with the arguments given, for example `just sims-bench deform --suite engine.deform.bench.cloth-solvers`. |
-| `cloth-solver-bench [samples]` | Measure cloth steps under XPBD and VBD. Default: `5`. |
 | `cloth-capture [directory] [ticks] [every]` | Play ClothBench and Cloth on a headless server and write what each solver step was given. Compare two captures with `diff -r` to check two builds simulate both demos to the bit. Defaults: `.cache/cloth-steps`, `600`, `100`. |
-| `cloth-replay-bench [demo] [repeats] [only] [solver] [directory]` | Run captured steps again: CPU time, stretch, depth and a hash of the answer for each cloth, then time and counts by solver phase. `only` keeps files whose name holds it; `solver` is `vbd` or `xpbd`. Defaults: `ClothBench`, `20`, empty, empty, `.cache/cloth-steps`. |
-| `device-cloth-bench [samples]` | Measure sheets of cloth solved on the CPU against the same ones on a headless device. Needs a GPU. Default: `1`. |
-| `demo-bench [label]` | Capture the fixed demo set in three separate fifteen-second processes each, on the `profile` preset. Default: `current`. |
-| `version-impact [baseline]` | Build this version and a baseline, run every demo on both, and write the comparison to `docs/version-impacts/<timestamp>-<version>-version-impact.md`, which git ignores. A demo that costs more is reported and does not fail the run. Default: the newest release tag before `VERSION`. |
-| `engine-stress-bench [samples] [gpu]` | Run every module's stress target and print one table. Set `gpu` to `1` to add the GPU suites. Defaults: `5`, `0`. |
-| `audio-window-panel-bench [samples]` | Measure the Audio window observer and its cache paths. Default: `5`. |
-| `datastore-sqlite-bench [samples]` | Measure saving a complete DataStore snapshot to a disposable SQLite file. Default: `5`. |
-| `ecs-removal-bench [build_tree]` | Compare synchronous descendant-removal fan-out at several hierarchy depths. Default: `bench`. |
-| `examples-motion-bench [samples]` | Measure the example orbit and spin systems. Default: `5`. |
-| `mcp-control-profile` | Measure MCP discovery, capture dispatch and provider lifecycle on the `release` preset. |
-| `metrics-lookup-bench` | Measure tagged Metrics lookup. |
-| `procedural-delivery-latency-bench [trials] [warmup_trials] [build_preset]` | Measure repeated generation, signed publication and scene installation. Defaults: `101`, `2`, `bench`. |
-| `procedural-pipeline-bench [samples] [trials] [build_preset]` | Measure regional generation, scene activation and ordinary cooked assets. Defaults: `1`, `128`, `bench`. |
-| `procedural-pipeline-bench-o0 [samples] [trials]` | Run the same measurement with unoptimized engine libraries. Defaults: `1`, `1`. |
-| `scheduler-timing-bench [samples]` | Time the scheduler fixtures, each with a fresh heap-profile tree. Default: `5`. |
-| `computegraph-bench [samples] [build_preset]` | Measure GPU buffer compute plans and stable compaction, checked against CPU bytes. Defaults: `1`, `bench`. |
-| `data-capture-gpu-profile [captures]` | Repeat a fixed headless Vulkan data-capture workload on the `release` preset. Default: `30`. |
-| `enginegraph-bench [samples] [build_preset]` | Measure engine graph compilation and prepared traversal without a device. Defaults: `101`, `bench`. |
-| `gpu-imagegraph-bench [samples]` | Measure cold, edit and cache-hit image graph work on Vulkan. Default: `1`. |
-| `graph-pipeline-bench [samples] [build_preset]` | Measure shared graph compilation and domain execution. Defaults: `101`, `bench`. |
-| `grid-composite-bench [frames] [build_preset]` | Measure the blank Studio grid: GPU samples, CPU recording and tracked memory. Defaults: `120`, `bench`. |
-| `imagegraph-anatomy-bench [samples] [build_preset]` | Measure a 2048 tile, 20-node image graph cook on Vulkan. Defaults: `5`, `bench`. |
-| `imagegraph-bench [samples]` | Measure static 2D image composition, its allocations and budget checks. Default: `5`. |
-| `msl-translation-bench [samples]` | Measure runtime SPIR-V to MSL translation. Default: `5`. |
-| `pipeline-admission-bench [samples] [memory]` | Measure renderer admission of authored pipeline documents without a device. Defaults: `101`, `0`. |
-| `ray-environment-tornado-bench [samples] [build_preset] [width] [height] [frames] [projection]` | Measure TornadoSim's Storm cloud deck with 32 steps and exact HDR repeatability checks. Defaults: `1`, `bench`, `1920`, `1080`, `512`, `perspective`. |
-| `render-catalogue-bench [samples] [startup_samples] [build_preset]` | Measure render schemas, startup registration and one-operation CPU planning. Defaults: `101`, `101`, `bench`. |
-| `render-node-dispatch-bench [samples] [build_preset]` | Compare backend node table construction and current-recording binding. Defaults: `5`, `bench`. |
-| `scene-skinning-bench [samples]` | Measure whole-rig pose resolution without a device. Default: `5`. |
-| `wormhole-gpu-bench [build_preset] [width] [height] [frames] [fps] [jobs]` | Measure wormhole march steps per lensed pixel, lens pass and cube update GPU time at 4K with four mouths of mixed shape. Defaults: `bench`, `3840`, `2160`, `120`, `30`, `4`. |
-| `convex-hull-bench [samples]` | Measure convex-hull build phases and the memory the result keeps. Default: `5`. |
-| `editable-mesh-stream-bench [samples]` | Compare EditableMesh stream edits with replacing the whole mesh. Default: `5`. |
-| `physics-cell-size-counterbalance [samples]` | Repeat pile, stack, scattered and mixed-scale cell orders in fresh processes. Default: `5`. |
-| `physics-cell-size-sweep [samples]` | Compare grid cells on the dense pile and stacked/scattered controls. Default: `5`. |
-| `physics-contact-policy-bench [samples]` | Measure what contact reports and contact rules cost a tick of 4,000 awake boxes. Default: `20`. |
 | `physics-destruction-soak` | Shoot down twelve rounds of walls with refused groups, limits that are not numbers and welds to removed parts, and check each destruction limit holds and memory comes back. |
-| `physics-destruction-bench [samples]` | Measure breakable structures of 512 and 4,096 pieces standing, struck and coming down. Default: `20`. |
-| `physics-pile-cell-bench [samples]` | Compare candidate counts and stage costs for the deterministic 4,000-body pile. Default: `1`. |
-| `physics-rigid-quality [only] [large] [ticks] [replay]` | Measure rigid solver time and stack quality. Defaults: empty, `0`, `60`, `240`. |
-| `physics-stress-replay [only] [repeats] [work] [workers] [directory]` | Replay the `falling`, `landing` and `churn` moments of the StressPhysics demo's 100,000 blocks: time by span, worker occupancy, contact facts and a hash that tells whether two builds answer alike. The first run plays the scene to write the moments. `work` raises the tick's work limit, in millions of units. Defaults: empty, `5`, `0`, `0`, `.cache/stress-moments`. |
-| `gui-pointer-bench [samples] [memory]` | Measure screen and spatial pointer routing without a device. Defaults: `101`, `0`. |
-| `playergui-projection-bench [samples]` | Measure ordinary GUI copy refresh with a real 1080p EditableImage payload. Default: `5`. |
-| `studio-delete-bench [build_tree] [memory]` | Measure deleting and undoing real Studio selections. Defaults: `bench`, `0`. |
-| `publication-proof-bench [samples] [build_preset] [memory]` | Measure quiet and active publishing. Set `memory` to `1` for allocations, which invalidates timing. Defaults: `5`, `bench`, `0`. |
-| `replication-attributes-bench [samples] [build_preset]` | Measure attribute exports and writes across 20,000 rows. Defaults: `5`, `bench`. |
-| `studio-playlink-bench [samples] [build_preset] [memory]` | Measure quiet and active Studio Play frames. Set `memory` to `1` for heap counters. Defaults: `5`, `bench`, `0`. |
-| `script-compute-bridge-bench [trials] [warmups] [build_preset] [memory]` | Measure Luau and JavaScript compute submission through GPU completion and release. Defaults: `101`, `3`, `bench`, `0`. |
-| `script-input-dispatch-bench [samples]` | Measure input dispatch through both VMs. Default: `5`. |
-| `script-source-mirror-bench [samples]` | Measure script source mirroring for cached LocalScripts. Default: `5`. |
-| `scriptjs-property-access-bench [samples]` | Measure QuickJS property reads and writes. Default: `5`. |
-| `update-cadence-native-bench [samples] [build_preset] [memory]` | Measure native cadence users: physics, animation and curved beams. Defaults: `1`, `bench`, `0`. |
-| `update-cadence-native-promotion-bench [samples] [build_preset] [memory]` | Measure repeated native cadence promotion. Defaults: `1`, `bench`, `0`. |
-| `update-cadence-town-bench [samples] [build_preset] [memory]` | Measure the paired town scripts in Luau and JavaScript. Defaults: `1`, `bench`, `0`. |
-| `update-cadence-town-promotion-bench [samples] [build_preset] [memory]` | Measure repeated town cadence promotion in both VMs. Defaults: `1`, `bench`, `0`. |
 
 Set `MONO_GPU_BUDGET_PERCENT` to an integer from `1` through `100` to pace a
 supported GPU benchmark; unset keeps the legacy unpaced behavior. Seven exact
@@ -474,8 +514,8 @@ suites currently support it: `engine.render.bench.ray-consumers`,
 `engine.render.bench.computegraph`, and
 `engine.render.bench.scriptcomputebridge`. Unsupported quota settings,
 unsupported suites, missing suite selection, and malformed requests are
-refused before device initialization. For example, run the existing recipe as
-`MONO_GPU_BUDGET_PERCENT=25 just ray-volume-noise-bench`.
+refused before device initialization. For example,
+`just bench suite.engine.render.bench.ray-consumers.volume-noise --env MONO_GPU_BUDGET_PERCENT=25`.
 
 At 25 percent, each completed frame or job starts from idle with native queues
 drained, charges a conservative host-active envelope A, then enforces 3A idle
@@ -505,17 +545,18 @@ The prototype's 12 ms combined weather GPU budget was met by this one-layer,
 Concurrent GPU residency affected timing variance; this measurement does not
 establish a universal frame guarantee or a quality ranking. The default matches
 authored shadow resolution. Compare lower-quality maps with
-`just weather-gpu-bench 3 bench 1920 1080 64` and
-`just weather-gpu-bench 3 bench 1920 1080 128`.
-`MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION` sets the same value when running the
-benchmark executable directly; invalid values are refused before SDL
-initialization. Set `MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
+`just bench suite.engine.render.bench.weather-gpu.device --env MONO_WEATHER_GPU_BENCH_SHADOW_RESOLUTION=64`
+and `128`; invalid values are refused before SDL initialization. Set `MONO_WEATHER_GPU_BENCH_VIEWS=2` to draw a second view whose
+cloud shadows are half as strong, so that it needs its own map. Set
+`MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
 canonical tick, for example `MONO_WEATHER_GPU_BENCH_TICK=128`; the benchmark
 prints `initial_tick` and refuses values that leave its eight-tick phase open to
-overflow. Its default is `0`.
+overflow. Its default is `0`. Set `MONO_WEATHER_GPU_BENCH_THICKNESS` to the
+height of the cloud layer in metres (default 1600), and
+`MONO_WEATHER_GPU_BENCH_CAMERA=sky` to fill the view with cloud.
 
 Profile and soak outputs are retained under `.cache/`, including
-`.cache/medium-render-profile/`, `.cache/heap-*.txt`, and
+`.cache/bench/`, `.cache/heap-*.txt`, and
 `.cache/build/<preset>/`.
 
 ## Runtime and integration checks
@@ -524,13 +565,13 @@ Profile and soak outputs are retained under `.cache/`, including
 |---|---|
 | `studio-smoke [game] [out] [meshes]` | Headlessly run Studio and capture images. Defaults: empty game, `.cache/studio-smoke.bmp`, `.cache/studio-meshes.bmp`. |
 | `client-smoke` | Headlessly exercise a client UI interaction. |
-| `packaged-tornado-audio` | Check packaged TornadoSim audio resolves beside the client. |
+| `packaged-demo-audio` | Check that the Tornado demo finds its shipped sounds without a content store. |
 | `ui-check` | Capture and compare client UI output. |
 | `studio-virtual-camera-capture` | Capture the View-menu virtual-camera lock, inspection view and unlock. |
 | `ui-live-check [args...]` | Exercise the UI lab through the native desktop input path. |
 | `ui-test` | Rerun the UI lab contract suite, including after script-only edits. |
 | `client-exit` | Check headless and windowed client shutdown. |
-| `heap-soak [seconds] [limit] [warmup] [scenes]` | Detect client heap growth. Defaults: `60`, `8192`, `15`, `Rings Particles Meshes Interface StressPhysics`. |
+| `heap-soak [seconds] [limit] [warmup] [scenes]` | Detect client heap growth. Defaults: `60`, `8192`, `15`, `Rings Particles MeshGrid Interface StressPhysics`. |
 | `studio-resize` | Check Studio window resizing. |
 | `unified-soak [seconds] [limit] [warmup] [entities]` | Detect unified-arrangement heap growth. Defaults: `25`, `8192`, `8`, `64`. |
 | `determinism [entities] [ticks]` | Check deterministic server simulation. Defaults: `512`, `200`. |

@@ -1,5 +1,6 @@
 #include <engine/audio/Mixer.hpp>
 #include <engine/audio/Sample.hpp>
+#include <engine/audio/Spatial.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -10,6 +11,7 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -17,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -106,6 +109,21 @@ TEST_CASE("a decoder is picked from the bytes and a catalogue holds only keyed s
 	CHECK_FALSE(samples.expired());
 	CHECK_FALSE(catalogue.Remove(Name("audio/other.mp3")));
 	CHECK(samples.expired());
+
+	// Decoded sounds share one budget, so a game that names many long tracks
+	// is refused the next one until an old one is given up.
+	const auto track = std::make_shared<const SampleBuffer>(
+		engine::audio::AudioFormat{}, client::MAXIMUM_SOUND_HELD_BYTES / (8 * 2 * sizeof(float))
+	);
+	SoundCatalogue playlist;
+	for (int index = 0; index < 8; ++index) {
+		CHECK(playlist.Add(Name("audio/long" + std::to_string(index) + ".mp3"), track));
+	}
+	CHECK_FALSE(playlist.Fits(1));
+	CHECK_FALSE(playlist.Add(Name("audio/one-more.mp3"), track));
+	CHECK(playlist.Find(Name("audio/one-more.mp3")) == nullptr);
+	CHECK(playlist.Remove(Name("audio/long0.mp3")));
+	CHECK_FALSE(playlist.Fits(client::MAXIMUM_SOUND_HELD_BYTES + size_t{1}));
 }
 
 TEST_CASE("a sound's voice follows its row from arrival to destruction", "[client][sounds]") {
@@ -523,6 +541,42 @@ TEST_CASE("a world may move the ear off the camera", "[client][sounds]") {
 	// nothing said would be the harder of the two to explain.
 	store.Destroy(ear);
 	CHECK(client::ResolveListener(store, EAR).X == 0.0f);
+}
+
+TEST_CASE("a sound stays on the side the listener sees it on", "[client][sounds]") {
+	Store store("sounds_test.facing");
+	AudioMixer mixer;
+	SoundStage stage;
+	const SoundCatalogue catalogue = With("audio/track.mp3");
+
+	// Behind the world's zero, which is ahead of a camera that has not turned.
+	PartDesc where;
+	where.Frame.Position = Vector3{0.0f, 0.0f, -5.0f};
+	const Entity part = MakePart(store, where);
+	const Entity sound = NewSound(store, "audio/track.mp3");
+	REQUIRE(store.SetParent(sound, part));
+
+	const auto heardFrom = [&](Vector3 right) {
+		stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate, right);
+		mixer.ApplyPending();
+		const engine::audio::Node *emitter = mixer.Graph().Find(stage.Find(sound)->Placement);
+		REQUIRE(emitter != nullptr);
+		return engine::audio::Place(mixer.Graph().Listener(), emitter->Placement);
+	};
+
+	const engine::audio::StereoGain ahead = heardFrom({1.0f, 0.0f, 0.0f});
+	CHECK(ahead.Left == Catch::Approx(ahead.Right));
+
+	// Looking along +X the same part is on the left, and along -X on the right.
+	const engine::audio::StereoGain left = heardFrom({0.0f, 0.0f, 1.0f});
+	CHECK(left.Left > left.Right + 0.5f);
+	const engine::audio::StereoGain right = heardFrom({0.0f, 0.0f, -1.0f});
+	CHECK(right.Right > right.Left + 0.5f);
+
+	// A listener that keeps still posts nothing more.
+	heardFrom({0.0f, 0.0f, -1.0f});
+	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate, {0.0f, 0.0f, -1.0f});
+	CHECK(mixer.Commands().Pending() == 0);
 }
 
 TEST_CASE("a part or an attachment places a sound and a model does not", "[client][sounds]") {

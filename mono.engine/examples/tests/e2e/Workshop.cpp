@@ -3,6 +3,7 @@
 // automatic LOD with the observer camera switch.
 
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
@@ -60,17 +61,17 @@ namespace {
 		}
 	};
 
-	// The workshop loaded as a host that also views it, so the camera
-	// companion runs and publishes both cameras.
+	// The workshop loaded as a host that also views it, so the client half runs:
+	// it publishes both cameras and makes what moves. Or loaded as the server alone.
 	struct Workshop {
 		StagedAssets Assets;
 		Store World{"examples.workshop"};
 		engine::ecs::Scheduler Systems;
 		std::shared_ptr<engine::script::Runtime> Runtime;
 
-		Workshop() {
+		explicit Workshop(engine::script::HostRole role = engine::script::HostRole::OfBoth()) {
 			engine::script::RuntimeLimits limits;
-			limits.Role = engine::script::HostRole::OfBoth();
+			limits.Role = role;
 			std::string error;
 			const bool loaded = engine::examples::LoadScene(
 				World, Systems, engine::examples::ExamplePath("Workshop.luau"), error, &Runtime, &limits
@@ -88,10 +89,11 @@ namespace {
 			REQUIRE(Runtime->LastError().empty());
 		}
 
-		// A part under the workspace, or an unparented editable by name.
+		// A part under the workspace, or an editable in ReplicatedStorage.
 		Entity Find(std::string_view name) const {
 			const Entity child = World.FindFirstChild(engine::scene::WorkspaceOf(World), name);
-			return child != NULL_ENTITY ? child : World.FindFirstRoot(name);
+			if (child != NULL_ENTITY) return child;
+			return World.FindFirstChild(World.FindFirstRoot("ReplicatedStorage"), name);
 		}
 
 		template <typename T> const T &Required(std::string_view name) const {
@@ -293,4 +295,55 @@ TEST_CASE(
 	CHECK(active->Entity == observerCamera);
 	workshop.Tick(240);
 	CHECK(active->Entity == mainCamera);
+}
+
+TEST_CASE("the workshop's server makes none of what moves in it", "[examples][workshop]") {
+	Workshop server{engine::script::HostRole::OfServer()};
+	server.Tick(60);
+	for (const char *name : {"Pyramid", "Vase", "Target", "PyramidMesh", "VaseMesh", "TargetImage"}) {
+		INFO(name);
+		CHECK(server.Find(name) == NULL_ENTITY);
+	}
+
+	// What it keeps is as it was built, so no tick has a mesh or a picture to send.
+	const auto relief = server.Required<engine::scene::EditableMesh>("ReliefMesh").Revision;
+	server.Tick(60);
+	CHECK(server.Required<engine::scene::EditableMesh>("ReliefMesh").Revision == relief);
+}
+
+TEST_CASE("a client that joins the workshop late sees what the others see", "[examples][workshop]") {
+	// The late one makes the exhibits at a moment the early one has turned its way to:
+	// inside the second vase, after one was finished and cleared.
+	constexpr int LATER = 372;
+	Workshop early, late;
+	early.Tick(LATER);
+	const Entity library = late.Find("WorkshopLive");
+	REQUIRE(library != NULL_ENTITY);
+	engine::ecs::AttributeValue start;
+	REQUIRE(engine::ecs::GetAttribute(late.World, library, Name("Start"), start));
+	start.Double -= double(LATER) / 60;
+	engine::ecs::SetAttribute(late.World, library, Name("Start"), start);
+	early.Tick(1);
+	late.Tick(1);
+
+	const auto &one = early.Required<engine::scene::EditableMesh>("VaseMesh");
+	const auto &other = late.Required<engine::scene::EditableMesh>("VaseMesh");
+	CHECK(one.Positions.size() > 3);
+	CHECK(one.Positions.size() < VASE_VERTICES);
+	CHECK(one.Positions == other.Positions);
+	CHECK(one.Indices == other.Indices);
+	CHECK(
+		std::abs(
+			early.Required<engine::scene::EditableMesh>("PyramidMesh").Positions[4].Y -
+			late.Required<engine::scene::EditableMesh>("PyramidMesh").Positions[4].Y
+		) < 1e-4f
+	);
+	// The ends of the crosshair are rounded to a pixel from a time that is not exact to the bit.
+	const auto &painted = early.Required<engine::scene::EditableImage>("TargetImage").Pixels;
+	const auto &repainted = late.Required<engine::scene::EditableImage>("TargetImage").Pixels;
+	REQUIRE(painted.size() == repainted.size());
+	size_t differing = 0;
+	for (size_t byte = 0; byte < painted.size(); ++byte)
+		differing += painted[byte] != repainted[byte];
+	CHECK(differing < painted.size() / 100);
 }

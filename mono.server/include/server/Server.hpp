@@ -8,6 +8,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/datastore/Backend.hpp>
 #include <engine/datastore/Http.hpp>
 #include <engine/datastore/Provider.hpp>
@@ -16,11 +17,16 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/net/quic/Certificate.hpp>
 #include <engine/physics/OwnedState.hpp>
+#include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/world/CellSpill.hpp>
 #include <engine/world/Checkpoint.hpp>
@@ -63,14 +69,17 @@ namespace engine::assets {
 }
 
 namespace engine::scene {
+	class TerrainInterest;
 	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
+	struct PlanetMaps;
 	struct RootMotionClips;
 	struct SoundLengths;
 }
 
 namespace engine::game {
 	class OpenedProject;
+	struct ShardFollowMessage;
 }
 
 namespace engine::orchestration {
@@ -81,7 +90,9 @@ namespace server {
 	class CellInterest;
 	class ViewerRegion;
 	class ContentRelay;
+	struct ShardClients;
 	class ObservationSink;
+	class FrameProfiler;
 	struct ContentRelayStatistics;
 }
 
@@ -131,6 +142,12 @@ namespace server {
 		// Unauthenticated world control; disabled by default.
 		int ControlPort = -1;
 
+		// The loopback port of the page with the profilers' graphs, or -1 for off. A host that
+		// a driver started opens none: its driver has one, and both would want the same port.
+		//
+		// @since v0.28
+		int DashboardPort = -1;
+
 		// Starts with no compatibility world and exposes one MCP-owned world at a
 		// time through the engine data-factory lifecycle service. This mode is
 		// deliberately headless and isolated from game hosting and replication.
@@ -152,6 +169,11 @@ namespace server {
 		double PhysicsTickRate = 0.0;
 		double ReplicationTickRate = 0.0;
 		//@}
+
+		// How the clients are asked to upscale, as it was typed: what is named goes onto the
+		// Lighting of every world this program starts, over what the world was saved with. The
+		// game's scripts and each player may still say otherwise.
+		engine::scene::UpscaleWords Upscale;
 
 		// Cubes in the default Luau scene when no game file is supplied.
 		uint32_t Entities = 4096;
@@ -275,11 +297,29 @@ namespace server {
 		// @since v0.16
 		std::filesystem::path ProfilePath;
 
-		// Full-interval benchmark report, measured after startup and before shutdown.
+		// Collect the frame graph and keep the last ten ticks of it. In a terminal
+		// Q and E print them as raw, q50, q90 or max, and F1 saves all four. The
+		// control tool `frame_statistics` starts the same collection later.
+		//
+		// @since v0.28
+		bool WatchFrames = false;
+
+		// Write what each tick updated here when the run ends, and what of it was for
+		// nothing: JSON for a `.json` path, otherwise Markdown. Empty writes none. It
+		// covers this process, and each child host writes its own beside it.
+		//
+		// @since v0.28
+		std::filesystem::path UpdatesReport;
+		// Seconds of the run left out of it. What loading does happens once.
+		double UpdatesAfter = 5.0;
+
+		// Benchmark report of `BenchmarkSeconds` of ticks, measured after the warm-up.
 		std::filesystem::path BenchmarkReport;
 		// Minimum wall-clock interval; tick and replay limits still end the run.
 		double BenchmarkSeconds = 5.0;
-		// Exclude connection startup and measure only after a viewer is admitted.
+		// Seconds a benchmark run goes on before it is measured.
+		double BenchmarkWarmup = 10.0;
+		// Warm up and measure only after a viewer is admitted, and end when it leaves.
 		bool BenchmarkWaitForClient = false;
 
 		// Ticks between windowed snapshots of `ProfilePath`, each written beside it
@@ -376,9 +416,15 @@ namespace server {
 		//
 		// The shards are the worlds `Town`, `Town~1` and so on. One that
 		// `RemoteWorlds` names runs on a host, and the others here on threads of
-		// their own. Experimental: the borders are closed and nobody can join. A
-		// host that joins has to be given the same value.
+		// their own. With `Listening` all but the first have to be on hosts. A
+		// player goes to the shard their spawn is in, and a body to the one it moves
+		// into. Experimental. A host that joins has to be given the same value.
 		std::string SplitWorld;
+
+		// What the ticks of one shard may cost on average, in milliseconds. A shard that
+		// stays over it gives cells at its border to a neighbour with room. Zero moves
+		// none, and only the driver reads it.
+		double ShardBudgetMilliseconds = 0.0;
 
 		// How many reserved servers may run at once. Each is a host process
 		// started by the first teleport to it, which ends once it has stood
@@ -614,6 +660,25 @@ namespace server {
 		// @since v0.19
 		engine::net::WireMode Transport = engine::net::WireMode::Quic;
 
+		// The simulated network in front of the listening socket, one link for
+		// each client. Hosts this server starts get the same one, so a client
+		// that also simulates a network has both.
+		engine::net::NetworkSetup Network;
+
+		// The origins whose web pages may join, such as `https://play.example.com`, or `*` for any.
+		// A page connects by WebSocket to the TCP port with the number of `ListenPort`. Empty, the
+		// default, opens no such port.
+		//
+		// @since v0.30
+		std::vector<std::string> PageOrigins;
+
+		// Whether those pages may also connect by WebTransport, to the UDP port clients use. A lost
+		// packet then holds up nothing behind it. The page has to be told the hash of this server's
+		// certificate, which `TellPages` logs.
+		//
+		// @since v0.30
+		bool PageWebTransport = false;
+
 		// The Ed25519 seed this server proves its identity with, as 64 hex
 		// characters, or empty for an ephemeral identity. A client must pin the
 		// public key through trusted discovery or configuration to identify this host.
@@ -622,6 +687,12 @@ namespace server {
 		// Client public keys admitted to this server. Empty leaves admission open.
 		// The corresponding seeds stay with the platform and clients.
 		std::vector<std::string> AdmittedKeys;
+
+		// What this host's game scripts may reach. Nothing by default. A replay
+		// reaches nothing whatever this says.
+		//
+		// @since v0.28
+		engine::game::ScriptNetwork ScriptAccess;
 
 		// The process this server must not outlive, or zero. Set by a program
 		// that launched it, such as the studio for a team test, so a launcher
@@ -762,6 +833,9 @@ namespace server {
 		// path may call it, as for `SurveyVisibility`.
 		void SurveyCells(engine::ecs::Store &store);
 
+		// The same for what was dug and built on a planet.
+		void SurveyTerrainEdits(engine::ecs::Store &store);
+
 		// Puts one project world's streaming cells in place, before its physics
 		// and scripts see it.
 		//
@@ -817,14 +891,6 @@ namespace server {
 
 		// Runs the fixed-tick loop until the budget is spent or Stop is called.
 		RunSummary Run();
-
-		// Where the attached origin is listening, or nothing.
-		//
-		// Worth asking for even when the port was chosen: zero binds an
-		// ephemeral one, and this is how a test and a launcher learn which.
-		//
-		// @return The port, or nothing when no content is being served.
-		std::optional<uint16_t> ContentPort() const;
 
 		// What the content relay has done, or nothing when there is none.
 		//
@@ -948,6 +1014,9 @@ namespace server {
 		// @return `false` when a named scene could not be mounted.
 		bool BuildWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler);
 
+		// Writes `Options::Upscale` onto a world's Lighting. A replay keeps what was recorded.
+		void SetUpscaling(engine::ecs::Store &store) const;
+
 		// Starts the scripts of every local world, live or replayed.
 		//
 		// One path for a scene, a project and a replay, because a replay that
@@ -993,11 +1062,33 @@ namespace server {
 		bool DistributeShards();
 		// Makes a prepared world the shard its name says it is.
 		//
+		// @param block The block of handles it mints from.
 		// @return The digest of what it loaded, or nothing when it is refused.
 		std::optional<uint64_t>
-		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table);
+		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table, uint32_t block);
 		// What the tick exchange opens shards with. It starts their scripts too.
 		engine::world::ShardOpener ShardOpening();
+		// The clients of a shard whose players come from another one or go there. See
+		// `ShardClients.hpp`.
+		bool OpenShardClients();
+		void PumpShardClients(double nowSeconds);
+		void ReceiveShardRoutes(double nowSeconds);
+		// @return Whether the host of `world` can be given to a client.
+		bool AskForRoute(const std::string &world, double nowSeconds);
+		// @return Whether the message was one of theirs.
+		bool ReceiveShardFollow(engine::replication::ClientId client, std::span<const std::byte> payload);
+		// Gives a client the player it claims, once that is here.
+		//
+		// @return Whether the claim is settled.
+		bool
+		GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
+		// Counts an input of a player, unless the shard before this one had it.
+		bool TakesInput(engine::ecs::Store &store, engine::ecs::Entity player, uint64_t tick);
+		// On a host that runs a shard: lets its clients go once the driver has begun no
+		// tick for two seconds, because the shard may run elsewhere by now.
+		//
+		// @return Whether it did.
+		bool StopServingWithoutDriver(double nowSeconds);
 
 		// Dials the driver at `Settings.JoinAddress` and takes over the rates it
 		// answers with. Waits up to half a minute for a driver that is not up.
@@ -1054,6 +1145,13 @@ namespace server {
 		//
 		// @param nowSeconds The current time.
 		void ServeDiscovery(double nowSeconds);
+
+		// Prints what this process is serving and where, once the listening
+		// socket and the announcement are known. The bound port is the one
+		// that was chosen, which may be an ephemeral one, and every local
+		// address is listed beside it so a client on this machine or the
+		// local network has something to type.
+		void PrintStartupBanner();
 
 		// How many hosts `RemoteWorlds` will be placed into.
 		//
@@ -1131,6 +1229,10 @@ namespace server {
 		//
 		// @return `false` when a port was asked for and could not be bound.
 		bool BeginListening();
+
+		// Logs what a page's address needs to reach this server over WebTransport, at the start and
+		// again when the certificate it names has had its week. Nothing when no page may.
+		void TellPages();
 		bool BeginPresentationProducer();
 		void PumpPresentationProducer();
 		void StopPresentationProducer();
@@ -1150,6 +1252,31 @@ namespace server {
 		// Also answers arrivals from other servers, refusing what this world
 		// cannot take, and drops arrivals nobody claimed in time.
 		void PumpTeleportHandoffs(double nowSeconds);
+
+		// Gives a client that came in by the front door a player. Set by `Listen`.
+		std::function<void(engine::replication::ClientId, uint64_t)> AdmitFresh;
+
+		// Somebody who asks for a player while another connection with their key has
+		// one. Either the old connection broke and nobody has noticed yet, so the new
+		// one takes its place, or it goes on talking: then two programs share a key,
+		// and the new one plays as a guest.
+		struct ReturningPlayer {
+			engine::replication::ClientId Before;
+			engine::replication::ClientId Client;
+			uint64_t Attempt = 0;
+			// Packets from the old connection when the new one asked.
+			uint64_t Heard = 0;
+			double Until = 0.0;
+		};
+		std::vector<ReturningPlayer> Returning;
+
+		// Holds a request back while that is open.
+		//
+		// @return Whether the request waits. `SettleReturning` answers it then.
+		bool WaitForReturning(engine::replication::ClientId client, uint64_t attempt);
+		// After the poll, because it drops connections.
+		void SettleReturning(double nowSeconds);
+		uint64_t PacketsHeardFrom(engine::replication::ClientId client) const;
 
 		// Hands a reserved arrival to the client that presented its token, or
 		// refuses with the same `PortalSession` reply a fresh admission uses.
@@ -1224,6 +1351,8 @@ namespace server {
 		//
 		// @since v0.19
 		void RegisterControlTools(engine::control::HookRegistration &registration);
+		// The tools about a world that is split. In ControlShards.cpp.
+		void RegisterShardTools(engine::control::HookRegistration &registration);
 
 		// Activates this run's ordered core and data-factory control hooks.
 		void ConfigureControlHooks();
@@ -1244,6 +1373,14 @@ namespace server {
 			"MCP-owned world through the data-factory lifecycle tools."
 		};
 		engine::control::HookLease ProductControlHook;
+		// The profilers in a browser, started by `Options::DashboardPort`.
+		engine::dashboard::Dashboard Web;
+		// Hands it the worlds and the clients' links when they are due.
+		void SampleDashboard();
+		// The last ten ticks, idle until `WatchFrames` or `frame_statistics`.
+		std::unique_ptr<FrameProfiler> Profiler;
+		// Whether `update_counts` was called.
+		bool UpdatesAsked = false;
 		std::vector<engine::control::HookLease> BuiltinControlHooks;
 
 		Options Settings;
@@ -1277,6 +1414,8 @@ namespace server {
 		engine::control::HookLease FactoryPackageControlHook;
 		// Replication callbacks borrow the completed-record queue.
 		engine::control::HookLease ReplicationObservationControlHook;
+		// `network_inspect` and `network_conditions`, while this server listens.
+		engine::control::HookLease NetworkControlHook;
 		engine::world::WorldId PrimaryWorld;
 
 		// Placement derived once from `Options::Worlds`. The driver keeps the
@@ -1390,6 +1529,12 @@ namespace server {
 		// published into each world's resource.
 		std::unique_ptr<engine::scene::SoundLengths> ContentSoundLengths;
 
+		// The maps of planets that the mounted content has, for each world to share.
+		// Null without a `--content-store`.
+		// arch-waiver ecs-copy: read once for the host like `ContentShapes`; the
+		// worlds hold pointers to the same maps.
+		std::unique_ptr<engine::scene::PlanetMaps> ContentPlanetMaps;
+
 		// One VM per world, while a game file is being hosted.
 		//
 		// **Held here as well as by each world's scheduler**, because the
@@ -1408,6 +1553,10 @@ namespace server {
 		// from binding a port it has no use for.
 		std::unique_ptr<engine::net::Transport> Socket;
 		std::unique_ptr<engine::replication::Listener> Replication;
+
+		// The last minute of every client together, kept while there is a control
+		// port to read it through.
+		engine::replication::LinkHistory LinkRecord;
 		// Judges what clients say about the bodies they own in the primary world.
 		engine::physics::OwnedStateGuard OwnedState;
 		std::unique_ptr<engine::replication::ReplicationObservations> ReplicationObservationRecords;
@@ -1454,6 +1603,13 @@ namespace server {
 		// move-only and zeroes itself, and a copy would be a second place a
 		// secret lives.
 		std::optional<engine::assets::SigningKey> Identity;
+
+		// The certificate shown to pages at a date in seconds since 1970, or empty when none is, and
+		// the date `TellPages` speaks again.
+		//@{
+		std::function<std::shared_ptr<const engine::net::quic::PageCertificate>(int64_t)> PageCertificateAt;
+		int64_t PagesToldUntil = 0;
+		//@}
 
 		// The platform admission set. Restriction remains active after the final
 		// key is revoked so an empty live whitelist denies everybody.
@@ -1595,6 +1751,9 @@ namespace server {
 		// from it, and its table from the driver.
 		std::optional<engine::world::CellTable> Split;
 		std::string SplitDocument;
+		std::unique_ptr<ShardClients> Following;
+		// When the driver last began a tick here.
+		double BegunAt = 0.0;
 
 		// The channel to the driver this process joined, until `Link` takes it.
 		std::unique_ptr<engine::parallel::Channel> JoinedChannel;
@@ -1710,6 +1869,8 @@ namespace server {
 		// Which streaming cells each player is near, as `SurveyCells` last left
 		// it. Read by the publishing lanes beside `Visibility`.
 		std::unique_ptr<CellInterest> Cells;
+		// Which edits of a planet's ground each player is near, read beside it.
+		std::unique_ptr<engine::scene::TerrainInterest> TerrainEdits;
 
 		// What the clients that only look in are sent of a world that does not
 		// stream, looked at again a few times a second while there are any.

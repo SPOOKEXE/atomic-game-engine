@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::assets {
@@ -66,7 +67,8 @@ namespace engine::render {
 		//
 		// The owner scopes the generated content names as well as upload tracking.
 		// Use distinct owners for worlds whose editable entity handles can collide.
-		// Destroying an entity retains its last uploaded resource until owner retirement.
+		// An image whose entity is gone leaves the device at the next look at the names of
+		// the world, once no instance has a property that still names it.
 		// An image the renderer refuses, for example because the texture table is
 		// full, is not offered again until its pixels, packing or space change.
 		//
@@ -88,7 +90,18 @@ namespace engine::render {
 		// Forgets upload stamps for one residency owner without releasing textures.
 		void ForgetOwner(core::Name owner);
 
+		// The names of a world are read only while an image is gone and still on the
+		// device, and then every `NAMES_EVERY` refreshes, or one refresh for each
+		// `NAMES_SHARE` entities where that is more. A large world costs no more a frame.
+		static constexpr size_t NAMES_EVERY = 32;
+		static constexpr size_t NAMES_SHARE = 100;
+
 	  private:
+		struct UploadScope;
+		// Takes the images that are gone and named by nothing off the device, then notes
+		// those gone since. `live` is how many noted images the world still has.
+		void ReleaseGone(UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, size_t live);
+
 		struct UploadScope {
 			uint64_t World = 0;
 			core::Name Owner;
@@ -100,13 +113,21 @@ namespace engine::render {
 				uint32_t Packing = 0;
 				// Sampling intent also determines the resident texture format.
 				uint8_t Space = 0;
+				// What it was uploaded as, to take it back once its entity is gone.
+				core::Name Name;
 
 				// Compares the pixel, packing and sampling intent stamp.
-				bool operator==(const Revision &) const = default;
+				bool operator==(const Revision &other) const {
+					return Image == other.Image && Packing == other.Packing && Space == other.Space;
+				}
 			};
 			std::unordered_map<uint64_t, Revision> Revisions;
 			// Entities whose changed image did not fit the last call's budget.
 			std::unordered_set<uint64_t> Waiting;
+			// Entities that are gone with their images still on the device.
+			std::vector<std::pair<uint64_t, core::Name>> Gone;
+			// Refreshes since the world's names were last looked at.
+			size_t SinceNames = 0;
 		};
 		std::vector<UploadScope> Scopes;
 	};

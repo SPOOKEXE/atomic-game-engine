@@ -266,9 +266,16 @@ namespace studio {
 		// **Every tool can be put down from its own button.** `None` is more than
 		// no handles: it leaves a running game's UI as the only left-click
 		// consumer in the viewport.
+		//
+		// Nothing in the viewport can clear a selection without a tool, so putting
+		// one down does it.
+		const auto toggle = [this](ToolMode mode) {
+			CurrentTool = CurrentTool == mode ? ToolMode::None : mode;
+			if (CurrentTool == ToolMode::None) ClearSelection();
+		};
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::SelectMode) {
 			if (RunButton("Select", CurrentTool == ToolMode::Select, engine::ui::AccentColour())) {
-				CurrentTool = CurrentTool == ToolMode::Select ? ToolMode::None : ToolMode::Select;
+				toggle(ToolMode::Select);
 			}
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip("click to select; click again to leave viewport input to the game");
@@ -278,9 +285,9 @@ namespace studio {
 			}
 		}
 
-		const auto tool = [this](ToolMode mode, const char *label, const char *tip) {
+		const auto tool = [this, &toggle](ToolMode mode, const char *label, const char *tip) {
 			if (RunButton(label, CurrentTool == mode, engine::ui::AccentColour())) {
-				CurrentTool = CurrentTool == mode ? ToolMode::None : mode;
+				toggle(mode);
 			}
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip("%s", tip);
@@ -301,6 +308,15 @@ namespace studio {
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::ScaleMode) {
 			tool(ToolMode::Scale, "Scale", "drag an axis to grow the selection along it");
+			if (all) {
+				ImGui::SameLine();
+			}
+		}
+		if (all || DrawingBuiltinTool == BuiltinStudioTool::PaintMaskMode) {
+			const bool held = CurrentTool == ToolMode::PaintMask;
+			tool(ToolMode::PaintMask, "Paint", "drag over a surface to paint a named mask");
+			// The panel says what the brush paints.
+			if (!held && CurrentTool == ToolMode::PaintMask) ShowSurfaceMasks = true;
 		}
 
 		if (all) {
@@ -668,8 +684,17 @@ namespace studio {
 		// of the View and Windows menus rather than a copy of them: a menu is
 		// where you go to find something once, and this is where you go to
 		// toggle the same few things all afternoon.
+		const char *turn = TurnRefusal(FocusedViewport);
+		// A control that can do nothing in the focused view is greyed, and says why.
+		const auto hint = [](const char *text) {
+			if (text[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("%s", text);
+		};
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::Grid) {
+			ImGui::BeginDisabled(turn != nullptr);
 			ImGui::Checkbox("Grid", &ShowGrid);
+			ImGui::EndDisabled();
+			hint(turn != nullptr ? GRID_REFUSAL : "");
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::Particles) {
 			if (all) {
@@ -703,23 +728,27 @@ namespace studio {
 			if (all) {
 				ImGui::SameLine();
 			}
+			ImGui::BeginDisabled(turn != nullptr || !ShowCursor);
 			if (RunButton("Orbit Cursor", OrbitCamera, engine::ui::AccentColour())) {
 				OrbitCamera = !OrbitCamera;
 			}
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("middle-drag to orbit the camera around the 3D cursor");
-			}
+			ImGui::EndDisabled();
+			hint(
+				turn != nullptr ? turn
+				: ShowCursor	? "middle-drag to orbit the camera around the 3D cursor"
+								: ORBIT_REFUSAL
+			);
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::DirectionLock) {
 			if (all) {
 				ImGui::SameLine();
 			}
+			ImGui::BeginDisabled(turn != nullptr);
 			if (RunButton("Lock Direction", DirectionLocked, engine::ui::AccentColour())) {
 				DirectionLocked = !DirectionLocked;
 			}
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("keep the camera on its current direction");
-			}
+			ImGui::EndDisabled();
+			hint(turn != nullptr ? turn : "keep the camera on its current direction");
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::OutputPanel) {
 			if (all) ImGui::SameLine();

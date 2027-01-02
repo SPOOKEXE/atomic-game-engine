@@ -6,6 +6,9 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Components.hpp>
+
+#include <optional>
 
 namespace engine::ecs {
 	class Store;
@@ -20,6 +23,9 @@ namespace engine::scene {
 		ecs::Entity Camera;
 		// The frame presented for that camera.
 		core::CFrame Frame;
+		// The lens presented instead of the camera's own, for a host that looks its own
+		// way, such as a flat Studio viewport.
+		std::optional<scene::Camera> Lens = std::nullopt;
 	};
 
 	// Resolves the temporary view when it names this camera, otherwise its transform.
@@ -29,4 +35,9 @@ namespace engine::scene {
 	// @param[out] frame The resolved frame when one exists.
 	// @return `false` when the camera has no live transform.
 	bool ResolveViewEye(const ecs::Store &store, ecs::Entity camera, core::CFrame &frame);
+
+	// The lens that goes with it: the view's when it brings one, otherwise the camera's.
+	//
+	// @return Null when the camera has none.
+	const Camera *ResolveViewLens(const ecs::Store &store, ecs::Entity camera);
 }

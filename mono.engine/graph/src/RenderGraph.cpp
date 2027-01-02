@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <new>
 #include <span>
@@ -39,20 +40,6 @@ namespace engine::graph {
 			return "world";
 		case NodeScope::View:
 			return "view";
-		}
-		return "?";
-	}
-
-	const char *Describe(NumericClass numeric) {
-		switch (numeric) {
-		case NumericClass::Float:
-			return "float";
-		case NumericClass::Unsigned:
-			return "unsigned integer";
-		case NumericClass::Signed:
-			return "signed integer";
-		case NumericClass::Depth:
-			return "depth";
 		}
 		return "?";
 	}
@@ -126,7 +113,7 @@ namespace engine::graph {
 		}();
 
 		consteval bool FormatsInOrder() {
-			if (std::size(FORMATS) != static_cast<size_t>(LAST_RESOURCE_FORMAT) + 1) return false;
+			if constexpr (std::size(FORMATS) != static_cast<size_t>(LAST_RESOURCE_FORMAT) + 1) return false;
 			for (size_t index = 0; index < std::size(FORMATS); ++index)
 				if (static_cast<size_t>(FORMATS[index].Format) != index) return false;
 			return true;
@@ -175,11 +162,6 @@ namespace engine::graph {
 
 	bool IsDepth(ResourceFormat format) {
 		return NumericClassOf(format) == NumericClass::Depth;
-	}
-
-	bool IsInteger(ResourceFormat format) {
-		return NumericClassOf(format) == NumericClass::Unsigned ||
-			   NumericClassOf(format) == NumericClass::Signed;
 	}
 
 	bool IsBlockCompressed(ResourceFormat format) {
@@ -301,8 +283,13 @@ namespace engine::graph {
 		// **Zero reads as one**, so a resource written before `Divisor` existed
 		// still means "the view" rather than dividing by nothing.
 		const uint32_t by = Divisor == 0 ? 1u : Divisor;
-		outWidth = std::max(1u, viewWidth / by);
-		outHeight = std::max(1u, viewHeight / by);
+		outWidth = std::max(1u, ScaledExtent(viewWidth, ViewScale) / by);
+		outHeight = std::max(1u, ScaledExtent(viewHeight, ViewScale) / by);
+	}
+
+	uint32_t ScaledExtent(uint32_t extent, float scale) {
+		if (scale == 1.0f || !(scale > 0.0f)) return extent;
+		return std::max(1u, static_cast<uint32_t>(std::lround(static_cast<double>(extent) * scale)));
 	}
 
 	uint64_t ResourceDesc::Bytes(uint32_t viewWidth, uint32_t viewHeight) const {
@@ -354,8 +341,6 @@ namespace engine::graph {
 			return "a node writes a read-only resource";
 		case GraphStatus::ReadsBeforeWrite:
 			return "a node reads something nothing earlier wrote";
-		case GraphStatus::TooManyNodes:
-			return "past the node limit";
 		case GraphStatus::SharedBetweenViews:
 			return "a shared node sits between two per-view nodes";
 		case GraphStatus::SharedWriteConflict:
@@ -369,9 +354,14 @@ namespace engine::graph {
 	}
 
 	ResourceId RenderGraph::AddResource(const ResourceDesc &desc) try {
+		// A buffer states its rows as a size, and is held to a byte limit instead.
+		const bool image = desc.Kind != ResourceKind::Buffer && desc.Kind != ResourceKind::Camera &&
+						   desc.Kind != ResourceKind::Entities;
+		const bool tooLong = image && desc.Width != 0 && desc.Height != 0 &&
+							 std::max(desc.Width, desc.Height) > MAXIMUM_IMAGE_EXTENT;
 		if (Resources.size() >= MAXIMUM_RESOURCES || !desc.Name.IsValid() || desc.Samples == 0 ||
 			desc.Depth == 0 || desc.Layers == 0 || desc.MipCount == 0 || desc.FirstMip > 31 ||
-			desc.MipCount > 32 - desc.FirstMip) {
+			desc.MipCount > 32 - desc.FirstMip || tooLong) {
 			return {};
 		}
 
@@ -440,6 +430,14 @@ namespace engine::graph {
 			return false;
 		}
 		Resources[resource.Value - 1].Format = format;
+		return true;
+	}
+
+	bool RenderGraph::SetViewScale(ResourceId resource, float scale) {
+		if (!resource.IsValid() || resource.Value > Resources.size()) {
+			return false;
+		}
+		Resources[resource.Value - 1].ViewScale = scale;
 		return true;
 	}
 

@@ -137,6 +137,12 @@ TEST_CASE("conversion resamples by rounded frame count and maps channels", "[aud
 	CHECK(converted.Format() == MONO);
 	CHECK(Flat(STEREO, 4, 1.0f).ConvertTo(AudioFormat{.SampleRate = 0, .Channels = 2}).Empty());
 	CHECK(Flat(STEREO, 4, 1.0f).ConvertTo(AudioFormat{.SampleRate = 48000, .Channels = 0}).Empty());
+
+	// A buffer that claims one sample a second asks for 48000 times its size. The
+	// result is refused rather than allocated.
+	const AudioFormat slow{.SampleRate = 1, .Channels = 1};
+	CHECK(Flat(slow, 4096, 1.0f).ConvertTo(STEREO).Empty());
+	CHECK(Flat(slow, 2, 1.0f).ConvertTo(STEREO).Frames() == 96000);
 }
 
 TEST_CASE("conversion is deterministic", "[audio]") {

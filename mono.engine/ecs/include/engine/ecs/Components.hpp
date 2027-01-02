@@ -258,6 +258,14 @@ namespace engine::ecs {
 		// @return The current registration count.
 		static size_t Count();
 
+		// A number that moves whenever a type is registered or given its stable
+		// name, so whoever keeps answers from this table knows when to ask again.
+		// Takes no lock.
+		//
+		// @return The revision. Equal ones mean an unchanged table.
+		// @since v0.28
+		static uint64_t Revision();
+
 		// Closes the table to new types.
 		//
 		// After this, registering a C++ type that has no id aborts; a

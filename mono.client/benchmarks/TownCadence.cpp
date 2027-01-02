@@ -21,6 +21,7 @@
 #include <engine/script/UpdateCadenceService.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Bench.hpp>
+#include <engine/testing/SourceRoot.hpp>
 
 #include <array>
 #include <filesystem>
@@ -37,10 +38,9 @@ namespace cadence_town_bench {
 	using script::Language;
 	std::string ReadTown(Language language) {
 		const auto filename = language == Language::Luau ? "TownCadence.luau" : "TownCadence.js";
-		auto source = core::Paths::Assets() / "examples/scripts" / filename;
+		auto source = core::Paths::Assets() / "examples/TownCadence" / filename;
 		if (!std::filesystem::is_regular_file(source))
-			source =
-				std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/examples/assets/scripts" / filename;
+			source = engine::testing::SourceRoot() / "builtin_demos/TownCadence" / filename;
 		std::ifstream input(source, std::ios::binary);
 		Require(input.good(), "cadence could not read actual TownCadence example");
 		return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};

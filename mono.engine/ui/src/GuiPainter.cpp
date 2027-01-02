@@ -152,8 +152,8 @@ namespace engine::ui {
 			} else {
 				const int right = std::max<int>(texture->UpdateRect.x + texture->UpdateRect.w, x + width);
 				const int bottom = std::max<int>(texture->UpdateRect.y + texture->UpdateRect.h, y + height);
-				texture->UpdateRect.x = std::min<int>(texture->UpdateRect.x, x);
-				texture->UpdateRect.y = std::min<int>(texture->UpdateRect.y, y);
+				texture->UpdateRect.x = static_cast<unsigned short>(std::min<int>(texture->UpdateRect.x, x));
+				texture->UpdateRect.y = static_cast<unsigned short>(std::min<int>(texture->UpdateRect.y, y));
 				texture->UpdateRect.w = static_cast<unsigned short>(right - texture->UpdateRect.x);
 				texture->UpdateRect.h = static_cast<unsigned short>(bottom - texture->UpdateRect.y);
 			}
@@ -1756,7 +1756,8 @@ namespace engine::ui {
 				continue;
 			}
 			const DrawCommand &command = list.Commands[commandIndex];
-			if (command.Spatial) {
+			// Particles are `InterfacePass`'s to draw, which is handed them each frame.
+			if (command.Spatial || command.Kind == DrawKind::Particles) {
 				continue;
 			}
 			core::Rect clip = command.Clip;
@@ -1813,6 +1814,21 @@ namespace engine::ui {
 
 			case DrawKind::Text:
 				drawn += PaintText(command, into, space, images);
+				break;
+
+			case DrawKind::Marks: {
+				const gui::MarkCount count = gui::MarksOf(command);
+				for (uint32_t column = 0; column < count.Columns; ++column) {
+					for (uint32_t row = 0; row < count.Rows; ++row) {
+						const core::Rect mark = gui::MarkAt(command, column, row);
+						into->AddRectFilled(space.Point(mark.Min), space.Point(mark.Max), tint);
+					}
+				}
+				drawn++;
+				break;
+			}
+
+			case DrawKind::Particles:
 				break;
 			}
 			if (nearest) {

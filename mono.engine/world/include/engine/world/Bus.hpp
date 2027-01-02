@@ -213,6 +213,9 @@ namespace engine::world {
 		// extra steps, and one that is bounded silently is a game that works
 		// until the day it is busy. See `UniverseSettings::ChannelQueueLimit`.
 		//
+		// Also a store write that would take the MemoryStore or the DataStore past
+		// `MAXIMUM_SHARED_STORE_IMAGE_BYTES`, the most a saved image may hold.
+		//
 		// @since v0.17
 		Overflow,
 

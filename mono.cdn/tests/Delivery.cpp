@@ -2,6 +2,7 @@
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/Source.hpp>
@@ -46,6 +47,7 @@ TEST_DEPENDS("cdn.service")
 TEST_DEPENDS("cdn.publisher")
 TEST_DEPENDS("engine.delivery.cache")
 TEST_DEPENDS("engine.delivery.source")
+TEST_DEPENDS("engine.delivery.packaged")
 
 using cdn::Origin;
 using cdn::Publication;
@@ -116,6 +118,19 @@ namespace {
 		return text;
 	}
 
+	// What a coded video looks like to a compressor, which is nothing.
+	std::string Noise(size_t bytes) {
+		std::string text(bytes, '\0');
+		uint64_t state = 0x9E3779B97F4A7C15ull;
+		for (char &value : text) {
+			state ^= state << 13;
+			state ^= state >> 7;
+			state ^= state << 17;
+			value = static_cast<char>(state >> 56);
+		}
+		return text;
+	}
+
 	std::string Text(const std::vector<std::byte> &bytes) {
 		std::string out;
 		out.reserve(bytes.size());
@@ -135,7 +150,8 @@ namespace {
 		engine::net::Endpoint Address;
 		std::vector<std::pair<std::string, std::string>> Original;
 
-		World() {
+		// @param film Bytes of an extra published video, or zero for none.
+		explicit World(size_t film = 0) {
 			static int serial = 0;
 			Root = fs::temp_directory_path() / ("atomic-e2e-" + std::to_string(++serial));
 			std::error_code failure;
@@ -149,6 +165,10 @@ namespace {
 			Write("textures/bark.png", Structured("texel", 2500));
 			Write("audio/bark.wav", Structured("sample", 2000));
 			Write("shaders/toon.frag.spv", Structured("spirv", 1800));
+			if (film != 0) {
+				Write("video/film.mpg", Noise(film));
+				Write("video/other.mpg", Noise(4096));
+			}
 
 			REQUIRE(cdn::Publish(Root / "content", Root / "store", Publisher()).has_value());
 
@@ -671,4 +691,183 @@ TEST_CASE("a source outside the allow-list is never reached", "[cdn][delivery][e
 	DeliverySettings settings = world.Over();
 	settings.AllowedHosts = {"cdn.example.com"};
 	CHECK(MakeAssetClient(settings) == nullptr);
+}
+
+TEST_CASE("a video is streamed into the cache and read back in ranges", "[cdn][delivery][e2e]") {
+	// Past the size of one group, so it crosses in several ranges.
+	constexpr size_t FILM = 40u * 1024u * 1024u;
+	World world(FILM);
+	const std::string &film = world.Published("video/film.mpg");
+	const auto *const entry = world.Catalogue->Find("video/film.mpg");
+	REQUIRE(entry != nullptr);
+
+	// Playing one video does not download the one next to it.
+	REQUIRE(world.Catalogue->BundleFor(entry->Root) != nullptr);
+	CHECK(world.Catalogue->BundleFor(entry->Root)->Assets.size() == 1);
+
+	const auto read = [&](engine::delivery::CachedAsset &stream, size_t offset, size_t count) {
+		std::vector<std::byte> bytes(count);
+		REQUIRE(stream.Read(offset, bytes));
+		CHECK(Text(bytes) == film.substr(offset, count));
+	};
+
+	const fs::path cache = world.Root / "cache";
+	{
+		DeliverySettings settings = world.Over(cache);
+		settings.StreamVideos = true;
+		std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		client->UseGrant(world.Token());
+
+		const RequestId id = client->Request("video/film.mpg");
+		REQUIRE(world.Settle(*client, id) == RequestState::Ready);
+		const std::optional<Asset> asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		CHECK(asset->Bytes.empty());
+		REQUIRE(asset->Stream != nullptr);
+		CHECK(asset->Stream->Bytes() == FILM);
+
+		read(*asset->Stream, 0, 16);
+		read(*asset->Stream, FILM - 7, 7);
+		// Across several chunks, then back.
+		read(*asset->Stream, 5u * 1024u * 1024u - 3, 2u * 1024u * 1024u);
+		read(*asset->Stream, 100, 100);
+		std::array<std::byte, 8> past{};
+		CHECK_FALSE(asset->Stream->Read(FILM - 4, past));
+		CHECK_FALSE(asset->Stream->Read(~uint64_t{0}, past));
+
+		// Several answers, none of them the whole frame.
+		CHECK(world.Listening->Counters().Bundles >= 5);
+		CHECK(client->Counters().Bundles == 1);
+		CHECK(client->Counters().VerificationFailures == 0);
+	}
+
+	// The next run costs no transfer, and a damaged entry gives no bytes and
+	// goes away.
+	{
+		const uint64_t served = world.Listening->Counters().Bundles;
+		DeliverySettings settings = world.Over(cache);
+		settings.StreamVideos = true;
+		std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		client->UseGrant(world.Token());
+		const RequestId id = client->Request("video/film.mpg");
+		REQUIRE(world.Settle(*client, id) == RequestState::Ready);
+		const std::optional<Asset> asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		REQUIRE(asset->Stream != nullptr);
+		CHECK(world.Listening->Counters().Bundles == served);
+
+		const std::string hex = entry->Root.ToHex();
+		const fs::path held = cache / hex.substr(0, 2) / hex;
+		REQUIRE(fs::file_size(held) == FILM);
+		{
+			std::fstream file(held, std::ios::binary | std::ios::in | std::ios::out);
+			file.seekp(static_cast<std::streamoff>(FILM / 2));
+			file.put(static_cast<char>(film[FILM / 2] ^ 1));
+		}
+		std::array<std::byte, 8> bytes{};
+		CHECK_FALSE(asset->Stream->Read(FILM / 2, bytes));
+		CHECK_FALSE(fs::exists(held));
+	}
+
+	// A store on this disk goes the same way, and a caller that did not ask for
+	// a stream still gets bytes.
+	for (const bool streams : {true, false}) {
+		DeliverySettings settings;
+		settings.Publisher = Publisher().Public();
+		settings.CachePath = world.Root / "local-cache";
+		settings.StreamVideos = streams;
+		settings.Sources.push_back(
+			Source{
+				.Name = "on-disk",
+				.Kind = SourceKind::Directory,
+				.Location = (world.Root / "store").string(),
+				.Enabled = true,
+			}
+		);
+		std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		const RequestId id = client->Request("video/film.mpg");
+		REQUIRE(world.Settle(*client, id) == RequestState::Ready);
+		const std::optional<Asset> asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		CHECK((asset->Stream != nullptr) == streams);
+		if (streams) {
+			read(*asset->Stream, FILM / 3, 4096);
+		} else {
+			CHECK(Text(asset->Bytes) == film);
+		}
+	}
+	// Nothing half-written is left behind.
+	for (const auto &file : fs::recursive_directory_iterator(world.Root / "local-cache")) {
+		CHECK(file.path().extension() != ".partial");
+	}
+}
+
+TEST_CASE("no publisher can answer or override a packaged name", "[cdn][delivery][packaged][security]") {
+	// A server names its own key and its own origin, so its manifest verifies. The
+	// names of the files shipped with the program are still not its to give.
+	const fs::path root = fs::temp_directory_path() / "atomic-packaged-foreign";
+	std::error_code ignored;
+	fs::remove_all(root, ignored);
+	const auto write = [&](const std::string &name, const std::string &text) {
+		const fs::path path = root / name;
+		fs::create_directories(path.parent_path());
+		std::ofstream(path, std::ios::binary) << text;
+	};
+	write("content/demoassets/ice/pillar.mesh", "foreign pillar");
+	write("content/demoassets/ice/absent.mesh", "foreign absent");
+	write("content/@desktop/demoassets/ice/pillar.mesh", "foreign desktop pillar");
+	write("content/meshes/rock.mesh", "rock");
+	write("program/demoassets/ice/pillar.mesh", "shipped pillar");
+	REQUIRE(cdn::Publish(root / "content", root / "store", Publisher()).has_value());
+
+	DeliverySettings settings;
+	settings.Publisher = Publisher().Public();
+	settings.Profile = engine::assets::DeliveryProfile::Desktop;
+	settings.Sources.push_back(
+		Source{.Name = "foreign", .Kind = SourceKind::Directory, .Location = (root / "store").string()}
+	);
+
+	const auto answer = [](AssetClient &client, RequestId id) -> std::string {
+		for (int poll = 0; poll < 100 && client.StateOf(id) == RequestState::Pending; ++poll)
+			client.Pump();
+		const std::optional<Asset> asset = client.Take(id);
+		return asset ? Text(asset->Bytes) : "nothing";
+	};
+
+	// With and without a folder of its own, because the names stay reserved.
+	for (const bool shipped : {true, false}) {
+		INFO("the program ships the folder: " << shipped);
+		if (shipped)
+			settings.Packaged = root / "program";
+		else
+			settings.Packaged.clear();
+		const std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+
+		// Asked for before the catalogue, and again once it is there.
+		const std::string expected = shipped ? "shipped pillar" : "nothing";
+		CHECK(answer(*client, client->Request("demoassets/ice/pillar.mesh")) == expected);
+		CHECK(answer(*client, client->Request("meshes/rock.mesh")) == "rock");
+		REQUIRE(client->Ready());
+		CHECK(answer(*client, client->Request("demoassets/ice/pillar.mesh")) == expected);
+		CHECK(answer(*client, client->Request("demoassets/ice/absent.mesh")) == "nothing");
+		CHECK(answer(*client, client->Request("@desktop/demoassets/ice/pillar.mesh")) == "nothing");
+
+		// The other ways to reach an entry of the manifest.
+		size_t foreign = 0;
+		for (const auto &entry : client->Catalogue()->Assets()) {
+			if (!engine::assets::IsPackagedName(entry.Name)) continue;
+			foreign++;
+			CHECK(answer(*client, client->RequestRoot(entry.Root)) == "nothing");
+		}
+		CHECK(foreign == 3);
+		CHECK(client->RequestKind(AssetKind::Mesh).size() == 1);
+		CHECK(client->Knows("demoassets/ice/pillar.mesh") == shipped);
+		CHECK_FALSE(client->Knows("demoassets/ice/absent.mesh"));
+		CHECK(client->Knows("meshes/rock.mesh"));
+	}
+	fs::remove_all(root, ignored);
 }

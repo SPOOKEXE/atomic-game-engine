@@ -117,7 +117,10 @@ vec3 ProceduralSky(vec3 direction) {
 		: mix(source.Horizon.rgb, source.Zenith.rgb, above);
 
 	vec3 toSun = normalize(-source.SunDirection.xyz);
-	float sun = smoothstep(1.0 - source.Horizon.a, 1.0, dot(direction, toSun));
+	// A size of zero is a sky with no disc in it, for a moon or a sun drawn another way.
+	float sun = source.Horizon.a > 0.0
+		? smoothstep(1.0 - max(source.Horizon.a, 0.001), 1.0, dot(direction, toSun))
+		: 0.0;
 	colour += vec3(6.0, 4.5, 2.7) * sun;
 
 	if (source.Shaders.x == 1u) {

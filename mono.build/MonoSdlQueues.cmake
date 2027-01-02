@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Materialize pinned SDL sources with the required Vulkan correctness patches and,
+# Materialize pinned SDL sources with the required patches and,
 # when enabled, the private queue patch. Git archives tracked sources only; a
 # content-keyed directory keeps concurrent presets from replacing active builds.
 function(mono_prepare_sdl_queues root output revision_output)
@@ -9,9 +9,11 @@ function(mono_prepare_sdl_queues root output revision_output)
 	set(patches
 		"${root}/mono.vendor/patches/sdl/vulkan-compute-samplers.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
-		"${root}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
-		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch")
+		"${root}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
+		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
+		"${root}/mono.vendor/patches/sdl/wayland-framebuffer.patch"
+		"${root}/mono.vendor/patches/sdl/vulkan-refusals.patch")
 	if(MONO_SDL_VULKAN_QUEUES)
 		list(APPEND patches "${root}/mono.vendor/patches/sdl/vulkan-queues.patch")
 	endif()
@@ -24,6 +26,12 @@ function(mono_prepare_sdl_queues root output revision_output)
 		endif()
 	endforeach()
 	unset(patch)
+	# One that lies in the folder and is not named above would do nothing, unseen.
+	file(GLOB present "${root}/mono.vendor/patches/sdl/*.patch")
+	list(REMOVE_ITEM present ${patches} "${root}/mono.vendor/patches/sdl/vulkan-queues.patch")
+	if(present)
+		message(FATAL_ERROR "SDL patches that no build applies, add them to MonoSdlQueues.cmake: ${present}")
+	endif()
 
 	# Repository-local Git environment from hooks must not redirect these reads.
 	execute_process(
@@ -95,12 +103,14 @@ function(mono_prepare_sdl_queues root output revision_output)
 		message(FATAL_ERROR "SDL source-cache key collision or invalid stamp: ${destination}")
 	endif()
 
+	# Git for Windows turns line ends into CRLF on the way out. A patch that adds a file then
+	# fails on its own carriage returns, so nothing here is converted.
 	set(staging "${cache}/.prepare-${key}")
 	set(archive "${cache}/.archive-${key}.tar")
 	file(REMOVE_RECURSE "${staging}")
 	file(MAKE_DIRECTORY "${staging}")
 	execute_process(
-		COMMAND ${git} -C "${source}" archive --format=tar "--output=${archive}" "${pinned_commit}"
+		COMMAND ${git} -c core.autocrlf=false -C "${source}" archive --format=tar "--output=${archive}" "${pinned_commit}"
 		ERROR_VARIABLE error RESULT_VARIABLE result
 	)
 	if(NOT result EQUAL 0)
@@ -116,7 +126,7 @@ function(mono_prepare_sdl_queues root output revision_output)
 	foreach(patch IN LISTS patches)
 		get_filename_component(patch_name "${patch}" NAME)
 		execute_process(
-			COMMAND ${git} -C "${root}" apply --whitespace=error "--directory=${staging_relative}" "${patch}"
+			COMMAND ${git} -c core.autocrlf=false -C "${root}" apply --whitespace=error "--directory=${staging_relative}" "${patch}"
 			ERROR_VARIABLE error RESULT_VARIABLE result
 		)
 		if(NOT result EQUAL 0)

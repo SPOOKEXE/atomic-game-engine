@@ -69,8 +69,16 @@ Inputs connect positionally in the order listed. Optional inputs trail the requi
 | `image.warp` | Image, Vector (same size) | `strength` in pixels, `filter`. Offsets each pixel by the Vector red and green, where 0.5 is no offset. |
 | `image.mesh_attribute` | none | `width`, `height`, `mesh`, `attribute` 0 to 3, `components`, `tile_u`, `tile_v`, `minimum`, `maximum`, `padding` 0 to 16. See mesh attributes below. |
 | `image.mesh_capsules` | none | `width`, `height`, `mesh`, `tile` 0 to 1024, `value_attribute` -1 to 3, `capsules`, `kinds`, `cell`, `channels`. See mesh capsules below. |
+| `image.lookup` | Image, Vector | `filter`, `wrap` (`clamp`, `repeat`, `transparent`), `scale_x`, `scale_y`, `offset_x`, `offset_y`. Reads the image where the Vector red and green point, and takes the Vector input's extent. With a mesh attribute that holds UVs this projects by UV. |
+| `image.mesh_map` | none | `width`, `height`, `mesh`, `map` (`position`, `normal`, `curvature`, `occlusion`, `id`, `visible`), `tile_u`, `tile_v`, `minimum`, `maximum`, `samples` 1 to 256, `distance`, `eye_x`, `eye_y`, `eye_z`, `padding` 0 to 16. See [mesh projection](../engine/MESH_PROJECTION.md). |
+| `image.project` | Image, Position, optional Normal (Position's size) | `shape` (`planar`, `box`, `cylinder`, `sphere`, `camera`), `minimum`, `maximum`, `centre_x/y/z`, `rotate_x/y/z`, `size_x`, `size_y`, `field_of_view`, `sharpness`, `facing`, `filter`, `wrap`. Takes the Position input's extent. See [mesh projection](../engine/MESH_PROJECTION.md). |
+| `image.curves` | Image | `points`: 2 to 16 rows `[input, output]` with rising inputs, `channels`. A smooth curve through the points that never overshoots them. |
+| `image.normal_blend` | Base, optional Detail (same size) | `strength`. Turns the detail normal onto the base normal (reoriented normal mapping). Without a detail it brings the base back to unit length. Alpha is the base's. |
+| `image.scatter` | Stamp, optional Density | `width`, `height`, `cells` 1 to 256 along a side, `copies` 1 to 16 in each cell, `size_x`, `size_y` in cells (at most 2), `size_random`, `degrees`, `degrees_random` either way, `depth`, `lean`, `seed`. Lays copies of the stamp over a canvas that always tiles, and the highest wins. The stamp's red is its height, its green goes with it, and its alpha is its shape, cut at one half. A copy lies at a height of its own, `depth` of the range, and may lean to one side. Red is the height, green the stamp's green and blue a random number for each copy; where nothing lies all four are zero. The red of Density at a copy's middle is the chance that it lies there. |
+| `image.phasor` | optional Vector | `width`, `height`, `scale` (cells per unit), `frequency` (ridges per cell), `bandwidth`, `impulses` per cell 1 to 16, `degrees`, `turn` 0 to 360, `turn_scale`, `profile` (`sine`, `saw`, `triangle`), `seed`, `seamless`. Ridges of one even width that wind, end and fork: brain coral, sand ripples, stripes of a fish. `turn` is how far the direction strays from `degrees` to either side, so 0 is a ploughed field and 180 a maze. `impulses` sets the cost, and `scale` hardly does: each cell's waves are worked out once on the CPU. |
+| `image.polar` | none | `width`, `height`, `centre_x`, `centre_y`, `degrees`, `radius`. Red is the share of a turn round the centre, green the distance, for the Vector input of a generator. Noise laid on it runs in rays and rings. A `seamless` generator closes where the turn ends. |
 
-`channels` is text naming one or more of `rgba`, such as `rgb`. Unselected channels pass through. A generator's optional Vector input replaces each pixel's normalized position with that input's red and green channels, read at the same normalized position. This is how a baked region UV field drives a pattern across UDIM seams. Noise, voronoi and wave hash integer lattice cells with the seed, so the same document, sources and seed always produce the same bytes on one platform.
+`channels` is text naming one or more of `rgba`, such as `rgb`. Unselected channels pass through. A generator's optional Vector input replaces each pixel's normalized position with that input's red and green channels, read at the same normalized position. This is how a baked region UV field drives a pattern across UDIM seams. Noise, voronoi, wave and phasor hash integer lattice cells with the seed, so the same document, sources and seed always produce the same bytes on one platform.
 
 Every property can be bound to a parameter except a source `interpretation`. Numbers bind to `number` parameters, flags to `boolean`, colours to `colour`, and every other property to `string`, using its text spelling: `0:000000ff 1:ffffffff` for ramp stops, `1 1 1 1` for a math value, `rgb` for channels and `0.r 0.g 0.b 0.a` for picks. Integer properties refuse a non-integral number. Source `interpretation` and output `space` are structural fields and cannot be bound. A colour binding replaces the whole RGBA8 value; there is no `colour.a` binding.
 
@@ -194,9 +202,28 @@ Documents are limited to 1 MiB and 256 nodes, images to 4096 pixels per axis. On
 
 ## GPU evaluation
 
-The renderer runs every kind except `image.mesh_attribute` and `image.mesh_capsules`, which hosts lower to a data source first. Byte graphs use RGBA8 intermediates and wide graphs RGBA16 UNORM; a blur also keeps a wide row-pass texture. Wide precision and blur need RGBA16 storage images and are refused on a device without them. R16F and RGBA16F outputs publish as `R16_FLOAT` and `RGBA16_FLOAT` textures. The GPU uses float maths, so generator and distance results can differ from the CPU evaluator by a step at cell and lattice boundaries; each path is deterministic on its own.
+The renderer runs every kind except `image.mesh_attribute`, `image.mesh_capsules` and `image.mesh_map`, which hosts lower to a data source first. Byte graphs use RGBA8 intermediates and wide graphs RGBA16 UNORM; a blur also keeps a wide row-pass texture. Wide precision and blur need RGBA16 storage images and are refused on a device without them. R16F and RGBA16F outputs publish as `R16_FLOAT` and `RGBA16_FLOAT` textures. The GPU uses float maths, so generator and distance results can differ from the CPU evaluator by a step at cell and lattice boundaries; each path is deterministic on its own.
 
-`just imagegraph-anatomy-bench` cooks a 2048 by 2048, 20-node skin detail graph (region UV, voronoi, ramp, noise, rings, levels, maths, masked blend modes, blur, normal, warp, channels and gradient) and prints completed GPU timestamps. On 2026-11-22 with the `bench` preset on Vulkan, paced at `MONO_GPU_BUDGET_PERCENT=25` with other desktop work active, 11 samples took 13.3 to 33.1 ms of GPU time, median 17.7 ms, with 0.2 to 0.4 ms of CPU recording. Each sample re-seeds every generator; 18 dispatches ran, since the source and the unseeded solid stay resident. This is under the 50 ms target, measured on one machine.
+`just bench suite.engine.render.bench.imagegraph-gpu` cooks a 2048 by 2048, 20-node skin detail graph (region UV, voronoi, ramp, noise, rings, levels, maths, masked blend modes, blur, normal, warp, channels and gradient) and prints completed GPU timestamps. On 2026-11-22 with the `bench` preset on Vulkan, paced at `MONO_GPU_BUDGET_PERCENT=25` with other desktop work active, 11 samples took 13.3 to 33.1 ms of GPU time, median 17.7 ms, with 0.2 to 0.4 ms of CPU recording. Each sample re-seeds every generator; 18 dispatches ran, since the source and the unseeded solid stay resident. This is under the 50 ms target, measured on one machine.
+
+### A moving graph gets shaders of its own
+
+One dispatch a node is how a graph starts, and how a graph that is drawn once stays. When the same nodes have been drawn together three times, the renderer writes shaders that each draw many of them, compiles those in the background, and changes over when all are ready. The compiled words are kept on disk with the other shaders.
+
+- A run of nodes that look at their own pixel alone shares one shader. `resize`, `crop`, `transform`, `flip`, `normal`, `warp`, `lookup`, `project`, `scatter` and a generator with a Vector of another size need a finished image, so what they read ends a pass. `source`, `blur` and `reduce` keep the one-node shader.
+- Numbers, seeds, colours and ramp stops never compile anything, so animate those. An option (a `mode`, `type`, `channels`, a flag), a size or a number of stops is part of the shader: each new choice draws the old way until its shaders are there.
+- A node that stands still beside a moving one keeps its image and is not drawn.
+- Results are not the same to the bit. A value at a hard edge may fall on its other side.
+- `render.imagegraph-fusion` set to `false` turns it off. The metric `render.imagegraph.fused_dispatches` counts the shared ones, beside `render.imagegraph.dispatches`.
+
+Measured on 2026-12-30 on an RTX 4090 with the dev client on Vulkan, `builtin_demos/ImageComposer` at 1280 by 720, two runs each way with other work on the card. The figures are medians of the GPU timestamps of the five graphs that move with every pose:
+
+| | One node a dispatch | Shared shaders |
+|---|---|---|
+| GPU time a pose | 1.53 and 1.57 ms | 0.61 and 0.62 ms |
+| Dispatches a pose | 298 | 61 |
+
+With the demo's clock stopped at one moment, the two 1280 by 720 pictures differ by at most 3 of 255 in a channel. Of the 61, 23 are shared ones; the rest are `blur`, `source` and `reduce`. No other card, no release build and no browser was measured.
 
 ## Studio status
 

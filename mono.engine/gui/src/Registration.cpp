@@ -1146,6 +1146,8 @@ namespace engine::gui {
 		{"gui.PageLayout",
 		 "`UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a "
 		 "tween time, easing curve and circular wrap."},
+		{"gui.ParticleLayer",
+		 "Where the particles of a `ParticleEmitter2D` paint among the elements that share its parent."},
 		{"gui.PageMotion",
 		 "Engine state for a sliding `UIPageLayout`: which pages it is between, when the slide began, and "
 		 "how far along the eased curve it is.",
@@ -1306,6 +1308,7 @@ namespace engine::gui {
 		ecs::Components::Register<TextSizeLimits>("gui.TextSizeLimits");
 		ecs::Components::Register<Corner>("gui.Corner");
 		ecs::Components::Register<Stroke>("gui.Stroke");
+		ecs::Components::Register<ParticleLayer>("gui.ParticleLayer");
 		ecs::Components::Register<Scale>("gui.Scale");
 		ecs::Components::Register<ElementModifiers>("gui.ElementModifiers");
 

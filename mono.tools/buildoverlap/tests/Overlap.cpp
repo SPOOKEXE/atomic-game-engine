@@ -126,3 +126,76 @@ TEST_CASE("A source batched into a unity unit in one tree cannot share with a st
 	CHECK(release.Sources.at("B.cpp")[0].Batch == std::vector<std::string>{"A.cpp", "B.cpp"});
 	CHECK(Difference(dev.Sources.at("A.cpp")[0], release.Sources.at("A.cpp")[0]) == "standalone | unity");
 }
+
+TEST_CASE("The check lists every cause of repeated compiling at once") {
+	const std::string path = R"(-DROOT=\"/src\")";
+	const Tree tree = Build(
+		"dev",
+		{
+			Line("dev", "-O0", "m/CMakeFiles/one.dir/A.cpp.o", "/src/m/A.cpp"),
+			Line("dev", "-O0", "m/CMakeFiles/two.dir/A.cpp.o", "/src/m/A.cpp"),
+			Line("dev", path, "m/CMakeFiles/test_m.dir/B.cpp.o", "/src/m/B.cpp"),
+			Line("dev", path, "m/CMakeFiles/test_m.dir/C.cpp.o", "/src/m/C.cpp"),
+			Line("dev", path, "n/CMakeFiles/test_n.dir/D.cpp.o", "/src/n/D.cpp"),
+		}
+	);
+	const std::vector<SourceText> texts = {
+		{"m/A.cpp", "// first\n#include \"../n/D.cpp\"\n"},
+		{"m/B.cpp", "const char *built = __DATE__;\n\nconst char *at = __TIME__;\n"},
+		{"m/Table.hpp", "#include <Rows.cpp>\n"},
+	};
+
+	const std::vector<Finding> findings = Check(tree, Root, texts);
+	REQUIRE(findings.size() == 5);
+	CHECK(findings[0].Rule == "repeated-source");
+	CHECK(findings[0].Subject == "m/A.cpp");
+	CHECK(findings[0].Where.size() == 2);
+	CHECK(findings[1].Subject == "Rows.cpp");
+	CHECK(findings[1].Where == std::vector<std::string>{"m/Table.hpp:1"});
+	CHECK(findings[2].Rule == "included-source");
+	CHECK(
+		findings[2].Where ==
+		std::vector<std::string>{"m/A.cpp:2", "compiled as n/CMakeFiles/test_n.dir/D.cpp.o"}
+	);
+	CHECK(findings[3].Rule == "checkout-path");
+	CHECK(
+		findings[3].Where ==
+		std::vector<std::string>{"m/CMakeFiles/test_m.dir (2 objects)", "n/CMakeFiles/test_n.dir (1 objects)"}
+	);
+	CHECK(findings[4].Rule == "time-macro");
+	CHECK(findings[4].Where == std::vector<std::string>{"m/B.cpp:1", "m/B.cpp:3"});
+
+	const std::string text = Describe(findings);
+	for (const Finding &finding : findings) {
+		CHECK(text.find(finding.Subject) != std::string::npos);
+		for (const std::string &where : finding.Where) {
+			CHECK(text.find(where) != std::string::npos);
+		}
+	}
+}
+
+TEST_CASE("The check leaves alone what does not repeat") {
+	const Tree tree = Build(
+		"dev",
+		{
+			// An instrumented copy for a fuzzer is a different program.
+			Line("dev", "-O0", "m/CMakeFiles/m.dir/A.cpp.o", "/src/m/A.cpp"),
+			Line("dev", "-O1 -fsanitize=address", "m/CMakeFiles/fuzz.dir/A.cpp.o", "/src/m/A.cpp"),
+			// One object may know the checkout; a prefix map takes the path out.
+			Line("dev", "-DROOT=/src -ffile-prefix-map=/src=.", "r.o", "/src/m/Root.cpp"),
+			Line("dev", "-DOTHER=/src-old -ffile-prefix-map=/src=.", "s.o", "/src/m/S.cpp"),
+			Line("dev", "-DOTHER=/src-old -ffile-prefix-map=/src=.", "t.o", "/src/m/T.cpp"),
+			Line("dev", "-O0", "w.o", "/src/m/Wrap.c"),
+			Line("dev", "-O0", "v.o", "/src/m/other.c"),
+		}
+	);
+	const std::vector<SourceText> texts = {
+		// One wrapper around a source nobody else compiles.
+		{"m/Wrap.c", "#include \"vendor.c\"\n"},
+		// Another preset compiles this wrapper; here the source stands alone.
+		{"m/Unbuilt.c", "#include \"other.c\"\n"},
+		{"m/S.cpp", "// __DATE__ and #include \"A.cpp\"\nconst char *name = \"__TIME__\";\n"},
+		{"m/T.cpp", "/*\n#include \"A.cpp\"\n*/\nint MY__DATE__OK;\n"},
+	};
+	CHECK(Describe(Check(tree, Root, texts)).empty());
+}

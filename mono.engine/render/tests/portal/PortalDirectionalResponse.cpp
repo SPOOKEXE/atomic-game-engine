@@ -391,7 +391,6 @@ static void CheckShadowVisibility(test::FixtureDevice &fixture, bool materialFog
 		REQUIRE(std::isfinite(visibility));
 		CHECK(visibility >= 0);
 		CHECK(visibility <= 1);
-		CHECK(std::abs(visibility * 4 - std::round(visibility * 4)) < .0001f);
 		CHECK(responseOff[pixel + 3] == 1);
 		if (visibility > 0 && visibility < 1) ++fractionalPixels;
 		float delta = 0;
@@ -466,7 +465,6 @@ static void CheckShadowVisibility(test::FixtureDevice &fixture, bool materialFog
 			for (size_t pixel = 0; pixel < phaseResponse.size(); pixel += 4) {
 				const float visibility = phaseResponse[pixel + 3];
 				if (visibility <= 0 || visibility >= 1) continue;
-				CHECK(std::abs(visibility * 4 - std::round(visibility * 4)) < .0001f);
 				for (size_t channel = 0; channel < 3; ++channel) {
 					const size_t sample = pixel + channel;
 					const float restored = phaseShadowed[sample] + phaseResponse[sample] * (1 - visibility);

@@ -29,8 +29,4 @@ namespace engine::ui {
 	bool NodeGraphCanvas(
 		const char *id, angview::View &view, ImVec2 size = {0.0f, 0.0f}, const NodeGraphImages &images = {}
 	);
-
-	// The Dark node graph theme recoloured from the editor's current palette,
-	// so the canvas follows whatever palette the user picked.
-	angview::Theme NodeGraphThemeFromPalette();
 }

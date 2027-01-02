@@ -273,34 +273,75 @@ namespace engine::script {
 		lua_pop(state, 1);
 	}
 
-	std::string ResumeLuauAnswer(lua_State *state, const RemoteEventArrival &answer) {
-		LuauContext &context = ContextOf(state);
-		const auto waiting = context.AwaitedAnswers.find(answer.Question);
-		if (waiting == context.AwaitedAnswers.end()) return {};
-		lua_State *const thread = waiting->second;
-		context.AwaitedAnswers.erase(waiting);
-		const auto held = context.Threads.find(thread);
-		if (held == context.Threads.end()) return {};
-		const CallbackRef reference = held->second;
-		context.Threads.erase(held);
+	namespace {
+		// Resumes the thread that waits under `key`, with `values` or by raising the
+		// last of them.
+		//
+		// @param nothing What it raises when there is no value to raise.
+		// @param failed  What the log calls a thread that failed after this.
+		std::string ResumeWaiting(
+			lua_State *state,
+			std::unordered_map<uint64_t, lua_State *> &waiters,
+			uint64_t key,
+			std::span<const ScriptValue> values,
+			bool ok,
+			const char *nothing,
+			const char *failed
+		) {
+			LuauContext &context = ContextOf(state);
+			const auto waiting = waiters.find(key);
+			if (waiting == waiters.end()) return {};
+			lua_State *const thread = waiting->second;
+			waiters.erase(waiting);
+			const auto held = context.Threads.find(thread);
+			if (held == context.Threads.end()) return {};
+			const CallbackRef reference = held->second;
+			context.Threads.erase(held);
 
-		const int count = static_cast<int>(answer.Arguments.Items.size());
-		std::string failure;
-		int status = LUA_OK;
-		const bool room = lua_checkstack(thread, count + LUA_MINSTACK) != 0;
-		if (!room) lua_settop(thread, 0);
-		for (int index = 0; index < count && room; index++)
-			PushScriptValue(thread, answer.Arguments.Items[static_cast<size_t>(index)]);
-		if (answer.Kind == RemoteCallKind::Answer && room) {
-			status = lua_resume(thread, nullptr, count);
-		} else {
-			if (count == 0 || !room) lua_pushstring(thread, "the RemoteFunction gave no answer");
-			status = lua_resumeerror(thread, nullptr);
+			const int count = static_cast<int>(values.size());
+			std::string failure;
+			int status = LUA_OK;
+			const bool room = lua_checkstack(thread, count + LUA_MINSTACK) != 0;
+			if (!room) lua_settop(thread, 0);
+			for (int index = 0; index < count && room; index++)
+				PushScriptValue(thread, values[static_cast<size_t>(index)]);
+			if (ok && room) {
+				status = lua_resume(thread, nullptr, count);
+			} else {
+				if (count == 0 || !room) lua_pushstring(thread, nothing);
+				status = lua_resumeerror(thread, nullptr);
+			}
+			if (status != LUA_OK && status != LUA_YIELD) failure = ReportFailedThread(thread, failed);
+			ReleaseLuauValue(state, reference);
+			return failure;
 		}
-		if (status != LUA_OK && status != LUA_YIELD)
-			failure = ReportFailedThread(thread, "a resumed RemoteFunction call failed");
-		ReleaseLuauValue(state, reference);
-		return failure;
+	}
+
+	std::string ResumeLuauAnswer(lua_State *state, const RemoteEventArrival &answer) {
+		return ResumeWaiting(
+			state,
+			ContextOf(state).AwaitedAnswers,
+			answer.Question,
+			answer.Arguments.Items,
+			answer.Kind == RemoteCallKind::Answer,
+			"the RemoteFunction gave no answer",
+			"a resumed RemoteFunction call failed"
+		);
+	}
+
+	std::string ResumeLuauRequest(lua_State *state, const HttpDelivery &delivery) {
+		const bool ok = delivery.Failure.empty();
+		ScriptValue reason(ValueTag::String);
+		reason.Text = delivery.Failure;
+		return ResumeWaiting(
+			state,
+			ContextOf(state).AwaitedRequests,
+			delivery.Request,
+			std::span(ok ? &delivery.Value : &reason, 1),
+			ok,
+			"the request gave no response",
+			"a script failed after its HTTP request"
+		);
 	}
 
 	void DropLuauInvocation(LuauContext &context, lua_State *thread) {

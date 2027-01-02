@@ -1,0 +1,25 @@
+# Example network profiles, read with --net-profiles docs/engine/network-profiles.txt
+# See NETWORK_SIMULATION.md for every key.
+
+# A phone in a train: mobile, with tunnels.
+[train]
+base = mobile
+latency-ms = 80
+burst-percent = 1
+burst-datagrams = 8
+interrupt-at-seconds = 20
+interrupt-for-seconds = 4
+interrupt-every-seconds = 60
+
+# A home whose upload is full: only what the player sends suffers.
+[upload-full]
+base = broadband
+up.latency-ms = 150
+up.jitter-ms = 60
+up.loss-percent = 4
+up.rate-kbps = 400
+up.queue-kib = 32
+
+# The other side of the world on a good link: far, and nothing else.
+[far]
+latency-ms = 140

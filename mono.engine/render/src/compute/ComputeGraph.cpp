@@ -1,15 +1,20 @@
 #include "compute/ComputeGraph.hpp"
 
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "presentation/GpuQueueBatch.hpp"
+#include "resources/BuiltInShaders.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
 
@@ -20,13 +25,14 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <new>
 #include <spirv_cross.hpp>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace engine::render {
 	namespace computegraph_detail {
@@ -210,23 +216,12 @@ namespace engine::render {
 					error = "built-in compute modules require a staged shader filename";
 					return false;
 				}
-				std::ifstream file(
-					resources::Shader(code.BuiltIn, resources::ShaderForm::SpirV),
-					std::ios::binary | std::ios::ate
-				);
-				const auto bytes = file ? file.tellg() : std::streampos(-1);
-				if (bytes <= 0 || uint64_t(bytes) > MAXIMUM_CODE_BYTES || uint64_t(bytes) % 4 != 0) {
+				const auto program = MakeBuiltInShader(code.BuiltIn);
+				if (program->Failed || program->SpirV.size() > MAXIMUM_CODE_BYTES / 4) {
 					error = "built-in compute module is missing or exceeds its binary bound";
 					return false;
 				}
-				binary.Words.resize(static_cast<size_t>(bytes) / 4);
-				file.seekg(0);
-				if (!file.read(
-						reinterpret_cast<char *>(binary.Words.data()), static_cast<std::streamsize>(bytes)
-					)) {
-					error = "could not read built-in compute module";
-					return false;
-				}
+				binary.Words = program->SpirV;
 			}
 			return !binary.Words.empty() && binary.Words.size() <= MAXIMUM_CODE_BYTES / 4 &&
 				   Reflect(binary, code.Name, error);
@@ -492,6 +487,7 @@ namespace engine::render {
 	computegraph::Status
 	ComputeGraph::State::Install(const ComputeGraphProgram &program, computegraph::Diagnostic &diagnostic) {
 		ENGINE_PROFILE_CAT("compute graph compile", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.compute.compile");
 		if (!Device) return Refuse(diagnostic, computegraph::Status::DeviceUnavailable);
 		if (!Jobs.empty()) return Refuse(diagnostic, computegraph::Status::NotReady);
 		if (program.Kernels.size() != program.Definition.Kernels.size() || program.Kernels.size() > 64 ||
@@ -559,6 +555,8 @@ namespace engine::render {
 			package->Errors.push_back(index);
 		}
 		package->Pipelines.reserve(binaries.size());
+		std::vector<SDL_GPUComputePipelineCreateInfo> infos;
+		infos.reserve(binaries.size());
 		const auto binaryFormat = ShaderBinaryFor(Device);
 		for (const auto &binary : binaries) {
 			computegraph_detail::Pipeline pipeline;
@@ -583,10 +581,29 @@ namespace engine::render {
 			info.threadcount_x = binary.Reflection.Local[0];
 			info.threadcount_y = binary.Reflection.Local[1];
 			info.threadcount_z = binary.Reflection.Local[2];
-			pipeline.Handle = SDL_CreateGPUComputePipeline(Device, &info);
-			if (!pipeline.Handle) return Backend(diagnostic);
 			package->Pipelines.push_back(pipeline);
+			infos.push_back(info);
 		}
+		// Each is a compile of the driver, so they are made side by side. SDL's error string is
+		// per thread.
+		std::vector<std::string> errors(infos.size());
+		parallel::Jobs::For(
+			binaryFormat.Form == resources::ShaderForm::Msl ? parallel::JobContext::Serial
+															: parallel::JobContext::Threaded,
+			infos.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					SDL_GPUComputePipeline *&made = package->Pipelines[index].Handle;
+					made = CreateDeviceCompute(Device, infos[index]);
+					if (!made) errors[index] = SDL_GetError();
+				}
+			},
+			2
+		);
+		for (size_t index = 0; index < infos.size(); ++index)
+			if (!package->Pipelines[index].Handle)
+				return Refuse(diagnostic, computegraph::Status::DeviceFailure, {}, errors[index]);
 		Installed = std::move(package);
 		diagnostic = {};
 		Error.clear();
@@ -603,6 +620,7 @@ namespace engine::render {
 			SDL_AcquireGPUCommandBuffer(Device), cancel
 		);
 		if (!command) return Backend(diagnostic);
+		SubmissionRange range(Device, command.get(), "gpu compute graph");
 		struct TimingRecording {
 			computegraph_detail::Profiling *Profile;
 			computegraph_detail::Job &Work;
@@ -705,6 +723,7 @@ namespace engine::render {
 			Profiling->Queries.Submitted(job.TimingSlot);
 		}
 		timing.HandedOff = true;
+		range.End();
 		job.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command.release());
 		if (!job.Fence) {
 			if (Profiling && job.TimingSlot != VulkanTimestamps::NO_SLOT)
@@ -964,6 +983,7 @@ namespace engine::render {
 		const computegraph::Request &request, uint64_t &ticketOut, computegraph::Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("compute graph submit", core::ProfileCategory::Render);
+		ENGINE_DELTA("render.compute.submit");
 		Held->RequireThread();
 		uint64_t ticket = 0;
 		try {
@@ -1196,13 +1216,6 @@ namespace engine::render {
 		for (auto &job : Held->Jobs)
 			if (job->Ticket == ticket) job->Canceled = true;
 		return canceled;
-	}
-	void ComputeGraph::Reset(computegraph::Owner owner) {
-		Held->RequireThread();
-		for (auto &job : Held->Jobs)
-			job->Canceled = true;
-		Held->Queue.Reset(std::move(owner));
-		if (Held->Profiling) Held->Profiling->Records = {};
 	}
 	bool ComputeGraph::SetOutsideDeviceBytes(uint64_t bytes) {
 		Held->RequireThread();

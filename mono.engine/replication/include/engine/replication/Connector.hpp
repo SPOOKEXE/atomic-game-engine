@@ -9,6 +9,7 @@
 #include <engine/net/Handshake.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/replication/Admission.hpp>
+#include <engine/replication/InputRepeats.hpp>
 #include <engine/replication/Prediction.hpp>
 #include <engine/replication/QuicSession.hpp>
 #include <engine/replication/Replica.hpp>
@@ -22,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace engine::replication {
@@ -52,7 +54,8 @@ namespace engine::replication {
 		// **Only the silent case waits this long.** A server that refuses says
 		// so in one round trip and the fallback happens immediately; this is the
 		// deadline for a server that says nothing at all, which is what a
-		// firewall or a wrong address looks like.
+		// firewall or a wrong address looks like. Only time spent polling counts: a
+		// client that froze was not listening, and its answer may be waiting.
 		//
 		// @since v0.19
 		double AttemptSeconds = 3.0;
@@ -107,11 +110,15 @@ namespace engine::replication {
 
 		// Takes everything waiting, applies it, and acknowledges.
 		//
+		// Call `Advance` after it in the same tick, and after what the tick
+		// submits: a joined QUIC connection sends there, all in one go.
+		//
 		// @param store      The replica world. Written into.
 		// @param nowSeconds The current time.
 		void Poll(ecs::Store &store, double nowSeconds);
 
-		// Advances the link and resets its per-tick budget.
+		// Sends what waits on a QUIC connection, advances the link and resets its
+		// per-tick budget.
 		//
 		// @param nowSeconds The current time.
 		void Advance(double nowSeconds);
@@ -134,6 +141,9 @@ namespace engine::replication {
 		// Carries an authenticated prior authority's unconfirmed input into a fresh connection.
 		// Resubmission drains before newer input; local budget refusal retains the unsent suffix.
 		bool ContinueInputs(std::span<const Input> inputs, uint64_t coveredThrough);
+		// The same for a world that goes on at another host, whose deltas say what it has
+		// used by the client's own count.
+		bool ResumeInputs(std::span<const Input> inputs, uint64_t coveredThrough);
 
 		// Sends state for the entities this client owns.
 		//
@@ -187,7 +197,25 @@ namespace engine::replication {
 		//
 		// @param handler Called as `handler(payload)`.
 		// @since v0.13
+		//
+		// One that goes after the world comes once this end has that world, in the
+		// order they were sent. See `Replica::Await` for what ends the wait. A
+		// server that makes this end hold more than it may, or one for longer than
+		// `Replica::HELD_PUBLICATIONS`, breaks the protocol, and the connection is
+		// closed with the reason in the log.
 		void OnUserMessage(std::function<void(std::span<const std::byte>)> handler);
+
+		// The messages held for this server's world, for the connection that takes
+		// its place while the world goes on: `Resume` there, before its first
+		// `Poll` or after some of them.
+		//
+		// @since v0.28
+		//@{
+		std::vector<std::vector<std::byte>> TakeHeld() {
+			return Replica_.TakeHeld();
+		}
+		void Resume(std::vector<std::vector<std::byte>> &&held, double nowSeconds);
+		//@}
 
 		// Offers every datagram to somebody else before this connector reads it.
 		//
@@ -217,6 +245,14 @@ namespace engine::replication {
 		// @return `true` when the exchange is over and failed.
 		bool Rejected() const {
 			return Phase == Stage::Refused;
+		}
+
+		// What to tell the person who tried to join when `Rejected` is for something
+		// they can put right. Empty for any other reason, which is in the log.
+		//
+		// @since v0.28
+		const std::string &Advice() const {
+			return Advice_;
 		}
 
 		// Whether the full snapshot has arrived and been applied.
@@ -330,7 +366,8 @@ namespace engine::replication {
 
 		// How many transports have been tried, including the one in progress.
 		//
-		// @return One when QUIC connected, two once the fallback has started.
+		// @return One when QUIC connected, two once the fallback has started, three
+		//         and more when QUIC was asked again.
 		// @since v0.19
 		unsigned Attempts() const {
 			return Tried;
@@ -392,11 +429,15 @@ namespace engine::replication {
 			return Replica_.Stats();
 		}
 
-		// The most transports one connector will try before giving up.
-		//
-		// Two, because there are two, and a bound is stated rather than implied
-		// by the list happening to be short.
-		static constexpr unsigned MAXIMUM_ATTEMPTS = 2;
+		// The most attempts one connector makes before giving up: one on each
+		// wire, and three more of QUIC for a server that turned the datagram
+		// wire away. That answer proves it is there, so the silence before it
+		// was a bad link. Those wait `PATIENT_ATTEMPTS` times as long. A new
+		// handshake asks again at once, where an old one backs off.
+		//@{
+		static constexpr unsigned MAXIMUM_ATTEMPTS = 5;
+		static constexpr double PATIENT_ATTEMPTS = 2.5;
+		//@}
 
 	  private:
 		// How far through the admission exchange this end is.
@@ -415,11 +456,20 @@ namespace engine::replication {
 		void Begin(net::WireKind wire, double nowSeconds);
 		bool Fallback(double nowSeconds, const char *why);
 		void Reconsider(double nowSeconds);
+		// Starts the attempt afresh when this end did not poll for so long that the server has
+		// given up on it. Its old answers may still come, and would pass for an admission.
+		//
+		// @return Whether it did.
+		bool Redial(double nowSeconds);
 		void Landed();
 
 		void Settle(double nowSeconds);
 		bool SendIdentity(double nowSeconds);
 		bool FlushContinuedInputs(double nowSeconds);
+		bool SendInput(Input &input, double nowSeconds);
+		void DeliverUser(ecs::Store &store, std::span<const std::byte> bytes, double nowSeconds);
+		// Closes the connection because the server broke the protocol.
+		void Break(const char *why, double nowSeconds);
 
 		net::Transport *Transport_;
 
@@ -442,6 +492,7 @@ namespace engine::replication {
 		bool PoseAcknowledgements = false;
 		uint64_t ContinuedThrough = 0;
 		uint64_t ContinuedSentThrough = 0;
+		InputRepeats Repeats;
 
 		ConnectorSettings Settings;
 
@@ -457,12 +508,25 @@ namespace engine::replication {
 		// Which stack the attempt in flight is on, and how many have been made.
 		net::WireKind Attempting = net::WireKind::Quic;
 		unsigned Tried = 0;
-		double AttemptStartedAt = 0.0;
+
+		// How long this end has listened to the attempt without being let in, and
+		// when it last did.
+		//@{
+		double Listened = 0.0;
+		double ListenedAt = 0.0;
+		//@}
 
 		// Whether the server said, in as many words, that it does not serve the
 		// stack this attempt is on. Kept apart from a timeout because the two
 		// want different waits: a refusal is acted on now.
 		bool Turned = false;
+
+		// Whether the QUIC attempt ended with no answer at all, and whether the
+		// server then said that QUIC is what it serves.
+		bool QuicSilent = false;
+		bool QuicServed = false;
+
+		std::string Advice_;
 
 		double SpokeAt = 0.0;
 		bool Spoken = false;

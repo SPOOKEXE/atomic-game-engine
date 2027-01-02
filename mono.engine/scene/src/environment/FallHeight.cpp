@@ -5,6 +5,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -36,6 +37,7 @@ namespace engine::scene {
 	size_t RemoveFallen(ecs::Store &store) {
 		const FallHeight *limit = store.Resource<FallHeight>();
 		if (limit == nullptr || !(limit->Lowest > -std::numeric_limits<float>::infinity())) return 0;
+		const PlanetSet bodies = LocalPlanetsOf(store);
 		const float lowest =
 			world::LocalPositionOf(world::WorldOriginOf(store), world::WorldPoint{0.0, limit->Lowest, 0.0}).Y;
 
@@ -44,8 +46,11 @@ namespace engine::scene {
 		std::vector<ecs::Entity> fallen;
 		store.Query<const Transform>().With<Simulated>().Without<OutsideWorld, Suspended>().Each(
 			[&](ecs::Entity body, const Transform &placed) {
-				if (placed.Frame.Position.Y < lowest && (!replica || ecs::Store::IsPredicted(body)))
-					fallen.push_back(body);
+				const core::Vector3 &at = placed.Frame.Position;
+				const bool below = bodies.Any()
+									   ? bodies.AltitudeAt({at.X, at.Y, at.Z}) < double(limit->Lowest)
+									   : at.Y < lowest;
+				if (below && (!replica || ecs::Store::IsPredicted(body))) fallen.push_back(body);
 			}
 		);
 

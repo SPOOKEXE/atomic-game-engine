@@ -23,7 +23,7 @@ LIFETIME AND FAILURE
     still means pending, just as a successful submission does.
 
 WHEN IT STOPS APPLYING
-    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Pinned SDL commit: 4efb4a0d95e8187a77f2574d197e6843e483c5bf.
     Applied on both private-queue option states. Re-point texture cycling, command
     cleanup/acquisition/cancellation and the device wait/destruction boundary.
     The private queue patch is based on this correctness patch. Do not edit the

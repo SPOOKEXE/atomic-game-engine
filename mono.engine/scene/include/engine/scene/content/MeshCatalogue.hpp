@@ -31,6 +31,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <array>
 #include <cstddef>
@@ -114,6 +115,8 @@ namespace engine::scene {
 		uint16_t JointCount = 0;
 		// The skin's joints, one per palette slot, or empty when the file had none.
 		std::vector<MeshSourceJoint> Skeleton;
+		// The mesh's morph targets, in the mesh's order.
+		std::vector<MorphShape> Morphs;
 	};
 
 	// What a world knows about the meshes named on its parts.

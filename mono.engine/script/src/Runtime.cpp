@@ -1,5 +1,7 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -10,6 +12,9 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/AffordanceService.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/ComputeBridge.hpp>
@@ -21,6 +26,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -28,9 +34,8 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <limits>
-#include <sstream>
+#include <utility>
 
 #ifdef _MSC_VER
 #include <windows.h>
@@ -60,10 +65,19 @@ namespace engine::script {
 		  Compute(limits.Compute ? limits.Compute(IdentityValue, store.Identity()) : nullptr),
 		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
+		  VegetationEventCursor(vegetation::NextVegetationEvent(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
-		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
-		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
-		  TagChangeCursor(scene::FirstTagChange(store)) {}
+		  ContactReportCursor(NextContactReport(store)), InputCursor(FirstInputActionNews(store)),
+		  CharacterCursor(scene::CharacterChangeCursor(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
+		  SoundEventCursor(scene::FirstSoundEvent(store)),
+		  TerrainRegionCursor(scene::NextTerrainRegionChange(store)),
+		  TagChangeCursor(scene::FirstTagChange(store)), MaskChangeCursor(scene::FirstMaskChange(store)) {
+		ScriptProfile.SetEnabled(limits.ProfileSources);
+	}
+
+	Debugger Runtime::TakeDebugger() {
+		return std::exchange(Breakpoints, Debugger{});
+	}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
@@ -153,11 +167,11 @@ namespace engine::script {
 	ScriptProfiler::FindOrAdd(uint32_t parent, std::string_view source, std::string_view function, int line) {
 		const std::string_view namedSource = source.empty() ? "(native)" : source;
 		const std::string_view namedFunction = function.empty() ? "(anonymous)" : function;
-		for (size_t index = 0; index < Tree.size(); index++) {
+		uint32_t &first = parent == UINT32_MAX ? FirstRoot : Chains[parent].FirstChild;
+		for (uint32_t index = first; index != UINT32_MAX; index = Chains[index].NextSibling) {
 			const ScriptProfileNode &node = Tree[index];
-			if (node.Parent == parent && node.Line == line && node.Source == namedSource &&
-				node.Function == namedFunction) {
-				return static_cast<uint32_t>(index);
+			if (node.Line == line && node.Function == namedFunction && node.Source == namedSource) {
+				return index;
 			}
 		}
 
@@ -175,7 +189,11 @@ namespace engine::script {
 				.Bindings = {},
 			}
 		);
-		return static_cast<uint32_t>(Tree.size() - 1);
+		const uint32_t added = static_cast<uint32_t>(Tree.size() - 1);
+		const uint32_t sibling = std::exchange(first, added);
+		// Last, because growing the chains moves what `first` refers to.
+		Chains.push_back(Links{UINT32_MAX, sibling});
+		return added;
 	}
 
 	uint32_t ScriptProfiler::FindLeaf(uint32_t parent, std::span<const ScriptProfileFrame> stack) {
@@ -292,6 +310,8 @@ namespace engine::script {
 
 	void ScriptProfiler::Clear() {
 		Tree.clear();
+		Chains.clear();
+		FirstRoot = UINT32_MAX;
 		Dropped = 0;
 		for (ActiveExecution &execution : Active) {
 			execution.Leaf = UINT32_MAX;
@@ -376,16 +396,30 @@ namespace engine::script {
 		return join;
 	}
 
-	bool Runtime::RunFile(const std::string &path) {
-		std::ifstream file(path, std::ios::binary);
-		if (!file) {
-			Error = "could not open " + path;
-			return false;
+	void Runtime::CompileHeldPrograms() {
+		if (std::exchange(HeldProgramsCompiled, true)) return;
+		// Past this the byte code of the first would be dropped for the last.
+		constexpr size_t MAXIMUM_BYTES = 16u * 1024u * 1024u;
+		std::vector<std::string_view> programs;
+		size_t bytes = 0;
+		const auto add = [&](core::Name path, const std::string &text) {
+			if (text.empty() || LanguageOf(path.Text()) != Which() || bytes + text.size() > MAXIMUM_BYTES)
+				return;
+			bytes += text.size();
+			programs.push_back(text);
+		};
+		if (const auto *cache = Store.Resource<SourceCache>(); cache != nullptr) {
+			for (const SourceRow &row : cache->Entries())
+				add(row.Path, row.Text);
 		}
-
-		std::ostringstream contents;
-		contents << file.rdbuf();
-		return Run(contents.str(), path);
+		// What the authority sent, or `MirrorSourcePrograms` read from disk.
+		Store.Each<const Program>([&](ecs::Entity, const Program &program) {
+			add(program.Path, program.Text);
+		});
+		// A mirrored program is in the cache as well.
+		std::ranges::sort(programs);
+		programs.erase(std::ranges::unique(programs).begin(), programs.end());
+		CompileAhead(programs);
 	}
 
 	size_t Runtime::RunWorldScripts() {
@@ -399,6 +433,17 @@ namespace engine::script {
 		}
 
 		const std::vector<ecs::Entity> scripts = WantedScripts();
+		if (!scripts.empty()) {
+			// Before the first `require`, so each module is read from disk once
+			// and here, rather than once by the script that needs it and again
+			// by the mirror below.
+			{
+				ENGINE_PROFILE_CAT("read script sources", core::ProfileCategory::Script);
+				ENGINE_DELTA("script.sources.read");
+				MirrorSourcePrograms(Store, Mirrored);
+			}
+			CompileHeldPrograms();
+		}
 
 		size_t ran = 0;
 		std::string firstError;
@@ -425,6 +470,11 @@ namespace engine::script {
 					Error = "script '" + Store.GetFullName(instance) +
 							"' has a different language from this world's runtime";
 				} else {
+					ENGINE_PROFILE_DYNAMIC(
+						"run script",
+						std::string_view(ActiveSourceOf(Store, instance).Text()),
+						core::ProfileCategory::Script
+					);
 					ok = RunInstanceIsolated(*this, instance, fault);
 				}
 			} catch (const std::exception &failure) {
@@ -462,8 +512,26 @@ namespace engine::script {
 			}
 		}
 
+		// A host may publish this world before its first beat, as Studio's Play
+		// does, and a module sent without its source cannot be required.
+		// Only what the scripts above made or changed is left to do.
+		MirrorSourcePrograms(Store, Mirrored);
+
 		Error = firstError;
 		return ran;
+	}
+
+	void Runtime::RecordCost(const ScriptCost &cost) {
+		const auto known = std::ranges::find(ScriptCosts, cost.Instance, &ScriptCost::Instance);
+		if (known != ScriptCosts.end()) {
+			*known = cost;
+			return;
+		}
+		if (ScriptCosts.size() >= MAXIMUM_COSTS) {
+			std::erase_if(ScriptCosts, [this](const ScriptCost &old) { return !Store.Alive(old.Instance); });
+			if (ScriptCosts.size() >= MAXIMUM_COSTS) return;
+		}
+		ScriptCosts.push_back(cost);
 	}
 
 	bool Runtime::RememberStarted(ecs::Entity instance) {
@@ -499,11 +567,11 @@ namespace engine::script {
 
 	size_t Runtime::UpdateScripts() {
 		DeliverOriginMove();
-		// Everything the selection reads: membership, the Disabled tag and
-		// creation move the layout; a snapshot apply writes parents, classes,
-		// names and projections as values, which move their mutation versions.
-		// An escaped pointer to any of them could write without a version, so
-		// the walk then runs every time.
+		// Everything the selection reads. A mutation version moves with a value and
+		// with the rows that carry the component. Not the layout: a body that wakes
+		// moves that, and the walk climbs from every script there is. An escaped
+		// pointer to a parent, class, name or projection could write without a
+		// version, so the walk then runs every time.
 		const ecs::ComponentId watched[] = {
 			ecs::Components::Of<ecs::InstanceClass>(),
 			ecs::Components::Of<ecs::Hierarchy>(),
@@ -513,11 +581,25 @@ namespace engine::script {
 		bool escaped = false;
 		for (const ecs::ComponentId id : watched)
 			escaped = escaped || Store.ComponentMutationEscaped(id);
+		uint64_t scripts = 0;
+		for (const ecs::ComponentId id :
+			 {ecs::Components::Of<LuaSourceContainer>(),
+			  ecs::Components::Of<JavaScriptSourceContainer>(),
+			  ecs::Components::Of<CodeSourceContainerSelector>(),
+			  ecs::Components::Of<Disabled>(),
+			  // A replica tries a script again whose text came after it.
+			  ecs::Components::Of<Program>(),
+			  ecs::Components::Of<ecs::ClientLocal>(),
+			  ecs::Components::Of<gui::PlayerGuiSource>(),
+			  ecs::Components::Of<gui::PlayerGuiCopy>(),
+			  ecs::Components::Of<scene::PlayerCharacters>(),
+			  ecs::Components::Of<scene::ShardBirth>()})
+			scripts += Store.ComponentMutationVersion(id);
 		const auto *local = Store.Resource<scene::LocalPlayer>();
 		const auto *replica = Store.Resource<world::Replica>();
 		const DiscoveryKey key{
 			.Identity = Store.Identity(),
-			.Layout = Store.LayoutRevision(),
+			.Scripts = scripts,
 			.Classes = Store.ComponentMutationVersion(watched[0]),
 			.Parents = Store.ComponentMutationVersion(watched[1]),
 			.Names = Store.ComponentMutationVersion(watched[2]),
@@ -525,6 +607,7 @@ namespace engine::script {
 			.ClassRevision = ecs::Classes::Revision(),
 			.LocalPlayer = local != nullptr ? local->Instance : ecs::NULL_ENTITY,
 			.Joining = replica != nullptr && replica->Active && !replica->Joined,
+			.Sharded = Store.HasResource<scene::WorldShard>(),
 		};
 		if (!escaped && LastDiscovery == key) {
 			Error.clear();
@@ -532,7 +615,8 @@ namespace engine::script {
 		}
 		LastDiscovery = key;
 
-		const std::vector<ecs::Entity> wanted = WantedScripts();
+		ENGINE_DELTA("script.discovery.walk");
+		std::vector<ecs::Entity> wanted = WantedScripts();
 
 		// Both lists are sorted by id, so one merge finds every started script
 		// that is no longer wanted. A destroyed one is only forgotten: the VM
@@ -556,6 +640,10 @@ namespace engine::script {
 			StopScript(instance);
 		}
 
+		// One that is still arriving would read its own `script.Parent` as nil.
+		// Nothing the key compares moves when it is there, so look again.
+		if (std::erase_if(wanted, [this](ecs::Entity each) { return world::IsArriving(Store, each); }) > 0)
+			LastDiscovery.reset();
 		return RunNewScripts(wanted);
 	}
 
@@ -576,7 +664,9 @@ namespace engine::script {
 			if (!RememberStarted(instance)) {
 				continue;
 			}
+			CompileHeldPrograms();
 
+			const uint64_t before = StepsTaken();
 			bool ok = false;
 			unsigned long fault = 0;
 			try {
@@ -585,6 +675,11 @@ namespace engine::script {
 					Error = "script '" + Store.GetFullName(instance) +
 							"' has a different language from this world's runtime";
 				} else {
+					ENGINE_PROFILE_DYNAMIC(
+						"run script",
+						std::string_view(ActiveSourceOf(Store, instance).Text()),
+						core::ProfileCategory::Script
+					);
 					ok = RunInstanceIsolated(*this, instance, fault);
 				}
 			} catch (const std::exception &failure) {
@@ -595,8 +690,12 @@ namespace engine::script {
 			if (fault != 0) {
 				Error = "script caused Windows exception " + std::to_string(fault);
 			}
+			// Saturating for the reason `RunWorldScripts` gives.
+			const uint64_t after = StepsTaken();
+			const ScriptCost cost{instance, after >= before ? after - before : 0, ok};
 
 			if (ok) {
+				RecordCost(cost);
 				started++;
 				continue;
 			}
@@ -621,6 +720,7 @@ namespace engine::script {
 				continue;
 			}
 
+			RecordCost(cost);
 			Store.Set(instance, Disabled{});
 
 			// Logged per failure and reported once, for the reason
@@ -631,6 +731,10 @@ namespace engine::script {
 				firstError = Error;
 			}
 		}
+
+		// What the new scripts made is sent with its source, also on a tick with
+		// no beat after this.
+		if (started > 0) MirrorSourcePrograms(Store, Mirrored);
 
 		Error = firstError;
 		return started;

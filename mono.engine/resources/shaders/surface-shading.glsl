@@ -1,4 +1,6 @@
+#include "reveal.glsl"
 #include "udim.glsl"
+#include "fog.glsl"
 
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec4 inColour;
@@ -31,6 +33,9 @@ layout(set = 2, binding = 2) uniform sampler2D colourMap;
 // would double-light every floor near a doorway.
 #define PORTAL_BEAM_SAMPLER_BINDING 3
 #include "portal-shadow-beams.glsl"
+#include "engine-place.glsl"
+#include "engine-air.glsl"
+#include "directional-shadow.glsl"
 layout(set = 2, binding = 4) uniform sampler2D normalMap;
 layout(set = 2, binding = 5) uniform sampler2D roughnessMap;
 layout(set = 2, binding = 6) uniform sampler2D occlusionMap;
@@ -48,10 +53,17 @@ layout(set = 2, binding = 11) uniform sampler2D refractionImage;
 layout(set = 2, binding = 12) uniform sampler2D refractionGuardImage;
 
 #ifndef WEATHER_LAYER_BOUNDS
-layout(set = 2, binding = 13) uniform sampler2D reservedLayerOpaque;
-layout(set = 2, binding = 14) uniform sampler2D reservedLayerPrevious;
+// What clear things take of what is seen through them, in nepers. See eye-tint.frag.
+layout(set = 2, binding = 13) uniform sampler2D clearTakesImage;
+// The media in front of the nearest of them that has a colour, at half the size: the light they add
+// and what they let through.
+layout(set = 2, binding = 14) uniform sampler2D hazeBeforeImage;
 #endif
 #endif
+
+// Every sampler is taken, so the crowns come as a buffer.
+#define CROWN_ROWS_BINDING 16
+#include "crown-sky.glsl"
 
 struct WeatherShadowState {
 	vec4 Regions[4];
@@ -125,7 +137,11 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 MaterialExtra;
 	uvec4 RenderFeatures;
 	vec4 PackedPbrChannels;
-	// x: authored IOR. y: authored surface thickness in metres.
+	// x: authored IOR. y: authored surface thickness in metres. z: what the guard image is, 0 for
+	// nothing, 1 for a wider picture and 2 for what rays found at the glass. w: 1 without an
+	// image to bend. With one, what colours it: -1 `clearTakesImage`, -2 that
+	// with `hazeBeforeImage`, 0 this surface alone, and
+	// 0.25 that without the sheet a part without a picture wears.
 	vec4 Transmission;
 	WeatherShadowState CloudShadow;
 	// An authored shader's own values; see engine-surface.glsl.
@@ -146,13 +162,20 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// state of its own; z one map texel in UV, 0 without a map; w map depth
 	// units per metre.
 	vec4 RainState;
-	// This draw's `SurfaceWetness`: x porosity, y bead, z 1 when its state
-	// image is bound at 13, w the UDIM tiles it spans.
+	// This draw's `SurfaceWetness`: x porosity, y bead, z 0 unless its state image is
+	// bound at 13 and then 1 more than its `AgeTime`, w the UDIM tiles it spans.
 	vec4 Wetness;
 	// Where a mirror's picture sits in `surfaceMap`, in UV: xy the top-left
 	// corner, zw the size. The whole map unless the picture is one cell of a
 	// capture atlas page.
 	vec4 SurfaceRect;
+	// x: how far light bleeds. y: how much the grains flash. z: grains across one copy of
+	// the maps. w: whether the scatter map is bound in place of the refraction image.
+	vec4 Scatter;
+	// The fluid of its `SurfaceWetness`, fresh and aged: rgb what shows through a full film,
+	// a how smooth it is.
+	vec4 FreshFluid;
+	vec4 AgedFluid;
 } lighting;
 
 #define WEATHER_SHADOW_INLINE_STATE
@@ -216,8 +239,7 @@ vec3 Encode(vec3 lit) {
 }
 
 float FogFactor() {
-	float interval = max(lighting.Fog.y - lighting.Fog.x, 0.0001);
-	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
+	return FogShare(lighting.Fog.xy, distance(inWorldPosition, lighting.Eye.xyz));
 }
 
 #include "surface-effect.glsl"
@@ -257,7 +279,8 @@ layout(set = 3, binding = 1) uniform Lights {
 	// xyz: where it is, in world space. w: how far it reaches, in metres.
 	vec4 Position[MAX_LIGHTS];
 
-	// rgb: colour times brightness. w: unused, named so the size is stated.
+	// rgb: colour times brightness. w: 1 where the lamp has a shadow of its own, which only
+	// the deferred passes have.
 	vec4 Colour[MAX_LIGHTS];
 
 	// xyz: which way a spot points. w: the cosine of its half-angle, or -1 for a
@@ -272,12 +295,21 @@ layout(set = 3, binding = 1) uniform Lights {
 } lights;
 
 
-// What the local lights add at this fragment.
+#include "highlight.glsl"
+#include "light-scatter.glsl"
+#define scatterMap refractionImage
+#include "scatter-surface.glsl"
+#undef scatterMap
+
+// What the local lights add at this fragment, off its matte and its shiny layer. `base` is
+// what it reflects head on.
 //
 // **Added to the directional term rather than replacing it**, so a scene with no
 // lamps in it looks exactly as it did before v0.10 - which is the property that
 // makes this safe to turn on for every existing world.
-vec3 LocalLight(vec3 normal) {
+vec3 LocalLight(
+	vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness, float metalness, SurfaceScatter scatter
+) {
 	vec3 total = vec3(0.0);
 	int count = int(lights.Count.x);
 
@@ -295,7 +327,7 @@ vec3 LocalLight(vec3 normal) {
 
 		vec3 toLight = offset / max(distance, 1e-4);
 		float lambert = max(dot(normal, toLight), 0.0);
-		if (lambert <= 0.0) {
+		if (lambert <= 0.0 && scatter.Bleed <= 0.0) {
 			continue;
 		}
 
@@ -319,7 +351,14 @@ vec3 LocalLight(vec3 normal) {
 			falloff *= smoothstep(cosine, mix(cosine, 1.0, 0.1), aligned);
 		}
 
-		total += lights.Colour[index].rgb * (lambert * falloff);
+		LampLight lamp = LightFromLamp(
+			normal, view, toLight, distance, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo, base,
+			roughness, metalness, 0.0
+		);
+		total += lamp.Matte + lamp.Shine;
+		if (Scatters(scatter))
+			total += lights.Colour[index].rgb * falloff *
+				LampScatter(scatter, normal, view, toLight, albedo, metalness, roughness);
 	}
 
 	return total;
@@ -330,43 +369,33 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 	if (lighting.Flags.x < 0.5) {
 		return 1.0;
 	}
-
-	// Divide here so the lookup remains perspective-correct if the projection changes.
 	vec3 projected = inLightPosition.xyz / inLightPosition.w;
+	// Outside the map is lit: past its edge the light was never fitted to anything. With
+	// a far cascade live, `SunCascade` answers out there instead.
+	float lit = 1.0, texel = lighting.Flags.y;
+	if (!OutsideShadowMap(projected))
+		lit = SunTexelsBlended(shadowMap, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(toLight, projected, normal, texel),
+			SunFacing(toLight, normal), texel);
+	return SunCascade(lit, projected, inWorldPosition, normal);
+}
 
-	// SDL's viewport convention maps the top of the target to texture v = 0.
-	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-
-	// Scale the bias with the light angle to reduce acne without detached shadows.
-	float slope = 1.0 - max(dot(normal, toLight), 0.0);
-
-	// Outside the map is lit, not shadowed. The map covers what the scene
-	// reaches; a fragment past its edge is one the light was never fitted to,
-	// and shadowing it would put a hard black border around the world. With a
-	// far cascade live, `SunCascade` answers out there instead.
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) {
-		return SunCascade(1.0, projected, inWorldPosition, slope);
+// What the sun adds by scattering, for each light of white. `shadow` is what `ShadowFactor` says.
+vec3 SunScatter(
+	SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 albedo, float metalness, float roughness,
+	float shadow
+) {
+	float through = scatter.Bleed > 0.0 ? 1.0 : 0.0;
+	if (through > 0.0 && lighting.Flags.x > 0.5) {
+		// The map's depth in metres, from how both change over the pixel. Along the sun both do
+		// most where it only grazes, which is where this counts.
+		vec3 projected = inLightPosition.xyz / inLightPosition.w;
+		vec2 deeper = vec2(dFdx(projected.z), dFdy(projected.z));
+		vec2 metres = vec2(dot(dFdx(inWorldPosition), toLight), dot(dFdy(inWorldPosition), toLight));
+		through = ScatterThrough(
+			scatter.Bleed, SunBuried(shadowMap, projected, length(deeper) / max(length(metres), 1e-6), lighting.Flags.y)
+		);
 	}
-
-	float bias = 0.0015 + 0.0045 * slope;
-
-	// Four taps in a rotated square. Not sixteen: this is a soft edge rather
-	// than a filter, and the difference between four and one is most of what a
-	// viewer notices while the difference between four and sixteen is not.
-	float texel = lighting.Flags.y;
-	vec2 offsets[4] = vec2[4](
-		vec2(-0.5, -0.5) * texel,
-		vec2(0.5, -0.5) * texel,
-		vec2(-0.5, 0.5) * texel,
-		vec2(0.5, 0.5) * texel
-	);
-
-	float lit = 0.0;
-	for (int index = 0; index < 4; index++) {
-		float closest = texture(shadowMap, uv + offsets[index]).r;
-		lit += (projected.z - bias) <= closest ? 1.0 : 0.0;
-	}
-	return SunCascade(lit * 0.25, projected, inWorldPosition, slope);
+	return SunScatterSeen(scatter, normal, view, toLight, albedo, metalness, roughness, shadow, through);
 }
 
 mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
@@ -376,26 +405,9 @@ mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
 	vec2 uvY = dFdy(uv);
 	vec3 tangent = positionX * uvY.y - positionY * uvX.y;
 	vec3 bitangent = -positionX * uvY.x + positionY * uvX.x;
-	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-8));
+	// Both are metres times UV across one pixel, squared: far under a millionth close by. Only zero is kept out.
+	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-36));
 	return mat3(tangent * scale, bitangent * scale, normal);
-}
-
-float DistributionGGX(vec3 normal, vec3 halfway, float roughness) {
-	float alpha = roughness * roughness;
-	float alphaSquared = alpha * alpha;
-	float normalHalf = max(dot(normal, halfway), 0.0);
-	float denominator = normalHalf * normalHalf * (alphaSquared - 1.0) + 1.0;
-	return alphaSquared / max(3.14159265 * denominator * denominator, 1e-5);
-}
-
-float GeometrySchlickGGX(float cosine, float roughness) {
-	float radius = roughness + 1.0;
-	float factor = radius * radius * 0.125;
-	return cosine / max(cosine * (1.0 - factor) + factor, 1e-5);
-}
-
-vec3 FresnelSchlick(float cosine, vec3 base) {
-	return base + (1.0 - base) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
 }
 
 #ifndef AUTHORED_SURFACE
@@ -417,6 +429,7 @@ void shadeSurface() {
 	// without this a coordinate of 1.2 would land two cells further along and a
 	// GIF on a tiled surface would show several frames at once.
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	vec2 localUv = fract(inTexCoord);
 	vec2 cellUv = localUv * lighting.Flipbook.x + lighting.Flipbook.yz;
 	if ((features & FEATURE_DISPLACEMENT) != 0u && lighting.Surface.z > 0.5) {
@@ -435,10 +448,6 @@ void shadeSurface() {
 		toLight = -normalize(lighting.Direction.xyz);
 		lambert = max(dot(normal, toLight), 0.0);
 	}
-
-	// The outdoor term follows the final material normal. Computing it before
-	// the normal map made raised detail receive the sky light of the flat mesh.
-	float sky = max(normal.y, 0.0);
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);
 	float roughness = lighting.Material.y > 0.5 ? texture(roughnessMap, cellUv).r : 0.65;
@@ -489,17 +498,23 @@ void shadeSurface() {
 	vec3 halfway = normalize(viewDirection + toLight);
 	vec3 baseReflectance = mix(vec3(0.04), albedo, metalness) * clamp(lighting.MaterialExtra.z, 0.0, 1.0);
 	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
-	float distribution = DistributionGGX(normal, halfway, roughness);
-	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
-		GeometrySchlickGGX(lambert, roughness);
-	vec3 specular = distribution * geometry * fresnel /
-		max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
+	vec3 specular = fresnel * SunHighlight(normal, viewDirection, toLight, roughness, lighting.Direct.rgb);
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
-	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * occlusion;
-	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
-	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
-	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
+	// The outdoor term follows the final material normal. Computing it before
+	// the normal map made raised detail receive the sky light of the flat mesh.
+	vec3 throughAir = SunThroughAir(inWorldPosition);
+	vec3 around = LightAround(normal, inWorldPosition, lighting.OutdoorAmbient.rgb, lighting.Direct.rgb * throughAir);
+	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + around * CrownSky(inWorldPosition)) * occlusion;
+	vec3 arriving = WeatherShadowFactor(inWorldPosition) * throughAir;
+	vec3 direct = (diffuse * lambert * lighting.Direct.rgb + specular) * shadow * arriving;
+	SurfaceScatter scatter = MaterialScatter(cellUv);
+	vec3 lit = ambient + direct +
+		LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness, scatter) + emissive;
+	if (Scatters(scatter))
+		lit += SunScatter(scatter, normal, viewDirection, toLight, albedo, metalness, roughness, shadow) *
+			lighting.Direct.rgb * arriving;
+	lit = ThroughAir(mix(lit, lighting.FogColour.rgb, FogFactor()), inWorldPosition);
 	// The surface's own grade. A pane's image keeps the camera's effect below.
 	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
 
@@ -614,26 +629,58 @@ void shadeSurface() {
 		return;
 	}
 
-	// The thin term preserves the original zero-thickness glass appearance.
-	// Physical thickness measures the difference between refracted and straight
-	// travel through a slab. At IOR 1 the paths coincide exactly. Screen
-	// derivatives turn that world displacement into local pixel motion.
+	// Rays found all that is seen at this glass and through it. Right at its edge they may
+	// have missed what the rasteriser hit, and the pixels beside know.
+	if (lighting.Transmission.z > 1.5) {
+		ivec2 size = textureSize(refractionGuardImage, 0);
+		ivec2 at = ivec2(CapturePixel(gl_FragCoord.xy, lighting.Mirror.w));
+		vec4 traced = texelFetch(refractionGuardImage, clamp(at, ivec2(0), size - 1), 0);
+		if (traced.a <= 0.0) {
+			traced = vec4(0.0);
+			for (int index = 0; index < 9; ++index)
+				traced += texelFetch(refractionGuardImage, clamp(at + ivec2(index % 3, index / 3) - 1, ivec2(0), size - 1), 0);
+			traced.rgb /= max(traced.a, 1.0);
+		}
+		if (traced.a > 0.0) {
+			vec3 seen = mix(traced.rgb, lighting.FogColour.rgb, FogFactor());
+			seen = ContentGrade(seen, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
+			outColour = vec4(Encode(seen), 1.0);
+			return;
+		}
+	}
+
+	// With no image to bend, as in a mirror or a view that refuses refraction, the same
+	// share of what is behind comes through by blending.
+	if (lighting.Transmission.w > 0.5) {
+		outColour = vec4(Encode(lit), 1.0 - transmission);
+		return;
+	}
+
+	// Glass bends the picture by how its surface leans away from the eye where it is curved, and by
+	// what a normal map adds where it is flat: a pane sends light on the way it came. A thick one
+	// also moves the picture aside, by the difference between refracted and straight travel through
+	// it, none at an IOR of 1. Screen derivatives turn that from metres into pixels.
 	float ior = clamp(lighting.Transmission.x, 1.0, 3.0);
 	float thickness = max(lighting.Transmission.y, 0.0);
 	float refractionScale = (1.0 - 1.0 / ior) * 0.08;
 	vec2 sourceSize = vec2(textureSize(refractionImage, 0));
 	vec2 screenUv = CapturePixel(gl_FragCoord.xy, lighting.Mirror.w) / max(sourceSize, vec2(1.0));
-	vec2 offset = normal.xy * (refractionScale * transmission / max(abs(normal.z), 0.2));
+	vec3 incident = normalize(inWorldPosition - lighting.Eye.xyz);
+	vec3 horizontal = dFdx(inWorldPosition);
+	vec3 vertical = dFdy(inWorldPosition);
+	bool curved = dot(fwidth(inNormal), vec3(1.0)) > 1e-4;
+	vec3 lean = curved ? normal : normal - normalize(inNormal);
+	vec3 right = normalize(horizontal - incident * dot(horizontal, incident));
+	vec3 up = -normalize(vertical - incident * dot(vertical, incident));
+	vec2 offset = vec2(dot(lean, right), dot(lean, up)) *
+		(refractionScale * transmission / max(abs(dot(normal, incident)), 0.2));
 	if (thickness > 0.0) {
-		vec3 incident = normalize(inWorldPosition - lighting.Eye.xyz);
 		vec3 facing = dot(incident, normal) < 0.0 ? normal : -normal;
 		vec3 ray = refract(incident, facing, 1.0 / ior);
 		vec3 travel = thickness * (
 			ray / max(-dot(ray, facing), 0.05) -
 			incident / max(-dot(incident, facing), 0.05)
 		);
-		vec3 horizontal = dFdx(inWorldPosition);
-		vec3 vertical = dFdy(inWorldPosition);
 		vec2 pixels = vec2(
 			dot(travel, horizontal) / max(dot(horizontal, horizontal), 1e-6),
 			dot(travel, vertical) / max(dot(vertical, vertical), 1e-6)
@@ -645,7 +692,7 @@ void shadeSurface() {
 	if (all(greaterThanEqual(refractedUv, vec2(0.0))) &&
 		all(lessThanEqual(refractedUv, vec2(1.0)))) {
 		refracted = texture(refractionImage, refractedUv).rgb;
-	} else if (lighting.Transmission.z > 0.5) {
+	} else if (lighting.Transmission.z > 0.5 && lighting.Transmission.z < 1.5) {
 		vec2 guardSize = vec2(textureSize(refractionGuardImage, 0));
 		vec2 scale = sourceSize / max(guardSize, vec2(1.0));
 		vec2 guardUv = 0.5 * (vec2(1.0) - scale) + refractedUv * scale;
@@ -653,7 +700,24 @@ void shadeSurface() {
 	} else {
 		refracted = texture(refractionImage, clamp(refractedUv, vec2(0.0), vec2(1.0))).rgb;
 	}
-	vec3 transmitted = mix(lit, refracted, transmission);
+	// All clear things on this look colour what is behind them. Where they were not added up this
+	// one does alone, and once. Blending has one share for all colours, so the branch above does not.
+	// White comes over a triangle as a hair less, and white glass takes nothing.
+	vec3 leaves = lighting.Transmission.w > 0.1 ? inColour.rgb * inSurfaceColour : albedo;
+	leaves = min(leaves * 1.0001, vec3(1.0));
+#ifndef WEATHER_LAYER_BOUNDS
+	if (lighting.Transmission.w < -0.5)
+		leaves = exp(-max(texelFetch(clearTakesImage, ivec2(gl_FragCoord.xy), 0).rgb, vec3(0.0)));
+#endif
+	// What haze adds before the glass is in the picture behind it already, and has no colour of it.
+	vec3 before = lighting.FogColour.rgb * FogFactor();
+#ifndef WEATHER_LAYER_BOUNDS
+	if (lighting.Transmission.w < -1.5) {
+		vec4 haze = texture(hazeBeforeImage, (0.5 * gl_FragCoord.xy + 0.25) / vec2(textureSize(hazeBeforeImage, 0)));
+		before = haze.rgb + before * haze.a;
+	}
+#endif
+	vec3 transmitted = mix(lit, refracted * leaves + before * (vec3(1.0) - leaves), transmission);
 	// Transmission is optical coverage, not a second alpha blend over the same
 	// source. The material owns this pixel, and the factor already selected the
 	// lit and refracted energy above. A second blend would apply transmission

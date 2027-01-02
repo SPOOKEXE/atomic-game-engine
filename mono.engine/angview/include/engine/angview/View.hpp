@@ -104,6 +104,7 @@ namespace engine::angview {
 		ang::NodeStatus Status = ang::NodeStatus::Idle;
 		double Milliseconds = 0.0;
 		size_t Bytes = 0;
+		// Why it failed. Drawn under a Failed node.
 		std::string Note{};
 	};
 
@@ -220,6 +221,8 @@ namespace engine::angview {
 		// --- Run feedback ---------------------------------------------------------------------
 		// Status, time and bytes per node from the last run of `plan`.
 		void SetRunReport(const ang::Plan &plan, const ang::RunReport &report);
+		// One node's status, for a host that judges its nodes without running them.
+		void SetStatus(std::string_view node, NodeStatusView status);
 		// Draws the latest run as a strip along the bottom of the canvas. The
 		// strip takes its height from GraphArea(), so it never covers a node.
 		void SetTimeline(const ang::RunTimeline &timeline);

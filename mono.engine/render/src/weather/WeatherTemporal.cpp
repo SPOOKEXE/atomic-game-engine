@@ -71,18 +71,6 @@ namespace engine::render {
 		return true;
 	}
 
-	bool WeatherDepthCompatible(float firstDistance, float secondDistance) {
-		if (!std::isfinite(firstDistance) || !std::isfinite(secondDistance) || firstDistance < 0 ||
-			secondDistance < 0)
-			return false;
-		return std::abs(firstDistance - secondDistance) <= std::max(2.0f, firstDistance * .02f);
-	}
-
-	glm::vec4 WeatherCloudComposite(const glm::vec4 &scene, const glm::vec4 &cloud) {
-		const float transmittance = std::clamp(cloud.w, 0.0f, 1.0f);
-		return {glm::vec3(cloud) + glm::vec3(scene) * transmittance, 1.0f - (1.0f - scene.w) * transmittance};
-	}
-
 	bool EnsureWeatherTemporalHistory(
 		SDL_GPUDevice *device, WeatherTemporalHistory &history, uint32_t width, uint32_t height
 	) {

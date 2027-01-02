@@ -11,20 +11,16 @@
 #include <cstring>
 #include <system_error>
 
-namespace engine::net {
+#if defined(_WIN32)
+#include <iphlpapi.h>
+#include <winsock2.h>
+#else
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#endif
 
-	const char *Describe(AddressFamily family) {
-		switch (family) {
-		case AddressFamily::None:
-			return "none";
-		case AddressFamily::IPv4:
-			return "ipv4";
-		case AddressFamily::IPv6:
-			return "ipv6";
-		}
-		// No default label, so adding a family is a compiler warning here.
-		return "?";
-	}
+namespace engine::net {
 
 	namespace {
 		asio::ip::address ToAsioAddress(const Endpoint &endpoint) {
@@ -38,6 +34,71 @@ namespace engine::net {
 			std::memcpy(bytes.data(), endpoint.Address.data(), bytes.size());
 			return asio::ip::address_v6(bytes);
 		}
+
+		// The IANA special-purpose registry, less the blocks that are globally
+		// reachable anyway.
+		bool IsPublicIPv4(const uint32_t address) {
+			struct Block {
+				uint32_t Prefix;
+				uint32_t Bits;
+			};
+			constexpr std::array<Block, 15> RESERVED{{
+				{0x00000000u, 8},  // 0.0.0.0/8, which connects to this host.
+				{0x0A000000u, 8},  // 10.0.0.0/8
+				{0x64400000u, 10}, // 100.64.0.0/10, carrier NAT.
+				{0x7F000000u, 8},  // 127.0.0.0/8
+				{0xA9FE0000u, 16}, // 169.254.0.0/16, cloud metadata included.
+				{0xAC100000u, 12}, // 172.16.0.0/12
+				{0xC0000000u, 24}, // 192.0.0.0/24
+				{0xC0000200u, 24}, // 192.0.2.0/24
+				{0xC0586300u, 24}, // 192.88.99.0/24
+				{0xC0A80000u, 16}, // 192.168.0.0/16
+				{0xC6120000u, 15}, // 198.18.0.0/15
+				{0xC6336400u, 24}, // 198.51.100.0/24
+				{0xCB007100u, 24}, // 203.0.113.0/24
+				{0xE0000000u, 4},  // 224.0.0.0/4, multicast.
+				{0xF0000000u, 4},  // 240.0.0.0/4, broadcast included.
+			}};
+			for (const Block &block : RESERVED) {
+				if ((address ^ block.Prefix) >> (32u - block.Bits) == 0u) {
+					return false;
+				}
+			}
+			return true;
+		}
+	}
+
+	bool Endpoint::IsPublic() const {
+		const auto word = [this](const size_t offset) {
+			uint32_t value = 0;
+			for (size_t index = 0; index < 4; ++index) {
+				value = (value << 8u) | std::to_integer<uint32_t>(Address[offset + index]);
+			}
+			return value;
+		};
+
+		if (Family == AddressFamily::IPv4) {
+			return IsPublicIPv4(word(0));
+		}
+		if (Family != AddressFamily::IPv6) {
+			return false;
+		}
+
+		const uint32_t first = word(0);
+		const bool middleIsZero = word(4) == 0u;
+		// ::ffff:a.b.c.d and the NAT64 prefix 64:ff9b::a.b.c.d both end at the
+		// v4 address in their last four bytes.
+		if (middleIsZero &&
+			((first == 0u && word(8) == 0x0000FFFFu) || (first == 0x0064FF9Bu && word(8) == 0u))) {
+			return IsPublicIPv4(word(12));
+		}
+		if (first >> 16u == 0x2002u) {
+			// 6to4 carries its v4 address straight after the prefix.
+			return IsPublicIPv4((first << 16u) | (word(4) >> 16u));
+		}
+		// Global unicast is 2000::/3. 2001::/23 is protocol assignments, Teredo
+		// included, and 2001:db8::/32 is documentation.
+		return first >> 29u == 1u && first >> 9u != 0x20010000u >> 9u && first != 0x20010DB8u;
 	}
 
 	std::string Endpoint::Text() const {
@@ -137,31 +198,73 @@ namespace engine::net {
 		}
 		return std::nullopt;
 	}
-}
 
-namespace std {
-
-	size_t hash<engine::net::Endpoint>::operator()(const engine::net::Endpoint &endpoint) const noexcept {
-		// FNV-1a over the address bytes the family actually uses, then the port
-		// and the family. Mixing every byte matters here: a subnet's addresses
-		// differ only in their last one, and a hash that folded the first four
-		// together would put a whole LAN in one bucket.
-		constexpr size_t OFFSET = 1469598103934665603ull;
-		constexpr size_t PRIME = 1099511628211ull;
-
-		size_t hashed = OFFSET;
-		const auto fold = [&hashed](uint8_t byte) {
-			hashed ^= byte;
-			hashed *= PRIME;
+	std::vector<Endpoint> Endpoint::LocalAddresses() {
+		std::vector<Endpoint> found;
+		const auto keep = [&found](Endpoint candidate) {
+			if (candidate.Family == AddressFamily::None || candidate.Port != 0) return;
+			// Unspecified and multicast addresses are not dialled; nobody
+			// connects to `0.0.0.0` and a group address names many machines.
+			if (candidate.Address == std::array<std::byte, 16>{}) return;
+			if (candidate.Family == AddressFamily::IPv4 &&
+				static_cast<unsigned char>(candidate.Address[0]) >= 224u) {
+				return;
+			}
+			if (candidate.Family == AddressFamily::IPv6 &&
+				static_cast<unsigned char>(candidate.Address[0]) == 0xffu) {
+				return;
+			}
+			for (const Endpoint &held : found) {
+				if (held.Family == candidate.Family && held.Address == candidate.Address) return;
+			}
+			found.push_back(candidate);
 		};
 
-		const size_t width = endpoint.Family == engine::net::AddressFamily::IPv6 ? 16u : 4u;
-		for (size_t index = 0; index < width; ++index) {
-			fold(static_cast<uint8_t>(endpoint.Address[index]));
+#if defined(_WIN32)
+		ULONG size = 0;
+		GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, nullptr, &size);
+		if (size == 0) return found;
+		std::vector<std::byte> buffer(size);
+		IP_ADAPTER_ADDRESSES *adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
+		if (GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, adapters, &size) != ERROR_SUCCESS) return found;
+		for (const IP_ADAPTER_ADDRESSES *adapter = adapters; adapter != nullptr; adapter = adapter->Next) {
+			if (adapter->OperStatus != IfOperStatusUp) continue;
+			for (const IP_ADAPTER_UNICAST_ADDRESS *unicast = adapter->FirstUnicastAddress; unicast != nullptr;
+				 unicast = unicast->Next) {
+				const SOCKADDR *address = unicast->Address.lpSockaddr;
+				if (address == nullptr) continue;
+				if (address->sa_family == AF_INET) {
+					const auto *held = reinterpret_cast<const sockaddr_in *>(address);
+					std::array<uint8_t, 4> bytes{};
+					std::memcpy(bytes.data(), &held->sin_addr, bytes.size());
+					keep(FromIPv4(bytes, 0));
+				} else if (address->sa_family == AF_INET6) {
+					const auto *held = reinterpret_cast<const sockaddr_in6 *>(address);
+					std::array<uint8_t, 16> bytes{};
+					std::memcpy(bytes.data(), &held->sin6_addr, bytes.size());
+					keep(FromIPv6(bytes, 0));
+				}
+			}
 		}
-		fold(static_cast<uint8_t>(endpoint.Port & 0xFFu));
-		fold(static_cast<uint8_t>(endpoint.Port >> 8));
-		fold(static_cast<uint8_t>(endpoint.Family));
-		return hashed;
+#else
+		ifaddrs *interfaces = nullptr;
+		if (getifaddrs(&interfaces) != 0) return found;
+		for (const ifaddrs *one = interfaces; one != nullptr; one = one->ifa_next) {
+			if (one->ifa_addr == nullptr || !(one->ifa_flags & IFF_UP)) continue;
+			if (one->ifa_addr->sa_family == AF_INET) {
+				const auto *held = reinterpret_cast<const sockaddr_in *>(one->ifa_addr);
+				std::array<uint8_t, 4> bytes{};
+				std::memcpy(bytes.data(), &held->sin_addr, bytes.size());
+				keep(FromIPv4(bytes, 0));
+			} else if (one->ifa_addr->sa_family == AF_INET6) {
+				const auto *held = reinterpret_cast<const sockaddr_in6 *>(one->ifa_addr);
+				std::array<uint8_t, 16> bytes{};
+				std::memcpy(bytes.data(), &held->sin6_addr, bytes.size());
+				keep(FromIPv6(bytes, 0));
+			}
+		}
+		freeifaddrs(interfaces);
+#endif
+		return found;
 	}
 }

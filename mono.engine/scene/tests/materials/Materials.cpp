@@ -384,7 +384,10 @@ TEST_CASE("a material's own maps and factors win over its asset's", "[scene][mat
 		 .Normal = Name("asset.normal"),
 		 .RoughnessChannel = 1,
 		 .SpecularFactor = 0.25f,
-		 .Thickness = 2.0f}
+		 .Thickness = 2.0f,
+		 .Scatter = Name("asset.scatter"),
+		 .Scattering = 0.5f,
+		 .Sparkle = 0.25f}
 	));
 	const Entity part = Make(store, "Part", "Wall");
 	const Entity material = Dress(store, part, asset);
@@ -398,6 +401,12 @@ TEST_CASE("a material's own maps and factors win over its asset's", "[scene][mat
 	const float specular = 0.75f, tooMuch = 1.5f;
 	REQUIRE(store.SetProperty(material, Name("SpecularFactor"), &specular, sizeof(specular)));
 	CHECK_FALSE(store.SetProperty(material, Name("SpecularFactor"), &tooMuch, sizeof(tooMuch)));
+	const float sparkle = 0.75f, grains = 900.0f, tooMany = 9000.0f;
+	REQUIRE(store.SetProperty(material, Name("Sparkle"), &sparkle, sizeof(sparkle)));
+	CHECK_FALSE(store.SetProperty(material, Name("Sparkle"), &tooMuch, sizeof(tooMuch)));
+	CHECK_FALSE(store.SetProperty(material, Name("Scattering"), &tooMuch, sizeof(tooMuch)));
+	REQUIRE(store.SetProperty(material, Name("SparkleGrains"), &grains, sizeof(grains)));
+	CHECK_FALSE(store.SetProperty(material, Name("SparkleGrains"), &tooMany, sizeof(tooMany)));
 	bool named = false;
 	for (const auto &property : engine::ecs::Classes::Describe(MaterialClass()).Properties)
 		named =
@@ -414,6 +423,10 @@ TEST_CASE("a material's own maps and factors win over its asset's", "[scene][mat
 	CHECK(row.SpecularFactor == 0.75f);
 	CHECK(row.Thickness == 2.0f);
 	CHECK(row.IndexOfRefraction == 1.5f);
+	CHECK(row.ScatterMap == Name("asset.scatter"));
+	CHECK(row.Scattering == 0.5f);
+	CHECK(row.Sparkle == 0.75f);
+	CHECK(row.SparkleGrains == 900.0f);
 
 	// Back to the default is back to the asset's.
 	const Name none;
@@ -561,6 +574,10 @@ TEST_CASE("a material and its users survive a snapshot", "[scene][materials]") {
 	ref.HeightMap = Name("brick.height");
 	ref.HeightChannel = 3;
 	ref.IndexOfRefraction = 2.0f;
+	ref.ScatterMap = Name("brick.scatter");
+	ref.Scattering = 0.5f;
+	ref.Sparkle = 0.25f;
+	ref.SparkleGrains = 700.0f;
 	const Entity part = Make(store, "Part", "Wall");
 	REQUIRE(Bind(store, part, material));
 
@@ -575,6 +592,31 @@ TEST_CASE("a material and its users survive a snapshot", "[scene][materials]") {
 	CHECK(held.HeightMap == Name("brick.height"));
 	CHECK(held.HeightChannel == 3);
 	CHECK(held.IndexOfRefraction == 2.0f);
+	CHECK(held.ScatterMap == Name("brick.scatter"));
+	CHECK(held.Scattering == 0.5f);
+	CHECK(held.Sparkle == 0.25f);
+	CHECK(held.SparkleGrains == 700.0f);
+
+	// A row with maps from before a material scattered ends where those values begin.
+	{
+		const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<MaterialRef>());
+		MaterialRef plain = held;
+		plain.ScatterMap = {};
+		engine::core::ByteWriter row, tail;
+		type.Write(row, &plain, 1);
+		tail.WriteName(Name());
+		std::vector<std::byte> bytes(row.Bytes().begin(), row.Bytes().end());
+		bytes.resize(bytes.size() - tail.Bytes().size() - 3 * sizeof(float));
+		std::fill_n(bytes.begin(), 4, std::byte{0xFF});
+		engine::core::ByteReader input(bytes);
+		MaterialRef read = held;
+		type.Read(input, &read, 1);
+		CHECK_FALSE(input.Failed());
+		CHECK(input.Remaining() == 0);
+		CHECK(read.HeightMap == Name("brick.height"));
+		CHECK(read.Scattering == 0.0f);
+		CHECK(read.Sparkle == 0.0f);
+	}
 
 	// A row from before a material held maps opens with its asset's name.
 	engine::core::ByteWriter older;

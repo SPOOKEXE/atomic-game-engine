@@ -1,4 +1,3 @@
-#include "SelectedCases.hpp"
 #include "SuiteDiscovery.hpp"
 
 #include <engine/testing/Suite.hpp>
@@ -10,7 +9,6 @@
 #include <catch2/interfaces/catch_interfaces_testcase.hpp>
 #include <catch2/internal/catch_sharding.hpp>
 #include <catch2/internal/catch_test_case_registry_impl.hpp>
-#include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 #include <catch2/reporters/catch_reporter_streaming_base.hpp>
 
@@ -45,22 +43,6 @@ namespace {
 		}
 		return Catch::createShard(selected, config.shardCount(), config.shardIndex());
 	}
-
-	class SelectionListener : public Catch::EventListenerBase {
-	  public:
-		using Catch::EventListenerBase::EventListenerBase;
-		static std::string getDescription() {
-			return "Freeze exact selected cases for shared scenarios";
-		}
-		void testRunStarting(const Catch::TestRunInfo &) override {
-			std::vector<engine::testing::SelectedCase> selected;
-			for (const auto *test : SelectCases(*m_config)) {
-				const auto &info = test->getTestCaseInfo();
-				selected.push_back({info.lineInfo.file, info.name});
-			}
-			engine::testing::detail::FreezeSelectedCases(std::move(selected));
-		}
-	};
 
 	// The `mono` reporter: one tab-separated line per test case, then a totals
 	// line. Selected with `--reporter mono::out=PATH`, which is what
@@ -182,6 +164,19 @@ namespace {
 		}
 	};
 
+	// Lets renderers without a window draw at most 240 frames a second, here and in every
+	// program a test starts, so a suite does not take the device from the person at the
+	// machine. `FramePace.hpp` reads it. Set `ATOMIC_RENDER_FRAME_RATE=0` for a run that measures
+	// time. A build machine has nobody at it.
+	void PaceFrames() {
+		if (std::getenv("ATOMIC_RENDER_FRAME_RATE") != nullptr || std::getenv("CI") != nullptr) return;
+#ifdef _WIN32
+		(void)_putenv_s("ATOMIC_RENDER_FRAME_RATE", "240");
+#else
+		(void)setenv("ATOMIC_RENDER_FRAME_RATE", "240", 1);
+#endif
+	}
+
 	// A temporary directory of this process's own, for as long as it runs.
 	//
 	// Tests name their files under `temp_directory_path`, and two copies of one
@@ -218,7 +213,6 @@ namespace {
 	};
 }
 
-CATCH_REGISTER_LISTENER(SelectionListener)
 CATCH_REGISTER_REPORTER("mono", MonoReporter)
 
 int main(int argc, char **argv) {
@@ -259,6 +253,7 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	PaceFrames();
 	const PrivateTemporaryDirectory temporary;
 	return Catch::Session().run(argc, argv);
 }

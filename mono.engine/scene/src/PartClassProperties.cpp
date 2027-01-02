@@ -51,7 +51,7 @@ namespace engine::scene::part_detail {
 			if (!authored.Id.IsValid() && authored.Kind == AuthoredAffordanceKind::None && !authored.Enabled)
 				store.Remove<AuthoredAffordance>(instance);
 			else
-				store.Set(instance, authored);
+				ecs::WriteComponent(store, instance, authored);
 			return true;
 		};
 		return property;
@@ -75,12 +75,10 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Component *component = store.GetMutable<Component>(instance);
-			if (component == nullptr) {
-				return false;
-			}
-			(component->*Policy).*Mask = *static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
-			return true;
+			return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+				(component.*Policy).*Mask = *static_cast<const uint32_t *>(value) & ALL_RENDER_FEATURES;
+				return true;
+			});
 		};
 		return property;
 	}
@@ -108,7 +106,7 @@ namespace engine::scene::part_detail {
 			if (lod.Meshes[Level - 1].IsValid()) {
 				lod.Levels = std::max<uint8_t>(lod.Levels, static_cast<uint8_t>(Level + 1));
 			}
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -136,7 +134,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.Ratios[Level - 1] = std::clamp(*static_cast<const float *>(value), 0.0f, 1.0f);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -161,7 +159,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.TargetQuadArea = std::max(*static_cast<const float *>(value), 0.0f);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -186,7 +184,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.Billboard = *static_cast<const core::Name *>(value);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -213,7 +211,7 @@ namespace engine::scene::part_detail {
 			}
 			const float distance = *static_cast<const float *>(value);
 			settings.MinimumDistances[Level - 1] = std::isfinite(distance) ? std::max(distance, 0.0f) : 0.0f;
-			store.Set(instance, settings);
+			ecs::WriteComponent(store, instance, settings);
 			return true;
 		};
 		return property;
@@ -240,7 +238,7 @@ namespace engine::scene::part_detail {
 			lod.Levels = static_cast<uint8_t>(
 				std::clamp(*static_cast<const int32_t *>(value), 1, static_cast<int32_t>(LOD_LEVELS))
 			);
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -270,18 +268,17 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			auto *material = store.GetMutable<MaterialRef>(instance);
 			SurfaceAppearance values;
-			if (material == nullptr ||
-				!ParseMaterialParameters(*static_cast<const std::string *>(value), values))
-				return false;
-			std::copy(
-				std::begin(values.MaterialParameters),
-				std::end(values.MaterialParameters),
-				std::begin(material->Parameters)
-			);
-			material->ParameterMask = values.MaterialParameterMask;
-			return true;
+			if (!ParseMaterialParameters(*static_cast<const std::string *>(value), values)) return false;
+			return ecs::EditComponent<MaterialRef>(store, instance, [&](MaterialRef &material) {
+				std::copy(
+					std::begin(values.MaterialParameters),
+					std::end(values.MaterialParameters),
+					std::begin(material.Parameters)
+				);
+				material.ParameterMask = values.MaterialParameterMask;
+				return true;
+			});
 		};
 		return property;
 	}
@@ -303,9 +300,9 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			SurfaceAppearance *appearance = store.GetMutable<SurfaceAppearance>(instance);
-			return appearance != nullptr &&
-				   ParseMaterialParameters(*static_cast<const std::string *>(value), *appearance);
+			return ecs::EditComponent<SurfaceAppearance>(store, instance, [&](SurfaceAppearance &appearance) {
+				return ParseMaterialParameters(*static_cast<const std::string *>(value), appearance);
+			});
 		};
 		return property;
 	}
@@ -333,10 +330,10 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const int32_t channel = *static_cast<const int32_t *>(value);
 			if (channel < 0 || (channel > 3 && channel != 255)) return false;
-			Held *held = store.GetMutableImmediate<Held>(instance);
-			if (held == nullptr) return false;
-			held->*Channel = static_cast<uint8_t>(channel);
-			return true;
+			return ecs::EditComponent<Held>(store, instance, [&](Held &held) {
+				held.*Channel = static_cast<uint8_t>(channel);
+				return true;
+			});
 		};
 		return property;
 	}
@@ -361,10 +358,10 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float factor = *static_cast<const float *>(value);
 			if (!std::isfinite(factor) || factor < float(Minimum) || factor > float(Maximum)) return false;
-			Held *held = store.GetMutableImmediate<Held>(instance);
-			if (held == nullptr) return false;
-			held->*Factor = factor;
-			return true;
+			return ecs::EditComponent<Held>(store, instance, [&](Held &held) {
+				held.*Factor = factor;
+				return true;
+			});
 		};
 		return property;
 	}
@@ -396,7 +393,7 @@ namespace engine::scene::part_detail {
 				lod = *existing;
 			}
 			lod.Strategy = ordinal == 0 ? LodStrategy::Decimated : LodStrategy::Reduced;
-			store.Set(instance, lod);
+			ecs::WriteComponent(store, instance, lod);
 			return true;
 		};
 		return property;
@@ -451,9 +448,37 @@ namespace engine::scene::part_detail {
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
 			const float distance = *static_cast<const float *>(value);
 			if (std::isfinite(distance) && distance > 0.0f) {
-				store.Set(instance, LODHider{distance});
+				ecs::WriteComponent(store, instance, LODHider{distance});
 			} else if (store.Get<LODHider>(instance) != nullptr) {
 				store.Remove<LODHider>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
+	// `AutoLodImpostorDistance`: where the coarsest mesh hands over to an impostor.
+	// Zero removes the row, which leaves the distance to an ancestor's row or to
+	// be worked out; anything below zero is minus one, never.
+	PropertyDescriptor AutoLodImpostorDistanceProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("AutoLodImpostorDistance");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODImpostor>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const LODImpostor *impostor = store.Get<LODImpostor>(instance);
+			*static_cast<float *>(out) = impostor == nullptr ? 0.0f : impostor->Distance;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float distance = *static_cast<const float *>(value);
+			if (std::isfinite(distance) && distance != 0.0f) {
+				ecs::WriteComponent(store, instance, LODImpostor{distance < 0.0f ? -1.0f : distance});
+			} else if (store.Get<LODImpostor>(instance) != nullptr) {
+				store.Remove<LODImpostor>(instance);
 			}
 			return true;
 		};
@@ -482,7 +507,7 @@ namespace engine::scene::part_detail {
 			BreakLimits limits = held == nullptr ? BreakLimits{} : *held;
 			limits.*Member = wanted;
 			if (limits != BreakLimits{})
-				store.Set(instance, limits);
+				ecs::WriteComponent(store, instance, limits);
 			else if (held != nullptr)
 				store.Remove<BreakLimits>(instance);
 			return true;
@@ -516,7 +541,7 @@ namespace engine::scene::part_detail {
 			attachment.Stage = Stage;
 			attachment.Enabled = attachment.Node.IsValid();
 			effects.Count = std::max<uint8_t>(effects.Count, static_cast<uint8_t>(Slot + 1));
-			store.Set(instance, effects);
+			ecs::WriteComponent(store, instance, effects);
 			return true;
 		};
 		return property;
@@ -591,7 +616,7 @@ namespace engine::scene::part_detail {
 			}
 			surface.Width = static_cast<uint16_t>(std::min(size.X, 16384.0f));
 			surface.Height = static_cast<uint16_t>(std::min(size.Y, 16384.0f));
-			store.Set(instance, surface);
+			ecs::WriteComponent(store, instance, surface);
 			return true;
 		};
 		return property;
@@ -634,8 +659,12 @@ namespace engine::scene::part_detail {
 		{"Kinematic", "Moved by scripts or animation and pushes bodies without being pushed back."},
 		{"Color", "Colour multiplied over whatever the surface produces."},
 		{"Visible", "Whether the part is drawn at all; a hidden part still collides."},
-		{"RenderFeatureEnableMask", "Render feature bits this part requests over the world and camera."},
-		{"RenderFeatureDisableMask", "Render feature bits this part refuses; a refusal beats any request."},
+		{"RenderFeatureEnableMask",
+		 "Render feature bits this part requests over the world and camera. A part honours Emission, "
+		 "Displacement, and ComputeEffects and PostProcessing for its own effect nodes; no other bit."},
+		{"RenderFeatureDisableMask",
+		 "Render feature bits this part refuses over the world and camera, of those a part honours; a "
+		 "refusal beats a request of the same part."},
 		{"ComputeEffectNode", "Render graph node run as a compute effect on this part; empty for none."},
 		{"PostProcessEffectNode", "Render graph node run as a post-process effect on this part."},
 		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
@@ -647,7 +676,9 @@ namespace engine::scene::part_detail {
 		{"SurfaceName",
 		 "Surface the game named itself with PhysicsService:SetSurface; replaces Material, and is empty "
 		 "while Material holds the surface."},
-		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
+		{"CollisionGeometry",
+		 "Mesh the Hull, Mesh and Compound collision shapes use, placed and stretched as the part draws "
+		 "MeshId; as authored on a part that draws no mesh."},
 		{"CustomPhysicalProperties",
 		 "Use Density, Friction and Elasticity instead of the material's values."},
 		{"Density", "Kilograms per cubic metre, used with CustomPhysicalProperties."},
@@ -699,6 +730,9 @@ namespace engine::scene::part_detail {
 		{"Lod3Distance", "Camera distance in metres that forces level 3; all three at 0 use the defaults."},
 		{"LODHideDistance",
 		 "Past this camera distance in metres, this and its descendants are not drawn; 0 never hides."},
+		{"AutoLodImpostorDistance",
+		 "Camera distance in metres past which a flat image stands in for the coarsest mesh; 0 works it "
+		 "out, -1 never."},
 	};
 
 	constexpr ecs::PropertyDoc PART_PROPERTY_DOCS[] = {
@@ -805,8 +839,23 @@ namespace engine::scene::part_detail {
 		{"CFrame", "Position and rotation of the camera."},
 		{"Position", "Camera position in metres; writing it keeps the rotation."},
 		{"Orientation", "Camera rotation as Y-X-Z turns in degrees; writing it keeps the position."},
-		{"FieldOfView", "Vertical view angle, in degrees."},
+		{"FieldOfView", "Vertical view angle, in degrees. Perspective cameras only."},
+		{"Projection", "Whether far things shrink (Perspective), keep their size, or lean (Oblique)."},
+		{"OrthographicSize", "Height of the image in metres, for Orthographic and Oblique cameras."},
+		{"ObliqueAngle", "The way depth leans on an Oblique image, in degrees up from its right edge."},
+		{"ObliqueDepth", "How long a metre of depth is drawn on an Oblique image, in metres."},
+		{"ObliqueDistance", "How far ahead an Oblique image does not lean, in metres."},
+		{"ShowTags", "Tags this camera draws, separated by commas; empty draws everything."},
+		{"HideTags", "Tags this camera leaves out, separated by commas; they win over ShowTags."},
 		{"ViewportSize", "Pixel size of the image this camera is drawn into; zero until something draws it."},
+		{"GroundReady",
+		 "Whether all smooth ground in the last picture was there, as fine as the camera asks for."},
+		{"GroundChunks", "Chunks of smooth ground in the last picture."},
+		{"GroundFineWithin",
+		 "Metres round the camera within which the smooth ground in its last picture is as fine as it gets. "
+		 "Reaches 200 on a planet well before `GroundReady`."},
+		{"GroundChunksWaiting",
+		 "Chunks of smooth ground still on their way when the last picture was drawn."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
 		{"CameraSubjectAutomatic", "Whether the local player's character supplies CameraSubject."},
@@ -816,8 +865,12 @@ namespace engine::scene::part_detail {
 		{"MaxImageHeight", "Tallest image the renderer may allocate for this camera, in pixels."},
 		{"ImageWidth", "Fixed render width in pixels; 0 uses the host's width."},
 		{"ImageHeight", "Fixed render height in pixels; 0 uses the host's height."},
-		{"RenderFeatureEnableMask", "Render feature bits this view requests over the world's."},
-		{"RenderFeatureDisableMask", "Render feature bits this view refuses; a refusal beats any request."},
+		{"RenderFeatureEnableMask",
+		 "Render feature bits this view requests over a refusal of the world. A SurfaceCamera's are not "
+		 "used: a mirror is drawn as the view that looks into it."},
+		{"RenderFeatureDisableMask",
+		 "Render feature bits this view is drawn without; a refusal beats a request of the same camera. "
+		 "MotionVectors, RayTracing, OcclusionCulling and TwoSided are not used."},
 		{"SurfaceSize", "Size in pixels of the texture this camera renders into; X or Y below 1 stops it."},
 	};
 
@@ -874,6 +927,17 @@ namespace engine::scene::part_detail {
 		 "How much light bends passing through the surface, 1 to 3; 1.5, the default, uses the asset's."},
 		{"Thickness",
 		 "Thickness of the volume light passes through, 0 to 1000; 0, the default, uses the asset's."},
+		{"Scattering",
+		 "How far light bleeds past the edge of shade and shines through thin parts, 0 to 1; 0, the default, "
+		 "uses the asset's."},
+		{"Sparkle",
+		 "How many grains of the surface flash in the light and how brightly, 0 to 1; 0, the default, uses "
+		 "the asset's."},
+		{"SparkleGrains",
+		 "Grains that lie across one copy of the maps, 1 to 8192; 512, the default, uses the asset's."},
+		{"ScatterMap",
+		 "Texture multiplied into Sparkle by its red and into Scattering by its green; empty uses the "
+		 "asset's, then 1."},
 	};
 
 	constexpr ecs::PropertyDoc LIGHT_PROPERTY_DOCS[] = {
@@ -896,6 +960,9 @@ namespace engine::scene::part_detail {
 		{"Jump", "Whether a jump is requested for the next step."},
 		{"SimulationTier", "Detail level the character is simulated at: Full, Reduced, Coarse or Dormant."},
 		{"WalkSpeed", "Walking speed in metres per second."},
+		{"SwimSpeed", "Swimming speed in metres per second; 0 swims at half of WalkSpeed."},
+		{"CanSwim",
+		 "Whether the character swims where water reaches its chest; false walks on the ground under it."},
 		{"JumpPower", "Upward speed at take-off in metres per second."},
 		{"HipHeight",
 		 "How high the body is held, in metres: above standing on its legs for R6, from the ground to the "
@@ -908,7 +975,7 @@ namespace engine::scene::part_detail {
 		{"MaxSlopeAngle", "Steepest ground stood on, in degrees from level."},
 		{"GroundSnapDistance", "How far below the feet ground is still stood on, in metres."},
 		{"GroundNormal",
-		 "Normal of the ground stood on at the last step, read-only; straight up in the air."},
+		 "Normal of the ground stood on or slid down at the last step, read-only; straight up in the air."},
 		{"ExternalVelocity", "Knockback in metres per second, decaying each step, read-only."},
 		{"Health", "Life left, 0 to MaxHealth; 0 is dead."},
 		{"MaxHealth", "Most life the humanoid can have; lowering it lowers Health too."},
@@ -1047,6 +1114,10 @@ namespace engine::scene::part_detail {
 		// The plain fields. `Color` is a rename rather than a conversion -
 		// `Visual::Tint` is what a script calls `Color`. What a part *feels*
 		// like, `Surface::Material`, is `Material` and `SurfaceName` below.
+		//
+		// A script that restates the look of a thousand parts writes most of
+		// them as they were. Every reader of `Visual` compares values, so such
+		// a write is none.
 		ecs::Classes::Property<&Visual::Tint>(basePart, "Color");
 		ecs::Classes::Property<&Visual::Visible>(basePart, "Visible");
 		ecs::Classes::Computed(
@@ -1286,6 +1357,7 @@ namespace engine::scene::part_detail {
 				 LodDistanceProperty<2>("Lod2Distance"),
 				 LodDistanceProperty<3>("Lod3Distance"),
 				 LodHideDistanceProperty(),
+				 AutoLodImpostorDistanceProperty(),
 			 }) {
 			property.PropertiesTag = core::Name("LOD");
 			for (const ecs::ClassId owner : {folderClass, classes.modelClass, basePart}) {
@@ -1341,8 +1413,22 @@ namespace engine::scene::part_detail {
 		}
 		ecs::Classes::Computed(cameraClass, CameraSubjectProperty());
 		ecs::Classes::Computed(cameraClass, CameraTypeProperty());
+		ecs::Classes::Computed(cameraClass, CameraProjectionProperty());
+		// A height of zero, or an infinite one, sees nothing at all.
+		ecs::Classes::ClampedProperty<&Camera::OrthographicSize, 0.001f, 1.0e6f>(
+			cameraClass, "OrthographicSize"
+		);
+		ecs::Classes::Computed(cameraClass, ObliqueAngleProperty());
+		ecs::Classes::ClampedProperty<&Camera::ObliqueDepth, 0.0f, 4.0f>(cameraClass, "ObliqueDepth");
+		ecs::Classes::Property<&Camera::ObliqueDistance>(cameraClass, "ObliqueDistance");
+		ecs::Classes::Computed(cameraClass, ShowTagsProperty());
+		ecs::Classes::Computed(cameraClass, HideTagsProperty());
 		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
 		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
+		ecs::Classes::Computed(cameraClass, GroundReadyProperty());
+		ecs::Classes::Computed(cameraClass, GroundFineWithinProperty());
+		ecs::Classes::Computed(cameraClass, GroundChunksProperty());
+		ecs::Classes::Computed(cameraClass, GroundChunksWaitingProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");
 		ecs::Classes::Property<&Camera::FarPlane>(cameraClass, "FarPlaneZ");
 		ecs::Classes::Property<&Camera::MaxImageWidth>(cameraClass, "MaxImageWidth");
@@ -1450,6 +1536,14 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(
 			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Thickness, 0, 1000>("Thickness")
 		);
+		ecs::Classes::Property<&MaterialRef::ScatterMap>(materialClass, "ScatterMap");
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Scattering>("Scattering")
+		);
+		ecs::Classes::Computed(materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Sparkle>("Sparkle"));
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::SparkleGrains, 1, 8192>("SparkleGrains")
+		);
 
 		// The light's shared properties. Type-specific controls are declared on
 		// the two classes that consume them, so a point light never offers an
@@ -1483,6 +1577,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(humanoidClass, JumpProperty());
 		ecs::Classes::Computed(humanoidClass, SimulationTierProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
+		ecs::Classes::ClampedProperty<&Humanoid::SwimSpeed, 0.0f, 1000.0f>(humanoidClass, "SwimSpeed");
+		ecs::Classes::Property<&Humanoid::CanSwim>(humanoidClass, "CanSwim");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
 		ecs::Classes::Computed(humanoidClass, HipHeightProperty());
 		ecs::Classes::Computed(humanoidClass, PlatformStandProperty());

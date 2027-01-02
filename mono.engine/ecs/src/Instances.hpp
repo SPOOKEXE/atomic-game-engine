@@ -180,22 +180,6 @@ namespace engine::ecs {
 	// @return The instance, or NULL_ENTITY when none matches.
 	Entity FindFirstChildWhichIsA(const StoreState &state, Entity instance, ClassId id, bool recursive);
 
-	// The nearest ancestor with a name.
-	//
-	// @param state    The world to walk.
-	// @param instance The instance to search above. Not itself considered.
-	// @param name     The name to find. An empty name matches nothing.
-	// @return The ancestor, or NULL_ENTITY when none matches.
-	Entity FindFirstAncestor(const StoreState &state, Entity instance, std::string_view name);
-
-	// The nearest ancestor created as exactly a class.
-	//
-	// @param state    The world to walk.
-	// @param instance The instance to search above. Not itself considered.
-	// @param id       The class to match.
-	// @return The ancestor, or NULL_ENTITY when none matches.
-	Entity FindFirstAncestorOfClass(const StoreState &state, Entity instance, ClassId id);
-
 	// The nearest ancestor of a class or one derived from it.
 	//
 	// @param state    The world to walk.

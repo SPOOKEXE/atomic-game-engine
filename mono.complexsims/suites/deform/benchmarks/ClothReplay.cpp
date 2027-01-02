@@ -7,7 +7,7 @@
 // the same system, so scratch memory is warm and the answer is the same each
 // time. Two builds whose hashes agree solved every step to the same bit.
 //
-// Runs only with `MONO_CLOTH_REPLAY`; `just cloth-replay-bench` is the entry
+// Runs only with `MONO_CLOTH_REPLAY`; `just bench suite.engine.deform.bench.cloth-replay` is the entry
 // point. Output goes to stdout only. Options, all environment variables:
 // - `MONO_CLOTH_REPLAY`: the directory of captured steps.
 // - `MONO_CLOTH_REPLAY_ONLY`: take only files whose name holds this.

@@ -188,7 +188,7 @@ namespace engine::audio {
 		EmitterPlacement Placement{};
 	};
 
-	// Where the listener is and which way it faces. One per graph.
+	// Where the listener is and which way is right of it. One per graph.
 	//
 	// Named a *pose* rather than a `Listener` so the graph's accessor can be
 	// called `Listener()` without an elaborated type specifier at every use -
@@ -201,18 +201,12 @@ namespace engine::audio {
 		float Y = 0.0f; // Its world-space Y.
 		float Z = 0.0f; // Its world-space Z.
 
-		// The direction it faces and the direction to its right, as unit
-		// vectors. Panning needs the right vector; attenuation needs neither.
+		// The direction to the listener's right, as a unit vector. Panning reads
+		// it; attenuation needs no direction.
 		//
-		// Two vectors rather than a quaternion or a matrix, because these are
-		// the two the arithmetic uses and deriving them per block from a
-		// rotation would be work on the device thread.
-		float ForwardX = 0.0f;
-		float ForwardY = 0.0f;	// The facing vector's Y.
-		float ForwardZ = -1.0f; // The facing vector's Z. Negative Z is forward.
-
-		// The direction to the listener's right, as a unit vector. This is the
-		// one panning reads.
+		// A vector rather than a quaternion or a matrix, because this is what
+		// the arithmetic uses and deriving it per block from a rotation would be
+		// work on the device thread.
 		float RightX = 1.0f;
 		float RightY = 0.0f; // The right vector's Y.
 		float RightZ = 0.0f; // The right vector's Z.

@@ -1,8 +1,10 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/world/WallClock.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -47,6 +49,45 @@ namespace engine::world {
 		ecs::Components::Register<WallClock>("world.WallClock", WriteWallClocks, ReadWallClocks);
 		ecs::Components::Register<ServerClock>("world.ServerClock");
 		ecs::Components::Register<AuthorityTick>("world.AuthorityTick");
+	}
+
+	double SecondsSinceTick(const ecs::Store &store, uint64_t tick, double step, bool ownTick) {
+		const auto since = [&](uint64_t now) {
+			return (static_cast<double>(now) - static_cast<double>(tick)) * step;
+		};
+		if (ownTick) return std::max(0.0, since(store.Time().Tick));
+		const auto *authority = store.Resource<AuthorityTick>();
+		if (authority == nullptr) return 0.0;
+		return std::max(0.0, since(authority->Tick) + (store.Time().Elapsed - authority->LocalElapsed));
+	}
+
+	double DrawnClock(double kept, double heard, double passed) {
+		constexpr double DRAWN_A_SECOND = 3.0, FASTEST = 0.1;
+		const double off = heard - kept;
+		// Time that ran back is a restored world, which follows nothing yet.
+		if (std::fabs(off) > CLOCK_JUMP_SECONDS || passed < 0.0) return heard;
+		const double step = std::min(passed, CLOCK_STEP_SECONDS);
+		const double most = FASTEST * (1.0 + std::fabs(off)) * step;
+		return kept + std::clamp(off * DRAWN_A_SECOND * step, -most, most);
+	}
+
+	void HearAuthorityTick(ecs::Store &store, uint64_t tick) {
+		AuthorityTick heard{.Tick = tick, .LocalElapsed = store.Time().Elapsed};
+		const auto *last = store.Resource<AuthorityTick>();
+		// A joining world comes in pieces that all name the tick it was taken at, and the
+		// clock is in the last. That tick was when the first piece came, not now.
+		if (last != nullptr && last->UnixOffset == 0.0 && tick <= last->Tick) {
+			heard.Tick = last->Tick;
+			heard.LocalElapsed = last->LocalElapsed;
+		}
+		if (const auto *clock = store.Resource<ServerClock>(); clock != nullptr && clock->TickDelta > 0.0) {
+			heard.UnixOffset = clock->UnixAtTickZero + static_cast<double>(heard.Tick) * clock->TickDelta -
+							   heard.LocalElapsed;
+			if (last != nullptr && last->UnixOffset != 0.0)
+				heard.UnixOffset =
+					DrawnClock(last->UnixOffset, heard.UnixOffset, heard.LocalElapsed - last->LocalElapsed);
+		}
+		store.SetResource(heard);
 	}
 
 	double SampleUnixSeconds() {

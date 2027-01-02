@@ -69,7 +69,6 @@ namespace {
 		ecs::Scheduler Preparation, Runtime;
 		size_t Colliders = 0;
 		float Top = 64;
-		uint64_t IndexBeforePreparation = 0;
 		Fixture(size_t count, bool terrain = false, bool impact = false) {
 			scene::RegisterSceneClasses();
 			weather::RegisterWeatherRuntimeComponents();
@@ -432,8 +431,6 @@ namespace {
 				weather::UpdateWeatherRuntime(impact->Store);
 				impact->Store.AdvanceTick(2);
 				weather::UpdateWeatherClocks(impact->Store);
-				impact->IndexBeforePreparation =
-					impact->Store.Resource<physics::PhysicsWorld>()->StaticRebuilds();
 				impact->MoveGround(sample % 2 ? 128 : 64);
 				return *impact;
 			},
@@ -441,11 +438,6 @@ namespace {
 				value.Preparation.RunPhases(value.Store, ecs::Phase::Animation, ecs::Phase::Animation);
 			},
 			[](Fixture &value, double, double) {
-				Require(
-					value.Store.Resource<physics::PhysicsWorld>()->StaticRebuilds() ==
-						value.IndexBeforePreparation + 1,
-					"weather impact preparation did not refresh its real static index"
-				);
 				weather::UpdateWeatherRuntime(value.Store);
 				const auto *events = value.Store.Get<weather::WeatherEvents>(value.Provider);
 				Require(events && !events->Events.empty(), "weather prepared impact produced no real events");

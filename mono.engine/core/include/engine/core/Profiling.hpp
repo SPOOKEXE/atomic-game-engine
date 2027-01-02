@@ -214,6 +214,3 @@
 //
 // @param name Stable name used by the active profiling consumers.
 #define ENGINE_PROFILE(name) ENGINE_PROFILE_CAT(name, ::engine::core::ProfileCategory::Engine)
-
-// Reports whether anything is collecting - Tracy attached or FrameGraph enabled.
-#define ENGINE_PROFILE_COLLECTING() (ENGINE_PROFILE_ATTACHED() || ::engine::core::FrameGraph::IsEnabled())

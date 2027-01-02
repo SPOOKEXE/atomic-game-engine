@@ -30,7 +30,7 @@ namespace complexsims {
 
 scenarios: catch fling trampoline ladder slingshot tear free swing
 
-`ladder` alone prints the weight ladder's table (cloth-pieces.md PS2) under
+`ladder` alone prints the weight ladder's table under
 both solvers at 60 and 30 ticks; with --ball-mass it runs that one rung.
 It takes the carried coupling unless --coupling says otherwise.
 
@@ -149,7 +149,7 @@ It takes the carried coupling unless --coupling says otherwise.
 		}
 
 		// The engine's free sheet probe at the run's solver and coupling, so
-		// `free` also prints the row cloth-remake.md quotes.
+		// `free` also prints the row the engine's probe prints.
 		void PrintProbe(const Options &o) {
 			const int substeps = o.Substeps.value_or(8), iterations = o.Iterations.value_or(1);
 			const FreeSheet f = FreeSheetProbe(o.Solver, substeps, iterations, o.Coupling);
@@ -429,8 +429,7 @@ It takes the carried coupling unless --coupling says otherwise.
 		}
 
 		// The stage table, the fling matrix, the VBD substep sweep and the free
-		// sheet probe, each lab reading beside the engine's from
-		// docs/system-plans/cloth-remake.md (S12 diagnosis, U16 to U20).
+		// sheet probe, each lab reading beside the engine's at the copied commit.
 		void PrintTables() {
 			using deform::SolverKind;
 			PrintSlingshotTable();

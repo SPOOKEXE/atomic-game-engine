@@ -22,6 +22,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -389,6 +390,40 @@ TEST_CASE("the built-in checker is a tiling two-colour sheet with its mip chain"
 		CHECK(static_cast<int>(smallest[1]) == (0x8A + 0x96) / 2);
 		CHECK(static_cast<int>(smallest[2]) == (0xB0 + 0x9B) / 2);
 		CHECK(static_cast<int>(smallest[3]) == 0xFF);
+	}
+}
+
+TEST_CASE("the built-in splash comes apart from one picture to the next", "[assets][builtin]") {
+	const engine::assets::TextureData sheet = MakeBuiltin(engine::assets::BuiltinTexture::Spray);
+	REQUIRE(sheet.IsValid());
+	REQUIRE(sheet.LevelCount() == engine::assets::MipLevelCount(sheet.Width, sheet.Height));
+	constexpr uint32_t ACROSS = 4;
+	const uint32_t side = sheet.Width / ACROSS;
+	REQUIRE(sheet.Height == sheet.Width);
+	REQUIRE(side * ACROSS == sheet.Width);
+	double before = 1.0;
+	for (uint32_t frame = 0; frame < ACROSS * ACROSS; frame++) {
+		double cover = 0.0;
+		uint32_t atEdge = 0, solid = 0;
+		for (uint32_t y = 0; y < side; y++)
+			for (uint32_t x = 0; x < side; x++) {
+				const uint32_t left = frame % ACROSS * side + x, top = frame / ACROSS * side + y;
+				const auto alpha = static_cast<uint32_t>(
+					sheet.Pixels[(static_cast<size_t>(top) * sheet.Width + left) * 4 + 3]
+				);
+				cover += alpha / 255.0;
+				solid += alpha > 250 ? 1 : 0;
+				if (x == 0 || y == 0 || x == side - 1 || y == side - 1) atEdge = std::max(atEdge, alpha);
+			}
+		cover /= static_cast<double>(side) * side;
+		INFO("picture " << frame << " covers " << cover << " of its square");
+		// Or a particle would show a straight side, or a line of its neighbour.
+		CHECK(atEdge == 0);
+		CHECK(cover < before);
+		CHECK(cover > 0.01);
+		// Solid water with holes in it, where a soft disc would be the same all over.
+		if (frame == 0) CHECK((cover > 0.2 && cover < 0.6 && solid > side * side / 12));
+		before = cover;
 	}
 }
 

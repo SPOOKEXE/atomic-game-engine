@@ -81,6 +81,12 @@ namespace engine::render {
 	// @since v0.10
 	bool CaptureSceneTexture(Renderer &renderer, size_t slot, const core::Name &name);
 
+	// The bit that stands for a published picture where several are told of together. Two
+	// may share one, and then a change to either counts for both.
+	inline uint64_t CameraPictureMark(core::Name name) {
+		return uint64_t(1) << (name.Id() % 64);
+	}
+
 	// Publishes what a scene slot currently holds as an ordinary sRGB colour
 	// texture, so a material, a decal and an interface image all read it as they
 	// would an uploaded picture.
@@ -117,6 +123,15 @@ namespace engine::render {
 	// @return The drawn fraction, or the whole texture when that slot has
 	//         never been drawn into.
 	SceneExtent SceneTextureExtent(const Renderer &renderer, size_t slot = 0);
+
+	// Gives back every image a scene slot holds: its target, the pictures kept of
+	// it and the images its graph drew. For a view that is out of sight. The next
+	// one drawn into the slot starts as the first did, so the caller has to ask
+	// for all of it.
+	//
+	// @return `false` while a picture of it is still on its way, to be asked again.
+	// @since v0.28
+	bool ReleaseSceneImages(Renderer &renderer, size_t slot);
 
 	// The drawn fraction of `ResourceTexture`, including half-resolution
 	// resources such as ambient occlusion.

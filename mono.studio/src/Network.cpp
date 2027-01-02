@@ -24,16 +24,18 @@
 
 #include "AssetProfiler.hpp"
 #include "EditorState.hpp"
+#include "NetworkTotals.hpp"
 #include "ProfilerFlame.hpp"
 
-#include <engine/assets/Animation.hpp>
-#include <engine/assets/Builtin.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
@@ -51,21 +53,26 @@
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/replication/LinkHistory.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/materials/Materials.hpp>
-#include <engine/script/MeshSource.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
 #include <client/ContentDemand.hpp>
 #include <client/DebugPanel.hpp>
+#include <client/LiveImageGraphs.hpp>
+#include <client/NetworkPanel.hpp>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <imgui.h>
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
@@ -191,11 +198,57 @@ namespace studio {
 					ImGui::SetTooltip("%s\n%.3f ms measured", span.Name.c_str(), span.Milliseconds);
 			}
 			ImGui::Dummy(ImVec2(width, static_cast<float>(rowCount) * HEIGHT));
-			for (const DiagnosticSpan &span : spans)
-				if (span.Reported)
-					ImGui::TextDisabled(
-						"reported worker: %s, %.3f ms measured", span.Name.c_str(), span.Milliseconds
+			// Workers ran beside these bars, so their time has no place among them.
+			const auto workers = std::ranges::count(spans, true, &DiagnosticSpan::Reported);
+			if (workers > 0) ImGui::TextDisabled("%d worker rows are in Stages", static_cast<int>(workers));
+		}
+
+		// One stage a row, with what it costs each time apart from what it cost so far.
+		void DrawStages(const StageTotals &totals) {
+			ImGui::TextDisabled(
+				"%llu frames, %.1f s. \"each run\" is the mean of one run: replication runs once a tick.",
+				static_cast<unsigned long long>(totals.Frames()),
+				totals.Seconds()
+			);
+			if (!ImGui::BeginTable(
+					"network stages", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit
+				))
+				return;
+			ImGui::TableSetupColumn("stage", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("each run ms");
+			ImGui::TableSetupColumn("this frame ms");
+			ImGui::TableSetupColumn("self ms");
+			ImGui::TableSetupColumn("runs");
+			ImGui::TableSetupColumn("total ms");
+			ImGui::TableHeadersRow();
+			for (const StageRow *row : totals.Rows()) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				const float indent = 12.0f * static_cast<float>(row->Depth);
+				if (indent > 0.0f) ImGui::Indent(indent);
+				ImGui::TextUnformatted(row->Name.c_str());
+				if (indent > 0.0f) ImGui::Unindent(indent);
+				if (row->Reported) {
+					ImGui::SameLine();
+					ImGui::TextDisabled("worker");
+					ImGui::SetItemTooltip(
+						"Thread time inside the stage above. Workers run side by side, so these can add up "
+						"to more than it."
 					);
+				}
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", row->MillisecondsPerRun());
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", row->FrameMilliseconds);
+				ImGui::SetItemTooltip("%.3f ms of it idle", row->FrameIdleMilliseconds);
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", row->FrameSelfMilliseconds);
+				ImGui::TableNextColumn();
+				ImGui::Text("%llu", static_cast<unsigned long long>(row->Runs));
+				ImGui::TableNextColumn();
+				ImGui::Text("%.1f", row->TotalMilliseconds);
+			}
+			ImGui::EndTable();
 		}
 	}
 
@@ -270,10 +323,16 @@ namespace studio {
 		// dead client and would be asked about a live one. `mono.client` clears
 		// its own set for this reason when it rebuilds; the editor did not.
 		ContentAsked.clear();
+		State->ContentPlanetMaps.Refused.clear();
 		ContentScannedAtRevision.clear();
+		GraphScannedAtRevision.clear();
 		ContentPending.clear();
 		ContentIssued.clear();
-		ContentAssetProfiles.clear();
+		State->ContentDecoding.EachName([this](engine::core::Name name) {
+			State->ContentDecoding.Forget(name);
+		});
+		ForgetContentPulls();
+		State->ContentMissing = {};
 		ContentRequested = false;
 		ContentReportedTotal = 0;
 
@@ -287,6 +346,10 @@ namespace studio {
 				Content.PublisherKey.empty()
 					? "no publisher key - nothing can be fetched, because nothing could be verified"
 					: "no usable read source - check the addresses and that a row is enabled";
+			// What ships with the program needs neither.
+			engine::delivery::DeliverySettings shipped;
+			shipped.Packaged = settings.Packaged;
+			ContentClient = engine::delivery::MakeAssetClient(shipped);
 		}
 
 		// **The assets panel's tabs are the same list read a different way**, so
@@ -309,12 +372,16 @@ namespace studio {
 		ContentUploads = engine::delivery::MakeUploader(settings);
 	}
 
+	engine::delivery::AssetClient *Editor::SourcedContentClient() const {
+		return ContentClient && !ContentClient->Settings().Sources.empty() ? ContentClient.get() : nullptr;
+	}
+
 	void Editor::PumpAssetExport() {
 		if (!ActiveExportRequest) {
 			return;
 		}
 
-		PumpAssetGrounding(ExportAssetGrounding, ContentClient.get());
+		PumpAssetGrounding(ExportAssetGrounding, SourcedContentClient());
 		if (ExportAssetGrounding.State == AssetGroundingState::WaitingForCatalogue) {
 			ActiveExportPhase = ExportPhase::ValidateCatalogue;
 		} else if (ExportAssetGrounding.State == AssetGroundingState::Fetching) {
@@ -348,6 +415,8 @@ namespace studio {
 		// on an idle frame was almost entirely the demand scan rather than the
 		// client it was named after. The names now match `mono.client`'s, so a
 		// figure from one program means the same thing in the other.
+		// Whether or not there is a client by now: the meshes are registered already.
+		CollectContentShapes();
 		if (ContentClient) {
 			{
 				ENGINE_PROFILE_CAT("content.deliver", engine::core::ProfileCategory::Assets);
@@ -355,11 +424,13 @@ namespace studio {
 			}
 			DrainContent();
 		}
-		// Script-authored graphs need no origin, so their image slots are found even
-		// before (or without) a content catalogue.
-		if (!ContentRequested) CollectImageGraphReferences();
+		// Script-authored graphs and packaged assets need no origin, so they are found
+		// even before (or without) a content catalogue.
+		if (!ContentRequested) CollectOriginFreeContent();
 		(void)RefreshLiveImageGraphs();
 		PumpAssetExport();
+		PumpAssetImports();
+		PumpPlanets();
 
 		if (ContentUploads) {
 			ENGINE_PROFILE_CAT("content.upload", engine::core::ProfileCategory::Assets);
@@ -376,7 +447,6 @@ namespace studio {
 						outcome.Destination,
 						outcome.Detail
 					);
-					UploadFailures++;
 				}
 			}
 
@@ -473,6 +543,10 @@ namespace studio {
 		ENGINE_PROFILE_CAT("content.intake", engine::core::ProfileCategory::Assets);
 
 		ContentBudget.Begin();
+		State->RegisterBudget.Begin();
+		State->ContentDecoding.Collect(State->RegisterBudget, [this](client::DecodedContent &asset) {
+			RegisterDecoded(asset);
+		});
 
 		size_t kept = 0;
 		for (const engine::delivery::RequestId id : ContentPending) {
@@ -484,7 +558,7 @@ namespace studio {
 			// **Held rather than dropped.** An arrival this frame cannot take is
 			// still an arrival; putting it back in the pending list is what
 			// makes the budget a delay instead of a loss.
-			if (!ContentBudget.Admits()) {
+			if (!ContentBudget.Admits() || State->ContentDecoding.Full()) {
 				ContentBudget.Defer();
 				ContentPending[kept++] = id;
 				continue;
@@ -503,19 +577,33 @@ namespace studio {
 			// **On the request finishing, not on it succeeding**, and above
 			// every `continue` below so no branch can forget. An arrival needs
 			// no call - `AddTexture` clears it - but doing it here as well costs
-			// a hash and removes the question.
-			Renderer.StopExpectingTexture(asked);
+			// a hash and removes the question. What is still to be decoded stays
+			// expected, and `RegisterDecoded` unmarks it.
+			const bool decodes = asset && client::ContentDecoder::Decodes(asset->Kind, asset->Name);
+			if (!decodes) Renderer.StopExpectingTexture(asked);
 
 			if (!asset) {
+				// The client keeps a failed request until it is told to forget it,
+				// and every pump walks over what it keeps.
+				(void)ContentClient->Cancel(id);
+				State->ContentMissing.Note(asked.Text());
+				if (engine::assets::FormOfName(asked.Text()) == engine::assets::ContentForm::Planet)
+					engine::scene::RefusePlanetMap(State->ContentPlanetMaps, asked);
 				continue;
 			}
 
 			const engine::core::Name name(asset->Name);
 			RecordContentAssetPull(name, asset->Kind, asset->Bytes.size());
 			if (ContentResident.Contains(name, asset->Kind, asset->Root)) {
+				Renderer.StopExpectingTexture(name);
 				continue;
 			}
 			ContentBudget.Spend(asset->Bytes.size());
+			if (decodes) {
+				// In the format Studio opens its audio device in.
+				State->ContentDecoding.Start(*std::move(asset), {});
+				continue;
+			}
 			engine::core::ByteReader reader(asset->Bytes);
 
 			if (asset->Kind == engine::assets::AssetKind::ImageGraph) {
@@ -529,104 +617,6 @@ namespace studio {
 					RecordContentAssetFailure(name);
 					ENGINE_WARN("content: graph {} refused: {}", asset->Name, diagnostic.Message);
 				}
-			} else if (asset->Kind == engine::assets::AssetKind::Mesh) {
-				engine::assets::MeshData mesh;
-				if (!engine::assets::Mesh::Read(reader, mesh)) {
-					RecordContentAssetFailure(name);
-					continue;
-				}
-
-				// A mesh's own sheets, at the one point their names are
-				// readable - they live inside the mesh file, so the demand pass
-				// cannot see them.
-				for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-					if (!submesh.Texture.empty()) {
-						(void)RequestContentAsset(engine::core::Name(submesh.Texture));
-					}
-				}
-
-				if (Renderer.AddMesh(name, mesh)) {
-					const AssetFootprint footprint = MeshFootprint(mesh);
-					RecordContentAssetFootprint(
-						name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
-					);
-					VisualResourceRevision++;
-					ContentMeshes++;
-					ContentScannedAtRevision.clear();
-					ContentResident.Remember(name, asset->Kind, asset->Root);
-
-					// **The sheets its submeshes name, recorded where they are
-					// readable.** They live inside the mesh file, so this is the
-					// one point anything can learn them - and without them a
-					// script that wants to swap a model's texture has no way to
-					// find out what it is wearing or what to put back. Duplicates
-					// and order are kept: which run wears which is a fact, and
-					// collapsing it here would lose it for good.
-					std::vector<engine::core::Name> sheets;
-					sheets.reserve(mesh.Submeshes.size());
-					for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-						sheets.emplace_back(submesh.Texture);
-					}
-
-					// **Triangle counts are world data**, so
-					// `MeshPart.TrianglesCount` answers in an edited world too -
-					// which is how somebody checks a mesh actually arrived.
-					const auto triangles = static_cast<uint32_t>(mesh.Indices.size() / 3);
-
-					// **The hull and the soup, baked once here rather than once
-					// per world.** Quickhull over a model is not free and the
-					// answer is a function of the mesh alone, so four viewports
-					// on four worlds would otherwise run it four times for one
-					// arrival.
-					engine::scene::CollisionShapes arrived;
-					engine::game::AddCollisionShapes(arrived, name, mesh);
-
-					// **Kept as well as given out, because a world can arrive
-					// after a mesh does** - the same argument the mesh facts
-					// above make, and `PrepareWorld` is where it is spent.
-					engine::game::MergeCollisionShapes(ContentShapes, arrived);
-
-					const std::shared_ptr<const engine::scene::MeshSource> readable =
-						engine::script::BuildMeshSource(mesh);
-					EachOpenWorld(
-						[&name, triangles, &sheets, &arrived, &readable](engine::ecs::Store &store) {
-							engine::scene::RecordMesh(store, name, triangles, sheets);
-							engine::scene::RecordMeshSource(store, name, readable);
-							engine::game::MergeCollisionShapes(store, arrived);
-						}
-					);
-
-					// **Kept, because a world can arrive after a mesh does.**
-					// `PrepareWorldIn` gives a newly created or restored world these
-					// facts before its scripts or property panel read them.
-					ContentMeshFacts[name.Id()] = RegisteredMesh{triangles, sheets, readable};
-				} else {
-					RecordContentAssetFailure(name);
-				}
-			} else if (asset->Kind == engine::assets::AssetKind::Texture) {
-				engine::assets::TextureData image;
-				if (engine::assets::Texture::Read(reader, image) && Renderer.AddTexture(name, image)) {
-					const engine::scene::FlipbookFacts facts{
-						.Side = image.FlipbookSide,
-						.Frames = image.FlipbookFrames,
-						.FrameRate = image.FlipbookFrameRate,
-						.FrameDurations = image.FlipbookFrameDurations,
-						.CumulativeEnds = {},
-					};
-					ContentTextureFacts[name.Id()] = facts;
-					EachOpenWorld([&](engine::ecs::Store &store) {
-						(void)engine::scene::RecordTexture(store, name, facts);
-					});
-					const AssetFootprint footprint = TextureFootprint(image);
-					RecordContentAssetFootprint(
-						name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
-					);
-					VisualResourceRevision++;
-					ContentTextures++;
-					ContentResident.Remember(name, asset->Kind, asset->Root);
-				} else {
-					RecordContentAssetFailure(name);
-				}
 			} else if (asset->Kind == engine::assets::AssetKind::Shader) {
 				// **Only what a runtime can read.** GLSL routes to this kind too
 				// - what somebody publishes is what they wrote - and
@@ -638,8 +628,14 @@ namespace studio {
 				if (engine::assets::IsRuntimeReadable(asset->Name)) {
 					engine::assets::ShaderData shader;
 					std::string failure;
-					if (!engine::assets::Shader::Read(reader, shader) ||
-						!Renderer.AddGraphShader(name, shader, failure)) {
+					// A material graph's bake serves every world the editor has open.
+					const auto add = [&] {
+						if (shader.ShaderAbi != engine::render::BAKED_SURFACE_ABI)
+							return Renderer.AddGraphShader(name, shader, failure);
+						failure = Shaders.InstallBaked(name, shader).value_or(std::string{});
+						return failure.empty();
+					};
+					if (!engine::assets::Shader::Read(reader, shader) || !add()) {
 						ENGINE_WARN(
 							"content: shader '{}' not registered: {}",
 							asset->Name,
@@ -653,8 +649,8 @@ namespace studio {
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Animation) {
-				engine::assets::AnimationData animation;
-				if (!engine::assets::Animation::Read(reader, animation)) {
+				engine::assets::PlayableClip animation;
+				if (!engine::assets::PlayableClip::Read(reader, animation)) {
 					RecordContentAssetFailure(name);
 					continue;
 				}
@@ -664,15 +660,6 @@ namespace studio {
 				ContentAnimationFacts[name.Id()] = animation;
 				ContentAnimations++;
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
-				ContentResident.Remember(name, asset->Kind, asset->Root);
-			} else if (asset->Kind == engine::assets::AssetKind::Audio) {
-				const size_t decoded = State->Sounds.Add(name, asset->Bytes);
-				if (decoded == 0) {
-					RecordContentAssetFailure(name);
-					ENGINE_WARN("content: {} is not audio this engine decodes", asset->Name);
-					continue;
-				}
-				RecordContentAssetFootprint(name, decoded, decoded, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
 				const size_t bytes = asset->Bytes.size();
@@ -689,31 +676,7 @@ namespace studio {
 				// one thing; recording its colour and forgetting its normals
 				// would draw a part textured and flat, which reads as the normal
 				// map being broken rather than absent.
-				engine::scene::MaterialMaps maps{
-					.Colour = engine::core::Name(material.ColourMap),
-					.Normal = engine::core::Name(material.NormalMap),
-					.Roughness = engine::core::Name(material.RoughnessMap),
-					.Occlusion = engine::core::Name(material.OcclusionMap),
-					.Height = engine::core::Name(material.HeightMap),
-					.Metalness = engine::core::Name(material.MetalnessMap),
-					.Emissive = engine::core::Name(material.EmissiveMap),
-					.PackedPbr = engine::core::Name(material.PackedPbrMap),
-					.RoughnessChannel = material.RoughnessChannel,
-					.OcclusionChannel = material.OcclusionChannel,
-					.HeightChannel = material.HeightChannel,
-					.MetalnessChannel = material.MetalnessChannel,
-					.SpecularFactor = material.SpecularFactor,
-					.TransmissionFactor = material.TransmissionFactor,
-					.IndexOfRefraction = material.IndexOfRefraction,
-					.Thickness = material.Thickness,
-					.Shader = engine::core::Name(material.Shader),
-					.Texture0 = engine::core::Name(material.Texture0),
-					.Texture1 = engine::core::Name(material.Texture1),
-				};
-				std::copy(
-					std::begin(material.Parameters), std::end(material.Parameters), maps.Parameters.begin()
-				);
-				maps.ParameterMask = material.ParameterMask;
+				const engine::scene::MaterialMaps maps = MaterialMapsOf(material);
 				EachOpenWorld([&name, &maps](engine::ecs::Store &store) {
 					engine::scene::RecordMaterial(store, name, maps);
 				});
@@ -723,6 +686,13 @@ namespace studio {
 			}
 		}
 		ContentPending.resize(kept);
+
+		// Asked of every world, as one may have opened since a file failed.
+		const std::vector<engine::core::Name> &never = State->ContentPlanetMaps.Refused;
+		if (const bool sources = !ContentClient->Exhausted(); !never.empty() || !sources)
+			EachOpenWorld([&](engine::ecs::Store &store) {
+				client::RefusePlanetMaps(store, never, sources);
+			});
 
 		// Appended after the walk, never during it - a mesh names its own
 		// sheets while this vector is being drained, and pushing to a container
@@ -747,7 +717,8 @@ namespace studio {
 		// nothing new says nothing - otherwise this would be a line per frame for
 		// the life of the editor.
 		const size_t total = ContentMeshes + ContentTextures + ContentMaterials + ContentAnimations;
-		if (ContentPending.empty() && total != ContentReportedTotal) {
+		if (ContentPending.empty() && State->ContentDecoding.Waiting() == 0 &&
+			total != ContentReportedTotal) {
 			ContentReportedTotal = total;
 			ENGINE_INFO(
 				"assets: {} mesh(es), {} texture(s), {} material(s) and {} animation(s) registered",
@@ -756,6 +727,122 @@ namespace studio {
 				ContentMaterials,
 				ContentAnimations
 			);
+		}
+	}
+
+	void Editor::CollectContentShapes() {
+		// All of a frame's at once: each change makes a world's physics look at every
+		// collider that names a mesh.
+		engine::scene::CollisionShapes arrived;
+		const size_t baked =
+			State->ContentCollision.Collect([&](const engine::scene::CollisionShapes &shapes) {
+				engine::game::MergeCollisionShapes(arrived, shapes);
+			});
+		if (baked == 0) return;
+		ENGINE_PROFILE_CAT("collision register", engine::core::ProfileCategory::Assets);
+		// **Kept as well as given out, because a world can arrive after a mesh does** -
+		// the argument `ContentMeshFacts` makes, and `PrepareWorld` is where it is spent.
+		// They all share the one bake.
+		engine::game::MergeCollisionShapes(ContentShapes, arrived);
+		EachOpenWorld([&arrived](engine::ecs::Store &store) {
+			engine::game::MergeCollisionShapes(store, arrived);
+		});
+	}
+
+	void Editor::RegisterDecoded(client::DecodedContent &asset) {
+		const engine::core::Name name = asset.Name;
+		// Whether it was read or not: a sheet nobody can read is a missing one.
+		Renderer.StopExpectingTexture(name);
+		if (!asset.Refusal.empty()) {
+			ENGINE_WARN("content: {} {}", name.Text(), asset.Refusal);
+			RecordContentAssetFailure(name);
+			if (engine::assets::FormOfName(name.Text()) == engine::assets::ContentForm::Planet)
+				engine::scene::RefusePlanetMap(State->ContentPlanetMaps, name);
+			return;
+		}
+		// Two requests for one asset may be decoded side by side.
+		if (ContentResident.Contains(name, asset.Kind, asset.Root)) return;
+
+		if (asset.Kind == engine::assets::AssetKind::Mesh) {
+			ENGINE_PROFILE_CAT("mesh register", engine::core::ProfileCategory::Assets);
+			const engine::assets::MeshData &mesh = *asset.Mesh;
+			// A mesh's own sheets, at the one point their names are
+			// readable - they live inside the mesh file, so the demand pass
+			// cannot see them.
+			for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
+				if (!submesh.Texture.empty()) {
+					(void)RequestContentAsset(engine::core::Name(submesh.Texture));
+				}
+			}
+			{
+				ENGINE_PROFILE_CAT("mesh upload", engine::core::ProfileCategory::Render);
+				if (!Renderer.AddMesh(name, mesh)) {
+					RecordContentAssetFailure(name);
+					return;
+				}
+			}
+			const AssetFootprint footprint = MeshFootprint(mesh);
+			RecordContentAssetFootprint(
+				name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
+			);
+			VisualResourceRevision++;
+			ContentMeshes++;
+			ContentScannedAtRevision.clear();
+			GraphScannedAtRevision.clear();
+			ContentResident.Remember(name, asset.Kind, asset.Root);
+
+			// The hull and the soup, baked once on the pool for every world. See
+			// `game::ArrivingCollision` for what a collider is until then. Nothing
+			// collides with a level of detail.
+			if (engine::assets::IsAuthored(name.Text())) State->ContentCollision.Bake(name, asset.Mesh);
+
+			// **Kept, because a world can arrive after a mesh does.**
+			// `PrepareWorldIn` gives a newly created or restored world these
+			// facts before its scripts or property panel read them.
+			const auto &facts = ContentMeshFacts[name.Id()] = std::move(asset.Facts);
+			EachOpenWorld([&name, &facts](engine::ecs::Store &store) {
+				engine::script::RecordMeshFacts(store, name, facts);
+			});
+		} else if (asset.Kind == engine::assets::AssetKind::Texture) {
+			ENGINE_PROFILE_CAT("texture register", engine::core::ProfileCategory::Assets);
+			const engine::assets::TextureData &image = asset.Texture;
+			if (!Renderer.AddTexture(name, image)) {
+				RecordContentAssetFailure(name);
+				return;
+			}
+			const engine::scene::FlipbookFacts facts{
+				.Side = image.FlipbookSide,
+				.Frames = image.FlipbookFrames,
+				.FrameRate = image.FlipbookFrameRate,
+				.FrameDurations = image.FlipbookFrameDurations,
+				.CumulativeEnds = {},
+			};
+			ContentTextureFacts[name.Id()] = facts;
+			EachOpenWorld([&](engine::ecs::Store &store) {
+				(void)engine::scene::RecordTexture(store, name, facts);
+			});
+			const AssetFootprint footprint = TextureFootprint(image);
+			RecordContentAssetFootprint(
+				name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
+			);
+			VisualResourceRevision++;
+			ContentTextures++;
+			ContentResident.Remember(name, asset.Kind, asset.Root);
+		} else if (asset.Kind == engine::assets::AssetKind::Audio) {
+			const size_t held = asset.Samples->Data().size_bytes();
+			if (held == 0 || !State->Sounds.Catalogue.Add(name, asset.Samples)) {
+				RecordContentAssetFailure(name);
+				ENGINE_WARN("content: {} is not kept - no room for its samples", name.Text());
+				return;
+			}
+			RecordContentAssetFootprint(name, held, held, 0);
+			ContentResident.Remember(name, asset.Kind, asset.Root);
+		} else if (asset.Planet != nullptr) {
+			// Kept for the worlds that open later, which share the one map.
+			KeepPlanetMap(name, asset.Planet);
+			const size_t held = asset.Planet->Cells().size_bytes();
+			RecordContentAssetFootprint(name, held, held, 0);
+			ContentResident.Remember(name, asset.Kind, asset.Root);
 		}
 	}
 
@@ -774,7 +861,8 @@ namespace studio {
 		// script disagreeing with the editor about what works.
 		PublishedMeshNames.clear();
 		for (const engine::assets::AssetEntry *entry : catalogue->OfKind(engine::assets::AssetKind::Mesh)) {
-			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name)) {
+			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name) &&
+				engine::assets::IsAuthored(entry->Name)) {
 				PublishedMeshNames.emplace_back(entry->Name);
 			}
 		}
@@ -863,8 +951,8 @@ namespace studio {
 		wanted.resize(kept);
 	}
 
-	void Editor::CollectImageGraphReferences() {
-		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Images);
+	void Editor::CollectOriginFreeContent() {
+		ENGINE_PROFILE_CAT("content.demand.origin-free", engine::core::ProfileCategory::Assets);
 		Universe->EachWorld([this](engine::world::WorldId world) {
 			Universe->Enter(world, [this, world](engine::ecs::Store &store) {
 				const uint64_t revision = client::WantedContentRevision(store);
@@ -875,46 +963,35 @@ namespace studio {
 				client::CollectWantedContent(store, references);
 				auto &graphs = ImageGraphReferences[world.Index];
 				graphs.clear();
-				for (const auto name : references)
-					if (engine::imagegraph::IsReference(name.Text())) graphs.push_back(name);
+				for (const auto name : references) {
+					const std::string_view text = name.Text();
+					if (engine::imagegraph::IsReference(text)) graphs.push_back(name);
+					// Not counted per pump as the full scan does: the client bounds
+					// how much of the folder one pump reads.
+					if (engine::assets::IsPackagedName(text)) (void)RequestContentAsset(name);
+				}
 			});
 		});
 	}
 
 	bool Editor::RequestContentAsset(const engine::core::Name &asset) {
-		// **The already-asked probe first, and the order is the whole cost of
-		// this function on an idle frame.** Every name a world carries reaches
-		// here every pump, and almost all of them have been asked for already -
-		// so the cheapest question that can end the call has to be the first
-		// one. `Name::Text()` takes a shared lock on a process-wide table and
-		// `BuiltinFromName` then compares six strings, both of which used to run
-		// before the hash probe that already knew the answer. The shipped client
-		// has always had these the right way round; the editor had not.
-		//
-		// A built-in now enters `ContentAsked` on its first sight, which is six
-		// extra ids and no change in what is fetched: the check below still
-		// refuses it before anything is requested.
-		if (asset.IsValid() && engine::imagegraph::IsEditableImageReference(asset.Text())) return false;
-		if (asset.IsValid() && engine::scene::IsRenderCameraContent(asset.Text())) return false;
-		if (asset.IsValid() && engine::imagegraph::IsReference(asset.Text())) {
+		// The already-asked probe first: a changed world sends every name it carries
+		// through here, almost all were seen before, and `Name::Text()` takes a lock.
+		if (!asset.IsValid() || ContentAsked.contains(asset.Id())) return false;
+		// What a world makes itself is nowhere to be fetched. Noted, so that the next
+		// look at it is the probe alone.
+		if (client::IsMadeHere(asset.Text())) {
+			ContentAsked.insert(asset.Id());
+			return false;
+		}
+		if (engine::imagegraph::IsReference(asset.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(asset.Text(), reference) ||
 				reference.Kind != engine::imagegraph::ReferenceKind::Asset)
 				return false;
 			return RequestContentAsset(engine::core::Name(reference.Name));
 		}
-		if (!ContentClient || !asset.IsValid() || !ContentAsked.insert(asset.Id()).second) {
-			return false;
-		}
-
-		// **A built-in is never fetched, because there is nothing to fetch.**
-		// `engine.Cube` and its five siblings are generated by
-		// `assets::MakeBuiltin` and registered by `MeshTable::Initialise` before
-		// any delivery client exists, so they resolve in every process with no
-		// store at all. No manifest names one, so a request for it can only come
-		// back as a miss - a warning per built-in in the log of anybody using
-		// the picker's default rows, describing content that is already there.
-		if (engine::assets::BuiltinMesh ignored; engine::assets::BuiltinFromName(asset.Text(), ignored)) {
+		if (!ContentClient || !ContentAsked.insert(asset.Id()).second) {
 			return false;
 		}
 
@@ -926,6 +1003,8 @@ namespace studio {
 			ContentStatus = "not asking for " + std::string(asset.Text()) + " - " +
 							engine::assets::Describe(form) + " content is turned off";
 			ENGINE_INFO("content: {}", ContentStatus);
+			if (form == engine::assets::ContentForm::Planet)
+				engine::scene::RefusePlanetMap(State->ContentPlanetMaps, asset);
 			return false;
 		}
 
@@ -946,276 +1025,43 @@ namespace studio {
 		return record ? &record->Authored : nullptr;
 	}
 
-	bool Editor::RefreshLiveImageGraphs() {
-		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Images);
+	bool Editor::RefreshLiveImageGraphs(std::span<const WorldId> drawn) {
 		using namespace engine;
 		bool changed = false;
-		struct Demand {
-			core::Name Owner;
-			core::Name Name;
-			core::Name Asset;
-			std::vector<core::Name> Outputs;
-			std::vector<imagegraph::InputOverride> Inputs;
-			uint64_t Revision = 0;
-			// World that owns the instance, for mesh attribute lowering.
-			world::WorldId World{};
-			// Script-authored graph JSON that replaces Asset when present.
-			std::string Document{};
-			// The instance's cache generation; zero for a direct asset reference.
-			uint32_t CacheGeneration = 0;
-		};
-		std::vector<Demand> demands;
-		std::vector<uint32_t> openWorlds;
-		for (auto &[key, applied] : AppliedImageGraphs)
-			applied.Seen = false;
+		std::vector<client::ImageGraphWorld> worlds;
 		Universe->EachWorld([&](world::WorldId world) {
-			openWorlds.push_back(world.Index);
 			const auto owner = Universe->NameOf(world);
 			// Upload local pixels before graph evaluation observes their revisions.
-			if (ModeOf(world) != RunMode::Play || ClientSettings.EnableEditableImages)
+			if (drawn.empty() && (ModeOf(world) != RunMode::Play || ClientSettings.EnableEditableImages))
 				Universe->Enter(world, [&](ecs::Store &store) {
 					changed = EditableImages.Refresh(store, Renderer, owner) > 0 || changed;
 				});
-			const auto references = ImageGraphReferences.find(world.Index);
-			if (references != ImageGraphReferences.end()) {
-				for (const auto uri : references->second) {
-					imagegraph::Reference reference;
-					if (!imagegraph::ParseReference(uri.Text(), reference) ||
-						reference.Kind != imagegraph::ReferenceKind::Asset)
-						continue;
-					const core::Name graphName("imagegraph://" + reference.Name);
-					auto found = std::find_if(demands.begin(), demands.end(), [&](const Demand &demand) {
-						return !demand.Owner.IsValid() && demand.Name == graphName;
-					});
-					if (found == demands.end()) {
-						demands.push_back({{}, graphName, core::Name(reference.Name), {uri}, {}, 0, world});
-					} else
-						found->Outputs.push_back(uri);
-				}
-			}
-			// Copy controls while entering the world. GPU work runs after leaving it.
-			Universe->Enter(world, [&](ecs::Store &store) {
-				store.Observe<scene::ImageGraph>();
-				const uint64_t inputVersion = store.ComponentChangeVersion<scene::ImageGraph>();
-				store.Each<const scene::ImageGraph>([&](ecs::Entity instance,
-														const scene::ImageGraph &graph) {
-					// PlayerGui keeps canonical templates beside the live local copy.
-					// Only the copy owns the imagegraph-instance reference at runtime.
-					if (gui::IsPlayerGuiSource(store, instance)) return;
-					if (!imagegraph::IsReferenceToken(graph.InstanceKey.Text()) ||
-						(!imagegraph::IsRuntimeAsset(graph.Graph.Text()) && graph.Document.empty()))
-						return;
-					Demand demand{
-						owner,
-						core::Name("imagegraph-instance://" + std::string(graph.InstanceKey.Text())),
-						graph.Graph,
-						{},
-						{},
-						inputVersion,
-						world,
-						graph.Document,
-						graph.CacheGeneration
-					};
-					if (references != ImageGraphReferences.end()) {
-						for (const auto uri : references->second) {
-							imagegraph::Reference reference;
-							if (imagegraph::ParseReference(uri.Text(), reference) &&
-								reference.Kind == imagegraph::ReferenceKind::Instance &&
-								reference.Name == graph.InstanceKey.Text())
-								demand.Outputs.push_back(uri);
-						}
-					}
-					if (demand.Outputs.empty()) return;
-					for (const auto &input : graph.Inputs) {
-						imagegraph::InputValue value;
-						switch (input.Kind) {
-						case scene::ImageGraphInputKind::Number:
-							value = input.Number;
-							break;
-						case scene::ImageGraphInputKind::Boolean:
-							value = input.Boolean;
-							break;
-						case scene::ImageGraphInputKind::Colour:
-							value = input.Colour;
-							break;
-						case scene::ImageGraphInputKind::String:
-							value = input.String;
-							break;
-						}
-						demand.Inputs.push_back({std::string(input.Name.Text()), std::move(value)});
-					}
-					demands.push_back(std::move(demand));
-				});
-			});
+			// Every world reads one content store, so a graph file is shared by all.
+			worlds.push_back(
+				{.World = world,
+				 .Owner = owner,
+				 .References = ImageGraphReferences[world.Index],
+				 .Resting = std::ranges::find(drawn, world) == drawn.end()}
+			);
 		});
 		std::erase_if(ImageGraphReferences, [&](const auto &entry) {
-			return std::find(openWorlds.begin(), openWorlds.end(), entry.first) == openWorlds.end();
-		});
-		for (Demand &demand : demands) {
-			std::sort(demand.Outputs.begin(), demand.Outputs.end(), [](auto a, auto b) {
-				return a.Id() < b.Id();
+			return std::ranges::none_of(worlds, [&](const auto &world) {
+				return world.World.Index == entry.first;
 			});
-			demand.Outputs.erase(
-				std::unique(demand.Outputs.begin(), demand.Outputs.end()), demand.Outputs.end()
-			);
-			const uint64_t key = (uint64_t(demand.Owner.Id()) << 32) | demand.Name.Id();
-			auto &applied = AppliedImageGraphs[key];
-			applied.Seen = true;
-			applied.Owner = demand.Owner;
-			applied.Name = demand.Name;
-			// ClearCache: forget every cached image and install the graph again.
-			if (applied.CacheGeneration != demand.CacheGeneration) {
-				applied.CacheGeneration = demand.CacheGeneration;
-				changed = engine::render::DropImageGraph(Renderer, demand.Owner, demand.Name) || changed;
-				applied.ContentRevision = 0;
-				applied.DocumentHash = 0;
-				applied.Runtime.reset();
-				applied.Outputs.clear();
-			}
-			if (std::count_if(demands.begin(), demands.end(), [&](const Demand &other) {
-					return other.Owner == demand.Owner && other.Name == demand.Name;
-				}) != 1)
-				continue;
-			imagegraph::Diagnostic diagnostic;
-			// Says once why a graph does not publish, rather than every frame it retries.
-			const auto report = [&] {
-				std::string message = diagnostic.Node + ": " + diagnostic.Message;
-				if (message == applied.Reported) return;
-				ENGINE_WARN("image graph {}: {}", demand.Name.Text(), message);
-				applied.Reported = std::move(message);
-			};
-			const imagegraph::Document *authored = nullptr;
-			uint64_t contentRevision = 0;
-			if (!demand.Document.empty()) {
-				// A script-authored document is admitted like signed content and parsed
-				// once per text; it needs no cook, publish or asset request.
-				const uint64_t hash = std::hash<std::string>{}(demand.Document) | 1;
-				if (applied.DocumentHash != hash) {
-					applied.DocumentHash = hash;
-					applied.Runtime.reset();
-					imagegraph::Document parsed;
-					if (imagegraph::AdmitRuntimeDocument(demand.Document, parsed, diagnostic))
-						applied.Runtime = std::move(parsed);
-				}
-				if (!applied.Runtime) continue;
-				authored = &*applied.Runtime;
-				contentRevision = hash;
-			} else {
-				(void)RequestContentAsset(demand.Asset);
-				const auto *record = ImageGraphContent.Find(demand.Asset.Text());
-				if (!record) continue;
-				applied.DocumentHash = 0;
-				applied.Runtime.reset();
-				authored = &record->Authored;
-				contentRevision = record->Revision;
-			}
-			const bool edited = applied.Asset != demand.Asset || applied.ContentRevision != contentRevision ||
-								applied.InputRevision != demand.Revision || applied.Outputs != demand.Outputs;
-			// Mesh revisions are not graph revisions, so mesh graphs re-lower every scan.
-			// Lowering needs the owning world, which direct asset references lack.
-			const bool lowers = render::HasMeshAttributes(*authored);
-			if (lowers && !demand.Owner.IsValid()) continue;
-			if (edited || lowers) {
-				imagegraph::Document resolved;
-				std::vector<std::string> sources;
-				std::vector<std::string_view> selectedOutputs;
-				for (const auto uri : demand.Outputs) {
-					const auto text = uri.Text();
-					selectedOutputs.push_back(text.substr(text.find('#') + 1));
-				}
-				if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, diagnostic) ||
-					!imagegraph::RuntimeSources(resolved, sources, diagnostic, selectedOutputs))
-					continue;
-				for (const auto &source : sources) {
-					const core::Name texture(source);
-					(void)RequestContentAsset(texture);
-				}
-				std::vector<render::ImageGraphSourceBinding> bindings;
-				uint64_t lowered = 0;
-				if (lowers) {
-					bool accepted = false;
-					Universe->Enter(demand.World, [&](ecs::Store &store) {
-						accepted =
-							ImageGraphMeshes.Lower(store, demand.Owner, resolved, bindings, diagnostic);
-					});
-					if (!accepted) {
-						report();
-						continue;
-					}
-					for (const auto &node : resolved.Nodes)
-						if (const auto *source = std::get_if<imagegraph::Source>(&node.Value))
-							lowered = (lowered ^ std::hash<std::string>{}(source->Path)) * 1099511628211ull;
-				}
-				if (edited || lowered != applied.Lowered) {
-					// Each output admits its own sources; an unavailable cone must not stall another.
-					for (const auto &node : resolved.Nodes) {
-						const auto *source = std::get_if<imagegraph::Source>(&node.Value);
-						if (!source ||
-							std::any_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
-								return binding.Path == source->Path &&
-									   binding.Interpretation == source->Interpretation;
-							}))
-							continue;
-						// World-local pixels, other instances' outputs and lowered mesh tiles
-						// live in the owner's namespace.
-						const bool local = imagegraph::IsEditableImageReference(source->Path) ||
-										   imagegraph::IsInstanceSource(source->Path) ||
-										   source->Path.starts_with("imagegraph-mesh-attribute/");
-						bindings.push_back(
-							{source->Path,
-							 core::Name(source->Path),
-							 local ? demand.Owner : core::Name{},
-							 source->Interpretation}
-						);
-					}
-					if (!engine::render::SetImageGraph(
-							Renderer, demand.Owner, demand.Name, resolved, bindings, diagnostic
-						)) {
-						report();
-						continue;
-					}
-					applied.Asset = demand.Asset;
-					applied.ContentRevision = contentRevision;
-					applied.InputRevision = demand.Revision;
-					applied.Outputs = demand.Outputs;
-					applied.Lowered = lowered;
-				}
-			}
-			for (const auto output : demand.Outputs) {
-				imagegraph::Reference reference;
-				if (!imagegraph::ParseReference(output.Text(), reference)) continue;
-				const auto evaluation = engine::render::EvaluateImageGraph(
-					Renderer, demand.Owner, demand.Name, reference.Output, output, diagnostic
-				);
-				if (evaluation == render::ImageGraphEvaluation::Updated) changed = true;
-				if (evaluation == render::ImageGraphEvaluation::Refused) {
-					report();
-					continue;
-				}
-				const core::Name needed =
-					engine::render::ImageGraphNeededSource(Renderer, demand.Owner, demand.Name);
-				if (!needed.IsValid()) continue;
-				bool provided = true;
-				Universe->Enter(demand.World, [&](ecs::Store &store) {
-					provided = ImageGraphMeshes.Provide(store, Renderer, demand.Owner, needed, diagnostic);
-				});
-				if (!provided) report();
-			}
-		}
-		std::vector<core::Name> retired;
-		std::erase_if(AppliedImageGraphs, [&](const auto &entry) {
-			const auto &applied = entry.second;
-			if (applied.Seen) return false;
-			retired.push_back(applied.Owner);
-			changed = engine::render::DropImageGraph(Renderer, applied.Owner, applied.Name) || changed;
-			return true;
 		});
-		// Tiles are shared by content, so they go when their world's last graph does.
-		for (const core::Name owner : retired)
-			if (std::none_of(AppliedImageGraphs.begin(), AppliedImageGraphs.end(), [&](const auto &entry) {
-					return entry.second.Owner == owner;
-				}))
-				ImageGraphMeshes.Forget(Renderer, owner);
+		const std::function<void(core::Name, core::Name)> request = [this](core::Name asset, core::Name) {
+			(void)RequestContentAsset(asset);
+		};
+		changed = LiveGraphs.Refresh(
+					  {.Worlds = *Universe,
+					   .Renderer = Renderer,
+					   .Meshes = ImageGraphMeshes,
+					   .Content = ImageGraphContent,
+					   .Request = request,
+					   .SkipTemplates = true},
+					  worlds
+				  ) ||
+				  changed;
 		if (changed) ++VisualResourceRevision;
 		return changed;
 	}
@@ -1254,14 +1100,13 @@ namespace studio {
 		}
 
 		UploadQueued = queued;
-		UploadFailures = 0;
 		ContentStatus = std::to_string(queued) + " file(s) queued to " +
 						std::to_string(ContentUploads->Destinations().size()) + " destination(s)";
 		ENGINE_INFO("upload: {}", ContentStatus);
 	}
 
 	void Editor::DownloadAsset(const std::string &name) {
-		if (!ContentClient) {
+		if (SourcedContentClient() == nullptr) {
 			ContentStatus = "delivery is not configured - see the Content page in Preferences";
 			return;
 		}
@@ -1318,6 +1163,8 @@ namespace studio {
 				}
 			} else {
 				ContentStatus = pending.Name + " - every source was tried and none answered";
+				(void)ContentClient->Cancel(pending.Id);
+				State->ContentMissing.Note(pending.Name);
 			}
 
 			Downloads.erase(Downloads.begin() + static_cast<ptrdiff_t>(index));
@@ -1345,93 +1192,109 @@ namespace studio {
 		// whether a transfer is progressing.
 		ImGui::SeparatorText("Right now");
 
-		if (ImGui::BeginTable("##rates", 2, ImGuiTableFlags_SizingStretchProp)) {
-			ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-			ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+		std::vector<const engine::replication::LinkHistory *> links;
+		for (const WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) links.push_back(&link->History());
+		const NetworkRates play = PlayTraffic(links);
 
-			NetworkRow(
-				"Down",
-				PerSecond(rates.DownPerSecond),
-				"compressed bytes off the wire, over the last few seconds"
-			);
-			NetworkRow("Up", PerSecond(rates.UpPerSecond), "bytes sent to write origins");
-
-			if (ContentClient) {
-				const engine::delivery::RequestDiagnostics diagnostics = ContentClient->Diagnostics();
-				NetworkRow(
-					"Waiting",
-					std::to_string(diagnostics.Pending) + " request(s)",
-					"requests waiting on a manifest, source, local read, or verification"
-				);
-				NetworkRow(
-					"Active wire",
-					std::to_string(diagnostics.TransportActive) + " fetch(es)",
-					"only transport handles the delivery client still reports pending"
-				);
-				NetworkRow("Ready", std::to_string(diagnostics.Ready) + " unconsumed request(s)");
-				NetworkRow("Failed", std::to_string(diagnostics.Failed) + " unconsumed request(s)");
-			}
-			if (ContentUploads) {
-				NetworkRow("Queued", std::to_string(ContentUploads->Remaining()) + " upload(s)");
-			}
+		// Two wires that have nothing to do with each other: a play's clients are in this
+		// process, and content comes from an origin.
+		if (ImGui::BeginTable("##rates", 3, ImGuiTableFlags_SizingStretchSame)) {
+			ImGui::TableSetupColumn("");
+			ImGui::TableSetupColumn("down");
+			ImGui::TableSetupColumn("up");
+			ImGui::TableHeadersRow();
+			const auto row = [](const std::string &label, const NetworkRates &rate, const char *note) {
+				const bool measured = rate.WindowSeconds > 0.0;
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(label.c_str());
+				ImGui::SetItemTooltip("%s", note);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(measured ? PerSecond(rate.DownPerSecond).c_str() : "-");
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(measured ? PerSecond(rate.UpPerSecond).c_str() : "-");
+			};
+			row("Play, " + std::to_string(links.size()) + " client(s)",
+				play,
+				"Replication between the server and the clients of this play, over the last second. They are "
+				"in this process, so without a simulated network these are the messages' own bytes.");
+			row("Content",
+				rates,
+				"Compressed bytes from read origins and to write origins, over the last few seconds. Content "
+				"already in the cache crosses no wire.");
 			ImGui::EndTable();
 		}
 
-		if (rates.WindowSeconds <= 0.0) {
-			ImGui::TextDisabled("no window yet - rates appear after a second of samples");
+		const MissingContent &missing = State->ContentMissing;
+		if (ImGui::BeginTable("##requests", 2, ImGuiTableFlags_SizingStretchProp)) {
+			ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 0.45f);
+			ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+			if (ContentClient) {
+				const engine::delivery::RequestDiagnostics diagnostics = ContentClient->Diagnostics();
+				NetworkRow(
+					"Content waiting",
+					std::to_string(diagnostics.Pending) + " request(s), " +
+						std::to_string(diagnostics.TransportActive) + " on the wire",
+					"requests waiting on a manifest, source, local read, or verification"
+				);
+				NetworkRow(
+					"Content to take in",
+					std::to_string(diagnostics.Ready) + " request(s)",
+					"here and verified, waiting for a frame with time to decode them"
+				);
+				NetworkRow(
+					"Content not found",
+					std::to_string(missing.Count) + " name(s)",
+					"names a world uses that no source has"
+				);
+			}
+			if (ContentUploads) {
+				NetworkRow("Uploads queued", std::to_string(ContentUploads->Remaining()));
+			}
+			ImGui::EndTable();
+		}
+		if (missing.Count > 0 && ImGui::TreeNode("##missing", "Names not found")) {
+			for (const std::string &name : missing.Names)
+				ImGui::BulletText("%s", name.c_str());
+			if (missing.Count > missing.Names.size())
+				ImGui::TextDisabled(
+					"and %llu more", static_cast<unsigned long long>(missing.Count - missing.Names.size())
+				);
+			ImGui::TreePop();
 		}
 
 		ImGui::SeparatorText("Network profiler");
-		if (!NetworkProfiler.Paused) {
+		StageTotals &stages = State->NetworkStages;
+		const auto capture = [&] {
 			CaptureNetwork(NetworkProfiler.Spans);
 			NetworkProfiler.FrameMilliseconds = engine::core::FrameGraph::FrameMilliseconds();
 			NetworkProfiler.UnmarkedMilliseconds = engine::core::FrameGraph::UnmarkedMilliseconds();
 			NetworkProfiler.Dropped = engine::core::FrameGraph::Dropped();
-		}
+			stages.Observe(NetworkProfiler.Spans, NetworkProfiler.FrameMilliseconds);
+		};
+		if (!NetworkProfiler.Paused) capture();
 		if (ImGui::Button(NetworkProfiler.Paused ? "Resume capture" : "Pause capture"))
 			NetworkProfiler.Paused = !NetworkProfiler.Paused;
 		ImGui::SameLine();
 		if (ImGui::Button("Snapshot timings")) {
-			CaptureNetwork(NetworkProfiler.Spans);
-			NetworkProfiler.FrameMilliseconds = engine::core::FrameGraph::FrameMilliseconds();
-			NetworkProfiler.UnmarkedMilliseconds = engine::core::FrameGraph::UnmarkedMilliseconds();
-			NetworkProfiler.Dropped = engine::core::FrameGraph::Dropped();
+			stages.Clear();
+			capture();
+			NetworkProfiler.Paused = true;
 		}
+		ImGui::SetItemTooltip("Holds this one frame, with no totals from before it");
+		ImGui::SameLine();
+		if (ImGui::Button("Reset totals")) stages.Clear();
 		ImGui::TextDisabled(
 			"frame %.3f ms, unmarked %.3f ms, %zu dropped",
 			NetworkProfiler.FrameMilliseconds,
 			NetworkProfiler.UnmarkedMilliseconds,
 			NetworkProfiler.Dropped
 		);
-		if (ImGui::BeginTabBar("network profile")) {
+		if (ImGui::BeginTabBar("network profile", ImGuiTabBarFlags_DrawSelectedOverline)) {
 			if (ImGui::BeginTabItem("Stages")) {
-				if (ImGui::BeginTable(
-						"network stages", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp
-					)) {
-					ImGui::TableSetupColumn("stage", ImGuiTableColumnFlags_WidthStretch);
-					ImGui::TableSetupColumn("inclusive ms");
-					ImGui::TableSetupColumn("self ms");
-					ImGui::TableSetupColumn("idle ms");
-					ImGui::TableHeadersRow();
-					for (const DiagnosticSpan &span : NetworkProfiler.Spans) {
-						ImGui::TableNextRow();
-						ImGui::TableNextColumn();
-						ImGui::Indent(12.0f * static_cast<float>(span.Depth));
-						ImGui::TextUnformatted(span.Name.c_str());
-						ImGui::Unindent(12.0f * static_cast<float>(span.Depth));
-						if (span.Reported) {
-							ImGui::SameLine();
-							ImGui::TextDisabled("reported worker work");
-						}
-						ImGui::TableNextColumn();
-						ImGui::Text("%.3f", span.Milliseconds);
-						ImGui::TableNextColumn();
-						ImGui::Text("%.3f", span.SelfMilliseconds);
-						ImGui::TableNextColumn();
-						ImGui::Text("%.3f", span.IdleMilliseconds);
-					}
-					ImGui::EndTable();
-				}
+				DrawStages(stages);
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Flame graph")) {
@@ -1441,16 +1304,19 @@ namespace studio {
 			ImGui::EndTabBar();
 		}
 
-		// --- replication traffic ----------------------------------------------
+		// --- play clients -----------------------------------------------------
 		//
-		// One dropdown per Play client: server-to-replica messages and the
-		// replica's acknowledgements, by message kind, over the run.
-		bool anyLink = false;
+		// The network they are all on, then one inspector for each.
+		ImGui::SeparatorText("Play network");
+		client::NetworkPanelSample shown;
+		client::DescribeNetwork(shown, Settings.Network, true);
+		const client::NetworkPanelChoice choice =
+			client::DrawNetworkConditions("play network", shown, Settings.Network.Extra);
+		if (choice.Change) SimulateNetwork(*choice.Change);
+		if (choice.InterruptSeconds > 0.0) InterruptNetwork(choice.InterruptSeconds);
 		for (const WorldRun &run : Runs) {
 			for (const std::unique_ptr<PlayLink> &link : run.Links) {
 				if (link == nullptr) continue;
-				if (!anyLink) ImGui::SeparatorText("Play traffic");
-				anyLink = true;
 				const LinkReport &report = link->Report();
 				const std::string name = Universe != nullptr
 											 ? std::string(Universe->NameOf(link->ReplicaWorld()).Text())
@@ -1459,9 +1325,7 @@ namespace studio {
 										  std::to_string(report.TotalMessages) + " messages###traffic-" +
 										  name;
 				if (ImGui::CollapsingHeader(title.c_str()))
-					client::DrawTrafficBreakdown(
-						("##traffic-" + name).c_str(), report.Downstream, report.Upstream, "down", "up"
-					);
+					client::DrawNetworkInspector(name.c_str(), client::NetworkPanelSampleOf(link->History()));
 			}
 		}
 
@@ -1469,7 +1333,7 @@ namespace studio {
 
 		ImGui::SeparatorText("Downloading");
 
-		if (!ContentClient) {
+		if (SourcedContentClient() == nullptr) {
 			ImGui::TextColored(
 				ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled),
 				"not configured - Preferences > Content needs a publisher key and a readable source"

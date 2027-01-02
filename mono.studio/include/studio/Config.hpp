@@ -48,8 +48,10 @@
 
 #include <engine/control/Server.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/datastore/Backend.hpp>
 #include <engine/datastore/Provider.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Lifecycle.hpp>
 #include <engine/world/SharedStoreFile.hpp>
@@ -144,6 +146,12 @@ namespace studio {
 	// @since v0.12
 	std::filesystem::path ConfigPath(std::string_view leaf);
 
+	// Where this person's own controls are kept: beside the config folder, where the
+	// client keeps them too, or inside a folder given with `SetConfigRoot`.
+	//
+	// @since v0.28
+	std::filesystem::path InputProfileFolder();
+
 	// Creates the config folder if it is not there.
 	//
 	// @return `false` when it could not be created, which is reported once by
@@ -222,35 +230,18 @@ namespace studio {
 		bool Save() const;
 	};
 
-	// Which panels were open in each scene, kept in `panels.json`.
+	// Which panels were open when Studio last closed, kept in `panels.json`.
 	//
-	// **Keyed by game file and world name, never stored in the world.** Which
-	// panels are open is the editor's state (`mono.studio/AGENTS.md`), so it
-	// lives with Studio's configuration and a world file stays the same on
-	// every machine.
+	// **One set for every scene.** A panel is a tool of the person, so showing
+	// another scene, playing it or stopping it opens and closes none.
 	//
-	// @since v0.26
-	struct ScenePanels {
-		// What one scene had open when it was last left.
-		struct Layout {
-			// Panel id to whether it was open.
-			std::map<std::string, bool> Open;
-			// Extra viewports pinned to this scene. Viewports showing other
-			// scenes belong to those scenes and are not counted here.
-			size_t Viewports = 0;
-		};
+	// @since v0.28
+	struct OpenPanels {
+		// Panel id to whether it was open. A panel with no entry keeps its default.
+		std::map<std::string, bool> Open;
 
-		// Scene key to its layout. See `Key`.
-		std::map<std::string, Layout> Scenes;
-
-		// The key a scene is remembered under.
-		//
-		// @param game  The game file, or empty for one never saved.
-		// @param world The world's name.
-		// @return The key.
-		static std::string Key(const std::filesystem::path &game, std::string_view world);
-
-		// Reads `panels.json`.
+		// Reads `panels.json`. A file from before v0.28 holds a set for each scene
+		// and none that was the last, so it counts as nothing to read.
 		//
 		// @return `false` when there is nothing to read, leaving this empty.
 		bool Load();
@@ -359,6 +350,13 @@ namespace studio {
 		static constexpr float MINIMUM_VIEW_DISTANCE = 50.0f;
 		static constexpr float MAXIMUM_VIEW_DISTANCE = 1000000.0f;
 
+		// How this machine's viewports upscale a world that is not in Play, before what its
+		// Lighting says. A Play client has its own in Client Settings.
+		//
+		// @since v0.28
+		// arch-waiver ecs-copy: this person's own choice, which goes before the world's.
+		engine::scene::UpscaleOptions Upscale;
+
 		// Whether Studio loads and saves the durable DataStore through the local
 		// provider. Off by default so opening an authored world cannot write
 		// external state without somebody choosing a location first.
@@ -452,6 +450,10 @@ namespace studio {
 		// port `--mcp-port`'s help, `.mcp.json` and `RUNNING.md` all disagreed
 		// with, and somebody who pressed Start got a bridge talking to nothing.
 		int ControlPort = engine::control::DEFAULT_PORT;
+
+		// The port the Web Dashboard panel offers. Whether the page runs is not kept either,
+		// and `--dashboard` does not read this.
+		int DashboardPort = engine::dashboard::DEFAULT_STUDIO_PORT;
 
 		// The frame graph's auto-pause rules, armed at start-up.
 		//

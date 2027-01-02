@@ -316,6 +316,12 @@ TEST_CASE("a replica's own tags keep clear of the authority's names", "[scene][t
 	REQUIRE(AddTag(store, lamp, Name("Lamp")));
 	CHECK(store.Get<Tags>(tree)->Mask == engine::scene::TagBits{1} << 63);
 
+	// A client's cameras filter by the same names.
+	const Entity eye = store.CreatePredictedInstance(engine::scene::CameraClass(), "Eye");
+	const Name shown("Tree"), hidden("Tree, Lamp");
+	REQUIRE(store.SetProperty(eye, Name("ShowTags"), &shown, sizeof(Name)));
+	REQUIRE(store.SetProperty(eye, Name("HideTags"), &hidden, sizeof(Name)));
+
 	// The authority's table arrives whole, and has come to know `Tree` too.
 	TagTable arrived;
 	arrived.Names = {Name("Server"), Name("Tree")};
@@ -325,4 +331,61 @@ TEST_CASE("a replica's own tags keep clear of the authority's names", "[scene][t
 	CHECK(store.Get<Tags>(tree)->Mask == 2);
 	CHECK(HasTag(store, lamp, Name("Lamp")));
 	CHECK_FALSE(HasTag(store, lamp, Name("Tree")));
+	CHECK(store.Get<engine::scene::Camera>(eye)->ShowTags == 2);
+	CHECK(store.Get<engine::scene::Camera>(eye)->HideTags == (2 | store.Get<Tags>(lamp)->Mask));
+}
+
+TEST_CASE("a camera shows and hides tags by name, each in its own world", "[scene][tagging]") {
+	using engine::scene::Camera;
+	using engine::scene::CameraDraws;
+	Store store("camera_tags_test");
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	const Entity camera = store.CreateInstance(engine::scene::CameraClass(), "Eye");
+	REQUIRE(camera != engine::ecs::NULL_ENTITY);
+
+	const auto set = [&](const char *property, const char *names) {
+		const Name value(names);
+		return store.SetProperty(camera, Name(property), &value, sizeof(Name));
+	};
+	REQUIRE(set("ShowTags", "camera_tags_test.Props, camera_tags_test.Actors"));
+	REQUIRE(set("HideTags", "camera_tags_test.Ghosts"));
+	const auto props = TagsOf(store).Find(Name("camera_tags_test.Props"));
+	const auto ghosts = TagsOf(store).Find(Name("camera_tags_test.Ghosts"));
+	REQUIRE(props != 0);
+	REQUIRE(ghosts != 0);
+	const Camera &lens = *store.Get<Camera>(camera);
+	CHECK(CameraDraws(lens, props));
+	CHECK_FALSE(CameraDraws(lens, 0));
+	CHECK_FALSE(CameraDraws(lens, ghosts));
+	CHECK_FALSE(CameraDraws(lens, props | ghosts));
+	CHECK(CameraDraws(Camera{}, 0));
+	Name read;
+	REQUIRE(store.GetProperty(camera, Name("ShowTags"), &read, sizeof(Name)));
+	CHECK(read == Name("camera_tags_test.Props, camera_tags_test.Actors"));
+
+	// A tag only a camera names is still held.
+	const Entity part = MadePart(store);
+	for (size_t index = TagsOf(store).Names.size(); index < TagTable::MAXIMUM; ++index)
+		REQUIRE(AddTag(store, part, Name("camera_tags_test.Slot" + std::to_string(index))));
+	CHECK(engine::scene::RegisterTag(store, Name("camera_tags_test.OneTooMany")) == 0);
+	CHECK(TagsOf(store).Find(Name("camera_tags_test.Ghosts")) == ghosts);
+	REQUIRE(set("HideTags", ""));
+	CHECK(store.Get<Camera>(camera)->HideTags == 0);
+	CHECK(engine::scene::RegisterTag(store, Name("camera_tags_test.OneTooMany")) == ghosts);
+
+	// The projection is an enum by name, and its sizes stay sizes.
+	const Name oblique("Oblique");
+	const Name fisheye("Fisheye");
+	REQUIRE(store.SetProperty(camera, Name("Projection"), &oblique, sizeof(Name)));
+	CHECK(store.Get<Camera>(camera)->Projection == engine::scene::CameraProjection::Oblique);
+	CHECK_FALSE(store.SetProperty(camera, Name("Projection"), &fisheye, sizeof(Name)));
+	REQUIRE(store.GetProperty(camera, Name("Projection"), &read, sizeof(Name)));
+	CHECK(read == oblique);
+	const float nothing = 0.0f;
+	const float degrees = 30.0f;
+	store.SetProperty(camera, Name("OrthographicSize"), &nothing, sizeof(float));
+	CHECK(store.Get<Camera>(camera)->OrthographicSize > 0.0f);
+	REQUIRE(store.SetProperty(camera, Name("ObliqueAngle"), &degrees, sizeof(float)));
+	CHECK(std::abs(store.Get<Camera>(camera)->ObliqueAngleRadians - 0.5235988f) < 1e-5f);
 }

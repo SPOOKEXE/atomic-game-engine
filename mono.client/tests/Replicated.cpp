@@ -59,7 +59,10 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <memory>
+#include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -364,6 +367,25 @@ TEST_CASE(
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
 }
 
+TEST_CASE("a client's own part in a joined world is read where it is drawn", "[client][replica][camera]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity part = replica.Spawn();
+	// As `Instance.new("Part")` makes it: with a last tick nobody writes here.
+	store.Set(part, engine::scene::PreviousTransform{});
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{8, 0, 0});
+	// Every world a client joins.
+	store.SetAdoptOnly(true);
+	for (const float alpha : {0.0f, 0.5f, 1.0f}) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+		CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, part, frame));
+		CHECK(frame.Position.X == Approx(replica.Drawn()));
+	}
+}
+
 TEST_CASE("a character that is carried is not predicted until it is let go", "[client][prediction]") {
 	Replica replica;
 	auto &store = replica.World;
@@ -436,6 +458,41 @@ TEST_CASE("prediction correction shares one bounded body and drawn root", "[clie
 	client::ReconcileLocalPlayerPrediction(store, 5, {});
 	CHECK(client::PresentedPlayerPrediction(store)->Position.X == Approx(-.1f));
 	CHECK(store.Resource<client::LocalPlayerPrediction>()->CorrectionSeconds == 0);
+}
+
+TEST_CASE(
+	"a correction ends while each published pose is a rounding off", "[client][replication][prediction]"
+) {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	constexpr float step = 1.f / 240;
+	constexpr float rounding = engine::scene::WIRE_POSITION_ERROR_METRES * .9f;
+	uint64_t tick = 0;
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+
+	// A real misprediction is still taken, and drawn as a blend.
+	store.Set(root, Transform{CFrame(Vector3{0, 1, 0})});
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+	const auto *prediction = store.Resource<client::LocalPlayerPrediction>();
+	REQUIRE(prediction->Frame.Position.Y == Approx(1));
+	REQUIRE(prediction->CorrectionSeconds > 0);
+
+	// The step of each tick lifts the character by what the pose was rounded.
+	for (int frame = 0; frame < 120; ++frame) {
+		store.ResourceMutable<client::LocalPlayerPrediction>()->Frame.Position.Y = 1 + rounding;
+		client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+		store.SetFrame(step, 0);
+		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+	}
+	CHECK(prediction->CorrectionSeconds == 0);
+	CHECK(prediction->PositionCorrection == Vector3::Zero);
+	CHECK(prediction->Frame.Position.Y == Approx(1 + rounding));
+
+	// Past the rounding the published pose is right.
+	store.ResourceMutable<client::LocalPlayerPrediction>()->Frame.Position.Y = 1 + rounding * 1.3f;
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+	CHECK(prediction->Frame.Position.Y == Approx(1));
 }
 
 TEST_CASE("replica fallback keeps edited camera settings until a handoff", "[client][camera]") {
@@ -1227,6 +1284,48 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"a client that sends one move for several ticks predicts them all", "[client][replication][prediction]"
+) {
+	Replica replica;
+	auto &store = replica.World;
+	(void)replica.SpawnLocalCharacter();
+	constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+	engine::game::MoveInput move;
+	move.Direction = Vector3{1, 0, 0};
+	move.StepSeconds = STEP;
+	client::ReconcileLocalPlayerPrediction(store, 1, {});
+	const auto *prediction = store.Resource<client::LocalPlayerPrediction>();
+	REQUIRE(prediction != nullptr);
+
+	// Three ticks a frame. The first move is heard on its last tick, and the
+	// authority goes on with it until the next, so four steps of the six are walked.
+	client::PredictLocalPlayerMove(store, move, STEP, 3);
+	CHECK(prediction->Frame.Position.X == Approx(16.0f * STEP));
+	client::PredictLocalPlayerMove(store, move, STEP, 3);
+	CHECK(prediction->Frame.Position.X == Approx(16.0f * STEP * 4));
+
+	// The replay of the same two moves lands in the same place, with no correction.
+	const std::vector<engine::replication::Input> pending{
+		{3, engine::game::EncodeMoveInput(move)}, {6, engine::game::EncodeMoveInput(move)}
+	};
+	client::ReconcileLocalPlayerPrediction(store, 2, pending);
+	CHECK(prediction->Frame.Position.X == Approx(16.0f * STEP * 4));
+	CHECK(prediction->Totals.Corrections == 0);
+
+	// Predicted before the tick it stands for, it is drawn at the time of the frame
+	// whether that ran no tick or two.
+	const uint64_t now = store.Time().Tick;
+	store.SetFrame(STEP, 0.25f);
+	client::StandPredictionAt(store, now + 1);
+	const float early = client::PresentedPlayerPrediction(store)->Position.X;
+	store.AdvanceTick(STEP);
+	store.AdvanceTick(STEP);
+	store.SetFrame(STEP, 0.25f);
+	const float late = client::PresentedPlayerPrediction(store)->Position.X;
+	CHECK(late - early == Approx(prediction->Linear.X * STEP * 2));
+}
+
+TEST_CASE(
 	"retained character prediction advances across unrelated authority updates",
 	"[client][replication][prediction][camera-hold]"
 ) {
@@ -1527,11 +1626,18 @@ TEST_CASE(
 	native.Motion.Frame.Position.Y = 0;
 	native.Motion.Linear.Y = 0;
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 4));
-	const std::array<engine::replication::Input, 1> overflowDuration{
+	// A step no client has counts as the longest one an input may state.
+	const float longestStep = static_cast<float>(engine::script::MAXIMUM_PLAYER_INPUT_STEP);
+	const std::array<engine::replication::Input, 1> endlessDuration{
 		{{4, engine::game::EncodeMoveInput({{1, 0, 0}, false, std::numeric_limits<double>::max()})}}
 	};
-	CHECK_FALSE(client::ReconcileNativePlayerPrediction(arrived, overflowDuration, 3));
-	CHECK(arrived.Resource<client::NativePlayerPrediction>()->AppliedPoseTick == 54);
+	CHECK(client::ReconcileNativePlayerPrediction(arrived, endlessDuration, 3));
+	CHECK(arrived.Resource<client::NativePlayerPrediction>()->AppliedPoseTick == 56);
+	CHECK(
+		arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.X -
+			native.Motion.Frame.Position.X <=
+		16 * (longestStep + phaseOffset) + .01f
+	);
 	for (uint64_t tick = 103; tick <= 1127; ++tick)
 		recorded &= client::RecordPortalPredictionInput(store, tick, {{1, 0, 0}, false}, .01f);
 	REQUIRE(recorded);
@@ -2354,4 +2460,283 @@ Animate.SetGraph(game:GetService('ReplicatedStorage'):FindFirstChild('WalkGraph'
 	CHECK(cycles > 1.5f);
 	CHECK(footsteps == walk.Crossings(mine, {0.175f, 0.525f}));
 	CHECK(staleEvents == 0);
+}
+
+namespace {
+	// Every drawn row by its entity, as a value that takes in all its fields.
+	std::map<uint64_t, uint64_t> SignedRows(const Replica &replica) {
+		std::map<uint64_t, uint64_t> rows;
+		for (const engine::scene::DrawInstance &row : replica.Instances())
+			REQUIRE(rows.emplace(row.Source, engine::scene::SignatureOf(std::span(&row, 1))).second);
+		return rows;
+	}
+}
+
+TEST_CASE("a picture that keeps its rows shows what a full build shows", "[client][replication]") {
+	const uint32_t seed = GENERATE(1u, 2u, 3u, 4u);
+	CAPTURE(seed);
+	std::mt19937 random(seed);
+	const auto below = [&](uint32_t limit) { return static_cast<uint32_t>(random() % limit); };
+
+	Replica replica;
+	Store &world = replica.World;
+	const Entity root = replica.SpawnMoving(3.0f);
+	const Entity body = replica.SpawnMoving(9.0f);
+	std::vector<Entity> parts;
+	for (int index = 0; index < 160; index++)
+		parts.push_back(replica.Spawn());
+	for (int index = 0; index < 4; index++) {
+		engine::scene::CharacterLimb limb;
+		limb.Root = root;
+		limb.Offset = CFrame(Vector3{static_cast<float>(index), 1.0f, 0.0f});
+		world.Set(parts[static_cast<size_t>(index)], limb);
+	}
+
+	uint64_t tick = 0;
+	for (int step = 0; step < 400; step++) {
+		CAPTURE(step);
+		// A link that stalls now and then, so bodies are carried past their last pose.
+		if (step % 4 == 0 && step % 90 < 70) {
+			tick++;
+			world.ClearChanges();
+			for (const Entity moving : {root, body})
+				world.GetMutable<Transform>(moving)->Frame =
+					CFrame(Vector3{static_cast<float>(tick) * 0.1f, 0.0f, 0.0f});
+			if (below(3) == 0) {
+				const Entity moved = parts[below(static_cast<uint32_t>(parts.size()))];
+				world.Set(moved, Transform{CFrame(Vector3{static_cast<float>(below(50)), 2.0f, 0.0f})});
+			}
+			client::RecordReplicatedTick(world, tick);
+		}
+		if (below(3) == 0) {
+			const size_t at = below(static_cast<uint32_t>(parts.size()));
+			const Entity part = parts[at];
+			switch (below(12)) {
+			case 0:
+				world.GetMutable<Visual>(part)->Visible ^= true;
+				break;
+			case 1:
+				world.GetMutable<Visual>(part)->Tint.R = static_cast<float>(below(100)) / 100.0f;
+				break;
+			case 2:
+				world.Set(part, engine::scene::LocalTransparency{static_cast<float>(below(5)) * 0.25f});
+				break;
+			case 3:
+				world.Set(part, Tags{below(8)});
+				break;
+			case 4:
+				world.Set(part, Bounds{Vector3{1.0f, static_cast<float>(1 + below(4)), 1.0f}});
+				break;
+			case 5:
+				world.Set(part, engine::scene::OutsideWorld{});
+				break;
+			case 6:
+				world.Remove<engine::scene::OutsideWorld>(part);
+				break;
+			case 7:
+				world.Set(part, engine::scene::Motion{Vector3{2.0f, 0.0f, 0.0f}, Vector3{}});
+				break;
+			case 8:
+				world.Set(part, engine::scene::PlacementCut{below(100)});
+				break;
+			case 9:
+				world.Destroy(part);
+				client::ForgetReplicatedRows(world, std::span(&part, 1));
+				parts[at] = replica.Spawn();
+				break;
+			case 10:
+				world.Set(part, engine::scene::LocalReveal{static_cast<float>(below(2))});
+				break;
+			default:
+				world.Set(part, engine::scene::NetworkOwner{});
+				break;
+			}
+		}
+
+		replica.Draw();
+		const std::map<uint64_t, uint64_t> kept = SignedRows(replica);
+		const uint64_t revision = world.Resource<DrawList>()->RowsRevision;
+		client::RebuildReplicatedRows(world);
+		world.SetFrame(0.0f, 0.0f);
+		replica.Systems.RunPhases(world, Phase::PreRender, Phase::PreRender);
+		CHECK(world.Resource<DrawList>()->RowsRevision != revision);
+		REQUIRE(kept == SignedRows(replica));
+	}
+}
+
+TEST_CASE("a replica makes again only the rows that changed", "[client][replication]") {
+	Replica replica;
+	Store &world = replica.World;
+	std::vector<Entity> parts;
+	for (int index = 0; index < 200; index++)
+		parts.push_back(replica.Spawn());
+	client::RecordReplicatedTick(world, 1);
+	replica.DrawFrames(3 * FRAMES_PER_TICK);
+	// The marks of rows that have just arrived, which name every one of them.
+	world.ClearChanges();
+	replica.Draw();
+
+	const DrawList &list = *world.Resource<DrawList>();
+	const uint64_t still = list.RowsRevision;
+	uint64_t made = list.RowsMade;
+	replica.DrawFrames(8);
+	CHECK(list.RowsRevision == still);
+	CHECK(list.RowsMade == made);
+
+	// One part moves: it is made for each picture of its glide, and nothing else is.
+	world.ClearChanges();
+	replica.Receive(2, parts[7], 1.0f);
+	replica.DrawFrames(6 * FRAMES_PER_TICK);
+	CHECK(list.RowsRevision != still);
+	CHECK(list.RowsMade > made);
+	CHECK(list.RowsMade - made <= 6 * FRAMES_PER_TICK);
+	CHECK(replica.Drawn(7) == Approx(1.0f));
+
+	made = list.RowsMade;
+	const uint64_t rested = list.RowsRevision;
+	replica.DrawFrames(8);
+	CHECK(list.RowsMade == made);
+	CHECK(list.RowsRevision == rested);
+}
+
+TEST_CASE(
+	"a tick that records only what changed is drawn as one that records it all", "[client][replication]"
+) {
+	// Every row drawn on every frame, by the entity it stands for.
+	const auto play = [](bool everything) {
+		std::vector<std::vector<std::pair<uint64_t, float>>> frames;
+		Replica replica;
+		Store &world = replica.World;
+		std::vector<Entity> parts;
+		for (int index = 0; index < 60; index++)
+			parts.push_back(replica.Spawn());
+		for (uint64_t tick = 1; tick <= 60; tick++) {
+			world.ClearChanges();
+			// Moves, rests longer than the history is kept, and moves again.
+			if (tick < 10 || tick > 40)
+				world.GetMutable<Transform>(parts[3])->Frame =
+					CFrame(Vector3{static_cast<float>(tick), 0, 0});
+			if (tick == 12) world.Destroy(parts[10]);
+			if (tick == 15) parts.push_back(replica.Spawn());
+			if (tick == 20) world.GetMutable<Transform>(parts.back())->Frame = CFrame(Vector3{5, 0, 0});
+			auto &buffer = *world.ResourceMutable<SnapshotBuffer>();
+			if (everything) {
+				// Letting go of a predicted body makes the next tick a whole one.
+				buffer.Predict(parts[0]);
+				buffer.Predict(engine::ecs::NULL_ENTITY);
+			}
+			client::RecordReplicatedTick(world, tick);
+			CHECK(world.Resource<SnapshotBuffer>()->KeepsStanding());
+			for (int frame = 0; frame < FRAMES_PER_TICK; frame++) {
+				replica.Draw();
+				auto &rows = frames.emplace_back();
+				for (const auto &instance : replica.Instances())
+					rows.emplace_back(instance.Source, instance.Frame.Position.X);
+				std::ranges::sort(rows);
+			}
+		}
+		return frames;
+	};
+	const auto whole = play(true);
+	const auto changed = play(false);
+	REQUIRE(whole.size() == changed.size());
+	for (size_t frame = 0; frame < whole.size(); frame++) {
+		INFO("frame " << frame);
+		REQUIRE(changed[frame] == whole[frame]);
+	}
+}
+
+TEST_CASE("a prediction the authority bears out walks no move again", "[client][replication][prediction]") {
+	constexpr float STEP = 1.0f / static_cast<float>(TICK_RATE);
+	constexpr size_t LATENCY = 6;
+	Replica replica;
+	Store &world = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	const Entity humanoid =
+		world
+			.Get<engine::scene::Character>(
+				engine::scene::CharacterOf(world, world.Resource<engine::scene::LocalPlayer>()->Instance)
+			)
+			->Humanoid;
+	world.SetFrame(STEP, 0.0f);
+	world.AdvanceTick(STEP);
+	client::RecordReplicatedTick(world, 1);
+	client::ReconcileLocalPlayerPrediction(world, 1, {});
+	const auto predicted = [&world]() -> const client::LocalPlayerPrediction & {
+		const auto *held = world.Resource<client::LocalPlayerPrediction>();
+		REQUIRE(held != nullptr);
+		REQUIRE(held->Active);
+		return *held;
+	};
+
+	engine::game::MoveInput move;
+	move.Direction = Vector3{1, 0, 0};
+	move.StepSeconds = STEP;
+	std::vector<client::LocalPlayerPrediction> walked;
+	std::vector<engine::replication::Input> sent;
+	uint64_t tick = 1;
+	// One tick each way: the client walks, and hears where the authority was
+	// `LATENCY` moves ago, `off` from what was predicted for then.
+	const auto step = [&](const Vector3 &off = {}) {
+		world.ClearChanges();
+		client::PredictLocalPlayerMove(world, move, STEP);
+		walked.push_back(predicted());
+		sent.push_back({walked.size(), engine::game::EncodeMoveInput(move)});
+		if (walked.size() <= LATENCY) return;
+		const client::LocalPlayerPrediction there = walked[walked.size() - 1 - LATENCY];
+		CFrame frame = there.Frame;
+		frame.Position = frame.Position + off;
+		world.Set(root, Transform{frame});
+		world.Set(root, engine::scene::Motion{there.Linear, there.Angular});
+		world.Set(humanoid, there.Humanoid);
+		world.Set(humanoid, there.State);
+		client::RecordReplicatedTick(world, ++tick);
+		client::ReconcileLocalPlayerPrediction(
+			world, tick, std::vector<engine::replication::Input>(sent.end() - LATENCY, sent.end())
+		);
+	};
+	for (int index = 0; index < 20; index++)
+		step();
+	uint64_t confirmed = predicted().Confirmed;
+	uint64_t reconciles = predicted().Totals.Reconciles;
+	const float from = predicted().Frame.Position.X;
+	for (int index = 0; index < 20; index++)
+		step();
+	CHECK(predicted().Confirmed == confirmed + 20);
+	CHECK(predicted().Totals.Reconciles == reconciles + 20);
+	CHECK(predicted().Totals.Corrections == 0);
+	CHECK(predicted().Frame.Position.X == Approx(from + 16.0f * STEP * 20).margin(0.01));
+	CHECK(predicted().AuthorityTick == tick);
+
+	// Less than the rounding of a published pose is no news, and more is.
+	confirmed = predicted().Confirmed;
+	step(Vector3{0.02f, 0, 0});
+	CHECK(predicted().Confirmed == confirmed + 1);
+	const float ahead = predicted().Frame.Position.X;
+	step(Vector3{0.5f, 0, 0});
+	CHECK(predicted().Confirmed == confirmed + 1);
+	CHECK(predicted().Frame.Position.X == Approx(ahead + 0.5f + 16.0f * STEP).margin(0.05));
+
+	// What the walk was not told of may not hide behind it: a body put in the way is
+	// met by the moves still pending, and one far off is not looked at.
+	walked.clear();
+	sent.clear();
+	for (int index = 0; index < 20; index++)
+		step();
+	const auto place = [&world](const Vector3 &at) {
+		const Entity wall = world.Create();
+		world.Set(wall, Transform{CFrame(at)});
+		engine::scene::Collider solid;
+		solid.Extent = Vector3{0.5f, 10.0f, 10.0f};
+		world.Set(wall, solid);
+		return wall;
+	};
+	confirmed = predicted().Confirmed;
+	const Vector3 here = predicted().Frame.Position;
+	(void)place(here + Vector3{500.0f, 0, 0});
+	step();
+	CHECK(predicted().Confirmed == confirmed + 1);
+	(void)place(here + Vector3{4.0f, 0, 0});
+	step();
+	CHECK(predicted().Confirmed == confirmed + 1);
 }

@@ -158,6 +158,47 @@ TEST_CASE("invalid resource allocation shapes are refused", "[graph][resource-co
 	CHECK_FALSE(graph.AddResource({.Name = Name("mip-range"), .FirstMip = 31, .MipCount = 2}).IsValid());
 }
 
+TEST_CASE(
+	"an image longer than any device takes is refused with its limit", "[graph][resource-contract][hostile]"
+) {
+	using namespace engine::graph;
+	constexpr uint32_t LONGEST = RenderGraph::MAXIMUM_IMAGE_EXTENT;
+	uint32_t made = 0;
+	const auto admits = [&](ResourceKind kind, uint32_t width, uint32_t height) {
+		RenderGraph graph;
+		return graph
+			.AddResource(
+				{.Name = Name("image " + std::to_string(++made)),
+				 .Kind = kind,
+				 .Width = width,
+				 .Height = height}
+			)
+			.IsValid();
+	};
+	for (const ResourceKind kind :
+		 {ResourceKind::Colour, ResourceKind::Depth, ResourceKind::Texture, ResourceKind::Storage}) {
+		CHECK(admits(kind, LONGEST, LONGEST));
+		CHECK_FALSE(admits(kind, LONGEST + 1, 1));
+		CHECK_FALSE(admits(kind, 1, LONGEST + 1));
+		CHECK_FALSE(admits(kind, UINT32_MAX, UINT32_MAX));
+		// One side alone does not fix the size, so the view still decides it.
+		CHECK(admits(kind, LONGEST + 1, 0));
+	}
+	// The rows of a buffer, as the shipped path tracing frames declare them.
+	CHECK(admits(ResourceKind::Buffer, 1572864, 1));
+
+	PipelineDocument document;
+	PipelineDocumentError error;
+	REQUIRE(
+		Read("renderpipeline 4\nresource \"huge\" colour RGBA8 size=16385x1\n", document, error) ==
+		PipelineDocumentStatus::Ok
+	);
+	RenderGraph graph;
+	CHECK(ReplayDocument(document, nullptr, graph, error) == PipelineDocumentStatus::Refused);
+	CHECK(error.Offender == Name("huge"));
+	CHECK(error.Reason.find("at most 16384 on a side") != std::string::npos);
+}
+
 TEST_CASE("every read needs a write above it, in declaration order", "[graph]") {
 	CompiledGraph compiled;
 	Name offender;

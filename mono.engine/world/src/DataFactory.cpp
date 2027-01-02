@@ -2218,11 +2218,6 @@ namespace engine::world {
 		return found == Forks.end() ? nullptr : found->second.Realm.get();
 	}
 
-	const Universe *DataFactorySession::ForkUniverse(std::string_view branchId) const {
-		const auto found = Forks.find(std::string(branchId));
-		return found == Forks.end() ? nullptr : found->second.Realm.get();
-	}
-
 	const char *Describe(DataFactoryStatus status) {
 		switch (status) {
 		case DataFactoryStatus::Ok:

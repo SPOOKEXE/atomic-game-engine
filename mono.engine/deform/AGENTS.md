@@ -31,6 +31,16 @@ rest of the engine.
   when released.
 - More compliance to hide an explosion. Look for too few substeps or a
   degenerate rest length.
+- A soft body held only by compliance. A body pulled past a part it cannot pass
+  hooks on it and is drawn out in spikes, so three limits in
+  `SoftBodySystem.cpp` hold after the links: an edge is never longer than its
+  rest by more than `EDGE_ROOM` of the body's reach (or its tear length by
+  `TEAR_ROOM`), a particle never farther from its place on the Mesh than
+  `LEASH` reaches, and a torn end never farther than `TORN_LEASH`. The room is
+  a share of the body, not of the edge: a share of the edge lets a fine mesh
+  climb a press. The cases `a soft ball swung through posts keeps its size and
+  comes with its part` and `a press goes as deep into a finely meshed soft body
+  as it is pushed` hold them.
 - Work done four at a time or on another worker that does not give the answer of
   one by one, to the bit. `LinkBatches`, `NearLists`, `ShapeCodes`, `SelfGrid`
   and the VBD search's fixed shares (`OffsetContact.cpp`) each have a test that
@@ -47,7 +57,7 @@ rest of the engine.
   on one Body are a chain in `SoftBodySystem.cpp`. The cloth step's last solve
   runs beside the soft bodies (`ClothHandoff.hpp`) only while `ClothMayReach`
   finds no soft body that may meet or read a part it pushes.
-- A find of cloth pieces (`ParticleSystem::FindPieces`, cloth-pieces.md) on a
+- A find of cloth pieces (`ParticleSystem::FindPieces`) on a
   step where no link changed, or a solve that reads `Pieces` but self contact
   (and the gather before it, below). Pieces are found as a group is built, at the end of
   a step that tore, after a `Mend` and after a drop, never otherwise (the
@@ -56,14 +66,14 @@ rest of the engine.
   union-find is `UnionFind.hpp`'s, shared with the islands; keep no third
   copy.
 - Self contact that skips a pair a torn link joins, or a pair of two pieces
-  because they were built close (cloth-pieces.md PS6). XPBD's `CollideSelf`
+  because they were built close. XPBD's `CollideSelf`
   skips only a pair a whole link joins (`SelfGrid::Follow` lists those, read
   again when one tears or is mended) or one of one piece built within two
   thicknesses; VBD's `FindSelfContacts` skips a feature built within its
   radius only in one piece. Skipping torn links let a flap laid back over
   the rim it tore from fall through it; the case `a torn flap laid back over
   its rim and pressed by a ball never passes through it` holds it.
-- A dropped particle (`ParticleSystem::Dropped`, cloth-pieces.md PS7) that
+- A dropped particle (`ParticleSystem::Dropped`) that
   anything moves, meets or draws. `Drop` freezes it (inverse mass 0, Previous
   at Positions), tears every link to it and labels it `NO_PIECE`; colliders
   skip it through `Collides` (which `MaskCollisions` rebuilds from `Dropped`
@@ -74,9 +84,9 @@ rest of the engine.
   read without them, so that step is judged (the case `a dropped piece stays
   where it was, draws and meets nothing and leaves the meter judged`). A step
   that tears drops each free particle it leaves with no whole Stretch or Seam
-  link (`DropLoneParticles`, D7); the `[slow]` case `a particle a tear leaves
+  link (`DropLoneParticles`); the `[slow]` case `a particle a tear leaves
   alone is dropped where it is, not flung` holds it.
-- A sleeping particle (`ParticleSystem::Asleep`, cloth-pieces.md PS13) that a
+- A sleeping particle (`ParticleSystem::Asleep`) that a
   step moves, or one left asleep when something can reach it. Only a free
   piece of a torn group of two or more pieces sleeps, once each of its
   particles stayed under `STILL_SPEED` for `SleepAfter` (`Settle`, at a
@@ -99,7 +109,7 @@ rest of the engine.
   reads them), tears again the Shear and Bend links it rejoined with no
   whole way round, finds the pieces and retethers through ClothSystem's
   `Retether`, never `ParticleSystem::Retether` alone, which would tether
-  Spring lattices (cloth-pieces.md PS9). Mending every link of a scrap
+  Spring lattices. Mending every link of a scrap
   fallen 73 studs changed particle speeds by 118 to 438 studs/s in the step
   after; skipping, by 3.1 to 6.4. The cases `a torn Fixed lattice mended with
   its scrap close by is one piece with its tethers back` and `a scrap
@@ -130,8 +140,7 @@ rest of the engine.
   or the substep changes (`Weigh`); a checked build reads the start again with
   nothing kept and stops where the two differ. A new substep alone leaves the
   step unjudged; one `CarriedSubsteps` raised, with the particles' last moves
-  scaled to it, sets `Fresh` and is judged (`ClothEnergyIsland::Rescaled`,
-  cloth-remake.md S22).
+  scaled to it, sets `Fresh` and is judged (`ClothEnergyIsland::Rescaled`).
 - A change that moves the catch net's rebound with `Bounciness.hpp`'s tables
   left as they were. A set ClothGroup `Bounciness` replaces `Settings::Damping`
   by those tables, one a solver and tick rate, the step's length choosing it,
@@ -139,16 +148,16 @@ rest of the engine.
   them. The `[slow]` case `a ClothGroup's Bounciness is how fast a ball thrown
   into its net comes back` holds them within 0.03 at 60 and 30 ticks. Below 0
   it is unset and the row's `Damping` steps as typed, to the bit.
-- A change that moves P14's Spring sheet's rebound with `Bounciness.hpp`'s
+- A change that moves the elastic sheet's (`FlingSheet`) rebound with `Bounciness.hpp`'s
   Spring table left as it was, or that lowers `SPRING_FLOOR`, damps an XPBD
   Spring lattice or changes the contact loss, without the Spring rest cases
   (tipped brick, heap, tablecloth, trampolines, each over `Bounciness` unset,
   0, 0.5 and 1) run again. Under XPBD a set `Bounciness` on a group of only
   Spring lattices gives a carried part back at most that share of the
-  velocity it came in at (`Collider::Bounce`, `ParticleSystem::LoseContact`,
-  cloth-remake.md S19; once it went back out, a way in is new only past half
-  the speed it may keep of the last, S22), taking only speed its contacts give
-  each substep, never a place; the dead catch (P15) is that loss. XPBD Spring lattices take
+  velocity it came in at (`Collider::Bounce`, `ParticleSystem::LoseContact`;
+  once it went back out, a way in is new only past half the speed it may keep
+  of the last), taking only speed its contacts give each substep, never a
+  place; the dead catch is that loss. XPBD Spring lattices take
   no dashpot: one that changes the rebound lets bricks through the Spring
   trampoline and walks the XPBD Spring heap. Under VBD a set `Bounciness`
   puts a dashpot on each Spring lattice link (`ParticleSystem::LinkDampings`,
@@ -183,23 +192,23 @@ rest of the engine.
   but a group whose lattices are all Spring, without the catch, tablecloth and
   heap cases and `just cloth-bounce-sweep` run again. Carried, a part goes on
   at the speed its contacts leave it and is told its end speed less its start
-  speed, so an elastic sheet gives back what it took instead of making energy
-  (cloth-remake.md S12). A Fixed lattice is a stopping net: carried, its catch
+  speed, so an elastic sheet gives back what it took instead of making energy.
+  A Fixed lattice is a stopping net: carried, its catch
   comes back faster than `Bounciness.hpp`'s tables say. Under XPBD what cloth
   pressed into a fixed shape gives a carried part is told over the step, never
   carried, or a yanked tablecloth rams its cups along; VBD carries it, its
   descent pushing the part against its inertia, and the Spring tablecloth case
-  holds the cups to it. MeshCloth keeps the old coupling. Both solvers carry
-  (S13): VBD not carried tells a part its contacts' average over the step, not
+  holds the cups to it. MeshCloth keeps the old coupling. Both solvers carry:
+  VBD not carried tells a part its contacts' average over the step, not
   its end speed, and a free sheet then gains momentum. Under XPBD a carried
   group takes more substeps while a part under four cells across moves over a
-  fifth of a cell a substep (`CarriedSubsteps`, S19), its particles' last
+  fifth of a cell a substep (`CarriedSubsteps`), its particles' last
   substep's move scaled to the new length; without it the links drag a
   stretched cell through a fast brick. Raised for a ball on an elastic sheet,
   or for the sheet's own fast particles, XPBD's carry makes energy, and under
   VBD more substeps let bricks through, so neither takes it. Under XPBD a
   carried part is pushed by the group's held particles too
-  (`Collider::MeetsHeld`, S22) while every anchor of strength 1 is free or on
+  (`Collider::MeetsHeld`) while every anchor of strength 1 is free or on
   a part the physics does not move; without it a heavy ball sinks into a held
   rim and the links beside it throw it out with 37 times its drop.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
@@ -207,7 +216,7 @@ rest of the engine.
 - Anything in the simulation that reads what a device returned. It is frames old
   and serves only the drawn box and the hand back to the CPU.
 - A cloth draw that writes the Colour stream while its group's `ShowStress`
-  is off, but the one white write that clears a tint (cloth-pieces.md PS12).
+  is off, but the one white write that clears a tint.
   A colour write is no vertex patch: the renderer converts the whole mesh
   again (`render::BuildMeshData`, 40 to 63 us for a 30 x 30 lattice on
   `release`). On, the tint reads strain past rest over the strain allowed
@@ -220,7 +229,8 @@ rest of the engine.
   edit, as it did from a Studio Play server a panel shows. A cloth, strand or
   soft body's own rows need nothing: the link never sends them as changes.
 
-Measure with `just cloth-solver-bench`, and the GPU with `just device-cloth-bench`.
-`just cloth-capture` then `just cloth-replay-bench` gives each demo cloth's cost
-by phase and a hash of its answer. What limits cloth, and what was refused, is in
-[cloth-performance.md](../../docs/system-plans/cloth-performance.md).
+Measure with `just bench suite.engine.deform.bench.cloth-solvers`, and the GPU with `just bench suite.engine.render.bench.device-cloth`.
+`just cloth-capture` then `just bench suite.engine.deform.bench.cloth-replay` gives each demo cloth's cost
+by phase and a hash of its answer. How cloth works, where its time goes and what was
+refused is in [CLOTH.md](../../docs/engine/CLOTH.md), what is open in
+[cloth.md](../../docs/system-plans/cloth.md).

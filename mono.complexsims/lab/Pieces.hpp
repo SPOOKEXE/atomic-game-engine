@@ -1,8 +1,7 @@
 #pragma once
 
-// Cloth pieces (docs/system-plans/cloth-pieces.md, PS1): the connected sets of
-// particles a torn cloth still holds together, each named by its lowest
-// particle index.
+// Cloth pieces (docs/engine/CLOTH.md): the connected sets of particles a torn cloth
+// still holds together, each named by its lowest particle index.
 //
 //     PieceWatch watch;
 //     while (!scene.Done()) {
@@ -11,9 +10,9 @@
 //             watch.Pieces.size();
 //     }
 //
-// Lab only: the engine has no pieces yet. The finder here is the one PS3 is to
-// put in `ParticleSystem::Step`; the lab cannot hook the step, so `PieceWatch`
-// runs it after a tick whose torn count changed.
+// Lab only: the engine has its own finder since (`ParticleSystem::FindPieces`).
+// This one was its model. The lab cannot hook the step, so `PieceWatch` runs it
+// after a tick whose torn count changed.
 
 #include "Cloth.hpp"
 

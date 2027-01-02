@@ -27,6 +27,25 @@ namespace engine::scene {
 		constexpr float DESTRUCTIVE_METRES_PER_SECOND = 105.0f;
 		// Speed at which the ground gives up all the loose material it has.
 		constexpr float LOFTING_METRES_PER_SECOND = 60.0f;
+		// Pressure the air loses on its way up a metre. Air drawn toward the middle condenses once it
+		// has lost as much as it would on its way up to the cloud base.
+		constexpr float HECTOPASCALS_PER_METRE = 0.12f;
+		// Pressure past that point over which a funnel's wall goes from clear to thick.
+		constexpr float CONDENSING_HECTOPASCALS = 4.0f;
+		// How far the cloud sinks round a funnel as a share of its height, how far out as a share of the
+		// influence radius, and how soft its lower side is.
+		constexpr float WALL_DEPTH = 0.36f;
+		constexpr float WALL_REACH = 0.95f;
+		constexpr float WALL_EDGE_METRES = 60.0f;
+		// Where it is no thicker than this it is not all there, and how far ahead of the storm it is.
+		constexpr float WALL_THIN_METRES = 25.0f;
+		constexpr float WALL_HASTE = 1.5f;
+		// Where the small whirls go round, and how wide each is, in core radii.
+		constexpr float SUCTION_ORBIT = 0.9f;
+		constexpr float SUCTION_RADIUS = 0.2f;
+		// How fast they go round, in radians a second. It is the same for all, so a storm that grows
+		// does not make them jump.
+		constexpr double SUCTION_RATE = 1.3;
 		// Radians per second of the moving terms, in the order `VortexField::Phases` holds them: the
 		// two phases of each turbulence axis, the roll's two variation terms and its travel, the
 		// cloud's cellular drift and its streamline bands.
@@ -79,6 +98,8 @@ namespace engine::scene {
 				property.Type = ecs::PropertyType::Float;
 			else if constexpr (std::is_same_v<Value, bool>)
 				property.Type = ecs::PropertyType::Bool;
+			else if constexpr (std::is_same_v<Value, int32_t>)
+				property.Type = ecs::PropertyType::Int32;
 			else {
 				static_assert(std::is_same_v<Value, Vector3>);
 				property.Type = ecs::PropertyType::Vector3;
@@ -134,6 +155,13 @@ namespace engine::scene {
 			limit(share, 0.0f, 1.0f);
 		limit(&WeatherVortex::OriginSeconds, 0.0f, 1.0e9f);
 		limit(&WeatherVortex::LifecycleSeconds, 0.0f, 86400.0f);
+		limit(&WeatherVortex::CloudBaseMetres, 0.0f, 32768.0f);
+		limit(&WeatherVortex::FunnelFlare, 0.0f, 1.0f);
+		limit(&WeatherVortex::DebrisHeightMetres, 0.0f, 4096.0f);
+		limit(&WeatherVortex::SwayMetres, 0.0f, 4096.0f);
+		limit(&WeatherVortex::SuctionStrength, 0.0f, 1.0f);
+		out.SuctionVortices = std::clamp(out.SuctionVortices, 0, MAX_SUCTION_VORTICES);
+		out.LeanMetres = Limited(out.LeanMetres, 32768.0f, DEFAULTS.LeanMetres);
 		out.UpperWindMetresPerSecond =
 			Limited(out.UpperWindMetresPerSecond, FASTEST, DEFAULTS.UpperWindMetresPerSecond);
 		out.TranslationMetresPerSecond =
@@ -208,12 +236,34 @@ namespace engine::scene {
 		field.Phases[8] = Phase(seconds, 0.9);
 		field.Phases[9] = Phase(seconds, 0.11);
 		field.Phases[10] = Phase(seconds, 0.28 + double(vortex.TurbulenceMetresPerSecond) * 0.006);
+		field.Phases[11] = Phase(seconds, SUCTION_RATE);
+		field.CloudBase = vortex.CloudBaseMetres;
+		field.FunnelMoisture = 0.55f + 0.45f * vortex.Humidity;
+		field.FunnelPower = 9.0f - 7.0f * vortex.FunnelFlare;
+		field.DebrisHeight =
+			vortex.DebrisHeightMetres > 0.0f ? vortex.DebrisHeightMetres : vortex.TopHeightMetres * 0.06f;
+		field.Lean = {vortex.LeanMetres.X, 0.0f, vortex.LeanMetres.Z};
+		field.Sway = vortex.SwayMetres;
+		field.SuctionVortices = static_cast<float>(vortex.SuctionVortices);
+		field.SuctionStrength = vortex.SuctionStrength;
 		return field;
+	}
+
+	Vector3 VortexCentreline(const VortexField &field, float aboveMetres) {
+		const float share = UnitShare(aboveMetres / field.TopHeight);
+		// The foot stays where it is and the top stays in its cloud, so only what is between them snakes.
+		const float loose = field.Sway * 4.0f * share * (1.0f - share);
+		return field.Lean * (share * (2.0f - share)) + Vector3{
+														   loose * std::sin(share * 9.5f - field.Phases[7]),
+														   0.0f,
+														   loose * std::cos(share * 7.3f - field.Phases[8])
+													   };
 	}
 
 	// `resources/shaders/weather-vortex.glsl` mirrors this function term for term.
 	VortexSample SampleVortex(const VortexField &field, Vector3 position) {
-		const Vector3 offset = position - field.CentreMetres;
+		const float above = std::max(position.Y - field.CentreMetres.Y, 0.0f);
+		const Vector3 offset = position - field.CentreMetres - VortexCentreline(field, above);
 		const float radius = std::sqrt(offset.X * offset.X + offset.Z * offset.Z);
 		const Vector3 radial = radius > EPSILON ? Vector3{offset.X / radius, 0.0f, offset.Z / radius}
 												: Vector3{1.0f, 0.0f, 0.0f};
@@ -222,7 +272,6 @@ namespace engine::scene {
 		const float core = radius / field.CoreRadius;
 		const float eye = std::exp(-(core / 0.34f) * (core / 0.34f));
 		const float outside = 1.0f - eye;
-		const float above = std::max(offset.Y, 0.0f);
 		const float height = above / field.TopHeight;
 		const float column = UnitShare(1.0f - height * height * height);
 		const float surface = UnitShare(above / SURFACE_LAYER_METRES);
@@ -266,9 +315,33 @@ namespace engine::scene {
 		const float lift = surface * std::numbers::pi_v<float>;
 		const float slip = SmoothStep(above / std::max(field.GroundFriction * 8.0f, 0.05f));
 
+		// The small whirl nearest by: how near its middle this is, 0 to 1, and its own swirl.
+		float suction = 0.0f;
+		float swirl = 0.0f;
+		Vector3 around;
+		if (field.SuctionVortices > 0.0f && field.SuctionStrength > 0.0f) {
+			const float turn = 2.0f * std::numbers::pi_v<float> / field.SuctionVortices;
+			// Each stands bent back against the way it goes, more so higher up.
+			const float first = field.Rotation * (phases[11] - 0.5f * above / field.CoreRadius);
+			const float index = std::floor((std::atan2(radial.Z, radial.X) - first) / turn + 0.5f);
+			const float number = index - field.SuctionVortices * std::floor(index / field.SuctionVortices);
+			const float angle = first + index * turn;
+			const float orbit = field.CoreRadius * SUCTION_ORBIT;
+			const Vector3 way{offset.X - std::cos(angle) * orbit, 0.0f, offset.Z - std::sin(angle) * orbit};
+			const float apart =
+				std::sqrt(way.X * way.X + way.Z * way.Z) / (field.CoreRadius * SUCTION_RADIUS);
+			const float nearness = 1.0f / (1.0f + apart * apart);
+			suction = field.SuctionStrength * nearness * nearness *
+					  SmoothStep(0.65f + 0.6f * std::sin(phases[9] * 3.0f + number * 2.4f)) *
+					  (1.0f - SmoothStep(height / 0.7f));
+			swirl = field.Tangential * suction * 2.0f * apart;
+			around = Vector3{-way.Z, 0.0f, way.X} *
+					 (field.Rotation / std::max(apart * field.CoreRadius * SUCTION_RADIUS, EPSILON));
+		}
+
 		VortexSample sample;
 		const Vector3 horizontal =
-			(tangent * tangential - radial * inflow) * ground +
+			(tangent * tangential - radial * inflow + around * swirl) * ground +
 			radial * (outflow + std::sin(roll) * std::cos(lift) * rollSpeed + upperOutflow);
 		sample.WindMetresPerSecond =
 			horizontal * slip +
@@ -277,25 +350,24 @@ namespace engine::scene {
 		// The column lets go of the air a quarter of its height above its top.
 		sample.Influence = amount * (1.0f - UnitShare((height - 1.0f) * 4.0f));
 		sample.PressureDeficitHectopascals =
-			field.PressureDeficit * std::exp(-(core / 1.25f) * (core / 1.25f)) * sample.Influence;
-		const float destructive = tangential * tangential + inflow * inflow;
+			field.PressureDeficit * (std::exp(-(core / 1.25f) * (core / 1.25f)) + suction) * sample.Influence;
+		const float destructive = tangential * tangential + inflow * inflow + swirl * swirl;
 		sample.DamagePotential = UnitShare(
 			destructive / (DESTRUCTIVE_METRES_PER_SECOND * DESTRUCTIVE_METRES_PER_SECOND) * 0.86f +
 			sample.PressureDeficitHectopascals / 120.0f * 0.14f
 		);
 		sample.Debris = field.DebrisDensity *
 						UnitShare(destructive / (LOFTING_METRES_PER_SECOND * LOFTING_METRES_PER_SECOND)) *
-						std::exp(-above / (field.TopHeight * 0.06f));
+						std::max(
+							std::exp(-above / field.DebrisHeight),
+							UnitShare(suction * 2.0f) * std::exp(-above / (field.DebrisHeight * 3.0f))
+						);
 
 		if (offset.Y < 0.0f || height > 1.16f) return sample;
 		const float streamlines = UnitShare(
 			(inflow + std::max(vertical, 0.0f) * 0.75f + tangential * 0.18f) * field.StreamlineScale
 		);
 		const float shape = 0.32f + streamlines * 0.78f;
-		const float funnel = UnitShare(field.Condensation * updraft) *
-							 (1.0f - UnitShare((UnitShare(height) - 0.78f) / 0.24f)) * (shape + 0.06f);
-		const float wall =
-			field.WallMoisture * Ring(core, 1.8f, 1.7f) * Ring(UnitShare(height), 0.24f, 0.22f) * shape;
 		const float bands =
 			0.81f + 0.19f * std::sin(
 								std::atan2(offset.Z, offset.X) * 5.0f * field.Rotation + core * 1.45f -
@@ -303,6 +375,32 @@ namespace engine::scene {
 							);
 		const float cells =
 			0.82f + 0.18f * std::sin(offset.X * 0.043f + offset.Y * 0.029f - offset.Z * 0.037f + phases[9]);
+		if (field.CloudBase > 0.0f) {
+			// With a power of two this is the pressure of the flow above, whose wind goes by
+			// `2 core / (1 + core core)`. A tip of it is low enough far under the cloud, and near the
+			// cloud a wide cone is.
+			const float missing =
+				field.PressureDeficit * (1.0f / (1.0f + std::pow(core, field.FunnelPower)) + suction);
+			const float needed = std::max(field.CloudBase - above, 0.0f) * HECTOPASCALS_PER_METRE;
+			const float funnel = SmoothStep((missing - needed) / CONDENSING_HECTOPASCALS) *
+								 (1.0f - SmoothStep((core - 2.6f) / 1.9f)) *
+								 UnitShare((1.16f - height) / 0.16f) * field.FunnelMoisture;
+			// Round it the cloud sinks as one lump, deepest over the funnel and thin at its rim. Its
+			// side is wide and soft here, and what draws it eats into that with noise that goes round.
+			const float out = 1.0f - SmoothStep(radius / (field.InfluenceRadius * WALL_REACH));
+			const float sunk =
+				field.CloudBase * WALL_DEPTH * UnitShare(field.WallMoisture * WALL_HASTE) * out;
+			const float wall =
+				UnitShare((above - field.CloudBase + sunk) / std::clamp(sunk, 1.0f, WALL_EDGE_METRES)) *
+				UnitShare(sunk / WALL_THIN_METRES) * field.FunnelMoisture *
+				UnitShare((1.16f - height) / 0.16f);
+			sample.Condensation = UnitShare(std::max(funnel * bands * cells, wall));
+			return sample;
+		}
+		const float under = 1.0f - UnitShare((UnitShare(height) - 0.78f) / 0.24f);
+		const float funnel = UnitShare(field.Condensation * updraft) * under * (shape + 0.06f);
+		const float wall =
+			field.WallMoisture * Ring(core, 1.8f, 1.7f) * Ring(UnitShare(height), 0.24f, 0.22f) * shape;
 		sample.Condensation = UnitShare(std::max(funnel, wall) * bands * cells);
 		return sample;
 	}
@@ -367,7 +465,11 @@ namespace engine::scene {
 								   : layer == 1 ? 2.0f + unit() * 4.0f
 												: 1.8f + unit() * 2.2f;
 			samples.push_back(
-				{{std::cos(angle) * radius, height, std::sin(angle) * radius}, lifetime, {}, layer}
+				{Vector3{std::cos(angle) * radius, height, std::sin(angle) * radius} +
+					 VortexCentreline(field, height),
+				 lifetime,
+				 {},
+				 layer}
 			);
 		}
 		return samples;
@@ -396,6 +498,13 @@ namespace engine::scene {
 		Control<&WeatherVortex::TranslationMetresPerSecond>(owner, "TranslationMetresPerSecond");
 		Control<&WeatherVortex::OriginSeconds>(owner, "OriginSeconds");
 		Control<&WeatherVortex::LifecycleSeconds>(owner, "LifecycleSeconds");
+		Control<&WeatherVortex::CloudBaseMetres>(owner, "CloudBaseMetres");
+		Control<&WeatherVortex::FunnelFlare>(owner, "FunnelFlare");
+		Control<&WeatherVortex::DebrisHeightMetres>(owner, "DebrisHeightMetres");
+		Control<&WeatherVortex::LeanMetres>(owner, "LeanMetres");
+		Control<&WeatherVortex::SwayMetres>(owner, "SwayMetres");
+		Control<&WeatherVortex::SuctionVortices>(owner, "SuctionVortices");
+		Control<&WeatherVortex::SuctionStrength>(owner, "SuctionStrength");
 
 		constexpr ecs::PropertyDoc DOCS[] = {
 			{"Enabled", "Whether the weather layer carries this tornado."},
@@ -422,6 +531,18 @@ namespace engine::scene {
 			{"OriginSeconds", "Seconds of the weather clock at which the foot stands at OriginMetres."},
 			{"LifecycleSeconds",
 			 "Seconds from birth at OriginSeconds to dissipation, then again; 0 holds Energy steady."},
+			{"CloudBaseMetres",
+			 "Height of the cloud the funnel comes down from, in metres above the foot. It reaches lower "
+			 "the more pressure is missing, about 8 metres for each hectopascal; 0 fills the whole column."},
+			{"FunnelFlare",
+			 "How much wider the funnel gets toward its cloud: 1 a trumpet, 0 a straight pipe."},
+			{"DebrisHeightMetres",
+			 "Height at which a third of the dust round the foot is left, in metres; 0 is a low skirt."},
+			{"LeanMetres",
+			 "Where the top of the column stands from above its foot, in metres; Y is ignored."},
+			{"SwayMetres", "How far the column snakes to the sides between foot and top, in metres."},
+			{"SuctionVortices", "Small whirls that go round the foot, 0 to 6. They come and go."},
+			{"SuctionStrength", "Share of the pressure drop each small whirl has to itself, 0 to 1."},
 		};
 		ecs::Classes::Document(owner, DOCS);
 	}

@@ -8,9 +8,6 @@ namespace engine::render {
 	inline constexpr size_t MAX_IMPORTED_PORTAL_CAPTURE_TREES = 16;
 	// Maximum CPU metadata bytes across one imported tree payload.
 	inline constexpr size_t MAX_IMPORTED_PORTAL_TREE_METADATA_BYTES = MAX_PORTAL_EXCHANGE_BYTES;
-	// Two prepared trees can coexist with their source-preview pins while a newer
-	// candidate uploads, so the renderer owns four independent lease handles.
-	inline constexpr size_t MAX_PORTAL_CAPTURE_TREE_LEASES = 4;
 
 	// Renderer-local residency accompanies authenticated value records. These image
 	// and program handles are leases inside one renderer, never wire identifiers.
@@ -39,13 +36,6 @@ namespace engine::render {
 	struct ImportedPortalCaptureTree {
 		// Renderer-local token used to release this imported tree.
 		uint64_t Token = 0;
-		// Whether this renderer owns the leases rather than borrowing them.
-		bool Owner = true;
-		// Revocation makes a tree unavailable immediately, while a submitted GPU job
-		// retains its source textures through its fence.
-		bool Revoked = false;
-		// Renderer-local leases pinning source-preview and replacement trees.
-		std::array<uint64_t, MAX_PORTAL_CAPTURE_TREE_LEASES> Leases{};
 		// Imported capture nodes in authenticated tree order.
 		std::vector<ImportedPortalCaptureTreeNode> Nodes;
 		// Authenticated edges connecting Nodes by index.

@@ -74,6 +74,14 @@ namespace studio {
 		const RenderPipelineCatalogue &catalogue = BuiltinRenderPipelineCatalogue()
 	);
 
+	// What a subgraph's boundary was called in the document a canvas was loaded from,
+	// and what it is called now. A name that is gone maps to an invalid one.
+	struct RenderPipelineBoundaryRenames {
+		std::unordered_map<uint32_t, engine::core::Name> Inputs;
+		std::unordered_map<uint32_t, engine::core::Name> Outputs;
+		std::unordered_map<uint32_t, engine::core::Name> Parameters;
+	};
+
 	// What the nodes and wires of a canvas are called in the document it saves as.
 	struct RenderPipelineNames {
 		// Canvas node id to node name.
@@ -83,6 +91,7 @@ namespace studio {
 		std::map<std::pair<std::string, std::string>, engine::core::Name> Resources;
 		// Canvas node ids in the order they run.
 		std::vector<std::string> Order;
+		RenderPipelineBoundaryRenames Boundary;
 	};
 
 	// Writes a canvas back as `basis` with what changed on it. `basis` is the

@@ -10,6 +10,7 @@
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -328,6 +329,15 @@ namespace engine::physics {
 		if (batchStats.size() < batchCount) {
 			batchStats.resize(batchCount);
 		}
+		// All of them here and not each in its range: without workers one range covers every
+		// pair and fills the first batch only, and the others would keep an earlier step's rows.
+		for (size_t batch = 0; batch < batchCount; batch++) {
+			batches[batch].clear();
+			speculativeBatches[batch].clear();
+			persistentBatches[batch].clear();
+			candidateBatches[batch].clear();
+			batchStats[batch] = {};
+		}
 
 		{
 			ENGINE_PROFILE_CAT("physics.contact-measure", core::ProfileCategory::Physics);
@@ -354,11 +364,6 @@ namespace engine::physics {
 					std::vector<PersistentContactCandidate> &candidateOutput =
 						candidateBatches[begin / NARROW_GRAIN];
 					PersistentContactBatchStats &stats = batchStats[begin / NARROW_GRAIN];
-					output.clear();
-					speculativeOutput.clear();
-					cacheOutput.clear();
-					candidateOutput.clear();
-					stats = {};
 					output.reserve(end - begin);
 					speculativeOutput.reserve((end - begin) / 4);
 
@@ -622,6 +627,7 @@ namespace engine::physics {
 			}
 			PipelineInternals::PersistentManifolds(*world).swap(next);
 			PipelineInternals::PersistentCandidates(*world).swap(candidateNext);
+			ENGINE_DELTA_ROWS("physics.contacts.manifolds", pairs.size(), rebuilt);
 			observed.Set(PhysicsField::ReusedManifolds, reused);
 			observed.Set(PhysicsField::RebuiltManifolds, rebuilt);
 			observed.Set(PhysicsField::RejectedManifolds, rejected);

@@ -9,14 +9,25 @@
 // publish index - is `world`'s and is tested there.
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <client/Compositor.hpp>
+#include <cstring>
+#include <random>
+#include <span>
 #include <vector>
 
 TEST_SUITE_ID("client.compositor")
@@ -199,6 +210,261 @@ TEST_CASE("a stalled producer keeps its last frame and a silent one adds nothing
 	REQUIRE(views.Count() == 3);
 	REQUIRE(views.Instances().size() == 5);
 	CHECK(views.Views()[2].Instances == 0);
+}
+
+TEST_CASE("rows at rest stay where they are while the camera moves", "[client][compositor]") {
+	// What the renderer keeps of a list is kept by where the list is. A world that stood still
+	// was copied into another slot for every frame, so all of it was read again whenever the
+	// camera moved.
+	constexpr uint64_t RESTING = 41, MOVED = 42;
+	Compositor views;
+	const WorldId world{1};
+	views.Track(world, Name("resting"), 16);
+	const std::vector<DrawInstance> list = ListOf(8, 0.0f);
+	const std::vector<CFrame> joints{At(3.0f)};
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 1, 0.0f, joints, RESTING));
+	views.Compose(0);
+	const DrawInstance *const rows = views.Instances().data();
+	const uint64_t revision = views.InstanceRevision();
+	REQUIRE(revision != 0);
+
+	for (int step = 1; step < 5; ++step) {
+		Camera lens = LENS;
+		lens.FieldOfViewRadians = 1.0f + 0.1f * float(step);
+		if (step % 2 == 0) {
+			REQUIRE(views.Publish(world, At(float(step)), lens, list, 1 + step, 0.5f, joints, RESTING));
+		} else {
+			REQUIRE(views.HeldRows(world, RESTING, 8, 1).data() == rows);
+			REQUIRE(views.RepeatRows(world, At(float(step)), lens, 1 + step, 0.5f));
+		}
+		views.Compose(0);
+		CHECK(views.Instances().data() == rows);
+		CHECK(views.Instances().size() == 8);
+		CHECK(views.JointFrames().size() == 1);
+		CHECK(views.InstanceRevision() == revision);
+		CHECK(views.CameraFrame().Position.X == float(step));
+		CHECK(views.Camera().FieldOfViewRadians == lens.FieldOfViewRadians);
+		CHECK(views.Views()[0].Fresh);
+		CHECK(views.Views()[0].Header.SourceTick == uint64_t(1 + step));
+		// Nothing came since: the last eye is kept, and the producer counts as late.
+		views.Compose(0);
+		CHECK(views.CameraFrame().Position.X == float(step));
+		CHECK(views.Views()[0].Stale == 1);
+	}
+
+	// Others are never taken for them.
+	CHECK(views.HeldRows(world, MOVED, 8, 1).empty());
+	CHECK(views.HeldRows(world, RESTING, 7, 1).empty());
+	CHECK(views.HeldRows(world, RESTING, 8, 0).empty());
+	const std::vector<DrawInstance> moved = ListOf(8, 100.0f);
+	REQUIRE(views.Publish(world, At(9.0f), LENS, moved, 9, 0.0f, joints, MOVED));
+	views.Compose(0);
+	CHECK(views.Instances()[0].Frame.Position.X == 100.0f);
+	CHECK(views.InstanceRevision() != revision);
+	CHECK(views.CameraFrame().Position.X == 9.0f);
+
+	// A list without a revision promises nothing, so it is copied even if it is the same.
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 10, 0.0f, joints, 0));
+	CHECK(views.HeldRows(world, 0, 8, 1).empty());
+	views.Compose(0);
+	CHECK(views.Instances()[0].Frame.Position.X == 0.0f);
+	CHECK(views.InstanceRevision() == 0);
+	CHECK_FALSE(views.RepeatRows(WorldId{7}, At(0.0f), LENS, 1, 0.0f));
+}
+
+TEST_CASE("what was written of a world is known of the list it is drawn from", "[client][compositor]") {
+	using engine::render::WrittenRows;
+	Compositor views;
+	const WorldId world{1}, second{2};
+	views.Track(world, Name("written"), 16);
+	std::vector<DrawInstance> list = ListOf(8, 0.0f);
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 1, 0.0f, {}, 41));
+	views.Compose(0);
+	const uint64_t first = views.InstanceRevision();
+	CHECK_FALSE(views.Written().Tells(first));
+
+	WrittenRows written;
+	written.From = 41;
+	written.To = 42;
+	written.Add(5);
+	list[5].Frame.Position.X = 50.0f;
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 2, 0.0f, {}, 42, &written));
+	views.Compose(0);
+	REQUIRE(views.Written().Tells(views.InstanceRevision()));
+	CHECK(views.Written().From == first);
+	REQUIRE(views.Written().Listed().size() == 1);
+	CHECK(views.Written().Listed()[0] == 5);
+
+	// One that is of another revision is not passed on.
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 3, 0.0f, {}, 44, &written));
+	views.Compose(0);
+	CHECK_FALSE(views.Written().Tells(views.InstanceRevision()));
+
+	// Nor is one of a list that is joined with another.
+	views.Track(second, Name("written-too"), 16);
+	written.From = 44;
+	written.To = 45;
+	REQUIRE(views.Publish(world, At(0.0f), LENS, list, 4, 0.0f, {}, 45, &written));
+	REQUIRE(views.Publish(second, At(0.0f), LENS, list, 4, 0.0f, {}, 45, &written));
+	views.Compose(0);
+	CHECK(views.InstanceRevision() != 0);
+	CHECK_FALSE(views.Written().Tells(views.InstanceRevision()));
+}
+
+TEST_CASE("a channel slot renewed by what was written is the slot of a full copy", "[client][compositor]") {
+	// The slots of a channel are handed out in turn, so each holds the rows of another frame.
+	// Whatever a world and its reader do in between, a slot has every byte of a full copy.
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("renewed-rows");
+	const Name owner("renewed-rows");
+	const WorldId world{1};
+	const ecs::Entity workspace = scene::InstallServices(store);
+	const ecs::Entity pane = scene::MakePart(store, scene::PartDesc{});
+	REQUIRE(store.SetParent(pane, workspace));
+
+	std::mt19937 random(7);
+	const auto below = [&](size_t end) { return size_t(random() % end); };
+	// Past the grain of the copy, so that workers take part.
+	constexpr size_t MANY = 5000;
+	{
+		render::DrawList list;
+		list.Instances = ListOf(MANY, 0.0f);
+		for (size_t row = 0; row < MANY; row += 5)
+			list.Instances[row].Source = pane.Id;
+		list.Instances[41].SourceWorld = Name("another-world");
+		list.JointFrames.resize(8);
+		list.RowsRevision = render::NextDrawRowsRevision();
+		store.SetResource(std::move(list));
+	}
+
+	Compositor views;
+	views.Track(world, owner, 16);
+	render::WorldViewFrame frame, copy;
+	std::vector<DrawInstance> whole;
+	const render::DrawRowSink full{
+		.Open =
+			[&](size_t rows, size_t) {
+				whole.assign(rows, {});
+				return std::span(whole);
+			},
+		.SourceWorld = owner,
+	};
+	// How often a slot was known to stand, and how often it was not.
+	size_t renewed = 0, copied = 0;
+	bool opened = false;
+	const render::DrawRowSink sink{
+		.Open =
+			[&](size_t rows, size_t joints) {
+				opened = true;
+				return views.OpenRows(world, rows, joints);
+			},
+		.SourceWorld = owner,
+		.Held = [&](uint64_t revision,
+					size_t rows,
+					size_t joints) { return views.HeldRows(world, revision, rows, joints); },
+		.Missed =
+			[&] {
+				const render::WrittenRows *missed = views.MissedRows(world);
+				++(missed != nullptr && missed->TellsPlaces(missed->To) ? renewed : copied);
+				return missed;
+			},
+	};
+	const auto same = [](std::span<const DrawInstance> left, std::span<const DrawInstance> right) {
+		return left.size() == right.size() && std::memcmp(left.data(), right.data(), left.size_bytes()) == 0;
+	};
+
+	ecs::Entity mirror = ecs::NULL_ENTITY;
+	uint64_t tick = 0;
+	for (size_t step = 0; step < 600; step++) {
+		CAPTURE(step);
+		// A world presents more than once without a reader now and then.
+		for (size_t times = below(8) == 0 ? 2 : 1; times > 0 && below(10) != 0; times--) {
+			auto &list = *store.ResourceMutable<render::DrawList>();
+			render::WrittenRows wrote;
+			wrote.From = list.RowsRevision;
+			const size_t count = list.Instances.size();
+			wrote.Had = uint32_t(count);
+			if (below(3) != 0) {
+				wrote.Moved = true;
+				for (size_t row = below(4); row < count; row += 1 + below(4))
+					list.Instances[row].Frame.Position.Y += 1.0f;
+			}
+			for (size_t looks = below(4) * below(30); looks > 0; looks--) {
+				const auto row = uint32_t(below(count));
+				list.Instances[row].Tint.R = float(below(100));
+				list.Instances[row].Frame.Position.Z = float(below(100));
+				// Some of these ranges end past the joints.
+				list.Instances[row].SkinFirst = uint32_t(below(10));
+				list.Instances[row].SkinCount = uint32_t(below(3));
+				wrote.Add(row);
+			}
+			// Some go, and the last ones stand in their places, and others come behind all.
+			if (below(3) == 0) {
+				wrote.Replaced = true;
+				for (size_t gone = below(5); gone > 0; gone--) {
+					const auto row = uint32_t(below(list.Instances.size()));
+					list.Instances[row] = list.Instances.back();
+					list.Instances.pop_back();
+					wrote.Add(row);
+				}
+				for (size_t came = below(5); came > 0; came--) {
+					wrote.Add(uint32_t(list.Instances.size()));
+					list.Instances.push_back(list.Instances[below(count / 2)]);
+				}
+			}
+			switch (below(40)) {
+			case 0:
+				// Another layout, of which nothing is said.
+				list.Instances.resize(MANY - below(3) * 100);
+				std::rotate(list.Instances.begin(), list.Instances.begin() + 3, list.Instances.end());
+				wrote.Lose();
+				break;
+			case 1:
+				list.JointFrames.resize(6 + below(4));
+				break;
+			case 2:
+				// The rows have the slots of the mirrors assigned to them.
+				if (store.Alive(mirror)) {
+					store.DestroyInstance(mirror);
+				} else {
+					mirror = store.CreateInstance(ecs::Classes::Find(Name("SurfaceCamera")), "Mirror");
+					REQUIRE(store.SetParent(mirror, pane));
+				}
+				break;
+			}
+			list.RowsRevision = render::NextDrawRowsRevision();
+			wrote.To = list.RowsRevision;
+			list.Written = wrote;
+		}
+		tick++;
+		if (below(20) == 0) {
+			// Another list than the world's takes a slot, and vouches for nothing.
+			const std::vector<DrawInstance> other =
+				ListOf(store.Resource<render::DrawList>()->Instances.size(), -9.0f);
+			REQUIRE(views.Publish(world, {}, LENS, other, tick, 0.0f, frame.Joints));
+			if (below(2) == 0) views.Compose(0);
+		}
+
+		opened = false;
+		render::CollectWorldView(store, owner, frame, sink);
+		render::CollectWorldView(store, owner, copy, full);
+		REQUIRE(same(frame.Rows, whole));
+		// Opened, written to and never closed.
+		if (opened && below(20) == 0) continue;
+		if (opened)
+			REQUIRE(views.CloseRows(
+				world, {}, LENS, tick, 0.0f, frame.Joints, frame.InstanceRevision, &frame.Written
+			));
+		// A frame that nobody takes is dropped, and its slot is filled again.
+		if (below(6) == 0) continue;
+		views.Compose(0);
+		REQUIRE(same(views.Instances(), whole));
+		REQUIRE(views.JointFrames().size() == frame.Joints.size());
+	}
+	CHECK(renewed > 100);
+	CHECK(copied > 30);
 }
 
 TEST_CASE("an empty draw list is a legal frame", "[client]") {

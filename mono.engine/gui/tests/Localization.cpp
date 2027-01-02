@@ -1,6 +1,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Folding.hpp>
 #include <engine/gui/Localization.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/TextResolution.hpp>
@@ -328,4 +329,17 @@ TEST_CASE(
 
 	message.Source = "{count, plural, other {" + accepted + "}}";
 	CHECK(catalogue.Resolve(message, "en") == message.Source);
+}
+
+TEST_CASE("text folds to ASCII or says it cannot", "[gui][localization]") {
+	CHECK(FoldToAscii("Jump") == "Jump");
+	CHECK(FoldToAscii("") == "");
+	CHECK(FoldToAscii("Größe ändern") == "Grosse andern");
+	CHECK(FoldToAscii("Señal \u2014 « Œuvre »") == "Senal - \" OEuvre \"");
+	CHECK(FoldToAscii("Łódź") == "Lodz");
+	// Written with a mark of its own rather than as one letter.
+	CHECK(FoldToAscii("Cafe\xCC\x81") == "Cafe");
+	CHECK_FALSE(FoldToAscii("Прыжок").has_value());
+	CHECK_FALSE(FoldToAscii("ジャンプ").has_value());
+	CHECK_FALSE(FoldToAscii("bad \xC3").has_value());
 }

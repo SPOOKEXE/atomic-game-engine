@@ -121,8 +121,6 @@ namespace engine::render {
 		Capacity,
 		Backpressured,
 		Stale,
-		Cancelled,
-		Failed,
 	};
 
 	// Registered hook capability and its graph-schema requirements.

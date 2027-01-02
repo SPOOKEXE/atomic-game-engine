@@ -16,7 +16,8 @@
 
 namespace engine::scene {
 
-	// Copies every `Transform` into its `PreviousTransform`.
+	// Copies every `Transform` into its `PreviousTransform`, and takes a character's limbs
+	// from their root, see `CapturePreviousLimbs`.
 	//
 	// **Runs in `Phase::PreSimulation`, before anything moves.** Rendering
 	// interpolates from here, so this has to be the position at the start of
@@ -63,4 +64,43 @@ namespace engine::scene {
 	// @param store The world being drawn.
 	// @return How many bodies were snapped.
 	size_t SnapPortalTransit(ecs::Store &store);
+
+	// While this lives, what this thread places is placed for the picture being made: it is
+	// drawn where it was put, and not on its way there from the last tick.
+	//
+	// A script runtime opens it around `RenderStepped`. What scripts place on a tick is
+	// still drawn between ticks, which is what keeps that smooth.
+	class PlacingForPicture {
+	  public:
+		PlacingForPicture();
+		~PlacingForPicture();
+		PlacingForPicture(const PlacingForPicture &) = delete;
+		PlacingForPicture &operator=(const PlacingForPicture &) = delete;
+
+		// Whether one is open on this thread.
+		static bool Open();
+
+	  private:
+		const bool Outer;
+	};
+
+	// Holds a world at its tick for a picture that is taken without a frame, as a
+	// paused capture is: while this lives, what hangs on a part and is collected
+	// stands where the tick has it, and not between it and the tick before.
+	//
+	// The frame's alpha is put back at the end, because a capture may compare the
+	// world byte by byte before and after. Made and destroyed on the thread that
+	// owns the world.
+	class PictureAtTick {
+	  public:
+		explicit PictureAtTick(ecs::Store &store);
+		~PictureAtTick();
+		PictureAtTick(const PictureAtTick &) = delete;
+		PictureAtTick &operator=(const PictureAtTick &) = delete;
+
+	  private:
+		ecs::Store &World;
+		const float FrameDelta;
+		const float Alpha;
+	};
 }

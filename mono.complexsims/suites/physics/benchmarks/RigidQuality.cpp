@@ -1,6 +1,6 @@
 // Whole-tick cost and settled quality of the rigid solver, per scene.
 //
-// Runs only with `MONO_RIGID_QUALITY=1`; `just physics-rigid-quality` is the
+// Runs only with `MONO_RIGID_QUALITY=1`; `just bench suite.engine.physics.bench.rigid-quality` is the
 // entry point. Each fixture prints one timing line (three fresh scenes, warmed,
 // then the p50/p95 of every measured tick, construction outside the clock) and
 // one quality line from a separate replay (`tests/fixtures/RigidQuality.hpp`

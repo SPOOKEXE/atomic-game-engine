@@ -30,6 +30,10 @@ on:
         description: Run native CPU domain memory and delivery diagnostics
         type: boolean
         default: false
+      dev_flavour:
+        description: Also build the dev flavour, to warm every cache of a tag that follows
+        type: boolean
+        default: false
 
 # One run per ref, so a re-run cancels the attempt it replaces rather than
 # racing it.
@@ -55,6 +59,8 @@ jobs:
       - uses: actions/checkout@v5
 
       - id: pick
+        env:
+          DEV_FLAVOUR: ${{ inputs.dev_flavour }}
         run: |
           set -euo pipefail
 
@@ -99,8 +105,9 @@ jobs:
           # shorter than the expression that would trim one.
           #
           # `dev` is the same tree from the `dist-dev` preset: -O1, heap
-          # profiler compiled in. It doubles an hour-long matrix, which is why
-          # it runs for a tag only - a manual run publishes nothing.
+          # profiler compiled in. It doubles the matrix, and a manual run
+          # publishes nothing, so there it runs only when `dev_flavour` asks: a
+          # tag restores caches of the default branch, and no other branch's.
           shipped='
             {"platform":"linux-x86_64","runner":"ubuntu-24.04","optional":false,"flavour":"release","preset":"release"},
             {"platform":"windows-x86_64","runner":"windows-2022","optional":true,"flavour":"release","preset":"release"},
@@ -110,7 +117,7 @@ jobs:
             {"platform":"windows-x86_64","runner":"windows-2022","optional":true,"flavour":"dev","preset":"dist-dev"},
             {"platform":"macos-arm64","runner":"macos-15","optional":true,"flavour":"dev","preset":"dist-dev"}'
 
-          if [ "$release" = true ]; then
+          if [ "$release" = true ] || [ "$DEV_FLAVOUR" = true ]; then
             matrix="{\"include\":[$shipped,$diagnostic]}"
           else
             matrix="{\"include\":[$shipped]}"
@@ -236,7 +243,7 @@ jobs:
           # The runner's own version must not become the oldest macOS a player needs.
           echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
           brew install ninja ccache
-          scripts/fetch-moltenvk.sh
+          scripts/toolchain/fetch-moltenvk.sh
 
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
@@ -318,9 +325,9 @@ jobs:
           echo "CCACHE_STATSLOG=$RUNNER_TEMP/ccache-profile/ccache-stats.log" >> "$GITHUB_ENV"
 
       # **Keyed by flavour as well as platform.** The two flavours compile the
-      # same files with different flags, so they share no objects; one key for
-      # both would be two builds evicting each other's entries all day and
-      # reporting a hit rate that never recovers.
+      # first-party files with different flags, and one key for both would be two
+      # builds evicting each other's entries all day. Vendor objects are the same
+      # in both, so a flavour with no cache of its own starts from the other's.
       - name: Restore the compiler cache
         uses: actions/cache/restore@v5
         with:
@@ -330,20 +337,21 @@ jobs:
           key: ccache-${{ matrix.platform }}-${{ matrix.flavour }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             ccache-${{ matrix.platform }}-${{ matrix.flavour }}-
+            ccache-${{ matrix.platform }}-
 
       # `content` rather than the default `mtime`: a runner checks out fresh
       # every time, so a compiler's mtime says nothing about whether it is the
       # same compiler. Hashing it costs once per run.
       #
-      # 2 GiB per platform against GitHub's 10 GiB per-repository ceiling, which
-      # three platforms and a little churn have to fit inside. One preset
-      # measured 0.7 GiB, so this is headroom rather than a limit anything
-      # reaches - and a cache that silently began evicting would show up below
-      # as a hit rate that fell and stayed fallen.
+      # 3 GiB per platform against GitHub's 10 GiB per-repository ceiling. Linux
+      # and macOS hold under 1 GiB, and Windows 1.8 after some commits. A full
+      # cache drops its oldest entries here and the hit rate below falls. That
+      # must not stop a release, so `CompilerCacheGuard.cmake` lets it pass.
       - name: Configure the compiler cache
         shell: bash
         run: |
-          ccache --set-config max_size=2G
+          ccache --set-config max_size=3G
+          echo "MONO_CCACHE_FULL_OK=1" >> "$GITHUB_ENV"
           ccache --set-config compiler_check=content
           ccache --zero-stats
 
@@ -442,7 +450,7 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           # Keep going past a failed file, so one run reports every compile
           # error on a platform nobody builds locally.
-          cmake --build --preset ${{ matrix.preset }} --target client studio server cdn launcher -- -k 0
+          cmake --build --preset ${{ matrix.preset }} --target client studio server cdn launcher installer -- -k 0
 
       # The repository's own Windows entry point rather than a marketplace
       # action that sets the same variables. Every preset generates for Ninja,
@@ -455,7 +463,7 @@ jobs:
         shell: cmd
         run: |
           set PRESET=${{ matrix.preset }}
-          scripts\build-windows.bat client studio server cdn launcher
+          scripts\build-windows.bat client studio server cdn launcher installer
 
       - name: Save AccessKit Cargo cache
         if: success() && steps.accesskit-cache.outputs.cache-hit != 'true'
@@ -506,7 +514,7 @@ jobs:
         run: |
           python_command=python3
           if [ "$RUNNER_OS" = Windows ]; then python_command=python; fi
-          "$python_command" scripts/verify-domain-benchmarks.py --build-dir .cache/build/bench
+          "$python_command" scripts/checks/verify-domain-benchmarks.py --build-dir .cache/build/bench
 
       # **Always, including after a failed compile.** A cache that stopped being
       # used is indistinguishable from one that never was. Failure statistics
@@ -538,11 +546,11 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            python scripts/build-profile.py \
+            python scripts/toolchain/build-profile.py \
               --build-dir .cache/build/${{ matrix.preset }} \
               --stats-log "$CCACHE_STATSLOG"
           else
-            python3 scripts/build-profile.py \
+            python3 scripts/toolchain/build-profile.py \
               --build-dir .cache/build/${{ matrix.preset }} \
               --stats-log "$CCACHE_STATSLOG"
           fi
@@ -595,8 +603,10 @@ jobs:
 
       - name: Package
         shell: bash
+        env:
+          ATOMIC_REPO: ${{ github.repository }}
         run: |
-          scripts/package-release.sh \
+          scripts/release/package-release.sh \
             .cache/build/${{ matrix.preset }} \
             "${{ needs.version.outputs.version }}" \
             "${{ matrix.platform }}" \
@@ -627,12 +637,14 @@ jobs:
           pattern: dist-*
           merge-multiple: true
 
-      # These are platform-independent API dumps. Add them once at the publish
-      # boundary rather than making all six matrix jobs upload colliding copies.
-      - name: Include API schema dumps
+      # The same on every platform. Add them once at the publish boundary rather
+      # than making all six matrix jobs upload colliding copies. The notices are
+      # for the programs that are published as bare files.
+      - name: Include API schema dumps and notices
         run: |
           cp docs/schema.toml dist/schema.toml
           cp docs/schema-data.toml dist/schema-data.toml
+          cp LICENSE docs/THIRD_PARTY_NOTICES.md dist/
 
       - name: Publish
         env:

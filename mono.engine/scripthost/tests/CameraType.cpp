@@ -8,6 +8,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -81,6 +82,18 @@ camera.CFrame = CFrame.new(80, 90, 100)
 camera.FieldOfView = 55
 assert(camera.CameraType == Enum.CameraType.Scriptable)
 assert(math.abs(camera.FieldOfView - 55) < .0001)
+assert(camera.Projection == Enum.CameraProjection.Perspective)
+camera.Projection = Enum.CameraProjection.Oblique
+camera.OrthographicSize = 12
+camera.ObliqueAngle = 30
+camera.ObliqueDepth = .25
+camera.ObliqueDistance = 6
+camera.ShowTags = "Props, Actors"
+camera.HideTags = "Ghosts"
+assert(camera.Projection == Enum.CameraProjection.Oblique)
+assert(math.abs(camera.ObliqueAngle - 30) < .0001 and camera.OrthographicSize == 12)
+assert(camera.ShowTags == "Props, Actors" or camera.ShowTags == "Actors, Props")
+assert(camera.HideTags == "Ghosts")
 )"
 																 : R"(
 const camera = workspace.CurrentCamera;
@@ -90,6 +103,18 @@ camera.CFrame = CFrame.new(80, 90, 100);
 camera.FieldOfView = 55;
 if (camera.CameraType.Name !== 'Scriptable') throw new Error('scripted camera type');
 if (Math.abs(camera.FieldOfView - 55) > .0001) throw new Error('scripted field of view');
+if (camera.Projection.Name !== 'Perspective') throw new Error('initial projection');
+camera.Projection = Enum.CameraProjection.Oblique;
+camera.OrthographicSize = 12;
+camera.ObliqueAngle = 30;
+camera.ObliqueDepth = .25;
+camera.ObliqueDistance = 6;
+camera.ShowTags = 'Props, Actors';
+camera.HideTags = 'Ghosts';
+if (camera.Projection.Name !== 'Oblique') throw new Error('scripted projection');
+if (Math.abs(camera.ObliqueAngle - 30) > .0001 || camera.OrthographicSize !== 12) throw new Error('lens');
+if (!['Props, Actors', 'Actors, Props'].includes(camera.ShowTags)) throw new Error('shown tags');
+if (camera.HideTags !== 'Ghosts') throw new Error('hidden tags');
 )";
 	const bool scriptedStarted = runLocal(scripted);
 	INFO(runtime->LastError());
@@ -99,6 +124,13 @@ if (Math.abs(camera.FieldOfView - 55) > .0001) throw new Error('scripted field o
 	};
 	CHECK(typeOf(camera) == CameraType::Scriptable);
 	CHECK(store.Get<engine::scene::Transform>(camera)->Frame.Position == engine::core::Vector3{80, 90, 100});
+	const engine::scene::Camera &lens = *store.Get<engine::scene::Camera>(camera);
+	CHECK(lens.Projection == engine::scene::CameraProjection::Oblique);
+	CHECK(lens.ObliqueDepth == 0.25f);
+	CHECK(lens.ObliqueDistance == 6.0f);
+	CHECK(lens.HideTags == engine::scene::TagsOf(store).Find(Name("Ghosts")));
+	CHECK(lens.HideTags != 0);
+	CHECK(lens.ShowTags != 0);
 
 	// Each camera keeps its own type: the inactive one is untouched.
 	Name inactiveMode;

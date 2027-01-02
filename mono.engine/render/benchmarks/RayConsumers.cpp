@@ -489,7 +489,7 @@ namespace {
 				complex ? scene::CloudComputeShader::Storm : scene::CloudComputeShader::Cumulus;
 			environment.CloudTime = .75;
 			if (workload == "tornado") {
-				// Match TornadoSim's authored legacy cloud deck, independent of WeatherCompute.
+				// A tornado's authored legacy cloud deck, independent of WeatherCompute.
 				environment.CloudLayer.Colour = {27.f / 255, 29.f / 255, 28.f / 255};
 				environment.CloudLayer.Cover = environment.CloudLayer.Density = .98f;
 				environment.CloudLayer.WindSpeed = 19;

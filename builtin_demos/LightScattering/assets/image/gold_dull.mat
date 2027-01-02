@@ -1,0 +1,8 @@
+# The gold of gold.mat without its flakes, to compare.
+colour = gold.imagegraph#colour
+normal = gold.imagegraph#normal
+packed_pbr = gold.imagegraph#surface
+packed_roughness = r
+packed_metalness = g
+packed_occlusion = none
+packed_height = none

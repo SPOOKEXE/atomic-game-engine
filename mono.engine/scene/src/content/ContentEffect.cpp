@@ -41,7 +41,7 @@ namespace engine::scene {
 			ContentEffect effect;
 			if (const ContentEffect *existing = store.Get<ContentEffect>(instance)) effect = *existing;
 			effect.Effect = static_cast<SurfaceEffect>(ordinal);
-			store.Set(instance, effect);
+			ecs::WriteComponent(store, instance, effect);
 			return true;
 		};
 		return property;
@@ -63,7 +63,7 @@ namespace engine::scene {
 			ContentEffect effect;
 			if (const ContentEffect *existing = store.Get<ContentEffect>(instance)) effect = *existing;
 			effect.Shader = *static_cast<const core::Name *>(value);
-			store.Set(instance, effect);
+			ecs::WriteComponent(store, instance, effect);
 			return true;
 		};
 		return property;

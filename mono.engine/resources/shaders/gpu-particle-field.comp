@@ -27,7 +27,7 @@ layout(set = 0, binding = 2, std430) readonly buffer Precipitation { vec4 rows[]
 #include "weather-vortex.glsl"
 layout(set = 1, binding = 0, std430) buffer States { vec4 rows[]; } states;
 // A count, then two rows a splash: where and when, then which way is up and its size.
-layout(set = 1, binding = 1, std430) buffer Splashes { uvec4 count; vec4 rows[]; } splashes;
+layout(set = 1, binding = 1, std430) buffer Splashes { uint count; uint unused[3]; vec4 rows[]; } splashes;
 layout(set = 2, binding = 0) uniform Field {
 	vec4 centreDelta;
 	vec4 rotation;
@@ -35,7 +35,7 @@ layout(set = 2, binding = 0) uniform Field {
 	uvec4 control;
 	// x sample rows, y the population kind: 0 generic, 1 weather that follows its
 	// own samples, 2 weather that follows the precipitation map.
-	uvec4 sampleOptions;
+	uvec4 sampleOptions; // z and w: bits of the way from the centre to the splashes' middle, local
 	vec4 accelerations[3];
 	vec4 fieldCentre;
 	vec4 fieldRotation;
@@ -153,6 +153,9 @@ bool Landed(vec4 position) {
 	return coordinate.z >= textureLod(rainExposureImage, coordinate.xy, 0.0).r;
 }
 
+// Whether the weather is the same all over the box, as round a planet.
+bool Even() { return field.sampleOptions.y == FOLLOWS_MAP && field.map.Shape.w > 0.0; }
+
 // One splash at a random point of the disc round the field's centre, on the
 // first surface the rain meets above it.
 void Splash(uint index) {
@@ -163,6 +166,13 @@ void Splash(uint index) {
 	float reach = sqrt(float(Mix(seed) >> 8u) * (1.0 / 16777216.0)) * field.splash.y;
 	vec3 fall = normalize(field.rainMapZ.xyz);
 	vec3 above = field.centreDelta.xyz + vec3(cos(angle) * reach, 30.0, sin(angle) * reach);
+	if (Even()) {
+		// Fewer towards the rim, which shows as a line on open ground.
+		if (float(Mix(seed ^ 0x52494d21u) >> 8u) * (1.0 / 16777216.0) < smoothstep(0.2, 1.0, reach / field.splash.y)) return;
+		above = field.centreDelta.xyz + TurnedBy(field.rotation,
+			vec3(cos(angle) * reach, 30.0, sin(angle) * reach) +
+				vec3(uintBitsToFloat(field.sampleOptions.z), 0.0, uintBitsToFloat(field.sampleOptions.w)));
+	}
 	vec3 coordinate = RainMapCoordinate(field.rainMapX, field.rainMapY, field.rainMapZ, above);
 	if (coordinate.x < 0.0 || coordinate.y < 0.0 || coordinate.x > 1.0 || coordinate.y > 1.0) return;
 	float surface = textureLod(rainExposureImage, coordinate.xy, 0.0).r;
@@ -171,15 +181,31 @@ void Splash(uint index) {
 	if (field.sampleOptions.y == FOLLOWS_MAP &&
 		float(Mix(seed ^ 0x53504c41u) >> 8u) * (1.0 / 16777216.0) * field.rates.z >= PrecipitationAt(field.map, at).Rates.x)
 		return;
-	uint slot = atomicAdd(splashes.count.x, 1u) % capacity;
+	uint slot = atomicAdd(splashes.count, 1u) % capacity;
 	splashes.rows[slot * 2u] = vec4(at, field.splash.z);
-	splashes.rows[slot * 2u + 1u] = vec4(-fall, 1.0);
+	// Under one it lands on ground that holds no water and makes no ring.
+	splashes.rows[slot * 2u + 1u] = vec4(-fall, Even() ? 0.5 : 1.0);
 }
 
 bool Escaped(vec3 position, vec3 velocity) {
 	vec3 local = TurnedBy(vec4(-field.rotation.xyz, field.rotation.w), position - field.centreDelta.xyz);
 	return any(greaterThan(abs(local), field.bounds.xyz)) || any(isnan(position)) || any(isinf(position)) ||
 		any(isnan(velocity)) || any(isinf(velocity));
+}
+
+// Moves the start of a generated path aside, so a population is not as many curtains as it has
+// paths: their share of the field's floor apart, where the exposure map sees open sky there. Where
+// it does not, or there is no map, the path keeps to where it was cleared.
+vec3 Spread(uint index, vec3 at) {
+	if (field.rainState.z <= 0.0) return at;
+	uint seed = Mix(index ^ field.control.y ^ 0x53505244u);
+	vec2 aside = vec2(float(seed >> 16u), float(seed & 0xffffu)) * (1.0 / 65535.0) - 0.5;
+	float apart = 2.0 * sqrt(field.bounds.x * field.bounds.z / float(max(field.sampleOptions.x, 1u)));
+	vec3 moved = at + TurnedBy(field.rotation, vec3(aside.x, 0.0, aside.y) * apart * 2.0);
+	if (Escaped(moved, vec3(0.0))) return at;
+	vec3 coordinate = RainMapCoordinate(field.rainMapX, field.rainMapY, field.rainMapZ, moved);
+	if (coordinate.x < 0.0 || coordinate.y < 0.0 || coordinate.x > 1.0 || coordinate.y > 1.0) return at;
+	return coordinate.z < textureLod(rainExposureImage, coordinate.xy, 0.0).r ? moved : at;
 }
 
 // One step of a particle that follows the precipitation map. The state's last lane holds how far
@@ -229,8 +255,14 @@ void Precipitate(uint index) {
 		float age = field.control.z != 0u
 			? float(Mix(index ^ field.control.y) >> 8u) * (1.0 / 16777216.0) * seconds : 0.0;
 		position = field.centreDelta.xyz + TurnedBy(field.rotation, sampled.xyz + cleared * age);
+		if (!authored) position = Spread(index, position);
 		remaining = (seconds - age) * (authored ? 1.0 : length(cleared));
 		LocalPrecipitation local = PrecipitationAt(field.map, position);
+		if (!authored) {
+			// Moved aside, it may start in what falls next door.
+			layer = DrawnLayer(PhaseLayer(share, local.Rates * field.rates.y));
+			path = PathOf(index, layer);
+		}
 		velocity = PhysicalWind(position, local) + StillAirVelocity(path, layer, local);
 	}
 	LocalPrecipitation here = PrecipitationAt(field.map, position);
@@ -243,10 +275,37 @@ void Precipitate(uint index) {
 	states.rows[index * 2u + 1u] = vec4(velocity, remaining);
 }
 
+// A drop of even weather. What leaves the box comes in on the far side, so it stays as full at every
+// height and place however the eye moves. What lies under the exposure map's surface goes on unseen.
+void FallEvenly(uint index) {
+	uint seed = Mix(index ^ field.control.y ^ 0x53505244u);
+	float share = float(Mix(index ^ field.control.y ^ 0x53484152u) >> 8u) * (1.0 / 16777216.0) * field.rates.x;
+	LocalPrecipitation local = PrecipitationAt(field.map, field.centreDelta.xyz);
+	uint layer = DrawnLayer(PhaseLayer(share, local.Rates * field.rates.y));
+	vec3 velocity = PhysicalWind(field.centreDelta.xyz, local) + StillAirVelocity(PathOf(index, layer), layer, local);
+	vec3 across = 2.0 * field.bounds.xyz, at;
+	if (field.control.z != 0u) {
+		uint second = Mix(seed), third = Mix(second);
+		at = vec3(seed >> 8u, second >> 8u, third >> 8u) * (1.0 / 16777216.0) * across;
+	} else {
+		vec3 position = states.rows[index * 2u].xyz + velocity * field.centreDelta.w;
+		at = TurnedBy(vec4(-field.rotation.xyz, field.rotation.w), position - field.centreDelta.xyz);
+	}
+	at -= across * floor(at / across + 0.5);
+	vec3 position = field.centreDelta.xyz + TurnedBy(field.rotation, at);
+	if (Landed(vec4(position, 1.0))) layer = HIDDEN_LAYER;
+	states.rows[index * 2u] = vec4(position, float(layer));
+	states.rows[index * 2u + 1u] = vec4(velocity, 0.0);
+}
+
 void main() {
 	uint index = gl_GlobalInvocationID.x;
 	if (index < uint(field.splash.w)) Splash(index);
 	if (index >= field.control.x || field.sampleOptions.x == 0u) return;
+	if (Even()) {
+		FallEvenly(index);
+		return;
+	}
 	if (field.sampleOptions.y == FOLLOWS_MAP) {
 		Precipitate(index);
 		return;

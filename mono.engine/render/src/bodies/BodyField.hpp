@@ -18,6 +18,7 @@
 #include "BodyWorld.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "capture/CarriedRows.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
@@ -96,6 +97,9 @@ namespace engine::render {
 	inline constexpr uint32_t BODY_CLEAR_ALL = 16;
 	inline constexpr uint32_t BODY_WAKE_ALL = 32;
 	inline constexpr uint32_t BODY_EVENTS_TAKEN = 64;
+
+	// Ranges of new bodies one run of `body-pose.comp` takes.
+	inline constexpr size_t BODY_ARRIVAL_RANGES = 14;
 
 	inline constexpr uint32_t BODY_COUNTERS = 80;
 	inline constexpr uint32_t BODY_TOTALS_AT = 48;
@@ -189,7 +193,7 @@ namespace engine::render {
 			std::span<SDL_GPUComputePipeline *const> kernels,
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
-			const core::Vector3 &eye
+			const scene::Viewer &viewer
 		);
 
 		// What a draw of shape `shape` binds. A list of the argument buffer is a
@@ -198,6 +202,10 @@ namespace engine::render {
 		SDL_GPUBuffer *DrawRows() const {
 			return Buffers[InstanceRows];
 		}
+		// The rows as `frame` drew them, a renderer's frame, for the motion of what
+		// is drawn now. Null when nothing moved since or it is not known any more,
+		// as it is the first time a field is asked.
+		SDL_GPUBuffer *DrawRowsAt(uint64_t frame);
 		SDL_GPUBuffer *DrawIndices() const {
 			return Buffers[DrawSlots];
 		}
@@ -252,6 +260,9 @@ namespace engine::render {
 			DrawSlots,
 			DrawLists,
 			DrawCommands,
+			// Made when a view first asks where the bodies were: `InstanceRows` as
+			// written before.
+			InstanceRowsBefore,
 			// Made when a shape first asks for contact events.
 			EventList,
 			// Made when the field is first cast at: the box round its bodies, and
@@ -274,7 +285,7 @@ namespace engine::render {
 			BufferCount,
 		};
 		static constexpr uint32_t SIMULATION_BUFFERS = InstanceRows;
-		static constexpr uint32_t DRAW_BUFFERS_END = EventList;
+		static constexpr uint32_t DRAW_BUFFERS_END = InstanceRowsBefore;
 		static constexpr uint32_t BORROWED_BUFFERS = WorldNodes;
 
 		struct PendingReport {
@@ -352,6 +363,7 @@ namespace engine::render {
 		}
 
 		std::array<SDL_GPUBuffer *, BufferCount> Buffers{};
+		// arch-waiver ecs-copy: what the device was last given, kept to see the world move on.
 		scene::GpuBodyField Definition;
 		uint64_t DefinitionRevision = 0;
 		std::array<BodyShapeRow, scene::MAX_GPU_BODY_SHAPES> Rows{};
@@ -430,11 +442,21 @@ namespace engine::render {
 		uint64_t PosedSteps = 0;
 		float PosedShare = 0.0f;
 		core::CFrame PosedFrame;
+		// The renderer's frames the rows and the ones before them were written in,
+		// zero for never, and whether anything asks for the latter.
+		uint64_t PosedAt = 0, PosedBefore = 0;
+		bool KeepsBefore = false;
+		// The ring's ranges that took new bodies since the rows were written: first
+		// slot and count. More than the kernel takes become one of the whole ring.
+		std::vector<std::pair<uint32_t, uint32_t>> Arrivals;
 		//@}
 	};
 
 	// Every field the renderer simulates, made on first use.
 	struct BodyDevice {
+		// A carrier's `Variant` without its last byte, which names the shape.
+		static constexpr uint64_t CARRIER = 0xB0D1E5;
+
 		struct Held {
 			GpuBodyWorld World;
 			ecs::Entity Source = ecs::NULL_ENTITY;
@@ -482,8 +504,7 @@ namespace engine::render {
 		};
 		std::vector<SteppedWorld> Stepped;
 
-		// The view being prepared: its rows with the carriers after them, and
-		// which field and shape each carrier stands for.
+		// The view being prepared: its carriers, and which field and shape each stands for.
 		//@{
 		struct Carrier {
 			BodyField *Field = nullptr;
@@ -491,8 +512,13 @@ namespace engine::render {
 		};
 		std::vector<scene::DrawInstance> Rows;
 		std::vector<Carrier> Carriers;
-		// A signature of the carriers each target slot had last.
-		std::vector<uint64_t> TargetCarriers;
+		// For each target slot, the view's rows with the carriers after them, and a signature
+		// of the carriers it had last.
+		struct Target {
+			CarriedRows Rows;
+			uint64_t Carriers = 0;
+		};
+		std::vector<Target> Targets;
 		// One more than a slot's carrier, or zero. Empty when there are none.
 		std::vector<uint8_t> SlotCarriers;
 		//@}
@@ -516,13 +542,16 @@ namespace engine::render {
 
 	// Steps the fields of a view's world, once a renderer frame, and answers the
 	// view's rows with a carrier after them for each shape to draw. `changed` is
-	// set when the carriers are not the ones the slot had last.
+	// set when the carriers are not the ones the slot had last. `revision` and
+	// `written` are those of `rows`, and then those of the answer.
 	std::span<const scene::DrawInstance> AddBodies(
 		RendererAccess::Impl &state,
 		const View &view,
 		std::span<const scene::DrawInstance> rows,
 		size_t targetSlot,
-		bool &changed
+		bool &changed,
+		uint64_t &revision,
+		WrittenRows &written
 	);
 
 	// Gives each carrier's draw slots the mesh of its shape, once slots are known.
@@ -533,7 +562,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	);
 
 	// Changes while any body may be moving, so a retained picture is drawn again.

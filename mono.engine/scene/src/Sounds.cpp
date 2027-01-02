@@ -1,6 +1,7 @@
 #include "PropertyTags.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -11,8 +12,11 @@
 #include <engine/world/WallClock.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 // One rule holds this file together: a machine writes a sound's row only when it
 // owns the row. A replica's own changes go to `LocalSound` and `LocalSoundGroup`
@@ -97,16 +101,7 @@ namespace engine::scene {
 
 		// Seconds of real time since the anchor was written.
 		double AnchorAge(const Store &store, const FoundPlayback &found) {
-			const SoundPlayback &row = found.Row;
-			double ticks = 0.0;
-			if (found.Local) {
-				ticks = static_cast<double>(store.Time().Tick) - static_cast<double>(row.Tick);
-			} else if (const auto *authority = store.Resource<world::AuthorityTick>()) {
-				// Between messages this machine's own clock carries the server's on.
-				ticks = static_cast<double>(authority->Tick) - static_cast<double>(row.Tick);
-				return std::max(0.0, ticks * row.Step + (store.Time().Elapsed - authority->LocalElapsed));
-			}
-			return std::max(0.0, ticks * row.Step);
+			return world::SecondsSinceTick(store, found.Row.Tick, found.Row.Step, found.Local);
 		}
 
 		// Where playback would be with no end to the clip.
@@ -411,20 +406,24 @@ namespace engine::scene {
 
 		// Writes one field to the row, or to this client's copy of it.
 		template <auto Member>
-		bool WriteField(Store &store, Entity entity, const typename FieldOf<decltype(Member)>::Value &value) {
+		bool
+		WriteSoundField(Store &store, Entity entity, const typename FieldOf<decltype(Member)>::Value &value) {
 			using Row = typename FieldOf<decltype(Member)>::Component;
 			const Row *row = store.Get<Row>(entity);
 			if (row == nullptr) return false;
 			if (OwnsSound(store, entity)) {
+				if (row->*Member == value) return true;
 				Row next = *row;
 				next.*Member = value;
 				store.Set(entity, next);
 			} else if constexpr (std::is_same_v<Row, Sound>) {
 				LocalSound local = LocalOf(store, entity);
+				if (store.Has<LocalSound>(entity) && local.Value.*Member == value) return true;
 				local.Value.*Member = value;
 				store.Set(entity, local);
 			} else {
 				LocalSoundGroup local = LocalGroupOf(store, entity);
+				if (store.Has<LocalSoundGroup>(entity) && local.Value.*Member == value) return true;
 				local.Value.*Member = value;
 				store.Set(entity, local);
 			}
@@ -451,7 +450,7 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](Store &store, Entity entity, const void *value) {
-				return WriteField<Member>(store, entity, *static_cast<const Value *>(value));
+				return WriteSoundField<Member>(store, entity, *static_cast<const Value *>(value));
 			};
 			return property;
 		}
@@ -462,7 +461,7 @@ namespace engine::scene {
 			property.Set = [](Store &store, Entity entity, const void *value) {
 				const float wanted = *static_cast<const float *>(value);
 				if (std::isnan(wanted)) return false;
-				return WriteField<Member>(
+				return WriteSoundField<Member>(
 					store, entity, std::clamp(wanted, static_cast<float>(Low), static_cast<float>(High))
 				);
 			};
@@ -532,7 +531,7 @@ namespace engine::scene {
 			const auto clip = *static_cast<const core::Name *>(value);
 			if (!store.Has<Sound>(entity)) return false;
 			if (HeardSound(store, entity).SoundId == clip) return true;
-			const bool written = WriteField<&Sound::SoundId>(store, entity, clip);
+			const bool written = WriteSoundField<&Sound::SoundId>(store, entity, clip);
 			// A position in the old clip means nothing in the new one.
 			SoundPlayback next = FindPlayback(store, entity).Row;
 			next.Playing = SoundPlaying(store, entity);
@@ -551,7 +550,7 @@ namespace engine::scene {
 			const bool playing = SoundPlaying(store, entity);
 			// The anchor may be loops ago, which would be past the end without them.
 			const SoundPlayback now = PlaybackNow(store, entity);
-			const bool written = WriteField<&Sound::Looped>(store, entity, looped);
+			const bool written = WriteSoundField<&Sound::Looped>(store, entity, looped);
 			if (playing) Anchor(store, entity, now, SoundAction::Move, false);
 			return written;
 		}
@@ -731,10 +730,50 @@ namespace engine::scene {
 	}
 
 	size_t AdvanceSounds(Store &store) {
+		// A sound that neither plays nor waits to be destroyed changes nothing in a
+		// tick, until somebody writes one of the rows it is worked out from. So a pass
+		// that wrote nothing leaves the list of the others, and the next one looks at
+		// those alone. Kept per thread and per store: a miss costs a walk.
+		struct Stirring {
+			std::array<uint64_t, 8> Key{};
+			std::vector<Entity> Sounds;
+			size_t All = 0;
+		};
+		static thread_local std::unordered_map<uint64_t, Stirring> settled;
+		const std::array<ecs::ComponentId, 6> read{
+			ecs::Components::Of<Sound>(),
+			ecs::Components::Of<SoundPlayback>(),
+			ecs::Components::Of<LocalSound>(),
+			ecs::Components::Of<SoundProgress>(),
+			ecs::Components::Of<ecs::InstanceProjection>(),
+			ecs::Components::Of<ecs::InstanceClass>(),
+		};
+		bool trusted = true;
+		for (const ecs::ComponentId id : read)
+			trusted = trusted && !store.ComponentMutationEscaped(id);
+		const auto current = [&] {
+			const SoundLengths *lengths = store.Resource<SoundLengths>();
+			std::array<uint64_t, 8> key{lengths != nullptr ? lengths->Revision + 1 : 0, store.AdoptOnly()};
+			for (size_t at = 0; at < read.size(); at++)
+				key[at + 2] = store.ComponentMutationVersion(read[at]);
+			return key;
+		};
+		const std::array<uint64_t, 8> before = current();
+		const auto known = trusted ? settled.find(store.Identity()) : settled.end();
+		const bool resting = known != settled.end() && known->second.Key == before;
+
 		// Collected first, because what follows writes to the store.
 		std::vector<Entity> sounds;
-		store.Each<const Sound>([&](Entity entity, const Sound &) { sounds.push_back(entity); });
+		size_t all = 0;
+		if (resting) {
+			sounds = known->second.Sounds;
+			all = known->second.All;
+		} else {
+			store.Each<const Sound>([&](Entity entity, const Sound &) { sounds.push_back(entity); });
+			all = sounds.size();
+		}
 
+		std::vector<Entity> stirring;
 		size_t playing = 0;
 		for (const Entity entity : sounds) {
 			if (!store.Alive(entity)) continue;
@@ -745,12 +784,21 @@ namespace engine::scene {
 				store.DestroyInstance(entity);
 				continue;
 			}
-			playing += AdvanceSound(store, entity) ? 1 : 0;
+			const bool plays = AdvanceSound(store, entity);
+			playing += plays ? 1 : 0;
+			if (plays || disposable) stirring.push_back(entity);
 			const FoundPlayback found = disposable ? FindPlayback(store, entity) : FoundPlayback{};
 			if (disposable && found.Row.Waiting && AnchorAge(store, found) > DISPOSABLE_WAIT_SECONDS)
 				store.DestroyInstance(entity);
 		}
-		core::FrameGraph::Count("sounds", core::ProfileCategory::Audio, static_cast<double>(sounds.size()));
+		// Nothing is kept of a store without sounds, as its walk is free.
+		if (trusted && !resting && all != 0 && current() == before) {
+			// One seen once and gone is a few bytes.
+			if (settled.size() > 256) settled.clear();
+			settled[store.Identity()] = {before, std::move(stirring), all};
+		}
+		if (!sounds.empty()) ENGINE_DELTA_ROWS("scene.sounds.advance", sounds.size(), playing);
+		core::FrameGraph::Count("sounds", core::ProfileCategory::Audio, static_cast<double>(all));
 		core::FrameGraph::Count("sounds playing", core::ProfileCategory::Audio, static_cast<double>(playing));
 		return playing;
 	}
@@ -786,6 +834,7 @@ namespace engine::scene {
 		ecs::Components::Register<SoundPlayback>("scene.SoundPlayback");
 		ecs::Components::Register<SoundGroup>("scene.SoundGroup");
 		RegisterLocalRow<SoundProgress>("scene.SoundProgress");
+		RegisterLocalRow<SoundSpot>("scene.SoundSpot");
 		RegisterLocalRow<LocalSound>("scene.LocalSound");
 		RegisterLocalRow<LocalSoundGroup>("scene.LocalSoundGroup");
 		RegisterLocalRow<SoundLengths>("scene.SoundLengths");
@@ -821,7 +870,7 @@ namespace engine::scene {
 			const Entity wanted = *static_cast<const Entity *>(value);
 			if (wanted != ecs::NULL_ENTITY && store.Alive(wanted) && !store.Has<SoundGroup>(wanted))
 				return false;
-			return WriteField<&Sound::Group>(store, entity, wanted);
+			return WriteSoundField<&Sound::Group>(store, entity, wanted);
 		};
 		Classes::Computed(sound, member);
 		PropertyDescriptor looped = SoundField<&Sound::Looped>("Looped");
@@ -835,6 +884,7 @@ namespace engine::scene {
 		PropertyDescriptor position = PlaybackControl<double, SoundPosition, SeekSound>("TimePosition");
 		// Where a track was when the world was saved is not part of the world.
 		position.DocumentWritable = false;
+		position.CountsRepeats = true;
 		position.Kind = ecs::PropertyKind::Computed;
 		Classes::Computed(sound, position);
 		// These two change when the clip arrives, which `SoundProgress` records.

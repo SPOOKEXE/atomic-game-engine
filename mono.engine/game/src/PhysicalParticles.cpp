@@ -1,3 +1,4 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Ray.hpp>
@@ -10,6 +11,8 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/water/RoundWater.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Runtime.hpp>
 
 #include <algorithm>
@@ -38,6 +41,14 @@ namespace engine::game {
 		// How far below a rolling particle, in radii, the ground may drop in one
 		// step before it leaves the surface and falls.
 		constexpr int64_t CONTACT_SKIN = ONE / 2;
+		// Share of its speed through water a particle loses a second, and the
+		// metres a second one rises by for each metre it is under, to at most the
+		// last.
+		//@{
+		constexpr int64_t WATER_DRAG = ONE * 8;
+		constexpr int64_t FLOAT_RATE = ONE * 4;
+		constexpr int64_t FLOAT_SPEED = ONE * 2;
+		//@}
 		// Most particles one step may spawn; the low 12 bits of an id.
 		constexpr uint32_t MAX_SPAWNS_PER_STEP = 4095;
 
@@ -208,6 +219,67 @@ namespace engine::game {
 			return {steady(wind.X), steady(wind.Y), steady(wind.Z)};
 		}
 
+		// The world's water with its waves taken out. Waves move with a clock a
+		// replay does not have, and a level is the same on every machine.
+		water::WaterField StillWater(ecs::Store &store) {
+			if (store.CountMatching<scene::WaterBody>() == 0 && !water::HasRoundWater(store)) return {};
+			water::WaterField still = water::CurrentWater(store);
+			for (water::CompiledWater &body : still.Bodies)
+				body.Waves = {};
+			if (still.Round != nullptr) {
+				auto round = std::make_shared<water::RoundWater>(*still.Round);
+				for (water::RoundDress &dress : round->Dresses)
+					dress.Waves = {};
+				still.Round = std::move(round);
+			}
+			return still;
+		}
+
+		struct Afloat : water::WaterSample {
+			// How far under the surface the particle is.
+			int64_t Under = 0;
+			// Whether it is of a planet, whose heights are not along Y.
+			bool Round = false;
+		};
+
+		// The water a particle at `position` is in or on.
+		std::optional<Afloat> WaterRound(const water::WaterField &still, const Q3 &position) {
+			if (still.Bodies.empty() && still.Round == nullptr) return std::nullopt;
+			const core::Vector3 place = FromQ(position);
+			const auto sample = still.At(place);
+			if (!sample) return std::nullopt;
+			Afloat afloat{*sample};
+			if (still.Round != nullptr && still.Round->Of(sample->Body) != nullptr) {
+				// Straight down to the ball, for no axis of the world tells heights there.
+				const water::LevelWater level = still.Round->LevelAt(place);
+				if (level.Field.Bodies.empty()) return std::nullopt;
+				afloat.Under = ToQ(level.Field.Bodies.front().SurfaceY);
+				afloat.Round = true;
+			} else {
+				afloat.Under = ToQ(sample->Height) - position[1];
+			}
+			return afloat.Under >= 0 ? std::optional(afloat) : std::nullopt;
+		}
+
+		// One step afloat: carried along by the water and up to its surface.
+		void Float(PhysicalParticle &particle, const Afloat &sample, int64_t rate) {
+			const Q3 flow = Steadied(sample.Velocity);
+			const int64_t share = std::min(WATER_DRAG / rate, ONE);
+			const int64_t rise = std::min(sample.Under * FLOAT_RATE / ONE, FLOAT_SPEED);
+			if (sample.Round) {
+				const Q3 up = ToQ(sample.Up);
+				for (int axis = 0; axis < 3; ++axis)
+					particle.Velocity[axis] +=
+						(flow[axis] + up[axis] * rise / ONE - particle.Velocity[axis]) * share / ONE;
+				particle.Rolling = false;
+				return;
+			}
+			for (int axis = 0; axis < 3; axis += 2)
+				particle.Velocity[axis] += (flow[axis] - particle.Velocity[axis]) * share / ONE;
+			particle.Velocity[1] += (rise - particle.Velocity[1]) * share / ONE;
+			particle.Rolling = false;
+		}
+
 		// The segment from `from` to `to` as one batched ray. A zero-length
 		// segment asks for nothing.
 		physics::RaycastRequest Segment(core::Vector3 from, core::Vector3 to) {
@@ -297,7 +369,13 @@ namespace engine::game {
 			return end;
 		}
 
-		void Step(ecs::Store &store, PhysicalParticleRecord &record, uint64_t tick, bool report) {
+		void Step(
+			ecs::Store &store,
+			PhysicalParticleRecord &record,
+			const water::WaterField &still,
+			uint64_t tick,
+			bool report
+		) {
 			const PhysicalParticleField &field = record.Settings;
 			const int64_t rate = record.TickRate;
 			const Q3 acceleration = ToQ(field.Acceleration);
@@ -330,15 +408,18 @@ namespace engine::game {
 				particle.Previous = particle.Position;
 				++particle.Age;
 				if (particle.Resting) continue;
+				const auto afloat = WaterRound(still, particle.Position);
 				Q3 push{};
-				if (wind && !particle.Rolling) {
+				if (wind && !particle.Rolling && !afloat) {
 					const Q3 air = Steadied(wind->At(FromQ(particle.Position)));
 					for (int axis = 0; axis < 3; ++axis)
 						push[axis] = (air[axis] - particle.Velocity[axis]) * response / ONE;
 				}
 				if (particle.Rolling && Pressing(acceleration, particle.Contact) <= 0)
 					particle.Rolling = false;
-				if (particle.Rolling) {
+				if (afloat) {
+					Float(particle, *afloat, rate);
+				} else if (particle.Rolling) {
 					Roll(particle.Velocity, acceleration, particle.Contact, rate);
 				} else {
 					for (int axis = 0; axis < 3; ++axis)
@@ -371,11 +452,51 @@ namespace engine::game {
 			probeHits.assign(probes.size(), std::nullopt);
 			physics::RaycastBatch(store, probes, filter, probeHits);
 
+			const auto log = [&](const PhysicalParticle &particle,
+								 ecs::Entity hit,
+								 core::Vector3 position,
+								 core::Vector3 normal) {
+				if (!report || record.Dying || reported >= field.MaxEventsPerStep) return;
+				++reported;
+				scene::ParticleCollision collision;
+				collision.Field = record.Field;
+				collision.Hit = hit;
+				collision.Position = position;
+				collision.Velocity = FromQ(particle.Velocity);
+				collision.Normal = normal;
+				collision.Colour = field.Colour;
+				collision.Radius = field.Radius;
+				collision.AgeSeconds = static_cast<float>(particle.Age) / record.TickRate;
+				collision.ParticleId = particle.Id;
+				collision.Response = field.Response;
+				scene::LogParticleCollision(store, collision);
+			};
 			size_t probed = 0;
 			for (size_t slot = 0; slot < moving.size(); ++slot) {
 				PhysicalParticle &particle = record.Particles[moving[slot]];
 				Q3 next = targets[slot];
 				const std::optional<physics::ColliderHit> &hit = sweepHits[slot];
+				// Water it falls into before it meets anything else.
+				const auto met = WaterRound(still, next);
+				const bool level = met && !met->Round;
+				const bool fallsIn = met && (level ? particle.Position[1] > ToQ(met->Height) &&
+														 (!hit || hit->Position.Y < met->Height)
+												   : !WaterRound(still, particle.Position) &&
+														 (!hit || WaterRound(still, ToQ(hit->Position))));
+				if (fallsIn) {
+					if (!hit && particle.Rolling) ++probed;
+					const Q3 up = ToQ(met->Up);
+					if (level)
+						next[1] = ToQ(met->Height);
+					else
+						for (int axis = 0; axis < 3; ++axis)
+							next[axis] += up[axis] * met->Under / ONE;
+					log(particle, met->Body, FromQ(next), met->Normal);
+					particle.Position = next;
+					particle.Rolling = false;
+					if (field.Response == scene::ParticleResponse::Die) particle.Age = lifetime;
+					continue;
+				}
 				if (!hit) {
 					if (particle.Rolling) {
 						// Sit one radius off the ground, or fall when it has dropped away.
@@ -397,21 +518,7 @@ namespace engine::game {
 				const Q3 normal = ToQ(hit->Normal);
 				const Q3 at = ToQ(hit->Position);
 				const Q3 before = particle.Velocity;
-				if (report && !record.Dying && reported < field.MaxEventsPerStep) {
-					++reported;
-					scene::ParticleCollision collision;
-					collision.Field = record.Field;
-					collision.Hit = hit->Owner;
-					collision.Position = hit->Position;
-					collision.Velocity = FromQ(before);
-					collision.Normal = hit->Normal;
-					collision.Colour = field.Colour;
-					collision.Radius = field.Radius;
-					collision.AgeSeconds = static_cast<float>(particle.Age) / record.TickRate;
-					collision.ParticleId = particle.Id;
-					collision.Response = field.Response;
-					scene::LogParticleCollision(store, collision);
-				}
+				log(particle, hit->Owner, hit->Position, hit->Normal);
 
 				// Rest one radius off the surface so the next step starts outside it.
 				for (int axis = 0; axis < 3; ++axis)
@@ -458,7 +565,12 @@ namespace engine::game {
 		// gap longer than a lifetime replays from `Now - Lifetime` with no
 		// reports; an unshared clock skips the replay, since no other machine
 		// could agree with it anyway.
-		void Advance(ecs::Store &store, PhysicalParticleRecord &record, const Clock &clock) {
+		void Advance(
+			ecs::Store &store,
+			PhysicalParticleRecord &record,
+			const water::WaterField &still,
+			const Clock &clock
+		) {
 			const uint32_t lifetime = LifetimeTicks(record.Settings, clock.Rate);
 			const auto changed = [&] {
 				return record.Epoch != clock.Epoch || record.TickRate != clock.Rate ||
@@ -486,7 +598,7 @@ namespace engine::game {
 				++record.Tick;
 				// The last tick is the only one this machine reaches live
 				// after a replay; ordinary catch-up reports every tick.
-				Step(store, record, record.Tick, report || record.Tick == live);
+				Step(store, record, still, record.Tick, report || record.Tick == live);
 			}
 			record.Alpha = clock.Alpha;
 		}
@@ -524,6 +636,7 @@ namespace engine::game {
 			std::move(store.ResourceMutable<scene::PhysicalParticleWorld>()->Records);
 		for (PhysicalParticleRecord &record : records)
 			record.Dying = true;
+		if (!fields.empty()) ENGINE_DELTA("game.particles.physical.step");
 		for (const Live &field : fields) {
 			auto found = std::find_if(records.begin(), records.end(), [&](const auto &record) {
 				return record.Field == field.Field;
@@ -540,8 +653,9 @@ namespace engine::game {
 			found->Dying = false;
 		}
 
+		const water::WaterField still = records.empty() ? water::WaterField{} : StillWater(store);
 		for (PhysicalParticleRecord &record : records)
-			Advance(store, record, ClockOf(store, record.Source));
+			Advance(store, record, still, ClockOf(store, record.Source));
 		std::erase_if(records, [](const auto &record) { return record.Dying && record.Particles.empty(); });
 		store.ResourceMutable<scene::PhysicalParticleWorld>()->Records = std::move(records);
 	}

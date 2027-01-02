@@ -127,6 +127,19 @@ namespace engine::gui {
 		Indices.clear();
 	}
 
+	MarkCount MarksOf(const DrawCommand &command) {
+		const auto along = [&](float extent, float step) -> float {
+			const float room = extent - command.Thickness;
+			// The slack forgives the rounding of a box that was summed up from its marks.
+			if (!(command.Thickness > 0.0f) || !(step > 0.0f) || !(room > step * -0.01f)) return 0.0f;
+			return std::floor(room / step + 0.01f) + 1.0f;
+		};
+		const float columns = along(command.Bounds.Width(), command.Tile.X);
+		const float rows = along(command.Bounds.Height(), command.Tile.Y);
+		if (!(columns * rows >= 1.0f) || !(columns * rows <= static_cast<float>(MAXIMUM_MARKS))) return {};
+		return {static_cast<uint32_t>(columns), static_cast<uint32_t>(rows)};
+	}
+
 	ShapeEdges ResolveShapeEdges(const ShapeRequest &request) {
 		const bool snaps = request.Snap && !request.Turned;
 		const bool band = request.Thickness > 0.0f;

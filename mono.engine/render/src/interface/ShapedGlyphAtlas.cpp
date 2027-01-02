@@ -22,7 +22,8 @@ namespace engine::render {
 		}
 	}
 
-	ShapedGlyphAtlas::ShapedGlyphAtlas(float pixelSize) : PixelSize(pixelSize) {}
+	ShapedGlyphAtlas::ShapedGlyphAtlas(float pixelSize, uint16_t maximumPages)
+		: PixelSize(pixelSize), MaximumPages(maximumPages) {}
 
 	void ShapedGlyphAtlas::FaceCloser::operator()(FT_FaceRec_ *face) const {
 		FT_Done_Face(face);
@@ -93,14 +94,16 @@ namespace engine::render {
 	}
 
 	ShapedGlyphAtlas::Page *ShapedGlyphAtlas::AllocatePage(uint64_t use) {
-		if (Pages.size() < MAXIMUM_PAGES) {
+		if (Pages.size() < MaximumPages) {
 			Pages.push_back(
 				Page{
-					.Pixels = std::vector<uint8_t>(static_cast<size_t>(PAGE_EXTENT) * PAGE_EXTENT), .Keys = {}
+					.Pixels = std::vector<uint8_t>(static_cast<size_t>(PAGE_EXTENT) * PAGE_EXTENT),
+					.Keys = {},
+					.Shelves = {}
 				}
 			);
 			Pages.back().LastUse = use;
-			Pages.back().Revision = ++Revisions;
+			Pages.back().Revision = Pages.back().Tenancy = ++Revisions;
 			PackingPage = static_cast<uint16_t>(Pages.size() - 1);
 			return &Pages.back();
 		}
@@ -119,7 +122,9 @@ namespace engine::render {
 			.Pixels = std::vector<uint8_t>(static_cast<size_t>(PAGE_EXTENT) * PAGE_EXTENT),
 			.LastUse = use,
 			.Revision = ++Revisions,
-			.Keys = {}
+			.Tenancy = Revisions,
+			.Keys = {},
+			.Shelves = {}
 		};
 		PackingPage = static_cast<uint16_t>(victim - Pages.begin());
 		return &*victim;
@@ -220,6 +225,9 @@ namespace engine::render {
 			page->RowHeight = std::max(page->RowHeight, height);
 			page->LastUse = use;
 			page->Revision = ++Revisions;
+			if (page->Shelves.empty() || page->Shelves.back().Top != page->NextY)
+				page->Shelves.push_back({.Top = page->NextY});
+			page->Shelves.back().Revision = page->Revision;
 			page->Keys.push_back(key);
 			Entries.emplace(key, Entry{glyph, pageIndex});
 			resolved.push_back(glyph);
@@ -238,6 +246,24 @@ namespace engine::render {
 
 	uint64_t ShapedGlyphAtlas::Revision(uint16_t page) const {
 		return page < Pages.size() ? Pages[page].Revision : 0;
+	}
+
+	uint64_t ShapedGlyphAtlas::Tenancy(uint16_t page) const {
+		return page < Pages.size() ? Pages[page].Tenancy : 0;
+	}
+
+	ShapedGlyphAtlas::Rows ShapedGlyphAtlas::WrittenSince(uint16_t page, uint64_t revision) const {
+		if (page >= Pages.size() || Pages[page].Revision == revision) return {};
+		const Page &held = Pages[page];
+		if (held.Tenancy > revision) return {0, PAGE_EXTENT};
+		const auto first =
+			std::ranges::find_if(held.Shelves, [&](const Shelf &shelf) { return shelf.Revision > revision; });
+		if (first == held.Shelves.end()) return {};
+		return {first->Top, static_cast<uint16_t>(held.NextY + held.RowHeight)};
+	}
+
+	void ShapedGlyphAtlas::Touch(uint16_t page, uint64_t use) {
+		if (page < Pages.size()) Pages[page].LastUse = use;
 	}
 
 	void ShapedGlyphAtlas::Clear() {

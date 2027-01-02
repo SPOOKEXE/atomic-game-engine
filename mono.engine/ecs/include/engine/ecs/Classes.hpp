@@ -229,6 +229,11 @@ namespace engine::ecs {
 		// readable from older documents while its canonical properties are saved.
 		bool DocumentWritable = true;
 
+		// Whether documents write this property at its default too, for an instance that
+		// has the components it reads. For a component whose presence is a setting: one
+		// left out would load as an instance without it.
+		bool DocumentsPresence = false;
+
 		// A legacy alias is redundant when a canonical property has the same
 		// document value. The names have static lifetime.
 		std::span<const core::Name> DocumentSupersededBy;
@@ -255,6 +260,11 @@ namespace engine::ecs {
 		// active character it latches the client's own jump request. The setter
 		// refuses what it cannot keep local.
 		bool ReplicaLocalWrite = false;
+
+		// Whether the same value written again means something, such as a seek to the
+		// place a video is at. `AuditProperties` refuses every other setter that marks
+		// a component for a value it holds.
+		bool CountsRepeats = false;
 
 		// False for a property a *script* may not touch, in either direction.
 		//
@@ -418,6 +428,10 @@ namespace engine::ecs {
 		// part of `IsA` while being absent from authoring surfaces.
 		bool StudioVisible = true;
 
+		// What to use instead of a class that is kept only for old files and
+		// scripts. Empty for every other class. Static lifetime; see `Classes::Retire`.
+		std::string_view Retired;
+
 		// The class's object-model role.
 		ClassKind Kind = ClassKind::Concrete;
 	};
@@ -471,10 +485,8 @@ namespace engine::ecs {
 		//
 		//     Classes::Property<&Visual::Visible>(part, "Visible");
 		//
-		// The field is reached through `Store::GetMutable`, so a write is
-		// **marked changed for free** - handing out a mutable pointer already
-		// counts as a write in `StoreState`. A setter that reached the bytes any
-		// other way would be a script write `replication` never sends.
+		// The setter is `WriteField`: a new value marks the component, which is what replication and
+		// every other reader follow, and the value it already has marks nothing.
 		//
 		// **Defined in `Property.hpp`, not here**, because the generated
 		// conversion calls `Store` and this header is below it - `Store.hpp`
@@ -633,6 +645,15 @@ namespace engine::ecs {
 		// @param visible Whether Studio may offer the class.
 		static void SetStudioVisible(ClassId id, bool visible);
 
+		// Keeps a class only for the files and scripts that already name it. They go on
+		// working, Studio stops offering it, and the script types carry the note.
+		//
+		// @param id   The registered class.
+		// @param note One or two sentences on why it stays and what replaces it, with
+		//             static lifetime.
+		// @since v0.28
+		static void Retire(ClassId id, std::string_view note);
+
 		// Assigns a presentation group to a property declared by one exact class.
 		// Descendants receive the tag through the merged descriptor; a derived
 		// declaration can assign its own tag independently.
@@ -671,13 +692,6 @@ namespace engine::ecs {
 		// @return `true` when derived is base or one of its descendants.
 		static bool IsA(ClassId derived, ClassId base);
 
-		// The prototype value for one component of a class.
-		//
-		// @param id        The class.
-		// @param component The component whose default is wanted.
-		// @return The value, or `nullptr` when the class has no such component.
-		static const void *DefaultOf(ClassId id, ComponentId component);
-
 		// Every default a class's instances start with, resolved through its
 		// ancestry in one pass under one lock: one entry per component of the
 		// class that has a default, nearest declaration winning.
@@ -696,21 +710,6 @@ namespace engine::ecs {
 		//
 		// @return The current registration count.
 		static size_t Count();
-
-		// Closes the table to new classes.
-		//
-		// After this, registering a class that has no id aborts - for the same
-		// reason `Components::Seal` exists: a class first seen during a tick
-		// would take an id decided by whichever world ran first.
-		static void Seal();
-
-		// Reopens the table.
-		static void Unseal();
-
-		// Reports whether the table is closed to new classes.
-		//
-		// @return `true` when registering a new class would abort.
-		static bool Sealed();
 
 	  private:
 		// Splits a pointer-to-member into the class holding it and the type it

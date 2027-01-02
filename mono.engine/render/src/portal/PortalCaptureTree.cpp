@@ -311,8 +311,8 @@ namespace engine::render {
 		writer.WriteUInt16(CAPTURE_TREE_VERSION);
 		writer.WriteUInt8(KIND);
 		writer.WriteUInt8(0);
-		writer.WriteUInt8(tree.Nodes.size());
-		writer.WriteUInt8(tree.Edges.size());
+		writer.WriteUInt8(static_cast<uint8_t>(tree.Nodes.size()));
+		writer.WriteUInt8(static_cast<uint8_t>(tree.Edges.size()));
 		for (const auto &node : tree.Nodes) {
 			if (!CaptureTreeText(node.Producer.World) || !CaptureTreeText(node.Producer.Channel) ||
 				!Camera(node.Camera))
@@ -331,7 +331,7 @@ namespace engine::render {
 			if (writer.Bytes().size() > MAX_PORTAL_EXCHANGE_BYTES ||
 				layer.size() + 4 > MAX_PORTAL_EXCHANGE_BYTES - writer.Bytes().size())
 				return Fail(error);
-			writer.WriteUInt32(layer.size());
+			writer.WriteUInt32(static_cast<uint32_t>(layer.size()));
 			writer.WriteRaw(layer.data(), layer.size());
 		}
 		for (const auto &edge : tree.Edges) {
@@ -350,7 +350,7 @@ namespace engine::render {
 			Write(writer, edge.Position);
 			Write(writer, edge.Orientation);
 			writer.WriteFloat(edge.Scale);
-			writer.WriteUInt32(edge.Geometry.size());
+			writer.WriteUInt32(static_cast<uint32_t>(edge.Geometry.size()));
 			writer.WriteRaw(edge.Geometry.data(), edge.Geometry.size());
 			if (writer.Bytes().size() > MAX_PORTAL_EXCHANGE_BYTES) return Fail(error);
 		}

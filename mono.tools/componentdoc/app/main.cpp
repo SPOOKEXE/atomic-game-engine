@@ -15,6 +15,10 @@
 // engine also add it to the catalogue, rather than leaving the catalogue to
 // drift.
 //
+// **It writes the class properties too**, to `docs/api/properties.json`: what
+// each one does and what a new instance holds in it, for the reference pages
+// `scripts/docs-site` builds. `api-dump.json` has their types.
+//
 // `--missing` lists every component and every class property without a
 // description, and exits 1 when there are any.
 //
@@ -42,8 +46,10 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/game/Values.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Part.hpp>
@@ -55,10 +61,13 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -68,6 +77,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <span>
 #include <sstream>
 #include <string>
@@ -157,7 +167,9 @@ namespace {
 		engine::weather::RegisterWeatherRuntimeComponents();
 		engine::gui::RegisterGuiComponents();
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 		engine::effects::RegisterEffectComponents();
+		engine::vegetation::RegisterVegetationComponents();
 		engine::graph::RegisterPipelineComponents();
 		engine::script::RegisterScriptComponents();
 		engine::replication::RegisterReplicationComponents();
@@ -168,6 +180,8 @@ namespace {
 		// what a system reads and not what a world can hold.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 
 		// The classes `RegisterSceneClasses` does not reach, as `bindings`
 		// lists them, so `--missing` walks every property a script can name.
@@ -175,6 +189,7 @@ namespace {
 		(void)engine::scene::ShaderScriptClass();
 		(void)engine::scene::ShaderModuleClass();
 		(void)engine::scene::MaterialLayerClass();
+		(void)engine::scene::FurClass();
 		(void)engine::scene::MaterialGraphClass();
 		(void)engine::scene::RenderPassClass();
 		(void)engine::scene::RenderCameraClass();
@@ -261,6 +276,81 @@ namespace {
 		}
 		std::cout << "\n";
 		return componentTotal == 0 && properties.empty() ? 0 : 1;
+	}
+
+	// The value a new instance of a class holds in one property, as a game file
+	// spells it. Empty when the property cannot be read on a new instance, and
+	// for a reference, which starts as nil.
+	std::string DefaultOf(
+		const engine::ecs::Store &store,
+		engine::ecs::Entity instance,
+		const engine::ecs::PropertyDescriptor &property
+	) {
+		engine::game::PropertyValue value;
+		if (property.Type == engine::ecs::PropertyType::Reference ||
+			property.Type == engine::ecs::PropertyType::Opaque ||
+			!engine::game::ReadProperty(store, instance, property, value)) {
+			return {};
+		}
+		return engine::game::FormatValue(value);
+	}
+
+	// Every class with the properties it declares itself, as JSON. A property
+	// an ancestor declares is the ancestor's to list, unless the class says
+	// something else about it.
+	std::string RenderProperties() {
+		using engine::ecs::Classes;
+		using engine::ecs::ClassId;
+		using engine::ecs::PropertyDescriptor;
+
+		// `ordered_json` keeps the keys below in the order written; the map
+		// sorts the classes, whose ids depend on registration order.
+		std::map<std::string, nlohmann::ordered_json> classes;
+		for (uint32_t index = 0; index < static_cast<uint32_t>(Classes::Count()); index++) {
+			const ClassId id(index);
+			const auto &info = Classes::Describe(id);
+			const std::span<const PropertyDescriptor> inherited =
+				info.Parent.IsValid() ? Classes::Describe(info.Parent).Properties
+									  : std::span<const PropertyDescriptor>{};
+
+			// A world of its own, so one class's singletons are not another's defaults.
+			engine::ecs::Store store("componentdoc");
+			const engine::ecs::Entity instance = store.CreateInstance(id);
+
+			std::map<std::string, nlohmann::ordered_json> properties;
+			for (const PropertyDescriptor &property : info.Properties) {
+				const auto parent = std::find_if(
+					inherited.begin(), inherited.end(), [&](const PropertyDescriptor &candidate) {
+						return candidate.Name == property.Name;
+					}
+				);
+				if (!property.Scriptable ||
+					(parent != inherited.end() && parent->Description == property.Description)) {
+					continue;
+				}
+				nlohmann::ordered_json row;
+				row["description"] = property.Description;
+				if (const std::string value = DefaultOf(store, instance, property); !value.empty()) {
+					row["default"] = value;
+				}
+				properties.emplace(property.Spelling, std::move(row));
+			}
+
+			nlohmann::ordered_json entry = nlohmann::ordered_json::object();
+			if (!info.Retired.empty()) entry["retired"] = info.Retired;
+			entry["properties"] = nlohmann::ordered_json::object();
+			for (auto &[name, row] : properties)
+				entry["properties"][name] = std::move(row);
+			classes.emplace(info.Name.Text(), std::move(entry));
+		}
+
+		nlohmann::ordered_json out;
+		out["_comment"] = "Generated by `just components`. Do not edit. Descriptions come from the "
+						  "ecs::PropertyDoc tables beside each class.";
+		out["classes"] = nlohmann::ordered_json::object();
+		for (auto &[name, entry] : classes)
+			out["classes"][name] = std::move(entry);
+		return out.dump(1, '\t') + "\n";
 	}
 
 	std::string Yes(bool value) {
@@ -389,6 +479,7 @@ int main(int argc, char **argv) {
 	);
 	arguments.Flag("check", "Compare against the checked-in catalogue instead of writing it");
 	arguments.Value("out", "FILE", "Where the catalogue is written");
+	arguments.Value("properties", "FILE", "Where the class properties are written");
 	arguments.Flag("missing", "List every component and class property without a description");
 
 	const engine::core::Arguments::Result parsed = arguments.Parse(argc, argv);
@@ -410,6 +501,10 @@ int main(int argc, char **argv) {
 		std::string(arguments.Get("out").value_or("docs/engine/ECS_COMPONENTS.md"))
 	};
 
+	const std::filesystem::path propertiesOut{
+		std::string(arguments.Get("properties").value_or("docs/api/properties.json"))
+	};
+
 	Registrations();
 	const std::vector<Row> rows = Collect();
 	if (rows.empty()) {
@@ -421,6 +516,7 @@ int main(int argc, char **argv) {
 	}
 
 	const std::string rendered = Render(rows);
+	const std::string renderedProperties = RenderProperties();
 
 	size_t undocumented = 0;
 	for (const Row &row : rows) {
@@ -479,6 +575,10 @@ int main(int argc, char **argv) {
 			std::cerr << "cannot write " << out << "\n";
 			return 2;
 		}
+		if (!WriteFile(propertiesOut, renderedProperties)) {
+			std::cerr << "cannot write " << propertiesOut << "\n";
+			return 2;
+		}
 		std::cout << "componentdoc - " << rows.size() << " component(s) written to " << out << ", "
 				  << undocumented << " undocumented\n";
 		return leaky.empty() ? 0 : 1;
@@ -489,6 +589,10 @@ int main(int argc, char **argv) {
 	const bool stale = padding ? existing != rendered : MaskPadColumn(existing) != MaskPadColumn(rendered);
 	if (stale) {
 		std::cerr << out.string() << " is out of date. Run `just components`.\n";
+		status = 1;
+	}
+	if (ReadFile(propertiesOut) != renderedProperties) {
+		std::cerr << propertiesOut.string() << " is out of date. Run `just components`.\n";
 		status = 1;
 	}
 	if (undocumented > 0) {

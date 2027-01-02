@@ -144,12 +144,6 @@ namespace engine::world {
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(Isolation isolation);
 
-	// Returns a stable, human-readable name for an execution mode.
-	//
-	// @param mode The mode to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(ExecutionMode mode);
-
 	// Returns a stable, human-readable name for a world status.
 	//
 	// @param status The status to name.

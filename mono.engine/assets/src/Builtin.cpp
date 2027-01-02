@@ -1,10 +1,13 @@
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Resample.hpp>
+#include <engine/core/math/Noise.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
+#include <vector>
 
 namespace engine::assets {
 
@@ -25,6 +28,7 @@ namespace engine::assets {
 		// The texture names, indexed by the enum, for `NAMES`' reason.
 		constexpr std::array<std::string_view, BUILTIN_TEXTURE_COUNT> TEXTURE_NAMES{
 			"engine.Checker",
+			"engine.Spray",
 		};
 
 		// How wide the built-in sheets are, in pixels, and how wide one check
@@ -67,6 +71,118 @@ namespace engine::assets {
 			// level shimmers worst. Cannot fail on an image this function just
 			// built, and a failure would leave the sheet without levels rather
 			// than invalid, so the answer is ignored deliberately.
+			BuildMipChain(image);
+			return image;
+		}
+
+		// The pixels to a side of one picture of a splash, and how many show it come apart.
+		constexpr uint32_t SPLASH_SIDE = 128;
+		constexpr uint32_t SPLASH_ACROSS = 4;
+		constexpr int SPLASH_DROPS = 34;
+
+		float Ease(float low, float high, float value) {
+			const float share = std::clamp((value - low) / (high - low), 0.0f, 1.0f);
+			return share * share * (3.0f - 2.0f * share);
+		}
+
+		// What one splash is made from, for each pixel. The noise is most of the work and the
+		// same at every age, so it is worked out once.
+		struct SplashPixel {
+			// Water there is before any has gone, above and below zero, and how lumpy it is.
+			float Water = 0.0f;
+			float Lumps = 0.0f;
+			// From the middle, once the whole is bent.
+			float Away = 0.0f;
+			// Falls to nothing before the side of the picture.
+			float Inside = 0.0f;
+		};
+
+		// The middle of a pixel, from -1 to 1 across a splash.
+		float SplashPlace(uint32_t pixel) {
+			return (static_cast<float>(pixel) + 0.5f) * 2.0f / SPLASH_SIDE - 1.0f;
+		}
+
+		std::vector<SplashPixel> PlanSplash(uint64_t seed) {
+			using core::math::noise::Fractal;
+			std::vector<SplashPixel> plan;
+			plan.reserve(static_cast<size_t>(SPLASH_SIDE) * SPLASH_SIDE);
+			for (uint32_t row = 0; row < SPLASH_SIDE; row++)
+				for (uint32_t column = 0; column < SPLASH_SIDE; column++) {
+					const float x = SplashPlace(column), y = SplashPlace(row);
+					// Bent by a wide noise first, so that it is not round.
+					const float bentX = x + 0.35f * Fractal(seed, x * 1.7, y * 1.7, 2);
+					const float bentY = y + 0.35f * Fractal(seed + 1, x * 1.7, y * 1.7, 2);
+					const float lumps = Fractal(seed + 2, x * 4.0, y * 4.0, 5);
+					const float threads = Fractal(seed + 3, x * 6.0, y * 6.0, 4, true);
+					plan.push_back(
+						{0.6f + 0.9f * lumps + 0.35f * threads,
+						 lumps,
+						 std::sqrt(bentX * bentX + bentY * bentY),
+						 1.0f - Ease(0.8f, 0.97f, std::max(std::fabs(x), std::fabs(y)))}
+					);
+				}
+			return plan;
+		}
+
+		TextureData MakeSpray() {
+			constexpr uint32_t SIDE = SPLASH_SIDE * SPLASH_ACROSS, FRAMES = SPLASH_ACROSS * SPLASH_ACROSS;
+			constexpr uint64_t SEED = 21;
+			// Water full of air is white in the sun and has the grey of the sky in its shade.
+			constexpr std::array<float, 3> SHADE{0.60f, 0.68f, 0.75f};
+			TextureData image;
+			image.Width = image.Height = SIDE;
+			image.Format = TextureFormat::RGBA8;
+			image.Pixels.resize(static_cast<size_t>(SIDE) * SIDE * 4);
+			const std::vector<SplashPixel> plan = PlanSplash(SEED);
+			for (uint32_t frame = 0; frame < FRAMES; frame++) {
+				// Whole at 0 and in shreds at 1.
+				const float age = static_cast<float>(frame) / (FRAMES - 1);
+				const auto put = [&](uint32_t column, uint32_t row, float cover, float shade) {
+					const size_t x = frame % SPLASH_ACROSS * SPLASH_SIDE + column;
+					const size_t y = static_cast<size_t>(frame / SPLASH_ACROSS) * SPLASH_SIDE + row;
+					std::byte *const pixel = &image.Pixels[(y * SIDE + x) * 4];
+					const auto alpha = static_cast<std::byte>(std::lround(cover * 255.0f));
+					if (alpha < pixel[3]) return;
+					for (size_t channel = 0; channel < 3; channel++)
+						pixel[channel] = static_cast<std::byte>(
+							std::lround(std::lerp(SHADE[channel], 1.0f, shade) * 255.0f)
+						);
+					pixel[3] = alpha;
+				};
+				for (uint32_t row = 0; row < SPLASH_SIDE; row++)
+					for (uint32_t column = 0; column < SPLASH_SIDE; column++) {
+						const SplashPixel &here = plan[static_cast<size_t>(row) * SPLASH_SIDE + column];
+						const float water = here.Water - (1.1f - 0.35f * age) * here.Away - 0.75f * age;
+						put(column,
+							row,
+							Ease(0.0f, 0.4f, water) * here.Inside,
+							Ease(-0.1f, 1.0f, water + 0.8f * here.Lumps));
+					}
+				// Loose drops, that fly on.
+				for (int index = 0; index < SPLASH_DROPS; index++) {
+					const uint64_t dice = core::math::noise::Mix(SEED * 97 + static_cast<uint64_t>(index));
+					const auto roll = [&](int shift) {
+						return static_cast<float>(dice >> shift & 0xffff) / 65536.0f;
+					};
+					const float angle = roll(0) * 2.0f * std::numbers::pi_v<float>;
+					const float out = (0.3f + 0.4f * roll(16)) * (1.0f + 0.3f * age);
+					const float size = 0.01f + 0.025f * roll(32) * (1.0f - 0.4f * age);
+					const float middleX = out * std::cos(angle), middleY = out * std::sin(angle);
+					const auto first = [&](float middle) {
+						return static_cast<uint32_t>((middle - size + 1.0f) * 0.5f * SPLASH_SIDE);
+					};
+					const auto last = [&](float middle) {
+						return std::min(first(middle + 2.0f * size) + 1, SPLASH_SIDE);
+					};
+					for (uint32_t row = first(middleY); row < last(middleY); row++)
+						for (uint32_t column = first(middleX); column < last(middleX); column++) {
+							const float gap =
+								std::hypot(SplashPlace(column) - middleX, SplashPlace(row) - middleY);
+							const float inside = plan[static_cast<size_t>(row) * SPLASH_SIDE + column].Inside;
+							put(column, row, 0.8f * (1.0f - Ease(size * 0.4f, size, gap)) * inside, 0.9f);
+						}
+				}
+			}
 			BuildMipChain(image);
 			return image;
 		}
@@ -464,6 +580,8 @@ namespace engine::assets {
 		switch (texture) {
 		case BuiltinTexture::Checker:
 			return MakeChecker();
+		case BuiltinTexture::Spray:
+			return MakeSpray();
 		}
 		return MakeChecker();
 	}

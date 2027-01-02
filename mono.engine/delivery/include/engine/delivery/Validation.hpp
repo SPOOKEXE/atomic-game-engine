@@ -20,7 +20,7 @@ namespace engine::delivery {
 	// How one validation finding affects a deployment.
 	//
 	// @since v0.21
-	enum class ValidationSeverity : uint8_t { Error, Warning, Skipped };
+	enum class ValidationSeverity : uint8_t { Error, Skipped };
 
 	// One stable finding from source or deployment validation.
 	//

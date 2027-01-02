@@ -1,6 +1,10 @@
+#include <engine/assets/Bundle.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
+#include <engine/parallel/Settings.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <SDL3/SDL.h>
@@ -8,6 +12,7 @@
 #include <chrono>
 #include <launcher/Launcher.hpp>
 #include <launcher/Programs.hpp>
+#include <network/Presence.hpp>
 #include <thread>
 
 namespace launcher {
@@ -41,6 +46,8 @@ namespace launcher {
 		// old tree.
 		if (!Settings.Assets.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.Assets);
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!SDL_SetAppMetadata("Atomic", nullptr, "io.github.spookexe.atomicgameengine.launcher")) {
@@ -52,14 +59,7 @@ namespace launcher {
 			return false;
 		}
 
-		// **`Paths::Base` rather than `argv[0]`.** A launcher started from a
-		// desktop entry, a file manager or a shell alias gets an `argv[0]` that
-		// is a name rather than a path on at least one of the three platforms,
-		// and the whole of program discovery hangs off this being right. `Base`
-		// asks the platform, caches the answer and falls back to the working
-		// directory only where it cannot.
-		Stage = StageRoot(engine::core::Paths::Base());
-		ENGINE_INFO("launcher: looking for programs under {}", Stage.string());
+		ENGINE_INFO("launcher: looking for programs around {}", engine::core::Paths::Base().string());
 
 		// **Before the window, and it is the slow part of startup.** Each of
 		// these is a child process that prints its option table and exits, and
@@ -68,7 +68,7 @@ namespace launcher {
 		// threaded nor cached. Doing it after the window would mean a window
 		// that is up and empty while they run, which reads as a hang; a window
 		// that opens a second later reads as a program starting.
-		Programs.Load(Stage, ProgramsOf(Catalogue));
+		Programs.Load(ProgramsOf(Catalogue));
 
 		if (ControlOnly) {
 			engine::ui::InterfaceSettings interfaceSettings;
@@ -101,7 +101,7 @@ namespace launcher {
 				return false;
 			}
 
-			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Base() / "icon.png").string().c_str());
+			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Assets() / "icon.png").string().c_str());
 			if (icon == nullptr) {
 				ENGINE_WARN("SDL_LoadPNG icon: {}", SDL_GetError());
 			} else {
@@ -114,7 +114,14 @@ namespace launcher {
 
 		// One frame in flight. A launcher draws a form; queueing ahead of the
 		// GPU buys nothing and costs a frame of latency on every click.
-		if (!Renderer.Initialise(Window, 1)) {
+		//
+		// The workers build the renderer's pipelines side by side, which a first
+		// launch would otherwise wait 6 s for. A form has no use for them after.
+		const unsigned configured = engine::parallel::ConfiguredWorkers();
+		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
+		const bool drawable = Renderer.Initialise(Window, 1);
+		engine::parallel::Jobs::Stop();
+		if (!drawable) {
 			return false;
 		}
 
@@ -236,6 +243,9 @@ namespace launcher {
 	}
 
 	void Launcher::Frame(float frameSeconds) {
+		if (Browser != nullptr && Open_ == "join") {
+			Browser->Pump(engine::core::Clock::Seconds());
+		}
 		Interface.Begin(frameSeconds);
 
 		if (Open_.empty()) {
@@ -272,7 +282,41 @@ namespace launcher {
 		// screen and back is something somebody does to read a blurb, and
 		// rebuilding the form would throw away what they had typed.
 		if (Forms.find(mode.Id) == Forms.end()) {
-			Forms.emplace(mode.Id, NewForm(mode, *description));
+			Form form = NewForm(mode, *description);
+			if (mode.Id == "play" && !Settings.Game.empty()) {
+				ApplyGame(form, Settings.Game);
+			}
+			Forms.emplace(mode.Id, std::move(form));
+		}
+
+		if (mode.Id == "join" && Browser == nullptr) {
+			network::PresenceSettings settings;
+			settings.Discover = true;
+			settings.Use = network::Purpose::Game;
+			Browser = network::Presence::Open(settings);
+			if (!Browser->Discovering()) {
+				ENGINE_WARN(
+					"launcher: server discovery is unavailable ({})", network::Describe(Browser->Fault())
+				);
+			}
+			BookPath = AddressBook::DefaultPath();
+			if (!BookPath.empty()) {
+				Book = AddressBook::Load(BookPath);
+			}
+		}
+	}
+
+	void Launcher::SetConnect(const std::string &address) {
+		const auto form = Forms.find(Open_);
+		if (form == Forms.end()) {
+			return;
+		}
+		for (FieldState &row : form->second.Options) {
+			if (row.Option == "connect") {
+				row.Enabled = true;
+				row.Value = address;
+				return;
+			}
 		}
 	}
 
@@ -288,7 +332,7 @@ namespace launcher {
 			return;
 		}
 
-		const std::filesystem::path program = ProgramPath(Stage, mode->Program);
+		const std::filesystem::path program = Programs.Path(mode->Program);
 
 		Failure.clear();
 		if (!Child.Start(program, CommandLine(form->second, *description), Failure)) {

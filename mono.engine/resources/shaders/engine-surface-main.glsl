@@ -26,26 +26,47 @@ layout(location = 0) out vec4 outColour;
 #endif
 
 #ifndef SURFACE_LIT
+// The grain at this pixel, worked out once for all the lights.
+SurfaceScatter surfaceScatter = SCATTER_NONE;
+
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
+	if (!l.IsSun) {
+		LampLight lamp = LightFromLamp(
+			s.Normal, view, l.Direction, l.Distance, l.Radius, l.Colour, s.Albedo, base, s.Roughness, s.Metalness,
+			0.0
+		);
+		vec3 scattered = Scatters(surfaceScatter)
+			? LampScatter(surfaceScatter, s.Normal, view, l.Direction, s.Albedo, s.Metalness, s.Roughness) * l.Colour
+			: vec3(0.0);
+		return (lamp.Matte + lamp.Shine + scattered) * l.Shadow;
+	}
 	vec3 fresnel = BrdfFresnel(view, l.Direction, base);
 	vec3 diffuse = s.Albedo * (1.0 - fresnel) * (1.0 - s.Metalness) * max(dot(s.Normal, l.Direction), 0.0);
-	vec3 specular = l.IsSun ? fresnel * BrdfGgx(s.Normal, view, l.Direction, s.Roughness) : vec3(0.0);
-	return (diffuse + specular) * l.Colour * l.Shadow;
+	vec3 specular = fresnel * SunHighlight(s.Normal, view, l.Direction, s.Roughness, l.Colour);
+	vec3 lit = (diffuse * l.Colour + specular) * l.Shadow;
+	if (Scatters(surfaceScatter))
+		lit += SunScatter(
+			surfaceScatter, s.Normal, view, l.Direction, s.Albedo, s.Metalness, s.Roughness, l.Shadow
+		) * l.Colour;
+	return lit;
 }
 #endif
 
 vec3 ShadeAuthored(SurfaceOutput s) {
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
-	float sky = max(s.Normal.y, 0.0);
+	vec3 sunlight = lighting.Direct.rgb * SunThroughAir(inWorldPosition);
+	vec3 around = LightAround(s.Normal, inWorldPosition, lighting.OutdoorAmbient.rgb, sunlight) * CrownSky(inWorldPosition);
 	vec3 lit = mix(s.Albedo, base, s.Metalness) *
-			   (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * s.Occlusion + s.Emissive;
+			   (lighting.Ambient.rgb + around) * s.Occlusion + s.Emissive;
 	LightSample sun;
 	sun.Direction = -normalize(lighting.Direction.xyz);
-	sun.Colour = lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
+	sun.Colour = sunlight * WeatherShadowFactor(inWorldPosition);
 	sun.Shadow = ShadowFactor(normalize(inNormal), sun.Direction);
 	sun.IsSun = true;
+	sun.Distance = 0.0;
+	sun.Radius = 0.0;
 	lit += Light(s, sun);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(lights.Count.x)) break;
@@ -67,13 +88,16 @@ vec3 ShadeAuthored(SurfaceOutput s) {
 		l.Colour = lights.Colour[index].rgb * falloff;
 		l.Shadow = 1.0;
 		l.IsSun = false;
+		l.Distance = distance;
+		l.Radius = abs(lights.Colour[index].w);
 		lit += Light(s, l);
 	}
-	return mix(lit, lighting.FogColour.rgb, FogFactor());
+	return ThroughAir(mix(lit, lighting.FogColour.rgb, FogFactor()), inWorldPosition);
 }
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	SurfaceInput i;
 	i.MeshUV = inTexCoord;
 	i.UV = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;
@@ -86,6 +110,11 @@ void main() {
 	i.Attributes[2] = inAttribute2;
 	i.Attributes[3] = inAttribute3;
 	i.Time = lighting.Mirror.y;
+#if defined(SURFACE_SHELLS) && !defined(SURFACE_BAKE)
+	i.Shell = inShell;
+#else
+	i.Shell = 0.0;
+#endif
 	SurfaceOutput o;
 	o.Albedo = inColour.rgb * lighting.BaseColour.rgb * inSurfaceColour;
 	o.Normal = i.Normal;
@@ -98,9 +127,15 @@ void main() {
 	o.Height = 0.5;
 	o.User = 0.0;
 	for (int index = 0; index < 4; index++) o.Custom[index] = vec4(0.0);
+	o.Scattering = lighting.Scatter.x;
+	o.Sparkle = lighting.Scatter.y;
 	Surface(i, o);
 	o.Roughness = clamp(o.Roughness, 0.045, 1.0);
 	o.Metalness = clamp(o.Metalness, 0.0, 1.0);
+#ifndef SURFACE_LIT
+	// Always asked: which way a pixel's neighbours lie is known only where all of them ask.
+	surfaceScatter = MaterialScatter(clamp(o.Scattering, 0.0, 1.0), clamp(o.Sparkle, 0.0, 1.0));
+#endif
 #ifdef SURFACE_BAKE
 	// Tangent space, so the baked normal follows the surface through any pose.
 	vec3 tangent = inverse(CotangentFrame(i.Normal, inWorldPosition, inTexCoord)) * o.Normal;
@@ -119,7 +154,7 @@ void main() {
 	outEmissive = vec4(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, i.Time), clamp(o.User, 0.0, 1.0));
 	#else
 	outNormal = vec4(o.Normal * 0.5 + 0.5, 1.0);
-	outEmissive = vec4(o.Emissive, 0.0);
+	outEmissive = vec4(o.Emissive, PackScatter(surfaceScatter, ScatterNoise(gl_FragCoord.xy)));
 	if (effect > 0.5) {
 		// A graded surface is shaded here and handed on as final colour.
 		outNormal.a = 1.0 / 3.0;

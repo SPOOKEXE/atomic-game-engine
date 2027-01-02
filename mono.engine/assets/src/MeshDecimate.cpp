@@ -455,6 +455,60 @@ namespace engine::assets {
 	}
 
 	namespace {
+		// Marks the points where one colour stops and another begins as a boundary, so that a
+		// stripe keeps its place. A colour that changes little by little marks nothing.
+		void KeepPaintEdges(
+			const std::vector<std::array<float, 4>> &paint,
+			const std::vector<Triangle> &triangles,
+			const std::vector<uint32_t> &welds,
+			std::vector<bool> &boundary
+		) {
+			constexpr float SHARP = 0.25f;
+			for (const Triangle &triangle : triangles)
+				for (size_t corner = 0; corner < 3; corner++) {
+					const uint32_t a = triangle[corner], b = triangle[(corner + 1) % 3];
+					bool sharp = false;
+					for (size_t part = 0; part < 3; part++)
+						sharp = sharp || std::abs(paint[a][part] - paint[b][part]) > SHARP;
+					if (sharp) boundary[welds[a]] = boundary[welds[b]] = true;
+				}
+		}
+
+		// The source's morph targets carried onto a reduction, each output vertex
+		// taking the blend of deltas its position took of positions.
+		std::vector<MorphTarget> ReducedMorphs(const MeshData &source, const MeshVertexSources &sources) {
+			constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+			std::vector<uint32_t> deltaOf(source.Vertices.size(), NONE);
+			std::vector<MorphTarget> out;
+			out.reserve(source.Morphs.size());
+			for (const MorphTarget &target : source.Morphs) {
+				for (uint32_t index = 0; index < target.Deltas.size(); index++)
+					deltaOf[target.Deltas[index].Vertex] = index;
+				MorphTarget &reduced = out.emplace_back();
+				reduced.Name = target.Name;
+				reduced.DefaultWeight = target.DefaultWeight;
+				for (uint32_t vertex = 0; vertex < sources.Count(); vertex++) {
+					MorphDelta blended;
+					blended.Vertex = vertex;
+					bool moves = false;
+					for (uint32_t at = sources.Offsets[vertex]; at < sources.Offsets[vertex + 1]; at++) {
+						const uint32_t index = deltaOf[sources.Vertices[at]];
+						if (index == NONE) continue;
+						moves = true;
+						for (int axis = 0; axis < 3; axis++) {
+							blended.Position[axis] +=
+								target.Deltas[index].Position[axis] * sources.Weights[at];
+							blended.Normal[axis] += target.Deltas[index].Normal[axis] * sources.Weights[at];
+						}
+					}
+					if (moves) reduced.Deltas.push_back(blended);
+				}
+				for (const MorphDelta &delta : target.Deltas)
+					deltaOf[delta.Vertex] = NONE;
+			}
+			return out;
+		}
+
 		bool Reduce(
 			const MeshData &source,
 			float ratio,
@@ -478,7 +532,10 @@ namespace engine::assets {
 				}
 			}
 			Blends blends;
-			if (options.Sources != nullptr) {
+			const auto &paint = source.Attributes[MeshData::PAINT];
+			const bool painted = !paint.empty();
+			const bool trackSources = options.Sources != nullptr || !source.Morphs.empty() || painted;
+			if (trackSources) {
 				blends.resize(source.Vertices.size());
 				for (uint32_t vertex = 0; vertex < blends.size(); vertex++)
 					blends[vertex].emplace_back(vertex, 1.0f);
@@ -520,16 +577,22 @@ namespace engine::assets {
 				if (std::find(owners.begin(), owners.end(), uncoveredOwner) != owners.end()) runCount++;
 			}
 
+			// The submeshes of a painted mesh are colours and no materials, so it is reduced as one
+			// surface. Each triangle that is left keeps the submesh it was in.
+			const std::vector<uint32_t> colours = owners;
+			const uint32_t surfaces = painted ? 1 : runCount;
+			if (painted) std::ranges::fill(owners, 0u);
 			std::vector<MeshVertex> vertices = source.Vertices;
-			for (uint32_t submesh = 0; submesh < runCount; submesh++) {
+			for (uint32_t submesh = 0; submesh < surfaces; submesh++) {
 				if (cancel.StopRequested()) return false;
 				size_t count = 0;
 				for (size_t index = 0; index < triangles.size(); index++) {
 					count += owners[index] == submesh && !Degenerate(triangles[index]) ? 1u : 0u;
 				}
 				if (count == 0) continue;
-				const std::vector<bool> boundary =
+				std::vector<bool> boundary =
 					BoundaryVertices(vertices.size(), triangles, owners, submesh, welds);
+				if (painted) KeepPaintEdges(paint, triangles, welds, boundary);
 				const size_t target = std::max<size_t>(1, static_cast<size_t>(std::floor(count * ratio)));
 				while (!cancel.StopRequested() && count > target &&
 					   CollapseBatch(
@@ -543,7 +606,7 @@ namespace engine::assets {
 						   reduction,
 						   cancel,
 						   welds,
-						   options.Sources != nullptr ? &blends : nullptr
+						   trackSources ? &blends : nullptr
 					   )) {}
 				if (cancel.StopRequested()) return false;
 				// Ratio is a target, not permission to punch holes. A boundary, skin or
@@ -554,7 +617,7 @@ namespace engine::assets {
 			MeshData reduced;
 			reduced.JointCount = source.JointCount;
 			MeshVertexSources sources;
-			if (options.Sources != nullptr) sources.Offsets.push_back(0);
+			if (trackSources) sources.Offsets.push_back(0);
 			std::vector<uint32_t> remap(vertices.size(), std::numeric_limits<uint32_t>::max());
 			for (uint32_t submesh = 0; submesh < runCount; submesh++) {
 				Submesh run;
@@ -563,14 +626,14 @@ namespace engine::assets {
 				}
 				run.FirstIndex = static_cast<uint32_t>(reduced.Indices.size());
 				for (size_t index = 0; index < triangles.size(); index++) {
-					if (owners[index] != submesh || Degenerate(triangles[index])) {
+					if (colours[index] != submesh || Degenerate(triangles[index])) {
 						continue;
 					}
 					for (const uint32_t old : triangles[index]) {
 						if (remap[old] == std::numeric_limits<uint32_t>::max()) {
 							remap[old] = static_cast<uint32_t>(reduced.Vertices.size());
 							reduced.Vertices.push_back(vertices[old]);
-							if (options.Sources != nullptr) {
+							if (trackSources) {
 								for (const auto &[vertex, weight] : blends[old]) {
 									sources.Vertices.push_back(vertex);
 									sources.Weights.push_back(weight);
@@ -587,6 +650,15 @@ namespace engine::assets {
 				}
 			}
 
+			if (painted) {
+				auto &blended = reduced.Attributes[MeshData::PAINT];
+				blended.assign(sources.Count(), {});
+				for (uint32_t vertex = 0; vertex < sources.Count(); vertex++)
+					for (uint32_t at = sources.Offsets[vertex]; at < sources.Offsets[vertex + 1]; at++)
+						for (size_t part = 0; part < 4; part++)
+							blended[vertex][part] += paint[sources.Vertices[at]][part] * sources.Weights[at];
+			}
+			if (!source.Morphs.empty()) reduced.Morphs = ReducedMorphs(source, sources);
 			if (!reduced.IsValid()) {
 				return false;
 			}

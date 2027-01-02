@@ -581,8 +581,8 @@ TEST_CASE("a run stops at a chunk boundary and never straddles one", "[ecs]") {
 }
 
 TEST_CASE("the runtime-keyed run form clips where the typed one does", "[ecs]") {
-	// `EachChangedRuns` is the form `replication::Authority` uses, because it
-	// resolves a component off a wire and cannot name a type at compile time.
+	// `EachConstChangedRuns` is the form `replication::Authority` uses, because
+	// it resolves a component off a wire and cannot name a type at compile time.
 	// It shares `VisitChangedRuns` with the typed form, and this is what says so
 	// rather than assuming it.
 	Store store("runs");
@@ -600,16 +600,18 @@ TEST_CASE("the runtime-keyed run form clips where the typed one does", "[ecs]") 
 
 	size_t wrongValue = 0;
 	size_t seen = 0;
-	store.EachChangedRuns(Components::Of<Quiet>(), [&](const Entity *found, void *data, size_t rows) {
-		const auto *values = static_cast<const Quiet *>(data);
-		for (size_t row = 0; row < rows; row++) {
-			const Quiet *held = store.Get<Quiet>(found[row]);
-			if (held == nullptr || held->Value != values[row].Value) {
-				wrongValue++;
+	store.EachConstChangedRuns(
+		Components::Of<Quiet>(), [&](const Entity *found, const void *data, size_t rows) {
+			const auto *values = static_cast<const Quiet *>(data);
+			for (size_t row = 0; row < rows; row++) {
+				const Quiet *held = store.Get<Quiet>(found[row]);
+				if (held == nullptr || held->Value != values[row].Value) {
+					wrongValue++;
+				}
 			}
+			seen += rows;
 		}
-		seen += rows;
-	});
+	);
 
 	REQUIRE(seen == count);
 	REQUIRE(wrongValue == 0);

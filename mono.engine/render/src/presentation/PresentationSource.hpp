@@ -10,6 +10,7 @@
 #include <engine/scene/lod/InheritedLod.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 
+#include <span>
 #include <unordered_map>
 
 namespace engine::render {
@@ -51,6 +52,7 @@ namespace engine::render {
 			scene::LODCustom,
 			scene::LODSettings,
 			scene::LODHider,
+			scene::LODImpostor,
 			scene::RenderEffects>;
 
 		template <class... Components>
@@ -109,21 +111,51 @@ namespace engine::render {
 		}
 
 		// Replaces a row's LOD, hide and effect state. Automatic policy, distance
-		// floors and the hide distance come from the nearest self-or-ancestor row,
+		// floors, the hide and the impostor distance come from the nearest self-or-ancestor row,
 		// so this walks the hierarchy once per row: on a full rebuild, or for the
 		// rows under an instance that moved.
 		static void
 		ApplyOptionalRenderState(const ecs::Store &store, ecs::Entity entity, scene::DrawInstance &instance) {
+			ApplyRenderState(
+				instance,
+				scene::ResolveInheritedLod(store, entity),
+				store.Get<scene::LODCustom>(entity),
+				store.Get<scene::RenderEffects>(entity)
+			);
+		}
+
+		// The same for every row of a list, which come mostly with others of their parent.
+		static void ApplyOptionalRenderState(ecs::Store &store, std::span<scene::DrawInstance> rows) {
+			scene::InheritedLodWalk walk(store);
+			const bool customs = store.CountMatching<scene::LODCustom>() != 0;
+			const bool effects = store.CountMatching<scene::RenderEffects>() != 0;
+			for (scene::DrawInstance &row : rows) {
+				const ecs::Entity entity(row.Source);
+				ApplyRenderState(
+					row,
+					walk.Resolve(entity),
+					customs ? store.Get<scene::LODCustom>(entity) : nullptr,
+					effects ? store.Get<scene::RenderEffects>(entity) : nullptr
+				);
+			}
+		}
+
+		static void ApplyRenderState(
+			scene::DrawInstance &instance,
+			const scene::InheritedLod &inherited,
+			const scene::LODCustom *custom,
+			const scene::RenderEffects *effects
+		) {
 			scene::ResetDrawRenderState(instance);
-			const scene::InheritedLod inherited = scene::ResolveInheritedLod(store, entity);
 			scene::ApplyDrawRenderState(
 				instance,
 				inherited.Automatic ? &*inherited.Automatic : nullptr,
-				store.Get<scene::LODCustom>(entity),
+				custom,
 				inherited.Settings,
-				store.Get<scene::RenderEffects>(entity)
+				effects
 			);
 			scene::ApplyDrawHider(instance, inherited.Hider);
+			scene::ApplyDrawImpostor(instance, inherited.Impostor);
 		}
 
 		// Records the parent of `entity` and of each ancestor whose parent changed,

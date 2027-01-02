@@ -24,6 +24,7 @@
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -48,8 +49,10 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -61,15 +64,19 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
+#include <engine/script/Debugger.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
@@ -275,6 +282,7 @@ namespace {
 				engine::script::MakeScript(store, engine::examples::ExamplePath(script), script);
 			REQUIRE(program != engine::ecs::NULL_ENTITY);
 			REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
+			(void)engine::examples::MountSceneLibraries(store, program, script);
 			REQUIRE(
 				engine::examples::MountDemoCamera(store, engine::examples::ExamplePath(script)) !=
 				engine::ecs::NULL_ENTITY
@@ -607,7 +615,7 @@ TEST_CASE(
 		INFO(error);
 		REQUIRE(error.empty());
 		// The lens travels in the Black Hole scene's first snapshot, alongside its
-		// star field and accretion shards, rather than being special-cased as a
+		// light program and ships, rather than being special-cased as a
 		// presentation-only local row.
 		fixture.Step(link, 32);
 
@@ -616,15 +624,16 @@ TEST_CASE(
 			REQUIRE(lensEntity != engine::ecs::NULL_ENTITY);
 			const auto *lens = store.Get<engine::scene::ShaderLens>(lensEntity);
 			REQUIRE(lens != nullptr);
-			CHECK(lens->Shader == Name("gravitational-lens"));
+			CHECK(lens->Shader == Name("hole-light"));
+			CHECK(engine::scene::LensShaderTextOf(store, lens->Shader).Found);
 			CHECK(lens->Radius > 20.0f);
 			CHECK(lens->InnerRadius > 0.0f);
 			CHECK(lens->Enabled);
 
-			// Its photon-ring glow is a separate LightEmitter and crosses with it.
+			// The glow of the wormhole beside it is a LightEmitter and crosses with it.
 			std::array<engine::scene::ShaderLensState, 2> resolved{};
 			REQUIRE(engine::scene::ResolveShaderLenses(store, resolved) == 2);
-			CHECK(resolved[0].Shader == Name("gravitational-lens"));
+			CHECK(resolved[0].Shader == Name("hole-light"));
 			CHECK(resolved[0].Radius == lens->Radius);
 			CHECK(resolved[0].Strength == lens->Strength);
 			CHECK(resolved[1].Shader == engine::scene::LightFieldShader());
@@ -671,6 +680,160 @@ TEST_CASE(
 		});
 		CHECK(editor.Universe->NameOf(world) == Name("particle-stress"));
 	}
+}
+
+// The Planet demo's flight: a client with no body, whose script puts the eye somewhere each tick.
+TEST_CASE("the origin goes along with the eye of a play client", "[studio][playlink][world-origin]") {
+	namespace world = engine::world;
+	Fixture fixture;
+	fixture.Worlds.Enter(fixture.Authority, [](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		REQUIRE(store.SetParent(
+			store.CreateInstance(engine::ecs::Classes::Find(Name("TerrainPlanet"))),
+			engine::scene::TerrainInstanceOf(store)
+		));
+		engine::scene::RegisterWorldOriginSystem(systems);
+	});
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	PlayLink *const links[] = {&link};
+	// The order of `Editor::Simulate`.
+	const auto frame = [&] {
+		PlayLink::StepMany(fixture.Worlds, links);
+		PlayLink::TellEyes(fixture.Worlds, links);
+		fixture.Worlds.Tick(FRAME_SECONDS);
+		PlayLink::AlignOrigins(fixture.Worlds, links);
+	};
+	const auto originOf = [&](WorldId id) {
+		world::WorldOrigin origin;
+		fixture.Worlds.Enter(id, [&](const Store &store) { origin = world::WorldOriginOf(store); });
+		return origin;
+	};
+	for (int index = 0; index < 8; ++index)
+		frame();
+
+	uint32_t moved = 0;
+	for (int index = 0; index < 60; ++index) {
+		// A kilometre a tick, a thousand kilometres out.
+		const world::WorldPoint wanted{-671'620.0 - 1'000.0 * index, -685'185.03, 671'172.41};
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			const Entity eye = studio::RuntimeCameraOf(store);
+			REQUIRE(eye != engine::ecs::NULL_ENTITY);
+			store.Set(eye, Transform{CFrame(world::LocalPositionOf(store, wanted))});
+		});
+		const auto before = originOf(fixture.Authority).Steps;
+		frame();
+		const world::WorldOrigin authority = originOf(fixture.Authority);
+		moved += authority.Steps != before ? 1 : 0;
+		// Both agree in each picture, also in the one whose tick moved the origin.
+		REQUIRE(authority.Steps == originOf(link.ReplicaWorld()).Steps);
+		if (index == 0) continue;
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+			const Vector3 eye = store.Get<Transform>(studio::RuntimeCameraOf(store))->Frame.Position;
+			CHECK(eye.Magnitude() < world::EXACT_REACH);
+			const world::WorldPoint at = world::WorldPointOf(store, eye);
+			CHECK(std::abs(at.X - wanted.X) < 0.001);
+			CHECK(std::abs(at.Y - wanted.Y) < 0.001);
+			CHECK(std::abs(at.Z - wanted.Z) < 0.001);
+		});
+	}
+	CHECK(moved > 15);
+	link.Stop(fixture.Worlds);
+}
+
+TEST_CASE("a play client's own scripts reach the editor's breakpoints", "[studio][playlink][debugger]") {
+	using engine::script::BreakAction;
+	Fixture fixture;
+	fixture.Worlds.Enter(fixture.Authority, [](Store &store) {
+		REQUIRE(engine::scene::InstallServices(store) != engine::ecs::NULL_ENTITY);
+		const Entity script = engine::script::MakeScript(store, "client/probe.luau", "Probe", true);
+		const Entity first =
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedFirst")));
+		REQUIRE(store.SetParent(script, first));
+		engine::script::SourceCache sources;
+		sources.Set(Name("client/probe.luau"), "local count = 41\ncount += 1\nlocal seen = count\n");
+		store.SetResource(sources);
+		engine::script::SourceMirror mirror;
+		engine::script::MirrorSourcePrograms(store, mirror);
+	});
+
+	engine::script::Debugger list;
+	REQUIRE(list.Add("client/probe.luau", 3, BreakAction::Capture | BreakAction::Profile));
+	PlayLink link;
+	link.SetBreakpoints(&list);
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	fixture.Step(link, 32);
+
+	const auto runtime = link.ReplicaRuntime();
+	REQUIRE(runtime != nullptr);
+	const auto captures = runtime->Debug().Latest();
+	REQUIRE(captures.size() == 1);
+	CHECK(captures.front()->Source == "client/probe.luau");
+	REQUIRE_FALSE(captures.front()->Frames.front().Locals.empty());
+	CHECK(captures.front()->Frames.front().Locals.front().Value == "42");
+	// The hits are the run's. The editor's list only says where to break.
+	CHECK_FALSE(list.HasCaptures());
+	link.Stop(fixture.Worlds);
+}
+
+TEST_CASE("a play client can require a module from its first frame", "[studio][playlink][scripting]") {
+	Fixture fixture;
+	Entity module;
+	std::shared_ptr<engine::script::Runtime> server;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		engine::script::SourceCache sources;
+		sources.Set(Name("lib/shared.luau"), "return 42\n");
+		sources.Set(
+			Name("client/user.luau"),
+			"local shared = game:GetService('ReplicatedStorage'):WaitForChild('Shared')\n"
+			"local log = Instance.new('Folder')\n"
+			"log.Name = 'Answer'\n"
+			"log:SetAttribute('Value', require(shared))\n"
+			"log.Parent = workspace\n"
+		);
+		store.SetResource(sources);
+
+		module = store.CreateInstance(engine::script::ModuleScriptClass(), "Shared");
+		engine::script::SetSourcePath(store, module, Name("lib/shared.luau"));
+		REQUIRE(store.SetParent(
+			module, engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")))
+		));
+		const Entity user = engine::script::MakeScript(store, "client/user.luau", "User", true);
+		REQUIRE(store.SetParent(
+			user, engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedFirst")))
+		));
+
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole{.Server = true, .Client = false, .Studio = true};
+		std::string error;
+		server = engine::game::StartWorldScripts(store, systems, limits, error);
+		INFO(error);
+		REQUIRE(server != nullptr);
+		// Play publishes this world before it ticks it.
+		CHECK(store.Get<engine::script::Program>(module) != nullptr);
+	});
+
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	bool answered = false;
+	for (int step = 0; step < 32; step++) {
+		fixture.Step(link);
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			// Never an instance whose source is still to come.
+			if (store.Alive(module)) CHECK(store.Get<engine::script::Program>(module) != nullptr);
+			answered |= InScene(store, "Answer") != engine::ecs::NULL_ENTITY;
+		});
+	}
+	REQUIRE(link.ReplicaRuntime() != nullptr);
+	INFO(link.ReplicaRuntime()->LastError());
+	CHECK(answered);
+	link.Stop(fixture.Worlds);
 }
 
 TEST_CASE("play client panels grow and close independently", "[studio][playlink][viewport]") {
@@ -811,6 +974,7 @@ namespace {
 			event.key.down = down;
 			// The frame before this one has read what it was given.
 			editor.PlayedInput->Translator.ConsumePresentation();
+			editor.PlayedInput->Scripted.ConsumePresentation();
 			editor.PlayedInput->Translator.HandleEvent(event);
 			if (Open) ImGui::EndFrame();
 			ImGui::NewFrame();
@@ -1114,9 +1278,7 @@ TEST_CASE(
 
 		PlayLink &live = *editor.Runs.front().Links.front();
 
-		// The character has to have crossed before the keyboard means anything:
-		// `DrivePlayer` refuses a viewport whose client has no body, deliberately,
-		// so that the panel still flies a free camera in the gap.
+		// `DrivePlayer` refuses a client whose player has not crossed yet.
 		for (int beat = 0; beat < 8; beat++) {
 			live.Step(*editor.Universe);
 			editor.Universe->Tick(FRAME_SECONDS);
@@ -1170,6 +1332,30 @@ TEST_CASE(
 			CHECK(input->MouseDelta.Y == -2.0f);
 		});
 
+		// A game with no body to walk, such as one that is a car, hears its keys
+		// all the same.
+		editor.Universe->Enter(authority, [](Store &store) {
+			const Entity players = engine::scene::PlayersOf(store);
+			store.GetMutable<engine::scene::PlayersServiceComponent>(players)->CharacterAutoLoads = false;
+			store.EachChild(players, [&](Entity player) { engine::scene::RemoveCharacter(store, player); });
+		});
+		for (int beat = 0; beat < 8; beat++) {
+			live.Step(*editor.Universe);
+			editor.Universe->Tick(FRAME_SECONDS);
+		}
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			REQUIRE(local != nullptr);
+			REQUIRE(engine::scene::CharacterOf(store, local->Instance) == engine::ecs::NULL_ENTITY);
+		});
+		frame.HoldKey(editor, SDLK_E, true);
+		CHECK(editor.DrivePlayer(replica, true, false, true));
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *input = store.Resource<engine::scene::InputState>();
+			REQUIRE(input != nullptr);
+			CHECK(input->IsKeyDown(engine::scene::KeyCode::E));
+		});
+
 		// Clearing selection releases held input and any press edges that have not
 		// reached a simulation tick yet.
 		editor.Universe->Enter(replica, [](Store &store) {
@@ -1200,6 +1386,293 @@ TEST_CASE(
 		CHECK_FALSE(editor.DrivePlayer(authority, true, false, true));
 
 		editor.Runs.clear();
+		editor.Universe.reset();
+		engine::parallel::Jobs::Stop();
+	}
+
+	SECTION("a script's input goes to the focused client panel and nowhere else") {
+		using namespace engine::scene;
+		Frame frame;
+
+		studio::Editor editor;
+		editor.Universe = std::make_unique<Universe>();
+
+		engine::parallel::Jobs::Start(1);
+		RegisterSceneComponents();
+
+		WorldSettings settings;
+		settings.Name = Name("Scene");
+		settings.TickRate = TICK_RATE;
+		const WorldId authority = editor.Universe->Create(settings);
+		editor.Universe->Enter(authority, [](Store &store, engine::ecs::Scheduler &systems) {
+			RegisterSceneClasses();
+			InstallServices(store);
+			engine::physics::PreparePhysicsWorld(store);
+			engine::physics::RegisterPhysicsSystems(systems);
+			engine::physics::RegisterCharacterSystems(systems);
+
+			PartDesc floor;
+			floor.Size = Vector3{200.0f, 4.0f, 200.0f};
+			floor.Frame = CFrame(Vector3{0.0f, -2.0f, 0.0f});
+			floor.Simulated = false;
+			const Entity ground = MakePart(store, floor);
+			store.SetInstanceName(ground, "SpawnLocation");
+			store.SetParent(ground, WorkspaceOf(store));
+		});
+
+		auto link = std::make_unique<PlayLink>();
+		std::string error;
+		REQUIRE(link->Start(*editor.Universe, authority, TICK_RATE, error, "client 1"));
+		const WorldId replica = link->ReplicaWorld();
+		studio::Editor::WorldRun run;
+		run.World = authority;
+		run.Mode = studio::RunMode::Play;
+		run.Links.push_back(std::move(link));
+		editor.Runs.push_back(std::move(run));
+		PlayLink &live = *editor.Runs.front().Links.front();
+		for (int beat = 0; beat < 8; beat++) {
+			live.Step(*editor.Universe);
+			editor.Universe->Tick(FRAME_SECONDS);
+		}
+
+		// The main panel shows the server and an extra one the client, in front.
+		editor.Active = authority;
+		const size_t panel = editor.AddExtraViewport();
+		editor.ExtraAt(panel)->World = replica;
+		editor.FocusedIsViewport = true;
+		editor.FocusedViewport = panel;
+		REQUIRE(panel < editor.Overlays.size());
+		editor.Overlays[panel].Width = 640.0f;
+		editor.Overlays[panel].Height = 480.0f;
+
+		const AutomationOwner owner{77, {}};
+		const auto refused = [&] {
+			AutomationRefusal answer{};
+			editor.Universe->Enter(replica, [&](Store &store) {
+				answer = EnsureAutomation(store).Blocked();
+			});
+			return answer;
+		};
+		const auto press = [&](KeyCode key) {
+			editor.Universe->Enter(replica, [&](Store &store) {
+				InputAutomationEvent down;
+				down.Kind = InputAutomationKind::Key;
+				down.State = InputAutomationState::Down;
+				down.Code = key;
+				InputAutomationEvent move;
+				move.Kind = InputAutomationKind::MouseMove;
+				move.X = 320.0f;
+				move.Y = 200.0f;
+				InputAutomationEvent button;
+				button.Kind = InputAutomationKind::MouseButton;
+				button.State = InputAutomationState::Down;
+				button.Button = "left";
+				const uint64_t tick = store.Time().Tick;
+				auto &automation = EnsureAutomation(store);
+				automation.Queue("key", {{0, down}}, 0, tick, owner);
+				automation.Queue("mouse", {{0, move}, {0, button}}, 0, tick, owner);
+			});
+		};
+		// Whether the person's pointer is over the played panel.
+		bool over = true;
+		// One frame of the editor's, as far as it concerns input.
+		const auto beat = [&](bool selected) {
+			frame.HoldKey(editor, SDLK_F9, false);
+			editor.DriveScriptInput();
+			(void)editor.DrivePlayer(replica, selected && over, false, selected);
+			live.Step(*editor.Universe);
+			editor.Universe->Tick(FRAME_SECONDS);
+		};
+		const auto seen = [&](auto &&read) {
+			editor.Universe->Enter(replica, [&](Store &store) { read(*store.Resource<InputState>()); });
+		};
+
+		beat(true);
+		REQUIRE(refused() == AutomationRefusal::None);
+		editor.Universe->Enter(replica, [](Store &store) {
+			CHECK(EnsureAutomation(store).Viewport().X == 640.0f);
+			CHECK(EnsureAutomation(store).Viewport().Y == 480.0f);
+		});
+
+		press(KeyCode::W);
+		for (int count = 0; count < 3; count++)
+			beat(true);
+		seen([](const InputState &input) {
+			CHECK(input.IsKeyDown(KeyCode::W));
+			CHECK(input.IsButtonDown(MouseButton::Left));
+		});
+		CHECK(editor.ScriptOwnsPointer(panel));
+		CHECK_FALSE(editor.ScriptOwnsPointer(0));
+		CHECK_FALSE(editor.PlayedInput->ScriptNotice.Text().empty());
+		// Studio's own interface heard none of it.
+		CHECK_FALSE(ImGui::GetIO().MouseDown[0]);
+		CHECK_FALSE(editor.PlayedInput->Translator.State().IsKeyDown(KeyCode::W));
+
+		// Another panel in front takes the input away, and it does not come back held.
+		editor.FocusedViewport = 0;
+		beat(false);
+		CHECK(refused() == AutomationRefusal::NotFocused);
+		CHECK_FALSE(editor.PlayedInput->Scripted.State().Down.Any());
+		editor.FocusedViewport = panel;
+		beat(true);
+		CHECK(refused() == AutomationRefusal::None);
+		seen([](const InputState &input) {
+			CHECK_FALSE(input.IsKeyDown(KeyCode::W));
+			CHECK_FALSE(input.IsButtonDown(MouseButton::Left));
+		});
+
+		// The person's key stops it until it is pressed again.
+		press(KeyCode::D);
+		for (int count = 0; count < 3; count++)
+			beat(true);
+		seen([](const InputState &input) { CHECK(input.IsKeyDown(KeyCode::D)); });
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		beat(true);
+		CHECK(refused() == AutomationRefusal::StoppedByUser);
+		seen([](const InputState &input) { CHECK_FALSE(input.IsKeyDown(KeyCode::D)); });
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		beat(true);
+
+		// A named action hears the script and the person as one player.
+		using engine::inputactions::ActionsOf;
+		uint64_t read = 0;
+		editor.Universe->Enter(replica, [&](Store &store) {
+			std::vector<engine::inputactions::MapIssue> issues;
+			auto map = engine::inputactions::ParseMap(
+				R"({"version": 1, "name": "Test", "actions": [
+					{"name": "Fire", "bindings": ["keyboard/e"]},
+					{"name": "Boost", "bindings": ["gamepad/button/west"]},
+					{"name": "Aim", "bindings": ["mouse/button/secondary"]}]})",
+				issues
+			);
+			REQUIRE(map.has_value());
+			REQUIRE(ActionsOf(store) != nullptr);
+			REQUIRE(ActionsOf(store)->SetLayer("test", 0, std::move(*map), issues));
+		});
+		const auto heard = [&] {
+			std::string text;
+			editor.Universe->Enter(replica, [&](Store &store) {
+				const auto &ring = ActionsOf(store)->Transitions();
+				for (; read < ring.Written; read++) {
+					const engine::inputactions::ActionTransition &row = ring.At(read);
+					const std::string_view name = row.Action.Text();
+					if (row.Kind == engine::inputactions::TransitionKind::Changed ||
+						(name != "Fire" && name != "Boost" && name != "Aim"))
+						continue;
+					if (!text.empty()) text += ' ';
+					text += std::string(name) + ":" + std::string(engine::inputactions::Describe(row.Kind));
+				}
+			});
+			return text;
+		};
+		const auto ask =
+			[&](InputAutomationKind kind, InputAutomationState state, KeyCode code, uint64_t by) {
+				editor.Universe->Enter(replica, [&](Store &store) {
+					InputAutomationEvent event;
+					event.Kind = kind;
+					event.State = state;
+					event.Code = code;
+					event.Button = "right";
+					EnsureAutomation(store).Queue("one", {{0, event}}, 0, store.Time().Tick, {by, {}});
+				});
+			};
+		const auto beats = [&](bool selected = true) {
+			for (int count = 0; count < 4; count++)
+				beat(selected);
+			return heard();
+		};
+		constexpr auto KEY = InputAutomationKind::Key;
+		constexpr auto DOWN = InputAutomationState::Down;
+		constexpr auto UP = InputAutomationState::Up;
+		(void)beats();
+
+		// Pressed once and let go of once, however many frames that takes.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		ask(KEY, UP, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Completed");
+
+		// Both hold the key: the first press and the last release are the action's.
+		frame.HoldKey(editor, SDLK_E, true);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "");
+		frame.HoldKey(editor, SDLK_E, false);
+		CHECK(beats() == "");
+		// The person stops the script, and what it held is cancelled once.
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "Fire:Cancelled");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "");
+
+		// While the person holds it too, a stop says nothing.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		frame.HoldKey(editor, SDLK_E, true);
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		frame.HoldKey(editor, SDLK_E, false);
+		CHECK(beats() == "Fire:Completed");
+
+		// Another panel in front cancels it once, and it does not come back.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		editor.FocusedViewport = 0;
+		CHECK(beats(false) == "Fire:Cancelled");
+		editor.FocusedViewport = panel;
+		CHECK(beats() == "");
+
+		// A script that ends lets go in the same way.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		editor.Universe->Enter(replica, [](Store &store) {
+			EnsureAutomation(store).ReleaseRuntime(77, store.Time().Tick);
+		});
+		CHECK(beats() == "Fire:Cancelled");
+
+		// A script's mouse is heard though the person's is over another panel, and the
+		// person's clicks over there are not.
+		over = false;
+		SDL_Event click{};
+		click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+		click.button.button = SDL_BUTTON_RIGHT;
+		click.button.down = true;
+		editor.PlayedInput->Translator.HandleEvent(click);
+		CHECK(beats() == "");
+		click.type = SDL_EVENT_MOUSE_BUTTON_UP;
+		click.button.down = false;
+		editor.PlayedInput->Translator.HandleEvent(click);
+		CHECK(beats() == "");
+		ask(InputAutomationKind::MouseButton, DOWN, KeyCode::Unknown, 77);
+		CHECK(beats() == "Aim:Started Aim:Performed");
+		ask(InputAutomationKind::MouseButton, UP, KeyCode::Unknown, 77);
+		CHECK(beats() == "Aim:Completed");
+
+		// The script's pad takes the first free place of the panel's controllers.
+		ask(InputAutomationKind::GamepadButton, DOWN, KeyCode::ButtonX, 77);
+		CHECK(beats() == "Boost:Started Boost:Performed");
+		ask(InputAutomationKind::GamepadButton, UP, KeyCode::ButtonX, 77);
+		CHECK(beats() == "Boost:Completed");
+		ask(InputAutomationKind::GamepadButton, DOWN, KeyCode::ButtonX, 77);
+		CHECK(beats() == "Boost:Started Boost:Performed");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "Boost:Cancelled");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+
+		// Stop takes the world away while a key is held.
+		beat(true);
+		press(KeyCode::A);
+		for (int count = 0; count < 3; count++)
+			beat(true);
+		CHECK(editor.PlayedInput->Scripted.State().Down.Any());
+		editor.Runs.front().Links.front()->Stop(*editor.Universe);
+		editor.Runs.clear();
+		frame.HoldKey(editor, SDLK_F9, false);
+		editor.DriveScriptInput();
+		CHECK_FALSE(editor.PlayedInput->Scripted.State().Down.Any());
+		CHECK_FALSE(editor.PlayedInput->AutomatedWorld.IsValid());
+
 		editor.Universe.reset();
 		engine::parallel::Jobs::Stop();
 	}
@@ -1614,6 +2087,7 @@ TEST_CASE(
 				frame.Open = true;
 				editor.DriveCamera();
 				editor.PlayedInput->Translator.ConsumePresentation();
+				editor.PlayedInput->Scripted.ConsumePresentation();
 				(void)editor.Universe->Present(replica, FRAME_SECONDS * 0.5f, 1.0f);
 			}
 			link.Step(*editor.Universe);
@@ -1673,6 +2147,24 @@ TEST_CASE(
 }
 
 TEST_CASE("a player's character follows it in, across worlds and out", "[studio][playlink]") {
+	SECTION("a game that loads no characters gets a player and no body") {
+		Fixture fixture;
+		fixture.Worlds.Enter(fixture.Authority, [](Store &store) {
+			engine::scene::RegisterSceneClasses();
+			engine::scene::InstallServices(store);
+			store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store))
+				->CharacterAutoLoads = false;
+		});
+
+		PlayLink link;
+		std::string error;
+		REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+		REQUIRE(link.Player() != engine::ecs::NULL_ENTITY);
+		fixture.Worlds.Enter(fixture.Authority, [&link](Store &store) {
+			CHECK(engine::scene::CharacterOf(store, link.Player()) == engine::ecs::NULL_ENTITY);
+		});
+	}
+
 	SECTION("a play link admits a player and gives it a body") {
 		// **What made Play "both halves" rather than one half wearing both hats.**
 		// A link has held an authority and a replica since v0.7 and nobody was in
@@ -2690,6 +3182,8 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 	std::unique_ptr<PortalWalkImages> images;
 	if (gpu) images = std::make_unique<PortalWalkImages>(fixture.Worlds, false, authorityVisual);
 	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	// As the editor does before its first world: the demo makes images by class name.
+	engine::scene::RegisterSceneClasses();
 	fixture.Worlds.Enter(fixture.Authority, [](Store &store, engine::ecs::Scheduler &systems) {
 		// This is Editor::PrepareWorld's order. `LoadScene` is deliberately not
 		// used here because it installs the standalone loader's own schedule;
@@ -2709,6 +3203,8 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			engine::script::MakeScript(store, engine::examples::ExamplePath("Tunnels.luau"), "Tunnels");
 		REQUIRE(program != engine::ecs::NULL_ENTITY);
 		REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
+		// What stands round the tunnels comes from here, so the walk is through the whole demo.
+		REQUIRE(engine::examples::MountSceneLibraries(store, program, "Tunnels.luau") > 0);
 		REQUIRE(
 			engine::examples::MountDemoCamera(store, engine::examples::ExamplePath("Tunnels.luau")) !=
 			engine::ecs::NULL_ENTITY
@@ -3799,4 +4295,58 @@ TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[st
 	CHECK(shown.ClientPole.X != 0.0f);
 	CHECK(shown.ClientColour == engine::core::Color3(1, 0, 0));
 	CHECK(shown.ClientWind == Vector3(5, 0, 0));
+}
+
+TEST_CASE(
+	"a player who joins late, or joins again, sees the moment the others see", "[studio][playlink][workshop]"
+) {
+	const RestoreAssets restoreAssets;
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base());
+	Fixture fixture;
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	StartStudioAuthorityDemo(fixture, "Workshop.luau");
+
+	// What a client made of the workshop: its vase's vertices and the pyramid's apex.
+	struct Seen {
+		size_t Vase = 0;
+		float Apex = 0.0f;
+	};
+	const auto look = [&](WorldId world) {
+		Seen seen;
+		fixture.Worlds.Enter(world, [&](Store &store) {
+			const Entity storage = store.FindFirstRoot("ReplicatedStorage");
+			const auto *vase =
+				store.Get<engine::scene::EditableMesh>(store.FindFirstChild(storage, "VaseMesh"));
+			const auto *pyramid =
+				store.Get<engine::scene::EditableMesh>(store.FindFirstChild(storage, "PyramidMesh"));
+			if (vase == nullptr || pyramid == nullptr) return;
+			seen.Vase = vase->Positions.size();
+			seen.Apex = pyramid->Positions[4].Y;
+		});
+		return seen;
+	};
+
+	PlayLink first;
+	PlayLink second;
+	std::string error;
+	REQUIRE(first.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error, "client 1"));
+	fixture.Step(first, 60);
+	const std::array links{&first, &second};
+	for (const char *visit : {"late", "again"}) {
+		INFO(visit);
+		REQUIRE(second.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error, "client 2"));
+		for (int tick = 0; tick < 60; ++tick) {
+			PlayLink::StepMany(fixture.Worlds, links);
+			fixture.Worlds.Tick(FRAME_SECONDS);
+		}
+		const Seen one = look(first.ReplicaWorld()), other = look(second.ReplicaWorld());
+		REQUIRE(one.Vase > 3);
+		REQUIRE(other.Vase > 3);
+		// Each stands at the last tick it heard of, so they may be a tick or two apart.
+		CHECK(std::max(one.Vase, other.Vase) - std::min(one.Vase, other.Vase) <= 2);
+		CHECK_THAT(one.Apex, Catch::Matchers::WithinAbs(other.Apex, 0.05));
+		second.Stop(fixture.Worlds);
+	}
+	CHECK(look(fixture.Authority).Vase == 0);
+	first.Stop(fixture.Worlds);
 }

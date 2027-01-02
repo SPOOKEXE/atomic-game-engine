@@ -72,7 +72,8 @@ namespace engine::scene {
 	ecs::Entity AddChatMember(ecs::Store &store, ecs::Entity channel, ecs::Entity player);
 
 	// Gives `player` a member in every `AutoJoin` channel it is not in yet.
-	// Does nothing in a replica, where the authority makes the rows.
+	// Does nothing in a replica, where the authority makes the rows, or in a shard
+	// that is not the home shard, which makes them for all.
 	void JoinChatChannels(ecs::Store &store, ecs::Entity player);
 
 	// Creates General and System when `ChatService` has neither, as

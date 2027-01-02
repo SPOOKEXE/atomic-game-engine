@@ -90,10 +90,11 @@ namespace engine::render {
 		uint64_t Changes = 0;
 		uint64_t Regions = 0;
 
-		// A shape already turned into geometry, so it is not built twice.
+		// A shape already turned into geometry, so it is not built twice: which
+		// bake it was, and which hull of a compound.
 		struct Held {
-			const void *Shape = nullptr;
-			size_t Size = 0;
+			uint64_t Edition = 0;
+			uint32_t Part = 0;
 			std::shared_ptr<const GpuBodyGeometry> Geometry;
 		};
 		std::vector<Held> Shapes;

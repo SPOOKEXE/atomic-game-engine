@@ -13,22 +13,15 @@ TEST_SUITE_ID("engine.net.enums")
 
 using engine::net::ChannelKind;
 using engine::net::ConnectionId;
-using engine::net::ConnectionState;
 using engine::net::Describe;
 using engine::net::DisconnectReason;
 
-TEST_CASE("every state, reason and channel has its own name", "[net][enums]") {
+TEST_CASE("every disconnect reason has its own name", "[net][enums]") {
 	// Names are the format and numbers are not, so every value has to have one -
 	// a `?` in a log is a value somebody has to trace back to a switch. Two
 	// sharing a name would make a log ambiguous in exactly the situation a log
 	// is being read.
 	std::vector<std::string_view> names;
-	for (const ConnectionState state :
-		 {ConnectionState::Connecting,
-		  ConnectionState::Connected,
-		  ConnectionState::Disconnecting,
-		  ConnectionState::Disconnected})
-		names.push_back(Describe(state));
 	for (const DisconnectReason reason :
 		 {DisconnectReason::Requested,
 		  DisconnectReason::TimedOut,
@@ -43,8 +36,6 @@ TEST_CASE("every state, reason and channel has its own name", "[net][enums]") {
 	CHECK(unique.size() == names.size());
 
 	CHECK(std::string(Describe(DisconnectReason::None)) != "?");
-	for (const ChannelKind kind : {ChannelKind::Unreliable, ChannelKind::Reliable, ChannelKind::Handshake})
-		CHECK(std::string(Describe(kind)) != "?");
 }
 
 TEST_CASE("unreliable is the default channel", "[net][enums]") {

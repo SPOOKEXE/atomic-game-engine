@@ -169,12 +169,6 @@ namespace engine::delivery {
 		Refused,
 	};
 
-	// Returns a stable, human-readable name for a route state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(RouteState state);
-
 	// What a fetcher has done, for a diagnostic and for a test.
 	//
 	// @since v0.16

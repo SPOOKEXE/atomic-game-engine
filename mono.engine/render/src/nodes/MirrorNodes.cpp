@@ -6,6 +6,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -93,18 +94,18 @@ namespace engine::render {
 			SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-			const FrameUniforms frameUniforms{
-				viewProjection,
-				Prepared.LightViewProjection,
-				glm::mat4{1.0f},
-			};
+			const auto frameUniforms = FrameUniforms::OfScene(viewProjection, Prepared.LightViewProjection);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
 
-			const LightingUniforms plainLighting =
-				LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+			const LightingUniforms plainLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 			const ShadowBinding shadow = ShadowBindings();
 			const bool surfaceImagesEnabled = GraphEnabled(core::Name("surface-capture"));
-			LightingUniforms mirroredUniforms{};
+			// The same for all panes, but for the picture each shows. Working it out for each of
+			// hundreds cost more than their draws.
+			auto mirrorFrame = frameUniforms;
+			LightingUniforms mirroredUniforms = LightingAt(Input.VisibilityViewer, 1.0f, 0.0f);
+			// A capture holds radiance, so a display target maps it where the pane samples it.
+			mirroredUniforms.Mirror.z = hdr ? 0.0f : 1.0f;
 
 			// Each slot's view, for the pane rectangle its measurement records.
 			static thread_local std::vector<const SurfaceView *> viewOf;
@@ -116,6 +117,8 @@ namespace engine::render {
 				}
 			}
 
+			// Whose picture the vertex stage was told of last.
+			bool showsPicture = false;
 			const auto drawMirrors = [&](bool blended) {
 				for (size_t index = 0; index < scene::MAX_SURFACES; index++) {
 					const scene::SurfaceRun &run = Prepared.CameraRuns[index];
@@ -140,18 +143,11 @@ namespace engine::render {
 					// this makes the ghost impossible for every other reason
 					// a slot stops being drawn as well.
 					if (surfaceImagesEnabled && shown.Ready && Prepared.Claimed[index]) {
-						const FrameUniforms mirrorFrame{
-							viewProjection,
-							Prepared.LightViewProjection,
-							shown.ViewProjection,
-						};
-						mirroredUniforms =
-							LightingAt(Input.VisibilityCameraFrame.Position, 1.0f, shown.ImageOpacity);
+						mirrorFrame.SurfaceViewProjection = shown.ViewProjection;
+						mirroredUniforms.Flags.w = shown.ImageOpacity;
 						mirroredUniforms.Mirror.x = static_cast<float>(shown.Effect);
-						// A capture holds radiance, so a display target maps it
-						// where the pane samples it.
-						mirroredUniforms.Mirror.z = hdr ? 0.0f : 1.0f;
 						SDL_PushGPUVertexUniformData(Live.Command, 0, &mirrorFrame, sizeof(mirrorFrame));
+						showsPicture = true;
 						// A slot's cell of a capture atlas page binds the
 						// same texture as its neighbours, so consecutive
 						// panes share one descriptor set.
@@ -160,6 +156,8 @@ namespace engine::render {
 						paneLighting = &mirroredUniforms;
 						image = view.Texture;
 						Result.SurfaceInstances += count;
+					} else if (std::exchange(showsPicture, false)) {
+						SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
 					}
 
 					const SurfaceView *view = viewOf[index];
@@ -187,7 +185,6 @@ namespace engine::render {
 						Prepared.Pipeline->Name
 					);
 					visibility.Close(Live.Command, query);
-					SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
 				}
 			};
 

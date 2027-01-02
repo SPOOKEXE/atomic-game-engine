@@ -317,16 +317,15 @@ namespace engine::render {
 		float distance
 	) {
 		if (!(aspectRatio > 0.0f) || !(distance > 0.0f)) return;
-		const float halfHeight = std::tan(camera.FieldOfViewRadians * 0.5f) * distance;
-		const float halfWidth = halfHeight * aspectRatio;
-		const std::array<Vector3, 4> corners{
-			frame.PointToWorldSpace({-halfWidth, -halfHeight, -distance}),
-			frame.PointToWorldSpace({halfWidth, -halfHeight, -distance}),
-			frame.PointToWorldSpace({halfWidth, halfHeight, -distance}),
-			frame.PointToWorldSpace({-halfWidth, halfHeight, -distance}),
-		};
+		std::array<Vector3, 4> starts, corners;
+		constexpr std::array<core::Vector2, 4> EDGE{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
 		for (size_t corner = 0; corner < corners.size(); corner++) {
-			AddLine(lines, frame.Position, corners[corner], CAMERA_LOCK);
+			const core::Ray ray = scene::CameraRay(frame, camera, aspectRatio, EDGE[corner]);
+			starts[corner] = ray.Origin;
+			corners[corner] = ray.Origin + ray.Direction * (distance / ray.Direction.Dot(frame.LookVector()));
+		}
+		for (size_t corner = 0; corner < corners.size(); corner++) {
+			AddLine(lines, starts[corner], corners[corner], CAMERA_LOCK);
 			AddLine(lines, corners[corner], corners[(corner + 1) % corners.size()], CAMERA_LOCK);
 		}
 	}

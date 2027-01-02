@@ -1,6 +1,5 @@
 #include <engine/parallel/Capture.hpp>
 
-#define WIN32_LEAN_AND_MEAN
 #include <array>
 #include <windows.h>
 

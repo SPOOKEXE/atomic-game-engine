@@ -1,7 +1,9 @@
 #include "EditorState.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/render/pipeline/PipelineAdmission.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <studio/Editor.hpp>
 #include <studio/RenderPipelineGraph.hpp>
@@ -37,7 +39,7 @@ namespace studio {
 			return engine::core::Name(std::string(profile.Text()) + "#" + std::to_string(world.Index));
 		}
 
-		RenderPipelineWorkspace::Admission AdmittedBy(const engine::render::Renderer &renderer) {
+		engine::graph::PipelineAdmission AdmittedBy(const engine::render::Renderer &renderer) {
 			return [&renderer](
 					   const engine::graph::PipelineDocument &document,
 					   const engine::graph::PipelineSet &library,
@@ -61,17 +63,23 @@ namespace studio {
 		}
 
 		if (RenderingProfiles.Count() == 0) {
-			RenderingProfiles.Set(engine::core::Name("Default PBR"), engine::graph::DefaultPbrDocument());
+			RenderingProfiles.Set(
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDocument()
+			);
 		}
 		engine::core::Name selected = wanted;
 		if (!selected.IsValid()) {
 			selected = Universe->SettingsOf(world).RenderingProfile;
 		}
 		if (RenderingProfiles.Find(selected) == nullptr &&
-			engine::graph::BuiltinSubgraph(selected) == nullptr) {
+			engine::graph::BuiltinDocument(selected) == nullptr) {
 			const std::vector<engine::core::Name> frames = engine::graph::FrameNames(RenderingProfiles);
-			selected = RenderingProfiles.Find(engine::core::Name("Default PBR")) != nullptr || frames.empty()
-						   ? engine::core::Name("Default PBR")
+			selected = RenderingProfiles.Find(
+						   engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR)
+					   ) != nullptr ||
+							   frames.empty()
+						   ? engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR)
 						   : frames.front();
 		}
 		RenderPipelineWorld = world;
@@ -121,21 +129,20 @@ namespace studio {
 	bool Editor::RevertRenderPipeline(engine::core::Name graph) {
 		std::string &status = State->RenderPipelines.Status;
 		const std::string name(graph.Text());
-		if (RenderingProfiles.Find(graph) == nullptr || engine::graph::BuiltinSubgraph(graph) == nullptr) {
-			status = "\"" + name + "\" is not a copy of a built-in subsystem";
+		if (RenderingProfiles.Find(graph) == nullptr || engine::graph::BuiltinDocument(graph) == nullptr) {
+			status = "\"" + name + "\" is not a copy of a built-in pipeline";
 			return false;
 		}
 		// A frame may use a port only the copy has.
 		engine::graph::PipelineSet without = RenderingProfiles;
 		without.Remove(graph);
-		engine::core::Name refused;
-		std::string error;
-		if (!render_pipeline::AdmitsChange(
-				RenderingProfiles, without, AdmittedBy(Renderer), refused, error
-			)) {
-			status = "\"" + std::string(refused.Text()) + "\": " + error;
+		const engine::graph::ReplacementPlan plan =
+			engine::graph::PlanReplacement(RenderingProfiles, without, AdmittedBy(Renderer));
+		if (!plan) {
+			status = "\"" + std::string(plan.Refused.Text()) + "\": " + plan.Reason;
 			return false;
 		}
+		std::string error;
 		if (!EditRenderingProfile(graph, nullptr, "Revert " + name, error)) {
 			status = std::move(error);
 			return false;
@@ -143,6 +150,18 @@ namespace studio {
 		FollowRenderPipeline();
 		status = "reverted " + name + " to the built-in";
 		return true;
+	}
+
+	bool Editor::PublishRenderPipeline(
+		engine::core::Name graph, engine::core::Name &published, std::string &error
+	) {
+		engine::graph::PipelineSet with = RenderingProfiles;
+		published = engine::graph::PublishSubgraph(with, graph, error);
+		if (!published.IsValid()) return false;
+		if (RenderingProfiles.Find(published) != nullptr) return true;
+		return EditRenderingProfile(
+			published, with.Find(published), "Publish " + std::string(published.Text()), error
+		);
 	}
 
 	bool Editor::ApplyRenderingProfileText(engine::core::Name profile, const std::string &text) {
@@ -155,6 +174,7 @@ namespace studio {
 				return false;
 			}
 			RenderingProfiles.Set(profile, std::move(document));
+			engine::graph::OfferFrames(RenderingProfiles);
 		}
 		PipelineSelected.clear();
 		MarkModified();
@@ -177,6 +197,10 @@ namespace studio {
 			return false;
 		}
 		const engine::graph::PipelineDocument *before = RenderingProfiles.Find(profile);
+		if (before != nullptr && engine::graph::IsPublishedName(profile)) {
+			error = "\"" + std::string(profile.Text()) + "\" is published and never changes";
+			return false;
+		}
 		std::string beforeText = before != nullptr ? engine::graph::Write(*before) : std::string();
 		std::string afterText = after != nullptr ? engine::graph::Write(*after) : std::string();
 		Commands->SetRenderingProfileApplier([this](engine::core::Name name, const std::string &text) {

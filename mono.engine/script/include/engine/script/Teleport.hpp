@@ -308,7 +308,8 @@ namespace engine::script {
 	InstanceNameParts SplitInstanceName(std::string_view instance);
 
 	// The server instance a world's scripts are standing on: its own name, or on
-	// a client the name of the server world it mirrors. `game.JobId`.
+	// a client the name of the server world it mirrors. `game.JobId`. Every shard
+	// of a split world answers with the world's name.
 	std::string_view ServerInstanceOf(const ecs::Store &store);
 
 	// Sends a group to one server, all together or not at all.

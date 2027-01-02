@@ -3,6 +3,9 @@
 // What Studio reads about character simulation tiers, the physics joint cap
 // and a character's animation tracks.
 //
+// Also what sits beside those tracks: motion matching, held feet, faces and
+// morph targets.
+//
 // Pure reads of one store, so the panels that draw them (Properties,
 // Statistics, Explorer and the viewport's "Character Tiers" labels) and the
 // headless tests ask the same questions. Nothing here is cached by a panel.
@@ -16,9 +19,12 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -84,6 +90,49 @@ namespace studio {
 
 	// The priority's name: "Core", "Idle", "Movement", "Action" or "Override".
 	std::string_view DescribePriority(engine::scene::AnimationPriority priority);
+
+	// One `MotionMatcher`, as the inspector lists it.
+	struct MatcherEntry {
+		engine::ecs::Entity Matcher;
+		// The clip it is playing and how far into it.
+		engine::core::Name Clip;
+		float Time = 0.0f;
+		// What its last search did. All zero on a replica, which does not search.
+		engine::scene::MotionMatcherState State;
+	};
+
+	// One `FootLockController`, left foot first.
+	struct FeetEntry {
+		engine::ecs::Entity Controller;
+		bool Held[2] = {};
+		// The body's speed over the clip's.
+		float Stride = 1.0f;
+	};
+
+	// One `FaceController`.
+	struct FaceEntry {
+		engine::ecs::Entity Face;
+		engine::core::Name Expression;
+		// Seconds into the line being said.
+		std::optional<float> Speech;
+	};
+
+	// What chooses, corrects and animates beside the tracks.
+	struct MotionView {
+		std::vector<MatcherEntry> Matchers;
+		std::vector<FeetEntry> Feet;
+		std::vector<FaceEntry> Faces;
+		// The selected part's morph targets as shown, every one it has.
+		std::vector<engine::scene::MorphWeight> Morphs;
+
+		bool Empty() const {
+			return Matchers.empty() && Feet.empty() && Faces.empty() && Morphs.empty();
+		}
+	};
+
+	// Reads the character `instance` belongs to. One that belongs to none is read
+	// itself, with what is under it when it is a part or an animator.
+	MotionView InspectMotion(const engine::ecs::Store &store, engine::ecs::Entity instance);
 
 	// The joint count against physics' cap.
 	struct JointCapView {

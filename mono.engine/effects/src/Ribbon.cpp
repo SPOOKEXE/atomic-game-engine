@@ -1,11 +1,17 @@
 #include "BeamGeometry.hpp"
+#include "FaceImages.hpp"
+#include "PlacementCuts.hpp"
+#include "RowReading.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -21,6 +27,11 @@ namespace engine::effects {
 		using core::CFrame;
 		using core::Vector2;
 		using core::Vector3;
+
+		// The cuts of both ends of a trail, together.
+		uint32_t CutsOf(const ecs::Store &store, const Trail &trail) {
+			return effects::CutsOf(store, trail.Attachment0) + effects::CutsOf(store, trail.Attachment1);
+		}
 	}
 
 	// --- trails ---------------------------------------------------------------
@@ -48,8 +59,17 @@ namespace engine::effects {
 		for (const ecs::Entity entity : stale)
 			store.Set(entity, TrailHistory{});
 
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		store.Query<const Trail, TrailHistory>().Without<scene::OutsideWorld>().Each(
-			[&store, delta, &recorded](ecs::Entity, const Trail &trail, TrailHistory &history) {
+			[&store, delta, &recorded, effects](
+				ecs::Entity entity, const Trail &trail, TrailHistory &history
+			) {
+				// No streak from the place a cut has left.
+				if (const uint32_t cuts = CutsOf(store, trail); history.Cuts != cuts) {
+					history.Recorded = 0;
+					history.Cuts = cuts;
+				}
+
 				// Ageing happens whether or not the trail is enabled, so a disabled
 				// trail fades out rather than freezing. That is the other half of
 				// "disabling does not clear": it stops recording and lets what is
@@ -71,7 +91,7 @@ namespace engine::effects {
 					history.Recorded--;
 				}
 
-				if (!trail.Enabled) {
+				if (!trail.Enabled && !(EffectLevel(effects, entity) > 0.0f)) {
 					return;
 				}
 
@@ -93,6 +113,7 @@ namespace engine::effects {
 			}
 		);
 
+		if (recorded != 0) ENGINE_DELTA("effects.trails.points.record");
 		return recorded;
 	}
 
@@ -111,9 +132,14 @@ namespace engine::effects {
 			out.push_back(RibbonVertex{bottom, Vector2{along, 1.0f}, colour});
 		}
 
+		// @param recording Whether the trail still follows its attachments. Its
+		//                  newest point is where they are drawn then, not where
+		//                  the last tick recorded them.
 		void BuildTrail(
+			const ecs::Store &store,
 			const Trail &trail,
 			const TrailHistory &history,
+			bool recording,
 			const Vector3 &eye,
 			std::vector<RibbonVertex> &out
 		) {
@@ -133,8 +159,11 @@ namespace engine::effects {
 
 			for (uint32_t index = 0; index < history.Recorded; index++) {
 				const uint32_t at = (history.Head + index) % TRAIL_POINTS;
-				const Vector3 top = history.Top[at];
-				const Vector3 bottom = history.Bottom[at];
+				const bool newest = index == 0 && recording;
+				const Vector3 top =
+					newest ? scene::DrawnAttachment(store, trail.Attachment0).Position : history.Top[at];
+				const Vector3 bottom =
+					newest ? scene::DrawnAttachment(store, trail.Attachment1).Position : history.Bottom[at];
 				const Vector3 centre = (top + bottom) * 0.5f;
 
 				if (index + 1 < history.Recorded) {
@@ -179,64 +208,42 @@ namespace engine::effects {
 
 			(void)eye;
 		}
+	}
 
-		struct FaceBasis {
-			Vector3 Normal;
-			Vector3 Right;
-			Vector3 Up;
-			float HalfWidth = 0.0f;
-			float HalfHeight = 0.0f;
-			float Depth = 0.0f;
+	namespace {
+		// A beam whose place among the runs and vertices is known and whose shape is not.
+		struct PendingBeam {
+			const Beam *Source = nullptr;
+			CFrame Start, Finish;
+			float Level = 1.0f;
+			uint32_t Run = 0;
 		};
 
-		FaceBasis BasisOf(scene::NormalId face, const scene::Bounds &bounds) {
-			const Vector3 normal = scene::NormalOf(face);
-			const Vector3 reference = std::abs(normal.Y) > 0.5f ? Vector3::ZAxis : Vector3::YAxis;
-			const Vector3 right = reference.Cross(normal).Unit();
-			const Vector3 up = normal.Cross(right).Unit();
-			const auto reach = [&bounds](const Vector3 &axis) {
-				return std::abs(axis.X) * bounds.HalfExtent.X + std::abs(axis.Y) * bounds.HalfExtent.Y +
-					   std::abs(axis.Z) * bounds.HalfExtent.Z;
-			};
-			return FaceBasis{normal, right, up, reach(right), reach(up), reach(normal)};
-		}
-
-		// A centimetre at twenty metres, and a tenth more for each `ZIndex` step
-		// so a higher image clears a lower one on the same face.
-		float FacePull(int32_t zIndex) {
-			return 0.0005f * (1.0f + 0.1f * static_cast<float>(std::clamp(zIndex, 0, 50)));
-		}
-
-		template <class FaceImage>
-		bool BuildFaceImage(
-			const ecs::Store &store,
-			ecs::Entity instance,
-			const FaceImage &image,
-			float u0,
-			float v0,
-			float u1,
-			float v1,
-			std::vector<RibbonVertex> &out
-		) {
-			const ecs::Entity parent = store.ParentOf(instance);
-			const auto *transform = store.Get<scene::Transform>(parent);
-			const auto *bounds = store.Get<scene::Bounds>(parent);
-			if (transform == nullptr || bounds == nullptr || image.Transparency >= 1.0f) {
-				return false;
+		// Lets less of a ribbon show, for an effect that is on its way in or out.
+		void FadeRibbon(std::span<RibbonVertex> vertices, float level) {
+			if (level >= 1.0f) return;
+			for (RibbonVertex &vertex : vertices) {
+				const float alpha = static_cast<float>(vertex.Colour >> 24) * level;
+				vertex.Colour = (vertex.Colour & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha + 0.5f) << 24);
 			}
-
-			const FaceBasis basis = BasisOf(image.Face, *bounds);
-			const Vector3 centre = transform->Frame.PointToWorldSpace(basis.Normal * basis.Depth);
-			const Vector3 right = transform->Frame.VectorToWorldSpace(basis.Right) * basis.HalfWidth;
-			const Vector3 up = transform->Frame.VectorToWorldSpace(basis.Up) * basis.HalfHeight;
-			const uint32_t colour = beam_geometry::PackRibbonRgba(image.Colour, 1.0f - image.Transparency);
-
-			out.push_back(RibbonVertex{centre - right + up, Vector2{u0, v0}, colour});
-			out.push_back(RibbonVertex{centre - right - up, Vector2{u0, v1}, colour});
-			out.push_back(RibbonVertex{centre + right + up, Vector2{u1, v0}, colour});
-			out.push_back(RibbonVertex{centre + right - up, Vector2{u1, v1}, colour});
-			return true;
 		}
+	}
+
+	void MeasureRibbon(RibbonRun &run, std::span<const RibbonVertex> vertices) {
+		Vector3 low = vertices[run.First].Position, high = low;
+		float widest = 0.0f;
+		for (const RibbonVertex &vertex : vertices.subspan(run.First, run.Count)) {
+			low = low.Min(vertex.Position);
+			high = high.Max(vertex.Position);
+		}
+		if (run.FaceCamera)
+			for (uint32_t at = run.First; at + 1 < run.First + run.Count; at += 2)
+				widest =
+					std::max(widest, (vertices[at].Position - vertices[at + 1].Position).MagnitudeSquared());
+		// Another eye turns each pair about its middle, and the draw nudges it along the view.
+		const float reach = std::sqrt(widest) * 0.5f + std::abs(run.ZOffset);
+		const Vector3 around{reach, reach, reach};
+		run.Box = {low - around, high + around};
 	}
 
 	size_t BuildRibbons(ecs::Store &store, const Vector3 &eye, float elapsed) {
@@ -244,57 +251,95 @@ namespace engine::effects {
 		return buffer == nullptr ? 0 : BuildRibbons(store, eye, elapsed, *buffer);
 	}
 
+	void InstallRibbons(ecs::Store &store) {
+		if (!store.HasResource<RibbonBuffer>()) store.SetResource(RibbonBuffer{});
+		WatchFaceImages(store);
+	}
+
 	size_t BuildRibbons(ecs::Store &store, const Vector3 &eye, float elapsed, RibbonBuffer &output) {
 		ENGINE_PROFILE_CAT("build ribbons", core::ProfileCategory::Particles);
 		auto *buffer = &output;
 		auto *beamCache = beam_geometry::PrepareBeamCache(store);
 		uint64_t uncachedRebuilt = 0;
+		std::vector<PendingBeam> pending;
 
-		// Cleared rather than resized, because the vertex count is a function of
-		// how many ribbons doubled back this frame and no count is known ahead of
-		// the walk. The capacity stays, so a steady scene stops allocating after
-		// its first frame - the same argument `engine::render::CollectInstances` makes for
-		// its own buffer.
-		buffer->Vertices.clear();
-		buffer->Runs.clear();
+		// Behind the face images, which stay where they are, and drawn before
+		// them. How many vertices there will be is known only once each ribbon
+		// has been walked, and the capacity stays from one picture to the next.
+		const FaceImages *const faces = SyncFaceImages(store);
+		CarryFaceVertices(faces, output);
+		std::vector<RibbonRun> leading;
 
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		// Beams, trails, decals and textures in storage are not drawn; see
 		// `scene/WorldMembership.hpp`.
 		store.Query<const Beam>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
 																		  const Beam &beam) {
-			if (!beam.Enabled) {
+			const float level = beam.Enabled ? 1.0f : EffectLevel(effects, entity);
+			if (!(level > 0.0f)) {
 				return;
 			}
 
 			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			if (!beam_geometry::AppendBeamGeometry(
-					store, beamCache, entity, beam, eye, elapsed, buffer->Vertices
-				))
-				return;
-			if (beamCache == nullptr) uncachedRebuilt++;
+			buffer->Vertices.resize(first + beam_geometry::BEAM_VERTICES);
+			const std::span vertices = std::span(buffer->Vertices).subspan(first);
+			if (const auto *policy = beam_geometry::CadenceOf(store, beamCache, entity)) {
+				if (!beam_geometry::BuildCadencedBeam(
+						store, *beamCache, entity, beam, *policy, eye, elapsed, vertices
+					)) {
+					buffer->Vertices.resize(first);
+					return;
+				}
+				FadeRibbon(vertices, level);
+			} else {
+				pending.push_back(
+					{&beam,
+					 scene::DrawnAttachment(store, beam.Attachment0),
+					 scene::DrawnAttachment(store, beam.Attachment1),
+					 level,
+					 static_cast<uint32_t>(leading.size())}
+				);
+			}
 
 			RibbonRun run;
 			run.First = first;
-			run.Count = static_cast<uint32_t>(buffer->Vertices.size()) - first;
+			run.Count = beam_geometry::BEAM_VERTICES;
 			run.Texture = beam.Texture;
 			run.ZOffset = beam.ZOffset;
 			run.Additive = beam.Additive;
 			run.FaceCamera = beam.FaceCamera;
 			run.Effect = scene::ContentEffectOf(store, entity);
-			if (run.Count >= 4) {
-				buffer->Runs.push_back(run);
-			} else {
-				// An enabled beam that produced less than one quad draws
-				// nothing, and the entity is simply absent from the frame.
-				ENGINE_DEBUG_EVERY(5.0, "a beam produced {} vertices and was dropped", run.Count);
-				buffer->Vertices.resize(first);
-			}
+			if (pending.empty() || pending.back().Run != leading.size()) MeasureRibbon(run, buffer->Vertices);
+			leading.push_back(run);
 		});
+		// What the store says is read by now, and the rest is arithmetic of one beam at a time.
+		parallel::Jobs::For(
+			pending.size(),
+			64,
+			[&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; ++at) {
+					const PendingBeam &beam = pending[at];
+					RibbonRun &run = leading[beam.Run];
+					const std::span vertices = std::span(buffer->Vertices).subspan(run.First, run.Count);
+					beam_geometry::BuildBeam(*beam.Source, beam.Start, beam.Finish, eye, elapsed, vertices);
+					FadeRibbon(vertices, beam.Level);
+					MeasureRibbon(run, buffer->Vertices);
+				}
+			},
+			256
+		);
+		if (beamCache == nullptr)
+			uncachedRebuilt = pending.size();
+		else
+			beamCache->Rebuilt += pending.size();
 
 		store.Query<const Trail, const TrailHistory>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity entity, const Trail &trail, const TrailHistory &history) {
 				const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-				BuildTrail(trail, history, eye, buffer->Vertices);
+				const bool recording = trail.Enabled || EffectLevel(effects, entity) > 0.0f;
+				// A cut since the last tick has nothing recorded behind it yet.
+				if (history.Cuts == CutsOf(store, trail))
+					BuildTrail(store, trail, history, recording, eye, buffer->Vertices);
 
 				RibbonRun run;
 				run.First = first;
@@ -303,7 +348,8 @@ namespace engine::effects {
 				run.Additive = trail.Additive;
 				run.Effect = scene::ContentEffectOf(store, entity);
 				if (run.Count >= 4) {
-					buffer->Runs.push_back(run);
+					MeasureRibbon(run, buffer->Vertices);
+					leading.push_back(run);
 				} else {
 					// **Rolled back rather than left as a one-pair run.** A run of two
 					// vertices is half a quad, and a strip pass given one would read
@@ -319,51 +365,9 @@ namespace engine::effects {
 			}
 		);
 
-		store.Query<const Decal>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																		   const Decal &decal) {
-			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			if (!BuildFaceImage(store, entity, decal, 0.0f, 0.0f, 1.0f, 1.0f, buffer->Vertices)) {
-				return;
-			}
+		CarryFaceRuns(faces, leading, output);
 
-			RibbonRun run;
-			run.First = first;
-			run.Count = 4;
-			run.Texture = decal.Image;
-			run.EyePull = FacePull(decal.ZIndex);
-			buffer->Runs.push_back(run);
-		});
-
-		store.Query<const Texture>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
-																			 const Texture &texture) {
-			const ecs::Entity parent = store.ParentOf(entity);
-			const auto *bounds = store.Get<scene::Bounds>(parent);
-			if (bounds == nullptr) {
-				return;
-			}
-
-			const FaceBasis basis = BasisOf(texture.Face, *bounds);
-			const float tileU = std::max(texture.StudsPerTileU, 0.001f);
-			const float tileV = std::max(texture.StudsPerTileV, 0.001f);
-			const float u0 = texture.OffsetStudsU / tileU;
-			const float v0 = texture.OffsetStudsV / tileV;
-			const float u1 = u0 + basis.HalfWidth * 2.0f / tileU;
-			const float v1 = v0 + basis.HalfHeight * 2.0f / tileV;
-
-			const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-			if (!BuildFaceImage(store, entity, texture, u0, v0, u1, v1, buffer->Vertices)) {
-				return;
-			}
-
-			RibbonRun run;
-			run.First = first;
-			run.Count = 4;
-			run.Texture = texture.Image;
-			run.EyePull = FacePull(texture.ZIndex);
-			run.RepeatV = true;
-			buffer->Runs.push_back(run);
-		});
-
+		if (!leading.empty()) ENGINE_DELTA("effects.ribbons.build");
 		core::Metrics::SetGauge("effects.ribbon.runs", static_cast<double>(buffer->Runs.size()));
 		core::Metrics::SetGauge("effects.ribbon.vertices", static_cast<double>(buffer->Vertices.size()));
 		core::Metrics::Count(
@@ -439,6 +443,11 @@ namespace engine::effects {
 		return buffer == nullptr ? std::span<const RibbonRun>{} : std::span(buffer->Runs);
 	}
 
+	const FaceImageStretch *RibbonFaces(const ecs::Store &store) {
+		const auto *buffer = store.Resource<RibbonBuffer>();
+		return buffer == nullptr ? nullptr : &buffer->Faces;
+	}
+
 	// --- serialisation --------------------------------------------------------
 	//
 	// Both hold a `core::Name` and both hold sequences whose unused tail is most
@@ -461,35 +470,12 @@ namespace engine::effects {
 			}
 		}
 
-		void ReadRibbonGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
-			sequence = core::ColorSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
-				const float time = reader.ReadFloat();
-				const float red = reader.ReadFloat();
-				const float green = reader.ReadFloat();
-				const float blue = reader.ReadFloat();
-				(void)sequence.Add(core::ColorKeypoint{time, core::Color3{red, green, blue}});
-			}
-		}
-
 		void WriteCurve(core::ByteWriter &writer, const core::NumberSequence &sequence) {
 			writer.WriteUInt32(sequence.Count);
 			for (uint32_t index = 0; index < sequence.Count; index++) {
 				writer.WriteFloat(sequence.Keypoints[index].Time);
 				writer.WriteFloat(sequence.Keypoints[index].Value);
 				writer.WriteFloat(sequence.Keypoints[index].Envelope);
-			}
-		}
-
-		void ReadCurve(core::ByteReader &reader, core::NumberSequence &sequence) {
-			sequence = core::NumberSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
-				const float time = reader.ReadFloat();
-				const float value = reader.ReadFloat();
-				const float envelope = reader.ReadFloat();
-				(void)sequence.Add(core::NumberKeypoint{time, value, envelope});
 			}
 		}
 	}
@@ -540,18 +526,20 @@ namespace engine::effects {
 		auto *beams = static_cast<Beam *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Beam &beam = beams[index];
+			beam = {};
+			const NumberReader number{reader};
 			ReadRibbonEnds(reader, beam.Attachment0, beam.Attachment1);
-			ReadRibbonGradient(reader, beam.Colour);
-			ReadCurve(reader, beam.Transparency);
+			ReadGradient(reader, beam.Colour);
+			ReadSequence(reader, beam.Transparency);
 			beam.Texture = reader.ReadName();
 
-			beam.CurveSize0 = reader.ReadFloat();
-			beam.CurveSize1 = reader.ReadFloat();
-			beam.Width0 = reader.ReadFloat();
-			beam.Width1 = reader.ReadFloat();
-			beam.TextureSpeed = reader.ReadFloat();
-			beam.TextureLength = reader.ReadFloat();
-			beam.ZOffset = reader.ReadFloat();
+			number(beam.CurveSize0);
+			number(beam.CurveSize1);
+			number(beam.Width0);
+			number(beam.Width1);
+			number(beam.TextureSpeed);
+			number(beam.TextureLength);
+			number(beam.ZOffset);
 			beam.FaceCamera = reader.ReadBool();
 			beam.Additive = reader.ReadBool();
 			beam.Enabled = reader.ReadBool();
@@ -578,13 +566,15 @@ namespace engine::effects {
 		auto *trails = static_cast<Trail *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Trail &trail = trails[index];
+			trail = {};
+			const NumberReader number{reader};
 			ReadRibbonEnds(reader, trail.Attachment0, trail.Attachment1);
-			ReadRibbonGradient(reader, trail.Colour);
-			ReadCurve(reader, trail.Transparency);
+			ReadGradient(reader, trail.Colour);
+			ReadSequence(reader, trail.Transparency);
 			trail.Texture = reader.ReadName();
-			trail.Lifetime = reader.ReadFloat();
-			trail.MinimumAngle = reader.ReadFloat();
-			trail.TextureLength = reader.ReadFloat();
+			number(trail.Lifetime, 0.0f, 60.0f);
+			number(trail.MinimumAngle, 0.0f, 180.0f);
+			number(trail.TextureLength);
 			trail.Enabled = reader.ReadBool();
 			trail.Additive = reader.ReadBool();
 		}
@@ -608,11 +598,13 @@ namespace engine::effects {
 		auto *decals = static_cast<Decal *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Decal &decal = decals[index];
-			decal.Colour = core::Color3{reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+			decal = {};
+			const NumberReader number{reader};
+			ReadColour(reader, decal.Colour);
 			decal.Image = reader.ReadName();
-			decal.Transparency = reader.ReadFloat();
-			decal.ZIndex = reader.ReadInt32();
-			decal.Face = static_cast<scene::NormalId>(reader.ReadUInt8());
+			number(decal.Transparency, 0.0f, 1.0f);
+			decal.ZIndex = std::clamp(reader.ReadInt32(), 0, 10);
+			ReadOrdinal(reader, decal.Face, scene::NormalId::Front);
 		}
 	}
 
@@ -638,15 +630,17 @@ namespace engine::effects {
 		auto *textures = static_cast<Texture *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Texture &texture = textures[index];
-			texture.Colour = core::Color3{reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+			texture = {};
+			const NumberReader number{reader};
+			ReadColour(reader, texture.Colour);
 			texture.Image = reader.ReadName();
-			texture.Transparency = reader.ReadFloat();
-			texture.StudsPerTileU = reader.ReadFloat();
-			texture.StudsPerTileV = reader.ReadFloat();
-			texture.OffsetStudsU = reader.ReadFloat();
-			texture.OffsetStudsV = reader.ReadFloat();
-			texture.ZIndex = reader.ReadInt32();
-			texture.Face = static_cast<scene::NormalId>(reader.ReadUInt8());
+			number(texture.Transparency, 0.0f, 1.0f);
+			number(texture.StudsPerTileU, 0.001f, 100000.0f);
+			number(texture.StudsPerTileV, 0.001f, 100000.0f);
+			number(texture.OffsetStudsU);
+			number(texture.OffsetStudsV);
+			texture.ZIndex = std::clamp(reader.ReadInt32(), 0, 10);
+			ReadOrdinal(reader, texture.Face, scene::NormalId::Front);
 		}
 	}
 }

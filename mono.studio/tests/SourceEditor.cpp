@@ -28,8 +28,7 @@ TEST_DEPENDS("engine.scene.shaders")
 using engine::core::Name;
 using engine::ecs::Entity;
 using engine::ecs::Store;
-using studio::ReadSourceDocument;
-using studio::SourceDocument;
+using studio::ReadOpenedSource;
 using studio::SourceDocumentKind;
 using studio::SourceDocumentKindOf;
 using studio::WriteSourceDocument;
@@ -41,6 +40,19 @@ namespace {
 		engine::script::ScriptClass();
 		engine::scene::ShaderScriptClass();
 		return Store(name);
+	}
+
+	// The program's text as reopening its tab reads it.
+	std::string ReadProgram(Store &store, Entity program) {
+		const bool javaScript =
+			engine::script::ActiveLanguageOf(store, program) == engine::script::Language::JavaScript;
+		std::string text;
+		bool readable = false;
+		REQUIRE(ReadOpenedSource(
+			store, program, false, javaScript, engine::script::ActiveSourceOf(store, program), text, readable
+		));
+		REQUIRE(readable);
+		return text;
 	}
 
 }
@@ -63,20 +75,15 @@ TEST_CASE(
 		Store store = Fresh("source-editor.program");
 		const Entity program = store.CreateInstance(engine::script::ScriptClass(), "Bootstrap");
 
-		const std::optional<SourceDocument> opened = ReadSourceDocument(store, program);
-		REQUIRE(opened.has_value());
-		CHECK(opened->Kind == SourceDocumentKind::Program);
-		CHECK_FALSE(opened->Path.IsValid());
-		CHECK(opened->Text.empty());
+		CHECK_FALSE(engine::script::ActiveSourceOf(store, program).IsValid());
+		CHECK(ReadProgram(store, program).empty());
 
 		Name path;
 		REQUIRE(WriteSourceDocument(store, program, SourceDocumentKind::Program, path, "print('ready')"));
 		CHECK(path.Text() == "Scripts/Bootstrap.luau");
 
-		const std::optional<SourceDocument> saved = ReadSourceDocument(store, program);
-		REQUIRE(saved.has_value());
-		CHECK(saved->Path == path);
-		CHECK(saved->Text == "print('ready')");
+		CHECK(engine::script::ActiveSourceOf(store, program) == path);
+		CHECK(ReadProgram(store, program) == "print('ready')");
 	}
 
 	SECTION("new programs do not overwrite existing sources and retain their language") {
@@ -109,9 +116,8 @@ TEST_CASE(
 		REQUIRE(WriteSourceDocument(store, second, SourceDocumentKind::Program, secondPath, "second"));
 		CHECK(firstPath.Text() == "Scripts/Script.luau");
 		CHECK(secondPath.Text() == "Scripts/Script_3.luau");
-		REQUIRE(ReadSourceDocument(store, first).has_value());
-		CHECK(ReadSourceDocument(store, first)->Text == "first");
-		CHECK(ReadSourceDocument(store, second)->Text == "second");
+		CHECK(ReadProgram(store, first) == "first");
+		CHECK(ReadProgram(store, second) == "second");
 
 		const Entity javascript = store.CreateInstance(engine::script::ScriptClass(), "Script");
 		store.Set(
@@ -123,8 +129,8 @@ TEST_CASE(
 		));
 		CHECK(javascriptPath.Text() == "Scripts/Script.js");
 		CHECK(engine::script::ActiveLanguageOf(store, javascript) == engine::script::Language::JavaScript);
-		CHECK(ReadSourceDocument(store, javascript)->Text == "let value = 1;");
-		CHECK(ReadSourceDocument(store, first)->Text == "first");
+		CHECK(ReadProgram(store, javascript) == "let value = 1;");
+		CHECK(ReadProgram(store, first) == "first");
 	}
 
 	SECTION("a shader edit advances the revision and reopens from its row") {
@@ -133,11 +139,11 @@ TEST_CASE(
 		REQUIRE(engine::scene::SetShaderSource(store, shader, "#version 450\nvoid main() {}"));
 
 		const uint32_t before = store.Get<engine::scene::ShaderSource>(shader)->Revision;
-		const std::optional<SourceDocument> opened = ReadSourceDocument(store, shader);
-		REQUIRE(opened.has_value());
-		CHECK(opened->Kind == SourceDocumentKind::Shader);
-		CHECK_FALSE(opened->Path.IsValid());
-		CHECK(opened->Text.find("void main") != std::string::npos);
+		std::string text;
+		bool readable = false;
+		REQUIRE(ReadOpenedSource(store, shader, true, false, {}, text, readable));
+		CHECK(readable);
+		CHECK(text.find("void main") != std::string::npos);
 
 		Name unusedPath;
 		REQUIRE(WriteSourceDocument(

@@ -1,22 +1,22 @@
 #pragma once
 
-// A ClothGroup's `Bounciness` as the material that gives it: the share of its
-// speed a 1.6 stud ball thrown at 15 studs a second comes back with
-// (cloth-remake.md D9). Where a Fixed lattice is, the `Damping` that gives it
-// on ClothBench's catch net (S10); on a Spring lattice under VBD, the damping
-// ratio of a dashpot on each link that gives it on P14's elastic sheet (S14),
-// since no `Damping` stops that sheet's springs throwing the ball back (U19).
-// Under XPBD a Spring lattice takes no dashpot: one strong enough to change
-// its rebound slows XPBD's links taking back their stretch, so bricks pass
-// through a stiff sheet and a heap walks on it (S14). Its contact loss
-// (`Collider::Bounce`, S19) gives a part it pushes back at most `Bounciness`
-// of the speed it came in at instead. Under VBD that loss threw cups off the
-// Spring tablecloth, so VBD keeps the dashpot and its floor.
+// A ClothGroup's `Bounciness` as the material that gives it: the share of its speed
+// a 1.6 stud ball thrown at 15 studs a second comes back with
+// (docs/engine/CLOTH.md, "Bounciness"). Where a Fixed lattice is, the `Damping`
+// that gives it on ClothBench's catch net; on a Spring lattice under VBD, the
+// damping ratio of a dashpot on each link that gives it on the elastic sheet
+// (`FlingSheet` in the deform suite), since no `Damping` stops that sheet's springs
+// throwing the ball back. Under XPBD a Spring lattice takes no dashpot: one strong
+// enough to change its rebound slows XPBD's links taking back their stretch, so
+// bricks pass through a stiff sheet and a heap walks on it. Its contact loss
+// (`Collider::Bounce`) gives a part it pushes back at most `Bounciness` of the
+// speed it came in at instead. Under VBD that loss threw cups off the Spring
+// tablecloth, so VBD keeps the dashpot and its floor.
 //
 // The `Damping` tables are `just cloth-bounce-sweep`'s readings at `WindDrag` 1
 // and the net's other settings, read backwards: one a solver, since VBD comes
 // back about 0.1 higher, and one a tick rate, since the same `Damping` comes
-// back lower at 30 ticks than at 60 (up to 0.034 under XPBD, S15). The step's
+// back lower at 30 ticks than at 60 (up to 0.034 under XPBD). The step's
 // length picks the rate's table: one longer than 1/40 s reads the 30 tick
 // one. A cell no higher than one at a lower `Damping` is the sweep's noise
 // and left out (at 60 ticks XPBD at 1e-30 and 0.98, VBD at 0.98; at 30 VBD at
@@ -129,8 +129,8 @@ namespace engine::deform::detail {
 		float Ratio;
 	};
 
-	// cloth-remake.md S14's readings: P14's sheet (Spring, StretchStrength 1,
-	// as heavy as the ball, held on four sides, nothing else to slow it) under
+	// Readings on the elastic sheet (Spring, StretchStrength 1, as heavy as the
+	// ball, held on four sides, nothing else to slow it) under
 	// VBD at 1.5 times its substeps, a 1.6 stud ball thrown at 15 studs a
 	// second; the same at 60 and 30 ticks, since substeps count each 1/60 s.
 	// The top cell, no dashpot, is the sheet's own rebound. Lower cells reach

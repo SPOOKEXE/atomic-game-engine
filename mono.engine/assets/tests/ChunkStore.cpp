@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -18,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -355,6 +357,41 @@ TEST_CASE("a dictionary round-trips", "[assets][chunkstore]") {
 	const auto read = store.ReadDictionary();
 	REQUIRE(read.has_value());
 	CHECK(*read == dictionary);
+}
+
+TEST_CASE("writers of one name at once leave one whole file", "[assets][chunkstore]") {
+	Tree tree;
+	ChunkStore store = tree.Store();
+	constexpr size_t WRITERS = 4;
+	constexpr size_t ROUNDS = 50;
+
+	std::array<bool, WRITERS> wrote{};
+	{
+		std::vector<std::thread> writers;
+		for (size_t writer = 0; writer < WRITERS; writer++)
+			writers.emplace_back([&, writer] {
+				// Another size for each, so a mixed file cannot pass for a whole one.
+				const std::vector<std::byte> bytes((writer + 1) * 40000, static_cast<std::byte>(writer));
+				bool every = true;
+				for (size_t round = 0; round < ROUNDS; round++)
+					every = store.WriteDictionary(bytes) && every;
+				wrote[writer] = every;
+			});
+		for (std::thread &writer : writers)
+			writer.join();
+	}
+	for (const bool every : wrote)
+		CHECK(every);
+
+	const auto read = store.ReadDictionary();
+	REQUIRE(read.has_value());
+	REQUIRE_FALSE(read->empty());
+	CHECK(read->size() == (static_cast<size_t>(read->front()) + 1) * 40000);
+	CHECK(std::ranges::all_of(*read, [&](std::byte value) { return value == read->front(); }));
+	// Nothing staged stays behind.
+	CHECK(store.Count() == 0);
+	for (const auto &entry : std::filesystem::recursive_directory_iterator(store.Directory()))
+		CHECK(entry.path().extension() != ".partial");
 }
 
 TEST_CASE("opening a store that is not there fails rather than creating one", "[assets][chunkstore]") {

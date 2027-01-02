@@ -57,6 +57,7 @@ namespace engine::assets {
 		Obj,
 		Fbx,
 		Pmx,
+		Blend,
 
 		// Textures. `ATex` is a baked image; `Ktx2`, `Dds` and `Basis` arrive
 		// already compressed for a GPU and are not this engine's to bake.
@@ -67,6 +68,8 @@ namespace engine::assets {
 		Jpeg,
 		Bmp,
 		Tga,
+		// Photoshop's `.psd` and its large `.psb`.
+		Psd,
 		Ktx2,
 		Dds,
 		Basis,
@@ -143,6 +146,9 @@ namespace engine::assets {
 
 		// One streaming cell of a world, cooked. See `CellBundle`.
 		ACell,
+
+		// The map of a baked planet. See `scene::PlanetMap`.
+		Planet,
 	};
 
 	// The lowercase name for a form, which is also its canonical extension.
@@ -154,12 +160,6 @@ namespace engine::assets {
 	// @param form The form.
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(ContentForm form);
-
-	// The form `Describe` wrote.
-	//
-	// @param text The lowercase name.
-	// @return The form, or `Unknown` for anything else.
-	ContentForm FormFromName(std::string_view text);
 
 	// The form a content name's extension claims.
 	//

@@ -151,8 +151,6 @@ namespace engine::script {
 	GetCameraRenderingData(ecs::Store &store, ecs::Entity camera, size_t observationLimit = 0);
 	// Returns editable-image dimensions, revision, and packing metadata.
 	DataSceneResult GetEditableImageMetadata(const ecs::Store &store, ecs::Entity image);
-	// Returns capture channel names declared by the scene without a host bridge.
-	DataSceneResult GetCaptureChannels(const ecs::Store &store);
 	// Intersects scene channels with those supported by the installed capture bridge.
 	DataSceneResult
 	GetCaptureChannels(const ecs::Store &store, const std::shared_ptr<DataCaptureBridge> &bridge);

@@ -1,0 +1,44 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// FSR 2's last pass before sharpening: this frame's samples over the history, at
+// the view's full size.
+
+#define FSR2_EXPOSURE 0
+#define FSR2_REACTIVE 1
+#define FSR2_DILATED_VELOCITY 2
+#define FSR2_HISTORY 3
+#define FSR2_LOCK_STATUS 4
+#define FSR2_PREPARED 5
+#define FSR2_LUMINANCE 6
+#define FSR2_LUMA_HISTORY 7
+#define FSR2_NEW_LOCKS 8
+#include "fsr2-callbacks.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D colourResult;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D lockResult;
+layout(set = 1, binding = 2, rgba8) uniform writeonly image2D lumaResult;
+
+void StoreInternalColorAndWeight(ivec2 pixel, vec4 colour) {
+	imageStore(colourResult, pixel, colour);
+}
+void StoreLockStatus(ivec2 pixel, vec2 lock) {
+	imageStore(lockResult, pixel, vec4(lock, 0.0, 0.0));
+}
+void StoreLumaHistory(ivec2 pixel, vec4 luma) {
+	imageStore(lumaResult, pixel, luma);
+}
+void StoreUpscaledOutput(ivec2 pixel, vec3 colour) {}
+
+#include "fidelityfx/ffx_fsr2_sample.h"
+#include "fidelityfx/ffx_fsr2_upsample.h"
+#include "fidelityfx/ffx_fsr2_postprocess_lock_status.h"
+#include "fidelityfx/ffx_fsr2_reproject.h"
+#include "fidelityfx/ffx_fsr2_accumulate.h"
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (all(lessThan(pixel, DisplaySize()))) Accumulate(pixel);
+}

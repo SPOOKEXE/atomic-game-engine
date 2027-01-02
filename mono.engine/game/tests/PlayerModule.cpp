@@ -13,7 +13,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
@@ -26,8 +28,13 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -36,6 +43,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -148,7 +156,10 @@ namespace game_player_module_test {
 			event.Position = at;
 			event.StartPosition = start;
 			event.Delta = delta;
-			Store.ResourceMutable<scene::TouchState>()->Push(event);
+			auto &touches = *Store.ResourceMutable<scene::TouchState>();
+			touches.Push(event);
+			if (kind == scene::TouchEventKind::Started) touches.Active++;
+			if (kind == scene::TouchEventKind::Ended) touches.Active--;
 		}
 
 		CFrame Eye() const {
@@ -240,6 +251,83 @@ TEST_CASE(
 	CHECK((eye.Position - client.Head()).Magnitude() == Approx(12.0f).margin(0.05f));
 }
 
+TEST_CASE(
+	"the default camera stands along the up of its subject and knows no poles", "[game][playermodule]"
+) {
+	using namespace game_player_module_test;
+	Client client;
+	scene::RegisterGravitySystem(client.Systems);
+	client.Frames(60);
+	const CFrame level = client.Eye();
+	REQUIRE(std::abs(level.RightVector().Y) < 1e-6f);
+
+	// Turned over, the picture rolls round with the body, in ticks and not at once.
+	const Entity controller =
+		client.Store.CreateInstance(ecs::Classes::Find(core::Name("GravityController")));
+	client.Store.SetParent(controller, client.Model);
+	scene::GravityController row;
+	const auto turn = [&](const Vector3 &down, const Vector3 &up) {
+		row.Direction = down;
+		client.Store.Set(controller, row);
+		float fastest = 0.0f;
+		for (int frame = 0; frame < 150; ++frame) {
+			const Vector3 look = client.Eye().LookVector();
+			const Vector3 over = client.Eye().UpVector();
+			client.Frames(1);
+			fastest = std::max(
+				{fastest, client.Eye().LookVector().Angle(look), client.Eye().UpVector().Angle(over)}
+			);
+		}
+		CHECK(fastest > 0.05f);
+		CHECK(fastest < 0.13f);
+		CHECK(std::abs(client.Eye().RightVector().Dot(up)) < 1e-3f);
+		CHECK(client.Eye().UpVector().Dot(up) > 0.9f);
+	};
+	turn(Vector3{0.0f, 1.0f, 0.0f}, Vector3{0.0f, -1.0f, 0.0f});
+	turn(Vector3{0.0f, 0.0f, 1.0f}, Vector3{0.0f, 0.0f, -1.0f});
+	client.Store.DestroyInstance(controller);
+	client.Frames(200);
+	CHECK(std::abs(client.Eye().RightVector().Y) < 1e-6f);
+	CHECK(client.Eye().UpVector().Y > 0.9f);
+
+	// On foot over the pole of a planet's axis: the picture never jumps, and follows the walk.
+	constexpr float BALL = 250.0f;
+	scene::PartDesc desc;
+	desc.Frame = CFrame(Vector3{0.0f, 2000.0f, 0.0f});
+	desc.Size = Vector3{BALL * 2, BALL * 2, BALL * 2};
+	desc.Shape = scene::ShapeKind::Sphere;
+	client.Store.SetParent(scene::MakePart(client.Store, desc), scene::WorkspaceOf(client.Store));
+	const Entity planet = client.Store.CreateInstance(ecs::Classes::Find(core::Name("TerrainPlanet")));
+	scene::TerrainPlanet body;
+	body.Position = desc.Frame.Position;
+	body.Radius = BALL;
+	client.Store.Set(planet, body);
+	client.Store.SetParent(planet, scene::TerrainInstanceOf(client.Store));
+	physics::SyncBroadphase(client.Store);
+	const Vector3 beside = (Vector3{0.0f, -1.0f, 0.0f} + Vector3{0.0f, 0.0f, 0.04f}).Unit();
+	client.Store.Set(client.Root, scene::Transform{CFrame(body.Position + beside * (BALL + 1.5f))});
+	client.Store.Set(client.Root, scene::Motion{});
+	client.Frames(200);
+	client.Input().Down.Set(scene::KeyCode::W, true);
+	const Vector3 begun = client.Store.Get<scene::Transform>(client.Root)->Frame.Position;
+	const Vector3 ahead = client.Eye().LookVector();
+	float jump = 0.0f, tilt = 0.0f;
+	for (int frame = 0; frame < 240; ++frame) {
+		const CFrame eye = client.Eye();
+		(void)scene::ApplyLocalIntent(client.Store);
+		client.Frames(1);
+		const Vector3 up =
+			(client.Store.Get<scene::Transform>(client.Root)->Frame.Position - body.Position).Unit();
+		jump = std::max(jump, client.Eye().LookVector().Angle(eye.LookVector()));
+		tilt = std::max(tilt, std::abs(client.Eye().RightVector().Dot(up)));
+	}
+	const Vector3 gone = client.Store.Get<scene::Transform>(client.Root)->Frame.Position - begun;
+	CHECK(gone.Magnitude() > 15.0f);
+	CHECK(gone.Unit().Dot(ahead) > 0.9f);
+	CHECK(jump < 0.01f);
+	CHECK(tilt < 0.002f);
+}
+
 TEST_CASE("a respawn keeps the player's zoom, however far off the last body fell", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;
@@ -287,6 +375,67 @@ TEST_CASE("shift lock turns the body through intent and Scriptable is left alone
 	CHECK(client.Eye().Position == placed.Position);
 	CHECK(client.Input().Behaviour == scene::MouseBehavior::Default);
 	CHECK(client.Store.Resource<scene::LocalMoveIntent>()->Facing.Magnitude() == 0.0f);
+}
+
+TEST_CASE("an eye turned low goes along the ground a hand over it, without a jump", "[game][playermodule]") {
+	using namespace game_player_module_test;
+	for (const float lean : {0.0f, 12.0f}) {
+		INFO("ground that leans by " << lean << " degrees");
+		Client client;
+		client.Frames(120);
+		// Ground behind the character that climbs away from it, or the level floor alone.
+		const Vector3 back = Flat(client.Eye().Position - client.Head());
+		const CFrame slope = CFrame::LookAt(Vector3{}, back) * CFrame::Angles(lean * DEGREE, 0.0f, 0.0f);
+		if (lean > 0.0f)
+			client.Part(
+				slope * CFrame(slope.VectorToObjectSpace(back * 2.0f)) * CFrame(Vector3{0, -1, -20}),
+				{40, 2, 40}
+			);
+		physics::SyncBroadphase(client.Store);
+		const auto over = [&](const Vector3 &eye) {
+			const float floor = eye.Y;
+			if (lean == 0.0f) return floor;
+			return std::min(floor, (eye - back * 2.0f).Dot(slope.UpVector()));
+		};
+		client.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
+		float least = 100.0f, furthest = 0.0f;
+		Vector3 last = client.Eye().Position;
+		// From 17 degrees over the head to as many under it, and back.
+		for (int frame = 0; frame < 480; ++frame) {
+			client.Input().FrameMouseDelta =
+				core::Vector2{0.0f, (frame < 240 ? -0.0035f : 0.0035f) / 0.0035f};
+			client.Frames(1);
+			const Vector3 eye = client.Eye().Position;
+			least = std::min(least, over(eye));
+			furthest = std::max(furthest, (eye - last).Magnitude());
+			last = eye;
+		}
+		CHECK(least > 0.2f);
+		CHECK(least < 0.3f);
+		CHECK(furthest < 0.35f);
+	}
+}
+
+TEST_CASE(
+	"an eye that looks up from right below stays over the ground its character stands in",
+	"[game][playermodule]"
+) {
+	using namespace game_player_module_test;
+	Client client;
+	client.Frames(120);
+	// A foot that reaches through the floor. Whoever steps out of it at its far end is below the ground.
+	const Entity foot = client.Part(CFrame(Vector3{0, 0, 0}), {1, 8.4f, 1});
+	REQUIRE(client.Store.SetParent(foot, client.Model));
+	physics::SyncBroadphase(client.Store);
+	client.Input().Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(scene::MouseButton::Right));
+	float least = 100.0f;
+	for (int frame = 0; frame < 240; ++frame) {
+		client.Input().FrameMouseDelta = core::Vector2{0.0f, -8.0f};
+		client.Frames(1);
+		least = std::min(least, client.Eye().Position.Y);
+	}
+	CHECK(client.Eye().LookVector().Y > 0.99f);
+	CHECK(least > 0.2f);
 }
 
 TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[game][playermodule]") {
@@ -578,6 +727,21 @@ TEST_CASE(
 	client.Touch(scene::TouchEventKind::Ended, 6, {200.0f, 540.0f}, {200.0f, 600.0f});
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+
+	// The jump button is pressed where the game put it, and not where it was.
+	const Entity button = client.Store.FindFirstChild(touchGui, "JumpButton");
+	const core::UDim2 middle{0.5f, 0.0f, 0.5f, 0.0f};
+	REQUIRE(client.Store.SetProperty(button, core::Name("Position"), &middle, sizeof(middle)));
+	client.Frames(2);
+	client.Touch(scene::TouchEventKind::Started, 10, {800.0f, 450.0f}, {800.0f, 450.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Jump);
+	client.Touch(scene::TouchEventKind::Ended, 10, {800.0f, 450.0f}, {800.0f, 450.0f});
+	client.Frames(1);
+	scene::ConsumeLocalJump(client.Store);
+	client.Touch(scene::TouchEventKind::Started, 11, jump, jump);
+	client.Frames(1);
+	CHECK_FALSE(game::ReadLocalMove(client.Store, client.Player).Jump);
 }
 
 TEST_CASE("WASD relative to the camera reaches the server's intent as a move input", "[game][playermodule]") {
@@ -614,6 +778,54 @@ TEST_CASE("WASD relative to the camera reaches the server's intent as a move inp
 	CHECK(unfocused.Direction.Magnitude() == 0.0f);
 	scene::ConsumeLocalJump(client.Store);
 	CHECK_FALSE(scene::LocalJumpWanted(client.Store));
+}
+
+TEST_CASE("Tab shows and hides the chat window, except while somebody types", "[game][playermodule]") {
+	using namespace game_player_module_test;
+	Client client;
+	REQUIRE(gui::InstallGuiServices(client.Store) != ecs::NULL_ENTITY);
+	const auto tab = [&client] {
+		client.Input().Down.Set(scene::KeyCode::Tab, true);
+		client.Frames(2);
+		client.Input().Down.Set(scene::KeyCode::Tab, false);
+		client.Frames(2);
+	};
+	// Without a chat window the key does nothing and raises nothing.
+	tab();
+
+	// The shape `client::InstallDefaultChat`'s script builds, made as a client script
+	// makes it. A server's row would be projected, and the scripts would change its copy.
+	const auto make = [&client](const char *className, const char *name, Entity parent) {
+		const Entity made = script::CreateScriptInstance(client.Store, className, parent, true).Instance;
+		REQUIRE(made != ecs::NULL_ENTITY);
+		REQUIRE(client.Store.SetInstanceName(made, name));
+		return made;
+	};
+	const Entity playerGui = client.Store.FindFirstChild(client.Player, "PlayerGui");
+	REQUIRE(playerGui != ecs::NULL_ENTITY);
+	const Entity window = make("Frame", "Window", make("ScreenGui", "Chat", playerGui));
+	const Entity entry = make("TextBox", "Entry", window);
+	const auto shown = [&] { return client.Store.Get<gui::Element>(window)->Visible; };
+	REQUIRE(shown());
+
+	// One press is one change, however long it is held.
+	client.Input().Down.Set(scene::KeyCode::Tab, true);
+	client.Frames(30);
+	CHECK_FALSE(shown());
+	client.Input().Down.Set(scene::KeyCode::Tab, false);
+	client.Frames(2);
+	CHECK_FALSE(shown());
+	tab();
+	CHECK(shown());
+
+	// The text box has the keyboard, so its Tab is not the game's.
+	REQUIRE(gui::Focus(client.Store, entry));
+	tab();
+	CHECK(shown());
+	REQUIRE(gui::Focus(client.Store, ecs::NULL_ENTITY));
+	client.Frames(1);
+	tab();
+	CHECK_FALSE(shown());
 }
 
 TEST_CASE("Player:Move on the server drives the active character", "[game][playermodule]") {

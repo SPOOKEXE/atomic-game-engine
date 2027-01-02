@@ -2,12 +2,10 @@
 #include <engine/audio/Wav.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/game/SoundLengths.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
@@ -21,7 +19,6 @@
 #include <algorithm>
 #include <client/Sounds.hpp>
 #include <cmath>
-#include <fstream>
 #include <utility>
 
 // The seam between a world's `Sound` rows and the mixer's graph.
@@ -101,12 +98,26 @@ namespace client {
 
 	bool
 	SoundCatalogue::Add(engine::core::Name name, std::shared_ptr<const engine::audio::SampleBuffer> samples) {
-		if (!name.IsValid() || samples == nullptr) {
+		if (!name.IsValid() || samples == nullptr || !Fits(samples->Data().size_bytes())) {
 			return false;
 		}
 		engine::scene::RecordSoundLength(Seconds, name, samples->Seconds());
 		ByName[name.Id()] = std::move(samples);
 		return true;
+	}
+
+	size_t SoundCatalogue::HeldBytes() const {
+		size_t held = 0;
+		for (const auto &[id, samples] : ByName)
+			held += samples->Data().size_bytes();
+		for (const auto &samples : Retired)
+			held += samples->Data().size_bytes();
+		return held;
+	}
+
+	bool SoundCatalogue::Fits(size_t bytes) const {
+		const size_t held = HeldBytes();
+		return bytes <= MAXIMUM_SOUND_HELD_BYTES && held <= MAXIMUM_SOUND_HELD_BYTES - bytes;
 	}
 
 	bool SoundCatalogue::Remove(engine::core::Name name) {
@@ -123,79 +134,14 @@ namespace client {
 		return found == ByName.end() ? nullptr : found->second;
 	}
 
-	void PackagedSounds::Index() {
-		ENGINE_PROFILE_CAT("client.packaged audio index", engine::core::ProfileCategory::Assets);
-		Pending.clear();
-		const std::filesystem::path directory = engine::game::PackagedAudioDirectory();
-		std::error_code error;
-		std::vector<std::filesystem::path> files;
-		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
-			 entries.increment(error)) {
-			if (!entries->is_regular_file(error) || entries->path().extension() != ".wav") continue;
-			files.push_back(entries->path());
-		}
-		if (error) {
-			ENGINE_WARN("audio: cannot list packaged sounds in {}", directory.string());
-			return;
-		}
-		std::sort(files.begin(), files.end());
-		for (const std::filesystem::path &path : files) {
-			const engine::core::Name name("audio/" + path.filename().generic_string());
-			Pending.emplace(name.Id(), path);
-		}
-	}
-
-	void PackagedSounds::Load(
-		engine::ecs::Store &store, SoundCatalogue &catalogue, const engine::audio::AudioFormat &format
-	) {
-		if (Pending.empty()) return;
-		size_t registered = 0;
-		store.Each<const engine::scene::Sound>([&](engine::ecs::Entity instance,
-												   const engine::scene::Sound &) {
-			const engine::scene::Sound sound = engine::scene::HeardSound(store, instance);
-			const auto pending = Pending.find(sound.SoundId.Id());
-			if (pending == Pending.end()) return;
-			const std::filesystem::path path = std::move(pending->second);
-			Pending.erase(pending);
-			if (catalogue.Find(sound.SoundId)) return;
-			ENGINE_PROFILE_CAT("client.packaged audio", engine::core::ProfileCategory::Assets);
-			std::ifstream input(path, std::ios::binary | std::ios::ate);
-			const std::streamoff size = input ? static_cast<std::streamoff>(input.tellg()) : 0;
-			std::vector<std::byte> bytes(static_cast<size_t>(std::max<std::streamoff>(size, 0)));
-			input.seekg(0);
-			input.read(reinterpret_cast<char *>(bytes.data()), size);
-			if (!input || bytes.empty()) {
-				ENGINE_WARN("audio: cannot read packaged sound {}", path.string());
-				return;
-			}
-			engine::core::Metrics::Count("client.audio.packaged.reads", 1.0);
-			engine::core::Metrics::Count(
-				"client.audio.packaged.read-bytes", static_cast<double>(bytes.size())
-			);
-			engine::core::Metrics::Count("client.audio.packaged.decodes", 1.0);
-			const std::optional<engine::audio::SampleBuffer> samples = DecodeAudio(bytes);
-			if (!samples) {
-				ENGINE_WARN("audio: packaged sound {} is not audio this engine decodes", path.string());
-				return;
-			}
-			auto ready = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(format));
-			engine::core::Metrics::Count(
-				"client.audio.packaged.pcm-bytes", static_cast<double>(ready->Data().size_bytes())
-			);
-			if (catalogue.Add(sound.SoundId, std::move(ready))) ++registered;
-		});
-		if (registered != 0) ENGINE_INFO("audio: {} packaged sound(s) registered", registered);
-	}
-
 	const Voice *SoundStage::Find(engine::ecs::Entity instance) const {
 		const auto found = Voices.find(instance.Id);
 		return found == Voices.end() ? nullptr : &found->second;
 	}
 
-	// Position only: a listener's facing would need the camera's rotation, and panning
-	// against a right vector nobody set would put a sound in the wrong ear rather than
-	// in the middle. That is why `scene::ListenerMode` has two members where Roblox's
-	// `Enum.ListenerType` has four.
+	// Position only: the facing is always the camera's, which the host hands to
+	// `SoundStage::Sync`. That is why `scene::ListenerMode` has two members where
+	// Roblox's `Enum.ListenerType` has four.
 	//
 	// A named listener that was destroyed falls back to the camera rather than to the
 	// origin, which would be a scene that goes quiet for no stated reason.
@@ -216,6 +162,15 @@ namespace client {
 		if (placement == nullptr || engine::ecs::Classes::IsA(store.ClassOf(parent), model))
 			return std::nullopt;
 		return placement->Frame.Position;
+	}
+
+	namespace {
+		// Where a sound is heard from: a spot of its own, or its parent's place.
+		std::optional<engine::core::Vector3>
+		HeardAt(const engine::ecs::Store &store, engine::ecs::Entity sound) {
+			const auto *spot = store.Get<engine::scene::SoundSpot>(sound);
+			return spot != nullptr ? spot->Position : SoundPlace(store, store.ParentOf(sound));
+		}
 	}
 
 	engine::core::Vector3
@@ -567,7 +522,7 @@ namespace client {
 		}
 
 		// The parent a positional voice was built for, which still has a place.
-		const auto place = SoundPlace(store, store.ParentOf(instance));
+		const auto place = HeardAt(store, instance);
 		if (voice.Placement.IsValid() && place) {
 			engine::audio::EmitterPlacement where;
 			where.X = place->X;
@@ -603,7 +558,8 @@ namespace client {
 		engine::audio::AudioMixer &mixer,
 		const SoundCatalogue &catalogue,
 		const engine::core::Vector3 &listener,
-		uint32_t sampleRate
+		uint32_t sampleRate,
+		const engine::core::Vector3 &right
 	) {
 		ENGINE_PROFILE_CAT("client::SoundStage::Sync", engine::core::ProfileCategory::Audio);
 
@@ -676,7 +632,7 @@ namespace client {
 
 			// **Where it is heard from is its parent's**, which is the whole
 			// of the positional rule and is read here rather than stored.
-			const bool positional = SoundPlace(store, store.ParentOf(instance)).has_value();
+			const bool positional = HeardAt(store, instance).has_value();
 
 			if (existing != Voices.end() && (existing->second.Sound != sound.SoundId ||
 											 existing->second.Placement.IsValid() != positional)) {
@@ -779,7 +735,7 @@ namespace client {
 				continue;
 			const engine::scene::SoundPlayback playback = engine::scene::HeardPlayback(store, instance);
 			if (!(playback.Speed > 0.0f)) continue;
-			const bool positional = SoundPlace(store, store.ParentOf(instance)).has_value();
+			const bool positional = HeardAt(store, instance).has_value();
 			std::optional<Voice> made = Open(mixer, samples, positional, playback.Start);
 			if (!made) continue;
 			made->Sound = sound.SoundId;
@@ -797,16 +753,20 @@ namespace client {
 			Draining.push_back(*made);
 		}
 
-		// **Posted when it moves, not every pass.** `SetListener` is the same
+		// **Posted when it moves or turns, not every pass.** `SetListener` is the same
 		// coalescable kind as a gain and was the one command here with no
 		// last-posted value beside it, so a still listener spent a queue slot
 		// per world per frame saying where it already was.
-		if (!EarPosted || listener.X != Ear.X || listener.Y != Ear.Y || listener.Z != Ear.Z) {
+		if (!EarPosted || listener.X != Ear.X || listener.Y != Ear.Y || listener.Z != Ear.Z ||
+			right.X != Ear.RightX || right.Y != Ear.RightY || right.Z != Ear.RightZ) {
 			Command listen;
 			listen.Kind = CommandKind::SetListener;
 			listen.Pose.X = listener.X;
 			listen.Pose.Y = listener.Y;
 			listen.Pose.Z = listener.Z;
+			listen.Pose.RightX = right.X;
+			listen.Pose.RightY = right.Y;
+			listen.Pose.RightZ = right.Z;
 			if (queue.Post(listen)) {
 				Ear = listen.Pose;
 				EarPosted = true;

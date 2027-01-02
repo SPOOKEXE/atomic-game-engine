@@ -19,17 +19,22 @@ NEVER USE EM-DASHES.
 
 | When | Read |
 |---|---|
+| Before you use, extend or look for a feature of the engine | [`skills/atomic-engine`](skills/atomic-engine/SKILL.md): the map of everything the engine can do, and which of the skills in `skills/` explains it with examples |
+| Adding or changing a feature | The skill in `skills/` that covers it: add or correct its row, then run `just skills-check` |
+| New to the engine, or unsure which module owns a job | [`docs/learn/architecture.md`](docs/learn/architecture.md): programs, layers, vendor code, where to start reading |
+| Adding or changing a class, member, enum or guide | [The documentation site](#the-documentation-site) below: it fails its check until the new name has a text |
 | Before any change | [`CODE_FORMAT.md`](docs/CODE_FORMAT.md), [`CODE_BAD_PRACTICES.md`](docs/CODE_BAD_PRACTICES.md), and `ROADMAP.md` for what is in scope |
 | Writing a public comment or a doc | [`CODE_DOCUMENTING.md`](docs/CODE_DOCUMENTING.md) |
 | Adding a module, a file or a dependency | [`CODE_ARCH.md`](docs/CODE_ARCH.md) |
 | Writing or running a test | [`TESTING.md`](docs/TESTING.md) |
 | Measuring, adding instrumentation or a cache | [`PROFILING.md`](docs/PROFILING.md) |
-| Adding a pipeline stage, or reading pipeline state from a test or benchmark | [`engine-hooks.md`](docs/system-plans/engine-hooks.md): add a hook, list it in `docs/hooks.toml`, run `just hooks-check` |
+| Adding a pipeline stage, or reading pipeline state from a test or benchmark | [`ENGINE_HOOKS.md`](docs/engine/ENGINE_HOOKS.md): add a hook, list it in `docs/hooks.toml`, run `just hooks-check` |
 | Running anything | [`RUNNING.md`](RUNNING.md), before you invent a command line |
 | Before you call a change finished | [`CODE_QUALITY.md`](docs/CODE_QUALITY.md), the checklist it is reviewed against |
 | Versions and releases | [`RELEASING.md`](docs/RELEASING.md). The number lives only in `VERSION` |
 
-[`.claude/`](.claude/README.md) holds the skills for this repository. They sit
+[`skills/`](skills/atomic-engine/SKILL.md) says what the engine can do, and
+[`.claude/`](.claude/README.md) holds the skills for ways of working here. Both sit
 under these rules.
 
 ## The six rules
@@ -90,12 +95,74 @@ module's `AGENTS.md` that it is a convention.
   `VENDOR_PUBLIC`.
 - **Reproduce a bug before you fix it.** A plausible wrong explanation stops the
   search.
+- **Send the graphics card only what changed, and draw only what is seen.** Data stays
+  resident there, changes go as deltas in one batch a frame, nothing waits for the card,
+  and a still camera sends nothing. Leave out what is off screen, under a pixel or hidden.
+  How to find the waste: [`PROFILING.md`](docs/PROFILING.md#what-the-card-is-sent-and-what-it-draws).
 - **Comment the decision, not the mechanics,** and keep it short. The line that
   looks wrong but is right is the one that needs a comment.
-- **A new benchmark gets a `just` job** and writes its output beside the build.
+- **A new benchmark gets an id in `just bench`** and writes its output beside the build.
   Results do not go into files in the repository.
 - **Something that needs a security audit** goes in `ROADMAP.md` under the current
   version.
+
+## What a new script name needs
+
+A class, property, method, event, enum, service or type is finished when all of
+these agree. Each row has a check, and `just check-pr` runs them.
+
+| What | Where you write it | Command | Check |
+|---|---|---|---|
+| Type declarations and the API dump | the class table and the handlers in C++ | `just bindings` | `just bindings-check` |
+| What a property or component does | `ecs::PropertyDoc` and `ecs::ComponentDoc` beside the declaration | `just components` | `just components-check` |
+| What a class, method, event, enum or type does, with an example | the file of its area in `docs/api/*.toml` | `just docs-site` | `just docs-pages-check` |
+| What a person can do with it | the row in its `skills/` file | | `just skills-check` |
+
+Never edit the output: `mono.engine/script/bindings/`, `docs/api/properties.json`,
+`docs/engine/ECS_COMPONENTS.md` and `docs/engine/HOOKS.md` are generated.
+
+## The documentation site
+
+`just docs-serve` builds and serves it in seconds. `just docs` adds the C++ API.
+
+| Part | Source |
+|---|---|
+| Sidebar, tabs and groups | `docs/site.toml` |
+| Learn: introduction, architecture, what is new | `docs/learn/` |
+| Guides for a game developer | `docs/engine/` |
+| Script reference | the API dump, `docs/api/properties.json`, `docs/api/*.toml` |
+| "New in" marks and the changes of each release | the API dumps in the release tags. Nobody writes them |
+| Module pages | `expected_graph.json` and each module's `AGENTS.md` |
+| C++ API | the comments in public headers, through `mono.tools/docgen` |
+| The generator | `scripts/docs-site/` |
+
+- A new Markdown file under `docs/` or `skills/` needs a place in `docs/site.toml`.
+- One fact has one home. Link to it from other pages.
+- When a feature lands, add it to `docs/learn/whats-new.md`. When a module, layer or
+  program changes, correct `docs/learn/architecture.md`.
+
+## One checkout, many hands
+
+Other agents and people work in this tree at the same time.
+
+- Commit only files and hunks that you wrote. Never stage everything.
+- Never revert, stash, clean or reset changes that are not yours.
+- Build through `just`. It locks the build folder; a bare `ninja` beside another
+  build damages the dependency log, and then unchanged files compile on every build.
+- Uncommitted work of another agent can break your build or a check. Say so in the
+  report and do not repair it for them.
+
+## Which graphics card
+
+Unless the user says otherwise:
+
+- **Use the strongest card in the machine** for GPU runs, tests, captures and
+  benchmarks. The engine picks it by itself when no driver variable is set.
+- **Use a weaker card, when there is one, for constraint testing**: low frame budgets,
+  little memory, missing features, another vendor's driver. On Linux, choose it for that
+  one command with `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/<driver>.json`, and keep the
+  variable out of scripts and briefs for other agents.
+- Name the card beside every GPU time you report. Times from two cards do not compare.
 
 ## Reporting
 

@@ -385,6 +385,29 @@ TEST_CASE("a link that will not take a chunk defers it rather than losing it", "
 	CHECK(*expanded == store.AssetBytes);
 }
 
+TEST_CASE("a client that takes no refusals cannot grow the host's list of them", "[server][content]") {
+	const Published store("refusals");
+	std::unique_ptr<ContentRelay> relay = RelayOver(store);
+	Wire wire;
+	wire.Refusing = true;
+
+	// Inside the rate, so the flood limiter never sees a reason to act.
+	for (uint64_t ticket = 1; ticket <= 200; ++ticket) {
+		REQUIRE(relay->Receive(SOMEBODY, Ask(ticket, "/not-a-route"), static_cast<double>(ticket)));
+		relay->Pump(wire.Sender());
+	}
+	CHECK(relay->Stats().Flagged == 0);
+	CHECK(relay->Stats().Refused == 200);
+
+	wire.Refusing = false;
+	for (int pump = 0; pump < 64 && relay->Busy() != 0; ++pump) {
+		relay->Pump(wire.Sender());
+	}
+	CHECK(relay->Busy() == 0);
+	CHECK(wire.Sent.size() <= 32);
+	CHECK(wire.Refused(1));
+}
+
 TEST_CASE("a payload that is not a content message is somebody else's", "[server][content]") {
 	const Published store("foreign");
 	std::unique_ptr<ContentRelay> relay = RelayOver(store);

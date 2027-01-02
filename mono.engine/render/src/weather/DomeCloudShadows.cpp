@@ -2,7 +2,9 @@
 
 #include "EnvironmentModes.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "sky/PlanetClouds.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -31,7 +33,7 @@ namespace engine::render {
 
 	bool CloudCastsShadow(const scene::Environment &environment) {
 		const auto &weather = environment.Weather;
-		return DomeCloudCastsShadow(environment) ||
+		return DomeCloudCastsShadow(environment) || PlanetCloudCastsShadow(environment) ||
 			   (environment.HasWeatherCompute && weather.Enabled && environment.HasClouds &&
 				weather.ShadowsEnabled && weather.ShadowStrength > 0 && weather.ShadowDistanceMetres > 0 &&
 				environment.CloudLayer.Density > 0 && environment.CloudLayer.Cover > 0);
@@ -97,6 +99,7 @@ namespace engine::render {
 		const DomeCloudShadowPlan &plan
 	) {
 		ENGINE_PROFILE_CAT("painted cloud shadows", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.shadows.dome");
 		if (!command || !pipeline || !destination || !plan.Map.Enabled) return false;
 		SDL_GPUStorageTextureReadWriteBinding output{};
 		output.texture = destination;

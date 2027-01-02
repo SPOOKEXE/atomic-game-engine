@@ -1,6 +1,8 @@
+#include "../streaming/Births.hpp"
 #include "CharacterDressing.hpp"
 #include "IntentLease.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -19,17 +21,31 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/Tools.hpp>
+#include <engine/scene/characters/Upright.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/world/Postbox.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -136,7 +152,7 @@ namespace engine::scene {
 		// would report thirty overlaps a tick that nothing reads. An empty layer
 		// is never a candidate, which is the ECS-native form of the same wish.
 		void MakeIntangible(ecs::Store &store, ecs::Entity part) {
-			Collider *collider = store.GetMutable<Collider>(part);
+			Collider *collider = store.GetMutableImmediate<Collider>(part);
 			if (collider == nullptr) {
 				return;
 			}
@@ -195,7 +211,7 @@ namespace engine::scene {
 				BodyIdentity identity;
 				if (!EnsureBodyIdentity(store, root, identity)) return false;
 			}
-			if (Humanoid *steering = store.GetMutable<Humanoid>(humanoid); steering != nullptr) {
+			if (Humanoid *steering = store.GetMutableImmediate<Humanoid>(humanoid); steering != nullptr) {
 				steering->RootPart = root == humanoid ? ecs::NULL_ENTITY : root;
 			}
 			const Character *held = store.Get<Character>(model);
@@ -251,7 +267,8 @@ namespace engine::scene {
 						 }) > 0;
 			store.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &row) {
 				PlayerCharacters held = row;
-				if (held.Active != ecs::NULL_ENTITY && !store.Alive(held.Active))
+				if (held.Active != ecs::NULL_ENTITY &&
+					(!store.Alive(held.Active) || world::IsArriving(store, held.Active)))
 					held.Active = ecs::NULL_ENTITY;
 
 				const auto seen = std::ranges::find(changes.Known, player, &CharacterChanges::Seen::Player);
@@ -328,7 +345,8 @@ namespace engine::scene {
 			}
 
 			RevokePlayerDriver(store, rig->Humanoid, player);
-			if (Humanoid *humanoid = store.GetMutable<Humanoid>(rig->Humanoid); humanoid != nullptr) {
+			if (Humanoid *humanoid = store.GetMutableImmediate<Humanoid>(rig->Humanoid);
+				humanoid != nullptr) {
 				humanoid->MoveDirection = Vector3{};
 			}
 		}
@@ -382,7 +400,7 @@ namespace engine::scene {
 			return false;
 		}
 
-		Humanoid *steering = store.GetMutable<Humanoid>(humanoid);
+		Humanoid *steering = store.GetMutableImmediate<Humanoid>(humanoid);
 		if (steering == nullptr) {
 			return false;
 		}
@@ -427,7 +445,11 @@ namespace engine::scene {
 		// happens here and nowhere else - `CharacterDesc::Frame` says why the
 		// argument is the feet, and a second place that added half a height is
 		// the place the two would disagree.
-		const CFrame centre = desc.Frame * CFrame(Vector3{0.0f, CHARACTER_HEIGHT * 0.5f, 0.0f});
+		CFrame feet = desc.Frame;
+		// On a round body it stands along the up of its place, however the pad lies.
+		if (const WorldGravity world = WorldGravityOf(store); world.Round())
+			feet = StoodUpright(feet, world.UpAt(feet.Position));
+		const CFrame centre = feet * CFrame(Vector3{0.0f, CHARACTER_HEIGHT * 0.5f, 0.0f});
 
 		const ecs::Entity model = store.CreateInstance(ModelClass(), desc.Name);
 		if (model == ecs::NULL_ENTITY) {
@@ -455,10 +477,10 @@ namespace engine::scene {
 			store.DestroyInstance(model);
 			return ecs::NULL_ENTITY;
 		}
-		if (Collider *collider = store.GetMutable<Collider>(root)) {
+		if (Collider *collider = store.GetMutableImmediate<Collider>(root)) {
 			collider->Extent = Vector3{R6_CAPSULE_RADIUS, R6_CAPSULE_HALF_SEGMENT, R6_CAPSULE_RADIUS};
 		}
-		if (RigidBody *body = store.GetMutable<RigidBody>(root)) {
+		if (RigidBody *body = store.GetMutableImmediate<RigidBody>(root)) {
 			body->Kind = BodyKind::Kinematic;
 		}
 		store.Set(root, CharacterRoot{});
@@ -467,7 +489,7 @@ namespace engine::scene {
 
 		// **Invisible, because the six visible parts are the character.** A
 		// seventh box the size of all of them would be a coffin around it.
-		if (Visual *visual = store.GetMutable<Visual>(root)) {
+		if (Visual *visual = store.GetMutableImmediate<Visual>(root)) {
 			visual->Visible = false;
 		}
 
@@ -493,7 +515,7 @@ namespace engine::scene {
 			store.SetInstanceName(entity, limb.Name);
 			store.SetParent(entity, model);
 
-			if (Visual *visual = store.GetMutable<Visual>(entity)) {
+			if (Visual *visual = store.GetMutableImmediate<Visual>(entity)) {
 				visual->Tint = ColourOf(desc, limb.Colour);
 			}
 
@@ -603,7 +625,14 @@ namespace engine::scene {
 		// **The player is passed, which is what makes a team decide where you
 		// appear.** Without it a side is a coloured label - the exact objection
 		// `docs/DEFERRED.md` D00119 held `Player.Team` back for.
-		return LoadCharacter(store, player, FindSpawn(store, player));
+		if (LeaveForBirth(store, player)) return ecs::NULL_ENTITY;
+		const ecs::Entity model = LoadCharacter(store, player, FindSpawn(store, player));
+		WasBorn(store, player, model);
+		return model;
+	}
+
+	void NoteCharacterAdded(ecs::Store &store, ecs::Entity player, ecs::Entity model) {
+		RecordCharacterChange(store, player, model, CharacterChangeKind::Added);
 	}
 
 	bool RemoveCharacter(ecs::Store &store, ecs::Entity player) {
@@ -847,10 +876,25 @@ namespace engine::scene {
 		std::vector<ecs::Entity> clearing;
 		std::vector<std::pair<ecs::Entity, uint64_t>> scheduling;
 		std::vector<ecs::Entity> loading;
+		std::vector<ecs::Entity> leaving;
+		std::vector<ecs::Entity> lost;
 
 		store.EachChild(players, [&](ecs::Entity player) {
-			if (!store.IsA(player, playerClass)) {
+			if (!store.IsA(player, playerClass) || IsGhost(store, player)) {
 				return;
+			}
+			if (const auto *birth = store.Get<ShardBirth>(player)) {
+				if (IsBornHere(store, player)) {
+					loading.push_back(player);
+					return;
+				}
+				if (birth->At == ShardBirth::Stage::Wanted) {
+					// Asked for by a script while they still had one.
+					if (CharacterOf(store, player) != ecs::NULL_ENTITY) leaving.push_back(player);
+					return;
+				}
+				// A script took it away before it stood anywhere.
+				if (CharacterOf(store, player) == ecs::NULL_ENTITY) lost.push_back(player);
 			}
 
 			// **A live body is not enough any more - it has to be a *living*
@@ -887,6 +931,12 @@ namespace engine::scene {
 		for (const ecs::Entity player : clearing) {
 			store.Remove<PlayerRespawn>(player);
 		}
+		for (const ecs::Entity player : leaving) {
+			(void)LeaveForBirth(store, player);
+		}
+		for (const ecs::Entity player : lost) {
+			EndBirth(store, player);
+		}
 		for (const auto &[player, due] : scheduling) {
 			store.Set(player, PlayerRespawn{due});
 		}
@@ -899,6 +949,7 @@ namespace engine::scene {
 			// null, and without this the player would be handed a fresh deadline
 			// on the very next pass and try again a respawn later, which is the
 			// behaviour a game would want anyway.
+			if (LeaveForBirth(store, player)) continue;
 			store.Remove<PlayerRespawn>(player);
 
 			if (LoadCharacter(store, player) == ecs::NULL_ENTITY) {
@@ -1003,12 +1054,29 @@ namespace engine::scene {
 		return held->Active;
 	}
 
+	namespace {
+		// Metres to the middle of an edited region of round ground. Flat ground is sent as it
+		// comes, all of it.
+		float
+		DistanceToRegion(const ecs::Store &store, const TerrainRegion &region, const core::Vector3 &from) {
+			if (!PlanetsOf(store).Any()) return std::numeric_limits<float>::infinity();
+			const double side =
+				double(TERRAIN_REGION) * TERRAIN_BRICK * SmoothTerrainSettings(store).VoxelSize;
+			const world::WorldPoint at = world::WorldPointOf(store, from);
+			return float(std::hypot(
+				(region.X + 0.5) * side - at.X, (region.Y + 0.5) * side - at.Y, (region.Z + 0.5) * side - at.Z
+			));
+		}
+	}
+
 	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity) {
 		const auto *transform = store.Get<Transform>(entity);
-		if (transform == nullptr) return std::numeric_limits<float>::infinity();
+		const auto *ground = transform == nullptr ? store.Get<TerrainRegion>(entity) : nullptr;
+		if (transform == nullptr && ground == nullptr) return std::numeric_limits<float>::infinity();
 		core::Vector3 focus = core::Vector3::Zero;
 		if (const auto *rig = store.Get<Character>(CharacterOf(store, player)))
 			if (const auto *root = store.Get<Transform>(rig->Root)) focus = root->Frame.Position;
+		if (ground != nullptr) return DistanceToRegion(store, *ground, focus);
 		return (transform->Frame.Position - focus).Magnitude();
 	}
 
@@ -1095,6 +1163,104 @@ namespace engine::scene {
 			const float lift = bounds == nullptr ? 0.0f : bounds->HalfExtent.Y;
 			return placement->Frame * CFrame(Vector3{0.0f, lift, 0.0f});
 		}
+
+		// Which rule lets somebody stand on a pad, the strongest last.
+		enum class SpawnRule : uint8_t { None, Neutral, Team, Forced };
+
+		// **A forced pad comes before team matching**: it is the scene saying
+		// "here", see `SpawnLocation::Forced`. **A pad the player's own side owns
+		// beats one anybody may use, and a neutral pad takes anybody, including
+		// somebody on a side**, which is Roblox's rule: `Neutral` is what a lobby is.
+		SpawnRule RuleOf(bool forced, bool neutral, const Color3 &colour, const Team *side) {
+			if (forced) return SpawnRule::Forced;
+			if (side != nullptr && SameTeamColour(colour, side->Colour)) return SpawnRule::Team;
+			return neutral ? SpawnRule::Neutral : SpawnRule::None;
+		}
+
+		SpawnRule RuleOf(const ecs::Store &store, ecs::Entity spawn, const Team *side) {
+			const SpawnLocation *pad = store.Get<SpawnLocation>(spawn);
+			// **A plain `Part` still named `SpawnLocation` has no row here, and it is
+			// read as an enabled, neutral spawn.** That is the whole of the bridge:
+			// `FindSpawn` was a name lookup until v0.15 and every scene in
+			// `mono.engine/examples` builds its pad with `block("SpawnLocation", ...)`,
+			// so a null row means "the defaults this class would have had" rather than
+			// "not a spawn".
+			if (pad == nullptr) return SpawnRule::Neutral;
+			// Checked first, so turning a forced one off gives the ordinary rules back.
+			if (!pad->Enabled) return SpawnRule::None;
+			return RuleOf(pad->Forced, pad->Neutral, pad->TeamColour, side);
+		}
+
+		// Every spawn under Workspace, in no order. The two columns that say so are read
+		// from end to end: a player without a character asks for its spawn several times
+		// a second, and to walk the tree takes milliseconds in a world of some thousand parts.
+		std::vector<ecs::Entity> SpawnsIn(const ecs::Store &store, ecs::Entity workspace) {
+			static const core::Name legacy("SpawnLocation");
+			std::vector<ecs::Entity> spawns;
+			// `Each` is not const, and this one only reads.
+			auto &walk = const_cast<ecs::Store &>(store);
+			walk.Each<const ecs::InstanceClass>([&](ecs::Entity entity, const ecs::InstanceClass &made) {
+				if (ecs::Classes::IsA(made.Class, SpawnLocationClass())) spawns.push_back(entity);
+			});
+			walk.Each<const ecs::InstanceName>([&](ecs::Entity entity, const ecs::InstanceName &name) {
+				if (name.Value == legacy && !store.IsA(entity, SpawnLocationClass()))
+					spawns.push_back(entity);
+			});
+			std::erase_if(spawns, [&](ecs::Entity spawn) {
+				return spawn == workspace || !store.IsDescendantOf(spawn, workspace);
+			});
+			return spawns;
+		}
+
+		// The one of these that a walk of the tree below `root`, parents first, meets first.
+		ecs::Entity
+		FirstInTree(const ecs::Store &store, ecs::Entity root, std::span<const ecs::Entity> among) {
+			if (among.size() < 2) return among.empty() ? ecs::NULL_ENTITY : among.front();
+			std::unordered_set<uint64_t> way;
+			for (ecs::Entity at : among)
+				for (; at != root && at != ecs::NULL_ENTITY && way.insert(at.Id).second;)
+					at = store.ParentOf(at);
+			const ecs::Hierarchy *node = store.Get<ecs::Hierarchy>(root);
+			for (ecs::Entity next = node == nullptr ? ecs::NULL_ENTITY : node->FirstChild;
+				 next != ecs::NULL_ENTITY;) {
+				node = store.Get<ecs::Hierarchy>(next);
+				if (!way.contains(next.Id)) {
+					next = node == nullptr ? ecs::NULL_ENTITY : node->NextSibling;
+					continue;
+				}
+				if (std::ranges::find(among, next) != among.end()) return next;
+				next = node == nullptr ? ecs::NULL_ENTITY : node->FirstChild;
+			}
+			return among.front();
+		}
+
+		// The pad of another shard, or of a cell that is stored, that the whole world
+		// would choose before `here`, or null.
+		const ShardSpawn *SpawnElsewhere(
+			const ecs::Store &store, const WorldShard &shard, ecs::Entity player, ecs::Entity here
+		) {
+			const Team *side = store.Get<Team>(TeamOf(store, player));
+			SpawnRule best = here == ecs::NULL_ENTITY ? SpawnRule::None : RuleOf(store, here, side);
+			// One a script made comes after all that were loaded.
+			const auto known = std::ranges::find(shard.Pads, here, &ShardSpawn::Pad);
+			auto before = here == ecs::NULL_ENTITY ? shard.Pads.end() : known;
+			const ShardSpawn *chosen = nullptr;
+			for (auto pad = shard.Pads.begin(); pad != shard.Pads.end(); ++pad) {
+				if (store.Alive(pad->Pad)) continue;
+				const SpawnRule rule = RuleOf(pad->Forced, pad->Neutral, pad->TeamColour, side);
+				if (rule < best || rule == SpawnRule::None || (rule == best && pad >= before)) continue;
+				// One of a cell that runs here is not alive because somebody destroyed it.
+				if (pad->Cell && shard.Table.OwnerOf(*pad->Cell).Shard == shard.Shard) {
+					const auto *cells = store.Resource<CellActivities>();
+					const CellActivity *cell = cells == nullptr ? nullptr : cells->Find(*pad->Cell);
+					if (cell == nullptr || cell->Ring != CellRing::Stored) continue;
+				}
+				best = rule;
+				before = pad;
+				chosen = &*pad;
+			}
+			return chosen;
+		}
 	}
 
 	ecs::Entity SpawnFor(const ecs::Store &store, ecs::Entity player) {
@@ -1105,73 +1271,30 @@ namespace engine::scene {
 
 		const Team *side = store.Get<Team>(TeamOf(store, player));
 
-		// **Two candidates, because a pad the player's own side owns beats one
-		// anybody may use.** Roblox picks at random among everything a player is
-		// allowed on; this picks the first of the best kind, in tree order,
-		// because a spawn point chosen by a random draw is a respawn that does
-		// not replay - the same rule `UpdateRespawns` keeps about its deadline.
-		ecs::Entity own = ecs::NULL_ENTITY;
-		ecs::Entity neutral = ecs::NULL_ENTITY;
-		ecs::Entity forced = ecs::NULL_ENTITY;
+		// Roblox picks at random among everything a player is allowed on; this
+		// picks the first of the best kind, in tree order, because a spawn point
+		// chosen by a random draw is a respawn that does not replay - the same
+		// rule `UpdateRespawns` keeps about its deadline.
+		SpawnRule best = SpawnRule::None;
+		std::vector<ecs::Entity> equal;
+		for (const ecs::Entity candidate : SpawnsIn(store, workspace)) {
+			const SpawnRule rule = RuleOf(store, candidate, side);
+			if (rule == SpawnRule::None || rule < best) continue;
+			if (rule > best) equal.clear();
+			best = rule;
+			equal.push_back(candidate);
+		}
+		const ecs::Entity spawn = FirstInTree(store, workspace, equal);
 
-		store.EachDescendant(workspace, [&](ecs::Entity candidate) {
-			if (forced != ecs::NULL_ENTITY || !IsSpawn(store, candidate)) {
-				return;
-			}
-
-			// **A plain `Part` still named `SpawnLocation` has no row here, and
-			// it is read as an enabled, neutral spawn.** That is the whole of
-			// the bridge: `FindSpawn` was a name lookup until v0.15 and every
-			// scene in `mono.engine/examples` builds its pad with
-			// `block("SpawnLocation", ...)`, so a null row means "the defaults
-			// this class would have had" rather than "not a spawn".
-			const SpawnLocation *pad = store.Get<SpawnLocation>(candidate);
-			if (pad != nullptr && !pad->Enabled) {
-				return;
-			}
-
-			// **Before team matching and before tree order.** A forced pad is
-			// the scene saying "here", and the rules below are the ones it is
-			// overriding - see `SpawnLocation::Forced`. Still after `Enabled`,
-			// which is checked above, so turning one off gives the ordinary
-			// rules back.
-			if (pad != nullptr && pad->Forced) {
-				forced = candidate;
-				return;
-			}
-
-			if (own != ecs::NULL_ENTITY) {
-				// A team pad is already settled; the walk continues only because
-				// a forced pad later in the tree still outranks it.
-				return;
-			}
-
-			if (side != nullptr && pad != nullptr && SameTeamColour(pad->TeamColour, side->Colour)) {
-				own = candidate;
-				return;
-			}
-
-			// **A neutral pad takes anybody, including somebody on a side**,
-			// which is Roblox's rule: `Neutral` is what a lobby is. A player on
-			// a side whose own pad exists never reaches this, because the branch
-			// above stops the walk.
-			if ((pad == nullptr || pad->Neutral) && neutral == ecs::NULL_ENTITY) {
-				neutral = candidate;
-			}
-		});
-
-		const ecs::Entity spawn = forced != ecs::NULL_ENTITY ? forced
-								  : own != ecs::NULL_ENTITY	 ? own
-															 : neutral;
 		if (spawn != ecs::NULL_ENTITY) {
 			// Which of the three rules won is what answers "why did I spawn over
 			// there", and it is decided over the whole tree with nothing recorded.
 			ENGINE_DEBUG(
 				"spawn {} chosen by the {} rule",
 				spawn.Id,
-				forced != ecs::NULL_ENTITY ? "forced"
-				: own != ecs::NULL_ENTITY  ? "own-team"
-										   : "neutral"
+				best == SpawnRule::Forced ? "forced"
+				: best == SpawnRule::Team ? "own-team"
+										  : "neutral"
 			);
 		}
 		return spawn;
@@ -1184,6 +1307,10 @@ namespace engine::scene {
 		}
 
 		const ecs::Entity spawn = SpawnFor(store, player);
+		if (const auto *shard = store.Resource<WorldShard>()) {
+			if (const ShardSpawn *there = SpawnElsewhere(store, *shard, player, spawn)) return there->Top;
+			if (spawn == ecs::NULL_ENTITY) return shard->Spawn;
+		}
 		if (spawn == ecs::NULL_ENTITY) {
 			// **On top of whatever stands over the origin, not inside it.** A
 			// scene with no pad, such as a physics demo, often has geometry
@@ -1204,6 +1331,22 @@ namespace engine::scene {
 			return AboveOrigin(store, workspace);
 		}
 		return *top;
+	}
+
+	std::vector<ShardSpawn> ShardSpawnsOf(const ecs::Store &store) {
+		std::vector<ShardSpawn> pads;
+		store.EachDescendant(WorkspaceOf(store), [&](ecs::Entity candidate) {
+			if (pads.size() == MAXIMUM_SHARD_SPAWNS || !IsSpawn(store, candidate)) return;
+			const SpawnLocation *row = store.Get<SpawnLocation>(candidate);
+			const std::optional<CFrame> top = TopOfSpawn(store, candidate);
+			if (!top || (row != nullptr && !row->Enabled)) return;
+			const SpawnLocation settings = row == nullptr ? SpawnLocation{} : *row;
+			ShardSpawn pad{candidate, *top, settings.TeamColour, settings.Neutral, settings.Forced};
+			if (const auto *member = store.Get<CellMember>(CellRootOf(store, candidate)))
+				pad.Cell = member->Home;
+			pads.push_back(pad);
+		});
+		return pads;
 	}
 
 	std::optional<CFrame> FindSpawnNamed(const ecs::Store &store, std::string_view name) {
@@ -1247,6 +1390,10 @@ namespace engine::scene {
 		constexpr size_t CHAIN_MEMO_LINKS = 64;
 
 		std::atomic<uint64_t> PosePasses{0};
+
+		bool SameBits(const CFrame &one, const CFrame &other) {
+			return std::memcmp(&one, &other, sizeof(CFrame)) == 0;
+		}
 
 		// `CharacterLimbFrame` with each bone's `Rest * Transform` and parent
 		// looked up once per character instead of once per limb. The products
@@ -1309,10 +1456,12 @@ namespace engine::scene {
 		// declaration for why it is here rather than in a system of its own.
 		(void)UpdateToolGrips(store);
 		(void)UpdateAccessoryAttachments(store);
+		store.SetResource(TicksSincePose{});
 
 		// Each limb writes only its own Transform and reads its root's and its
 		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
-		std::atomic<size_t> placed{0};
+		std::atomic<size_t> placed{0}, moved{0};
+		const bool counts = core::DeltaProfile::IsEnabled();
 		const ecs::Store &reader = store;
 		const uint64_t pass = PosePasses.fetch_add(1, std::memory_order_relaxed) + 1;
 		// A rig in storage is not shown, so its limbs are not posed; one in a
@@ -1327,15 +1476,60 @@ namespace engine::scene {
 				}
 
 				thread_local ChainMemo memo;
-				placement.Frame = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
+				const CFrame posed = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
+				if (counts && !SameBits(posed, placement.Frame))
+					moved.fetch_add(1, std::memory_order_relaxed);
+				placement.Frame = posed;
 				placed.fetch_add(1, std::memory_order_relaxed);
 			},
 			LIMB_POSE_GRAIN
 		);
 
 		const size_t limbs = placed.load(std::memory_order_relaxed);
+		if (limbs != 0) ENGINE_DELTA_ROWS("scene.characters.limbs.pose", limbs, moved.load());
 		core::FrameGraph::Count("limbs posed", core::ProfileCategory::Bones, static_cast<double>(limbs));
 		return limbs;
+	}
+
+	void CapturePreviousLimbs(ecs::Store &store) {
+		// On the first tick after a pose the limbs are where their roots are. Later ones
+		// cost as much as a pose, so they are the only ones that look.
+		TicksSincePose *const since = store.ResourceMutable<TicksSincePose>();
+		const bool behind = since != nullptr && since->Count++ > 0;
+		if (!behind) {
+			store.Query<const CharacterLimb, const Transform, PreviousTransform>().EachParallel(
+				[](ecs::Entity,
+				   const CharacterLimb &,
+				   const Transform &placement,
+				   PreviousTransform &previous) { previous.Frame = placement.Frame; }
+			);
+			return;
+		}
+
+		// Limbs write only their own row, and read the row of a root, which is no limb.
+		const ecs::Store &reader = store;
+		const uint64_t pass = PosePasses.fetch_add(1, std::memory_order_relaxed) + 1;
+		const auto stood = [](const CFrame &one, const CFrame &other) {
+			return one.Position == other.Position && one.QuaternionX == other.QuaternionX &&
+				   one.QuaternionY == other.QuaternionY && one.QuaternionZ == other.QuaternionZ &&
+				   one.QuaternionW == other.QuaternionW;
+		};
+		store.EachParallel<const CharacterLimb, const Transform, PreviousTransform>(
+			[&](ecs::Entity entity,
+				const CharacterLimb &limb,
+				const Transform &placement,
+				PreviousTransform &previous) {
+				previous.Frame = placement.Frame;
+				const Transform *root = reader.Get<Transform>(limb.Root);
+				const PreviousTransform *before = reader.Get<PreviousTransform>(limb.Root);
+				if (root == nullptr || before == nullptr || stood(root->Frame, before->Frame) ||
+					reader.Has<Unpresented>(entity))
+					return;
+				thread_local ChainMemo memo;
+				previous.Frame = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
+			},
+			LIMB_POSE_GRAIN
+		);
 	}
 
 	ecs::ClassId ModelClass() {

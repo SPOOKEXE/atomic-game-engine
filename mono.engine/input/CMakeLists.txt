@@ -15,6 +15,10 @@ mono_add_library(input
 		# that is genuinely the engine's.
 		Engine::scene
 
+		# Public for the same reason: `Devices.hpp` turns those events into
+		# `inputactions::PhysicalEvent`s and the devices that made them.
+		Engine::inputactions
+
 	# SDL_Event appears in the public header: this module translates events, it
 	# does not own the loop that pumps them.
 	VENDOR_PUBLIC SDL3::SDL3

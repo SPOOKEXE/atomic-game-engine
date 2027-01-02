@@ -4,16 +4,25 @@
 // Instanced opaque geometry: attributes are the mesh; storage holds resident
 // instance rows and this view's ordered indices.
 
+#ifdef FIN_VERTEX
+// A fin is drawn without a vertex buffer: `fin-corner.glsl` reads the mesh as storage.
+vec3 inPosition, inNormal;
+vec2 inTexCoord;
+uvec4 inJoints;
+vec4 inWeights;
+#else
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in uvec4 inJoints;
 layout(location = 4) in vec4 inWeights;
+#endif
 
 // The resident-row storage declarations and their decode.
 #include "instance.glsl"
 #include "editable-attributes.glsl"
 #include "deformed-mesh.glsl"
+#include "eye-place.glsl"
 
 // SDL's GPU API puts vertex uniform buffers in set 1 for SPIR-V.
 layout(set = 1, binding = 0) uniform Frame {
@@ -24,6 +33,8 @@ layout(set = 1, binding = 0) uniform Frame {
 
 	// Surface-camera projection, or identity for ordinary geometry.
 	mat4 SurfaceViewProjection;
+
+	PassAnchor Anchor;
 } frame;
 
 layout(location = 0) out vec3 outNormal;
@@ -47,8 +58,26 @@ layout(location = 11) out vec4 outAttribute0;
 layout(location = 12) out vec4 outAttribute1;
 layout(location = 13) out vec4 outAttribute2;
 layout(location = 14) out vec4 outAttribute3;
+#ifdef SURFACE_SHELLS
+// Which layer this is, 0 the skin to 1; between two of them on a fin.
+layout(location = 15) out float outShell;
+#endif
+
+#ifdef FIN_VERTEX
+#include "fin-corner.glsl"
+#endif
 
 void main() {
+#ifdef FIN_VERTEX
+	bool piece = FinIsPiece();
+	uint vertex = 0u;
+	if (!piece) {
+		vertex = LoadFinCorner();
+		LoadFinVertex(vertex);
+	}
+#else
+	uint vertex = uint(gl_VertexIndex);
+#endif
 	// **No model matrix is built.** The instance row carries the rotation, the
 	// scale and the translation separately, so the position is one quaternion
 	// rotate and an add - and the normal is the same rotate against a reciprocal
@@ -57,16 +86,27 @@ void main() {
 	vec3 position = InstancePosition(instance);
 	vec3 scale = InstanceScale(instance);
 	vec4 rotation = InstanceRotation(instance);
+	vec4 channels[4];
+	vec3 paint = vec3(1.0);
+#ifdef FIN_VERTEX
+	if (piece) {
+		channels = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+		PlacePiece(scale, rotation, SeenFrom(frame.Anchor, position, vec3(0.0)), channels);
+	} else
+#endif
+	paint = LoadEditableAttributes(vertex, channels);
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
-	vec4 channels[4];
-	LoadEditableAttributes(uint(gl_VertexIndex), channels);
 	// A deformed part was skinned and deformed once by the post-skin stage.
-	if (!LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels))
+#ifdef FIN_VERTEX
+	if (!piece)
+#endif
+	if (!LoadDeformedVertex(vertex, meshPosition, meshNormal, channels))
 		ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
 
 	outNormal = InstanceWorldNormal(rotation, scale, meshNormal);
 	outColour = InstanceColour(instance);
+	outColour.rgb = AnchorLeavesTint(frame.Anchor) ? paint : outColour.rgb * paint;
 	outTexCoord = inTexCoord;
 	outAppearance = InstanceAppearance(instance);
 	outSurfaceColour = InstanceSurfaceColour(instance);
@@ -74,9 +114,19 @@ void main() {
 	outFeaturePolicy = uvec2(InstanceFeatureEnable(instance), InstanceFeatureDisable(instance));
 	outLabels = uvec3(InstanceObjectLabel(instance), InstanceSemanticLabel(instance), InstancePartLabel(instance));
 
-	vec4 world = vec4(InstanceWorldPosition(rotation, scale, position, meshPosition), 1.0);
+	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
+	vec4 world = vec4(offset + position, 1.0);
 #ifdef AUTHORED_VERTEX
+	EngineRestVertex(inPosition, inNormal, scale, instance.Labels.w);
+#ifdef FIN_VERTEX
+	if (!piece) RaiseFin(outNormal, SeenFrom(frame.Anchor, position, offset));
+#endif
+	vec3 still = world.xyz;
 	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);
+	offset += world.xyz - still;
+#ifdef SURFACE_SHELLS
+	outShell = engineShell;
+#endif
 #endif
 	outAttribute0 = channels[0];
 	outAttribute1 = channels[1];
@@ -88,5 +138,13 @@ void main() {
 	outLightPosition = frame.LightViewProjection * world;
 	outSurfacePosition = frame.SurfaceViewProjection * world;
 
-	gl_Position = frame.ViewProjection * world;
+	vec3 seen = SeenFrom(frame.Anchor, position, offset);
+	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, seen);
+#ifdef FIN_VERTEX
+	if (piece) {
+		// Further along the same lines from the eye, so on the screen nothing moves.
+		vec4 behind = ClipOfSeen(frame.ViewProjection, frame.Anchor, seen * (1.0 + pieceBehind));
+		gl_Position.z = behind.z * gl_Position.w / behind.w;
+	}
+#endif
 }

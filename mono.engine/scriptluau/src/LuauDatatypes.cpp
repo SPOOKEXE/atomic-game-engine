@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <lualib.h>
 #include <new>
 #include <string_view>
@@ -38,12 +40,7 @@ namespace engine::script {
 		// safe: `Vector2` and `UDim` are both two floats, so a check on shape
 		// would pass for either.
 		template <class T, int Tag> T *Push(lua_State *state, const char *metatable) {
-			void *memory = lua_newuserdatatagged(state, sizeof(T), Tag);
-			auto *value = new (memory) T();
-
-			luaL_getmetatable(state, metatable);
-			lua_setmetatable(state, -2);
-			return value;
+			return new (NewTypedUserdata(state, sizeof(T), Tag, metatable)) T();
 		}
 
 		template <class T, int Tag> T &Check(lua_State *state, int index, const char *name) {
@@ -100,16 +97,8 @@ namespace engine::script {
 				*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = value.Unit();
 				return 1;
 			}
-			if (field == "Dot") {
-				lua_pushcfunction(state, Vector2Dot, "Dot");
-				return 1;
-			}
-			if (field == "Lerp") {
-				lua_pushcfunction(state, Vector2Lerp, "Lerp");
-				return 1;
-			}
 
-			luaL_errorL(state, "Vector2 has no member '%s'", std::string(field).c_str());
+			return PushValueMethod(state, "Vector2");
 		}
 
 		int Vector2Add(lua_State *state) {
@@ -231,12 +220,8 @@ namespace engine::script {
 				*Push<UDim, TAG_UDIM>(state, "UDim") = value.Y;
 				return 1;
 			}
-			if (field == "Lerp") {
-				lua_pushcfunction(state, UDim2Lerp, "Lerp");
-				return 1;
-			}
 
-			luaL_errorL(state, "UDim2 has no member '%s'", std::string(field).c_str());
+			return PushValueMethod(state, "UDim2");
 		}
 
 		int UDim2Add(lua_State *state) {
@@ -586,7 +571,7 @@ namespace engine::script {
 				return 1;
 			}
 
-			luaL_errorL(state, "NumberSequence has no member '%s'", std::string(field).c_str());
+			return PushValueMethod(state, "NumberSequence");
 		}
 
 		// `sequence:Evaluate(t)`. Roblox has no such method - an author writes
@@ -640,13 +625,9 @@ namespace engine::script {
 			return 1;
 		}
 
-		int SequenceIndexDispatch(lua_State *state) {
+		int ColorSequenceIndex(lua_State *state) {
 			const std::string_view field = luaL_checkstring(state, 2);
 
-			if (field == "Evaluate") {
-				lua_pushcfunction(state, ColorSequenceEvaluate, "Evaluate");
-				return 1;
-			}
 			if (field == "Keypoints") {
 				const ColorSequence &value =
 					Check<ColorSequence, TAG_COLOR_SEQUENCE>(state, 1, "ColorSequence");
@@ -661,15 +642,7 @@ namespace engine::script {
 				return 1;
 			}
 
-			luaL_errorL(state, "ColorSequence has no member '%s'", std::string(field).c_str());
-		}
-
-		int NumberSequenceIndexDispatch(lua_State *state) {
-			if (std::string_view(luaL_checkstring(state, 2)) == "Evaluate") {
-				lua_pushcfunction(state, NumberSequenceEvaluate, "Evaluate");
-				return 1;
-			}
-			return NumberSequenceIndex(state);
+			return PushValueMethod(state, "ColorSequence");
 		}
 
 		// --- TweenInfo -------------------------------------------------------
@@ -739,12 +712,8 @@ namespace engine::script {
 				PushEnumItem(state, core::Name("EasingDirection"), NameOf(value.Direction));
 				return 1;
 			}
-			if (field == "Evaluate") {
-				lua_pushcfunction(state, TweenInfoEvaluate, "Evaluate");
-				return 1;
-			}
 
-			luaL_errorL(state, "TweenInfo has no member '%s'", std::string(field).c_str());
+			return PushValueMethod(state, "TweenInfo");
 		}
 
 		// --- Ray -------------------------------------------------------------
@@ -782,27 +751,14 @@ namespace engine::script {
 				*Push<Ray, TAG_RAY>(state, "Ray") = value;
 				return 1;
 			}
-			if (field == "PointAt") {
-				lua_pushcfunction(state, RayPointAt, "PointAt");
-				return 1;
-			}
 
-			luaL_errorL(state, "Ray has no member '%s'", std::string(field).c_str());
+			return PushValueMethod(state, "Ray");
 		}
 
 		// --- Random ----------------------------------------------------------
 		//
-		// **The consumer `D00004` has been waiting for.** `core::Random` is
-		// indexed rather than streamed - `Float(index, salt)` depends on nothing
-		// but its arguments - and Roblox's `Random` is a stream. The shim is the
-		// counter: the seed is the salt and the draw number is the index, so a
-		// script's sequence is a pure function of its seed and how many values
-		// it has taken. Two runs agree, and a recording replays.
-
-		struct RandomStream {
-			uint32_t Seed = 0;
-			uint32_t Drawn = 0;
-		};
+		// `core::Random` is indexed and Roblox's `Random` is a stream. `RandomStream`
+		// is the counter between the two.
 
 		RandomStream &CheckRandom(lua_State *state, int index) {
 			return Check<RandomStream, TAG_RANDOM>(state, index, "Random");
@@ -818,16 +774,33 @@ namespace engine::script {
 
 		int RandomNextNumber(lua_State *state) {
 			RandomStream &stream = CheckRandom(state, 1);
-			const float value = core::Random::Float(stream.Drawn++, stream.Seed);
-
 			if (lua_isnoneornil(state, 2)) {
-				lua_pushnumber(state, value);
+				lua_pushnumber(state, stream.Number());
 				return 1;
 			}
 
 			const auto minimum = static_cast<float>(luaL_checknumber(state, 2));
 			const auto maximum = static_cast<float>(luaL_checknumber(state, 3));
-			lua_pushnumber(state, minimum + value * (maximum - minimum));
+			lua_pushnumber(state, stream.Number(minimum, maximum));
+			return 1;
+		}
+
+		// The same numbers as so many calls of `NextNumber`, for a script that
+		// makes meshes or plants: a call for each costs more than its number.
+		int RandomNextNumbers(lua_State *state) {
+			RandomStream &stream = CheckRandom(state, 1);
+			const int count = luaL_checkinteger(state, 2);
+			if (count < 0 || count > MAXIMUM_RANDOM_NUMBERS)
+				luaL_errorL(
+					state, "Random:NextNumbers: the count must be from 0 to %d", MAXIMUM_RANDOM_NUMBERS
+				);
+			SpendLuauSteps(state, static_cast<uint64_t>(count) / 16);
+			auto *out =
+				static_cast<std::byte *>(lua_newbuffer(state, static_cast<size_t>(count) * sizeof(float)));
+			for (int index = 0; index < count; ++index) {
+				const float value = core::Random::Float(stream.Drawn++, stream.Seed);
+				std::memcpy(out + static_cast<size_t>(index) * sizeof(float), &value, sizeof(float));
+			}
 			return 1;
 		}
 
@@ -840,62 +813,23 @@ namespace engine::script {
 				luaL_errorL(state, "Random:NextInteger: the maximum is below the minimum");
 			}
 
-			// **Inclusive of both ends**, which is Roblox's contract. `Float` is
-			// half-open, so the span is `max - min + 1` and the result cannot
-			// reach `max + 1`.
-			const uint64_t span = static_cast<uint64_t>(maximum - minimum) + 1;
-			const float value = core::Random::Float(stream.Drawn++, stream.Seed);
-			const auto offset = static_cast<uint64_t>(static_cast<double>(value) * static_cast<double>(span));
-
-			lua_pushinteger(
-				state, static_cast<int>(minimum + static_cast<int64_t>(offset < span ? offset : span - 1))
-			);
+			lua_pushinteger(state, stream.Integer(minimum, maximum));
 			return 1;
 		}
 
 		int RandomNextUnitVector2(lua_State *state) {
-			RandomStream &stream = CheckRandom(state, 1);
-			constexpr float TAU = 6.28318530717958647692f;
-			const float angle = core::Random::Float(stream.Drawn++, stream.Seed) * TAU;
-
-			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = Vector2{std::cos(angle), std::sin(angle)};
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = CheckRandom(state, 1).UnitVector2();
 			return 1;
 		}
 
 		int RandomNextUnitVector3(lua_State *state) {
-			RandomStream &stream = CheckRandom(state, 1);
-			constexpr float TAU = 6.28318530717958647692f;
-			// Uniform height and azimuth avoid pole clustering, while always
-			// consuming two draws preserves the stream's deterministic order.
-			const float z = core::Random::Float(stream.Drawn++, stream.Seed) * 2.0f - 1.0f;
-			const float angle = core::Random::Float(stream.Drawn++, stream.Seed) * TAU;
-			const float radius = std::sqrt(1.0f - z * z);
-
-			PushVector3(state, core::Vector3{radius * std::cos(angle), radius * std::sin(angle), z});
+			PushVector3(state, CheckRandom(state, 1).UnitVector3());
 			return 1;
 		}
 
 		int RandomIndex(lua_State *state) {
-			const std::string_view field = luaL_checkstring(state, 2);
-
-			if (field == "NextNumber") {
-				lua_pushcfunction(state, RandomNextNumber, "NextNumber");
-				return 1;
-			}
-			if (field == "NextInteger") {
-				lua_pushcfunction(state, RandomNextInteger, "NextInteger");
-				return 1;
-			}
-			if (field == "NextUnitVector2") {
-				lua_pushcfunction(state, RandomNextUnitVector2, "NextUnitVector2");
-				return 1;
-			}
-			if (field == "NextUnitVector3") {
-				lua_pushcfunction(state, RandomNextUnitVector3, "NextUnitVector3");
-				return 1;
-			}
-
-			luaL_errorL(state, "Random has no member '%s'", std::string(field).c_str());
+			CheckRandom(state, 1);
+			return PushValueMethod(state, "Random");
 		}
 
 		// `==` by value. Luau only calls it for two values sharing a metamethod.
@@ -919,7 +853,7 @@ namespace engine::script {
 		void Install(lua_State *state, const Datatype &type) {
 			luaL_newmetatable(state, type.Name);
 
-			lua_pushcfunction(state, type.Index, "__index");
+			PushValueFunction(state, type.Name, type.Index, "__index");
 			lua_setfield(state, -2, "__index");
 
 			// What `typeof` reads - see `LuauValues.cpp`'s `Install`.
@@ -939,7 +873,7 @@ namespace engine::script {
 
 			for (const auto &entry : METAMETHODS) {
 				if (entry.Function != nullptr) {
-					lua_pushcfunction(state, entry.Function, entry.Field);
+					PushValueFunction(state, type.Name, entry.Function, entry.Field);
 					lua_setfield(state, -2, entry.Field);
 				}
 			}
@@ -952,9 +886,54 @@ namespace engine::script {
 			lua_pop(state, 1);
 
 			lua_newtable(state);
-			RegisterProfiledFunctions(state, type.Constructors);
+			RegisterValueConstructors(state, type.Name, type.Constructors);
 			lua_setglobal(state, type.Name);
 		}
+	}
+
+	namespace {
+		constexpr float TAU = 6.28318530717958647692f;
+	}
+
+	Vector2 RandomStream::UnitVector2() {
+		const float angle = Number() * TAU;
+		return {std::cos(angle), std::sin(angle)};
+	}
+
+	core::Vector3 RandomStream::UnitVector3() {
+		// Uniform height and azimuth avoid pole clustering, while always
+		// consuming two draws preserves the stream's deterministic order.
+		const float z = Number() * 2.0f - 1.0f;
+		const float angle = Number() * TAU;
+		const float radius = std::sqrt(1.0f - z * z);
+		return {radius * std::cos(angle), radius * std::sin(angle), z};
+	}
+
+	std::span<const ValueMethods> DatatypeMethods() {
+		static const luaL_Reg vector2[] = {{"Dot", Vector2Dot}, {"Lerp", Vector2Lerp}, {nullptr, nullptr}};
+		static const luaL_Reg udim2[] = {{"Lerp", UDim2Lerp}, {nullptr, nullptr}};
+		static const luaL_Reg numberSequence[] = {{"Evaluate", NumberSequenceEvaluate}, {nullptr, nullptr}};
+		static const luaL_Reg colorSequence[] = {{"Evaluate", ColorSequenceEvaluate}, {nullptr, nullptr}};
+		static const luaL_Reg tweenInfo[] = {{"Evaluate", TweenInfoEvaluate}, {nullptr, nullptr}};
+		static const luaL_Reg ray[] = {{"PointAt", RayPointAt}, {nullptr, nullptr}};
+		static const luaL_Reg random[] = {
+			{"NextNumber", RandomNextNumber},
+			{"NextNumbers", RandomNextNumbers},
+			{"NextInteger", RandomNextInteger},
+			{"NextUnitVector2", RandomNextUnitVector2},
+			{"NextUnitVector3", RandomNextUnitVector3},
+			{nullptr, nullptr}
+		};
+		static const ValueMethods TYPES[] = {
+			{TAG_VECTOR2, vector2},
+			{TAG_UDIM2, udim2},
+			{TAG_NUMBER_SEQUENCE, numberSequence},
+			{TAG_COLOR_SEQUENCE, colorSequence},
+			{TAG_TWEEN_INFO, tweenInfo},
+			{TAG_RAY, ray},
+			{TAG_RANDOM, random},
+		};
+		return TYPES;
 	}
 
 	void OpenDatatypes(lua_State *state) {
@@ -1008,7 +987,7 @@ namespace engine::script {
 			 nullptr,
 			 numberRange},
 			{"NumberSequence",
-			 NumberSequenceIndexDispatch,
+			 NumberSequenceIndex,
 			 nullptr,
 			 SameValue<NumberSequence, TAG_NUMBER_SEQUENCE>,
 			 nullptr,
@@ -1016,7 +995,7 @@ namespace engine::script {
 			 nullptr,
 			 numberSequence},
 			{"ColorSequence",
-			 SequenceIndexDispatch,
+			 ColorSequenceIndex,
 			 nullptr,
 			 SameValue<ColorSequence, TAG_COLOR_SEQUENCE>,
 			 nullptr,
@@ -1061,11 +1040,76 @@ namespace engine::script {
 		}
 
 		luaL_getmetatable(state, "Vector2");
-		lua_pushcfunction(state, Vector2Div, "__div");
+		PushValueFunction(state, "Vector2", Vector2Div, "__div");
 		lua_setfield(state, -2, "__div");
-		lua_pushcfunction(state, Vector2Negate, "__unm");
+		PushValueFunction(state, "Vector2", Vector2Negate, "__unm");
 		lua_setfield(state, -2, "__unm");
 		lua_pop(state, 1);
+
+		InstallDirectAccess(
+			state,
+			"Vector2",
+			TAG_VECTOR2,
+			{
+				{"X", DirectNumber<Vector2, &Vector2::X>},
+				{"x", DirectNumber<Vector2, &Vector2::X>},
+				{"Y", DirectNumber<Vector2, &Vector2::Y>},
+				{"y", DirectNumber<Vector2, &Vector2::Y>},
+				{"Magnitude", DirectNumber<Vector2, &Vector2::Magnitude>},
+			}
+		);
+		InstallDirectAccess(
+			state,
+			"UDim",
+			TAG_UDIM,
+			{{"Scale", DirectNumber<UDim, &UDim::Scale>}, {"Offset", DirectNumber<UDim, &UDim::Offset>}}
+		);
+		InstallDirectAccess(state, "UDim2", TAG_UDIM2, {});
+		InstallDirectAccess(
+			state,
+			"Rect",
+			TAG_RECT,
+			{{"Width", DirectNumber<Rect, &Rect::Width>}, {"Height", DirectNumber<Rect, &Rect::Height>}}
+		);
+		InstallDirectAccess(state, "Region3", TAG_REGION3, {{"Size", DirectVector<AABB, &AABB::Size>}});
+		InstallDirectAccess(
+			state,
+			"NumberRange",
+			TAG_NUMBER_RANGE,
+			{{"Min", DirectNumber<NumberRange, &NumberRange::Minimum>},
+			 {"Max", DirectNumber<NumberRange, &NumberRange::Maximum>}}
+		);
+		InstallDirectAccess(state, "NumberSequence", TAG_NUMBER_SEQUENCE, {});
+		InstallDirectAccess(state, "ColorSequence", TAG_COLOR_SEQUENCE, {});
+		InstallDirectAccess(
+			state,
+			"NumberSequenceKeypoint",
+			TAG_NUMBER_KEYPOINT,
+			{{"Time", DirectNumber<NumberKeypoint, &NumberKeypoint::Time>},
+			 {"Value", DirectNumber<NumberKeypoint, &NumberKeypoint::Value>},
+			 {"Envelope", DirectNumber<NumberKeypoint, &NumberKeypoint::Envelope>}}
+		);
+		InstallDirectAccess(
+			state,
+			"ColorSequenceKeypoint",
+			TAG_COLOR_KEYPOINT,
+			{{"Time", DirectNumber<ColorKeypoint, &ColorKeypoint::Time>}}
+		);
+		InstallDirectAccess(
+			state,
+			"TweenInfo",
+			TAG_TWEEN_INFO,
+			{{"Time", DirectNumber<core::TweenInfo, &core::TweenInfo::Time>},
+			 {"DelayTime", DirectNumber<core::TweenInfo, &core::TweenInfo::DelayTime>},
+			 {"RepeatCount", DirectNumber<core::TweenInfo, &core::TweenInfo::RepeatCount>}}
+		);
+		InstallDirectAccess(
+			state,
+			"Ray",
+			TAG_RAY,
+			{{"Origin", DirectVector<Ray, &Ray::Origin>}, {"Direction", DirectVector<Ray, &Ray::Direction>}}
+		);
+		InstallDirectAccess(state, "Random", TAG_RANDOM, {});
 
 		// The constants keep Roblox's lower-case names, as `Vector3`'s do.
 		lua_getglobal(state, "Vector2");

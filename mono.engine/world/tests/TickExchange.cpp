@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -278,11 +279,14 @@ TEST_CASE("parallel endpoint exchange reports each physics worker stage once", "
 	CHECK(countPhysics(parallel) == 4);
 	bool measuredExchangeWorlds = false;
 	for (size_t index = 0; index < parallel.Names.size(); ++index) {
-		if (parallel.Names[index] != "exchange worlds (pinned workers)") continue;
+		if (parallel.Names[index] != "jobs.assigned") continue;
 		bool sourceReported = false;
 		bool destinationReported = false;
 		for (size_t child = index + 1; child < parallel.Names.size(); child++) {
-			if (parallel.Parents[child] != index || !parallel.Reported[child]) continue;
+			const uint32_t lane = parallel.Parents[child];
+			if (lane >= child || !core::IsWorkerLane(parallel.Names[lane]) ||
+				parallel.Parents[lane] != index || !parallel.Reported[child])
+				continue;
 			sourceReported |= parallel.Names[child] == "phase-source";
 			destinationReported |= parallel.Names[child] == "phase-destination";
 		}
@@ -422,6 +426,51 @@ TEST_CASE(
 			REQUIRE(store.Resource<PhaseTrace>()->Integrated == 0);
 			REQUIRE(store.Resource<PhaseTrace>()->Arrivals == 0);
 		});
+}
+
+TEST_CASE("a cancelled tick ends alone when all its channels ask again", "[world][tick-exchange]") {
+	ecs::Components::Register<PhaseTrace>("test.TickExchangePhaseTrace");
+	REQUIRE(
+		world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase, true})
+	);
+	CHECK_FALSE(world::RegisterTickExchangeChannel({"phase.repeats", CollectPhase, ServePhase, ApplyPhase}));
+	// Cancelled ahead of the questions, with them asked, and with them answered.
+	for (int stage = 0; stage < 4; stage++) {
+		CAPTURE(stage);
+		world::UniverseSettings configuration;
+		configuration.WallClockEpoch = 0.0;
+		world::Universe worlds(configuration);
+		world::WorldSettings settings;
+		settings.Name = core::Name("phase-source");
+		const auto source = worlds.Create(settings);
+		settings.Name = core::Name("phase-destination");
+		const auto destination = worlds.Create(settings);
+		for (const auto id : {source, destination})
+			worlds.Enter(id, [](ecs::Store &store) {
+				store.SetResource(PhaseTrace{});
+				REQUIRE(world::OpenTickExchange(store, "phase.repeats", 303));
+				CHECK(world::HasTickExchanges(store));
+				CHECK_FALSE(world::NeedsTickExchangeAnswer(store));
+			});
+		std::vector<world::TickExchangeRequest> requests;
+		std::vector<world::TickExchangeReply> replies;
+		REQUIRE(worlds.BeginTickExchangeFrame(1.0f / 60) == 1);
+		REQUIRE(worlds.BeginTickExchangeRound());
+		if (stage > 0) REQUIRE(worlds.CollectTickExchangeRequests(requests));
+		if (stage > 1) REQUIRE(worlds.ServeTickExchangeRequests(requests, replies));
+		if (stage > 2) REQUIRE(worlds.ApplyTickExchangeReplies(replies));
+		worlds.CancelTickExchangeFrame();
+		CHECK(worlds.StateOf(source) == world::WorldState::Active);
+		worlds.Tick(1.0f / 60);
+		for (const auto id : {source, destination})
+			worlds.Enter(id, [&](ecs::Store &store) {
+				CHECK(store.Time().Tick == 2);
+				// Both ask the destination alone.
+				CHECK(store.Resource<PhaseTrace>()->Arrivals == (stage > 2 ? 2 : 1));
+			});
+		// `os.clock()` goes on in a frame ticked by phases as in any other.
+		CHECK(worlds.ClockSample() == 2.0 * static_cast<double>(1.0f / 60));
+	}
 }
 
 TEST_CASE(

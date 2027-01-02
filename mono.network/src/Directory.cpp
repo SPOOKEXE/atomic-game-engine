@@ -38,7 +38,7 @@ namespace network {
 	size_t Directory::Observe(engine::net::Transport &transport, double nowSeconds) {
 		size_t listed = 0;
 
-		while (true) {
+		for (size_t taken = 0; taken < engine::net::Transport::MAXIMUM_DATAGRAMS_PER_POLL; ++taken) {
 			const engine::net::Transport::Inbound inbound = transport.Receive(Scratch);
 			if (inbound.Status != engine::net::TransportStatus::Ok) {
 				break;
@@ -111,6 +111,13 @@ namespace network {
 			if (row.Session.Session != advert.Session) {
 				continue;
 			}
+			// **A row a key vouched for is not rewritten by an advert none did.**
+			// The id is broadcast in the clear, so without this anybody on the
+			// subnet moves a private session's row to their own address.
+			if (row.Authenticated && !authenticated) {
+				return false;
+			}
+
 			// One session, one row, whichever way it arrived twice. A host on
 			// the subnet that is also registered at a rendezvous point is one
 			// session and a browser showing it twice is a browser showing a

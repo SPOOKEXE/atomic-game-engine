@@ -15,12 +15,14 @@ layout(set = 2, binding = 0) uniform sampler2D depthImage;
 layout(set = 3, binding = 0) uniform CameraMotion {
 	mat4 InverseViewProjection;
 	mat4 PreviousViewProjection;
+	// xy: output pixels.
 	vec4 Target;
 } motion;
 
 void main() {
-	float depth = texture(depthImage, inUv * motion.Target.zw).r;
-	if (depth >= 1.0) {
+	// The two images have one pixel grid, but the depth may lie in a larger allocation.
+	float depth = texelFetch(depthImage, ivec2(gl_FragCoord.xy), 0).r;
+	if (NothingDrawn(depth)) {
 		outMotion = vec2(0.0);
 		return;
 	}

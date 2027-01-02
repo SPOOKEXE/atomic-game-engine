@@ -174,7 +174,8 @@ namespace engine::scene {
 	// Turns a camera-space direction (X right, Z back, as Roblox's
 	// `relativeToCamera`) into world space by the active camera's yaw about the
 	// local character's up axis (world up without one). Unchanged when the world
-	// has no active camera.
+	// has no active camera. A character that swims goes along the camera's whole
+	// look, up and down too.
 	core::Vector3 CameraRelative(const ecs::Store &store, const core::Vector3 &direction);
 
 	// Writes `LocalMoveIntent` into the local active character's
@@ -187,7 +188,8 @@ namespace engine::scene {
 
 	// The frame `part` is drawn at this frame: the `RenderPose` for that root
 	// (or a limb hanging off it), otherwise its row blended from
-	// `PreviousTransform` by the frame's alpha, otherwise its row.
+	// `PreviousTransform` by the frame's alpha, otherwise its row. In a replica
+	// that is always the row, also for a body that is drawn from smoothed ticks.
 	//
 	// @return `false` when the part has no `Transform`.
 	bool RenderFrameOf(const ecs::Store &store, ecs::Entity part, core::CFrame &frame);

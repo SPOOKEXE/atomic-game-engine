@@ -1,6 +1,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/graph/Frustum.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::graph {
@@ -57,7 +58,10 @@ namespace engine::graph {
 		// former with `GLM_FORCE_DEPTH_ZERO_TO_ONE`. The OpenGL form here would
 		// put the near plane behind the camera and clip the whole scene.
 		frustum.Planes[Near] = Normalised(z.x, z.y, z.z, z.w);
-		frustum.Planes[Far] = Normalised(w.x - z.x, w.y - z.y, w.z - z.z, w.w - z.w);
+		// A camera far from the origin has no far plane: the two rows are alike there.
+		frustum.Planes[Far] = z.x == w.x && z.y == w.y && z.z == w.z && w.w > z.w
+								  ? Plane{core::Vector3{0.0f, 0.0f, 0.0f}, 1.0f}
+								  : Normalised(w.x - z.x, w.y - z.y, w.z - z.z, w.w - z.w);
 
 		frustum.Planes[Left] = Normalised(w.x + x.x, w.y + x.y, w.z + x.z, w.w + x.w);
 		frustum.Planes[Right] = Normalised(w.x - x.x, w.y - x.y, w.z - x.z, w.w - x.w);
@@ -73,15 +77,49 @@ namespace engine::graph {
 			// normal. If even that corner is outside, every corner is, and the
 			// box is rejected - which is what makes this test never reject
 			// something visible.
+			// Written out rather than asked of `SignedDistance`: this runs for every
+			// row of every view, and in an unoptimised build the calls cost more than
+			// the sums, which are the same ones in the same order.
+			const core::Vector3 &normal = plane.Normal;
+			const float x = normal.X >= 0.0f ? box.Maximum.X : box.Minimum.X;
+			const float y = normal.Y >= 0.0f ? box.Maximum.Y : box.Minimum.Y;
+			const float z = normal.Z >= 0.0f ? box.Maximum.Z : box.Minimum.Z;
+			if (normal.X * x + normal.Y * y + normal.Z * z + plane.Distance < 0.0f) return false;
+		}
+		return true;
+	}
+
+	bool Frustum::IntersectsAlong(const core::AABB &box, const core::Vector3 &way, float reach) const {
+		// Each plane lets the box in for one stretch of the way, and they have to have one in common.
+		float from = 0.0f, to = reach;
+		for (const Plane &plane : Planes) {
 			const core::Vector3 furthest{
 				plane.Normal.X >= 0.0f ? box.Maximum.X : box.Minimum.X,
 				plane.Normal.Y >= 0.0f ? box.Maximum.Y : box.Minimum.Y,
 				plane.Normal.Z >= 0.0f ? box.Maximum.Z : box.Minimum.Z,
 			};
-
-			if (plane.SignedDistance(furthest) < 0.0f) {
+			const float inside = plane.SignedDistance(furthest);
+			const float gain = plane.Normal.Dot(way);
+			if (gain > 0.0f)
+				from = std::max(from, -inside / gain);
+			else if (gain < 0.0f)
+				to = std::min(to, inside / -gain);
+			else if (inside < 0.0f)
 				return false;
-			}
+			if (from > to) return false;
+		}
+		return true;
+	}
+
+	bool Frustum::Contains(const core::AABB &box) const {
+		for (const Plane &plane : Planes) {
+			const core::Vector3 nearest{
+				plane.Normal.X >= 0.0f ? box.Minimum.X : box.Maximum.X,
+				plane.Normal.Y >= 0.0f ? box.Minimum.Y : box.Maximum.Y,
+				plane.Normal.Z >= 0.0f ? box.Minimum.Z : box.Maximum.Z,
+			};
+			// Asked this way round, a distance that is no number is not inside.
+			if (!(plane.SignedDistance(nearest) >= 0.0f)) return false;
 		}
 		return true;
 	}

@@ -142,11 +142,24 @@ namespace engine::gui {
 	// threshold is expressed in canvas pixels after the viewer's UI scale.
 	SemanticAudit AuditSemantics(const SemanticSnapshot &snapshot, float minimumTargetPixels = 44.0f);
 
+	// Which canvases a semantic tree is made of.
+	enum class SemanticCanvases : uint8_t {
+		// Those on the screen and those in the world.
+		All,
+		// Those on the screen alone, for a reader that has no place for what hangs in the world. A
+		// town has thousands of signs there, and their words are neither looked up nor copied.
+		Screen,
+	};
+
 	// Emits each visible meaningful instance once, in compiled reading order.
 	// Bounds are clipped canvas pixels and retain their collector identity.
 	// `language` is the viewer locale from the same compile request that made
 	// `list`. It is bounded before copying so an adapter snapshot cannot become
 	// an unbounded side channel.
-	SemanticSnapshot
-	CompileSemantics(const ecs::Store &store, const DrawList &list, std::string_view language = {});
+	SemanticSnapshot CompileSemantics(
+		const ecs::Store &store,
+		const DrawList &list,
+		std::string_view language = {},
+		SemanticCanvases canvases = SemanticCanvases::All
+	);
 }

@@ -80,7 +80,7 @@ void main() {
 	uint at = 0u;
 	while (true) {
 		WorldNode node = instanceNodes.rows[at];
-		uint first = floatBitsToUint(node.Low.w), count = floatBitsToUint(node.High.w);
+		uint first = floatBitsToUint(node.Low.w), count = WorldCount(node);
 		if (count == 0u) {
 			WorldNode left = instanceNodes.rows[first], right = instanceNodes.rows[first + 1u];
 			bool inLeft = BallMeetsBox(centre, reach, left.Low.xyz, left.High.xyz);
@@ -112,7 +112,7 @@ void main() {
 				bool going = BallMeetsBox(from, inner, meshNodes.rows[root].Low.xyz, meshNodes.rows[root].High.xyz);
 				while (going) {
 					WorldNode mesh = meshNodes.rows[here];
-					uint meshFirst = floatBitsToUint(mesh.Low.w), meshCount = floatBitsToUint(mesh.High.w);
+					uint meshFirst = floatBitsToUint(mesh.Low.w), meshCount = WorldCount(mesh);
 					if (meshCount == 0u) {
 						uint leftNode = root + meshFirst;
 						bool inLeft = BallMeetsBox(from, inner, meshNodes.rows[leftNode].Low.xyz, meshNodes.rows[leftNode].High.xyz);

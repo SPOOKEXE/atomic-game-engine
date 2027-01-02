@@ -1,4 +1,6 @@
+#include "MotionMatching.hpp"
 #include "PhysicsDocument.hpp"
+#include "ShardPiles.hpp"
 #include "UniversePaths.hpp"
 #include "WorldPartition.hpp"
 
@@ -7,6 +9,7 @@
 #include <engine/core/Chars.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -16,9 +19,11 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -29,16 +34,21 @@
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/DeviceActions.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/world/RenderingProfile.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -77,6 +87,10 @@ namespace engine::game {
 		constexpr uint32_t MAXIMUM_WORLD_ELEMENTS = 16u * 1000u * 1000u;
 		constexpr uint32_t UNIVERSE_FORMAT_VERSION = 1;
 		constexpr size_t MAXIMUM_UNIVERSE_WORLDS = 4096;
+		// The most superseded properties one instance may carry. Each is compared
+		// with every sibling, so without a ceiling a file spends the square of its
+		// size. An instance has one of each at most.
+		constexpr uint32_t MAXIMUM_INSTANCE_ALIASES = 64;
 
 		// A world's settings, as of format 2. See `WriteWorldProperties`.
 		constexpr std::string_view WORLD_PROPERTIES = "WorldProperties";
@@ -124,6 +138,16 @@ namespace engine::game {
 			return IsViewerCameraMode(store.ClassOf(instance), property);
 		}
 
+		// Whether Lighting only answers for an old `RaytraceOptions` under it. The document has
+		// that one as an instance, and a second copy would outlive it.
+		bool IsHeldByChild(const Store &store, Entity instance, const PropertyDescriptor &property) {
+			static const ecs::ComponentSet &RAYS =
+				ecs::ComponentSet::Intern({ecs::Components::Of<scene::RaytraceOptions>()});
+			static const ecs::ClassId LIGHTING = Classes::Find(core::Name("Lighting"));
+			return property.Reads == &RAYS && store.ClassOf(instance) == LIGHTING &&
+				   scene::RaytraceOptionsHolder(store, instance) != instance;
+		}
+
 		bool DecodeDocumentProperty(
 			const XmlElement &element,
 			const ecs::ClassInfo &info,
@@ -133,9 +157,11 @@ namespace engine::game {
 		) {
 			if (element.HasAttribute("type")) {
 				PropertyType declared = PropertyType::Opaque;
-				// Name and String share the document tag, regardless of storage.
-				if (TypeFromTag(element.Attribute("type"), declared) &&
-					TypeTag(declared) != TypeTag(descriptor.Type)) {
+				const bool known = TypeFromTag(element.Attribute("type"), declared);
+				// Name and String share the document tag, regardless of storage. An enum was a
+				// string in the files from before its set had a name.
+				const bool nowEnum = declared == PropertyType::Name && descriptor.Type == PropertyType::Enum;
+				if (known && !nowEnum && TypeTag(declared) != TypeTag(descriptor.Type)) {
 					error = "'" + std::string(info.Name.Text()) + "." + std::string(descriptor.Name.Text()) +
 							"' is a " + std::string(TypeTag(descriptor.Type)) + " and the file has a " +
 							std::string(TypeTag(declared));
@@ -144,7 +170,12 @@ namespace engine::game {
 			}
 			if (descriptor.Type == PropertyType::Reference) return true;
 			std::string reason;
-			if (ParseValue(descriptor.Type, element.Text, value, reason)) return true;
+			if (ParseValue(descriptor.Type, element.Text, value, reason)) {
+				if (descriptor.Type == PropertyType::Enum &&
+					descriptor.EnumName == world::RenderingProfileEnum())
+					value.Name = world::MemberOfFrame(world::FrameNameInFile(element.Text));
+				return true;
+			}
 			error = "'" + std::string(info.Name.Text()) + "." + std::string(descriptor.Name.Text()) +
 					"': " + reason;
 			return false;
@@ -458,6 +489,7 @@ namespace engine::game {
 				// CameraType is the current viewer's controller mode, not a value
 				// owned by the camera. It cannot be restored before a viewer exists.
 				if (IsViewerCameraMode(store, instance, descriptor)) continue;
+				if (IsHeldByChild(store, instance, descriptor)) continue;
 
 				PropertyValue value;
 				if (!ReadProperty(store, instance, descriptor, value)) {
@@ -493,8 +525,13 @@ namespace engine::game {
 					continue;
 				}
 
+				const bool present =
+					descriptor.DocumentsPresence &&
+					std::ranges::all_of(descriptor.Reads->Ids(), [&](ecs::ComponentId component) {
+						return store.HasComponent(instance, component);
+					});
 				if (const PropertyValue *fallback = defaults.Of(id, descriptor);
-					fallback != nullptr && ValuesEqual(value, *fallback)) {
+					!present && fallback != nullptr && ValuesEqual(value, *fallback)) {
 					continue;
 				}
 
@@ -861,6 +898,28 @@ namespace engine::game {
 			return true;
 		}
 
+		// A cloud's shadows were an instance under it. A saved `CloudShadows` gives its
+		// settings to the cloud and goes, unless something hangs under it.
+		void FoldRetiredCloudShadows(
+			const XmlElement &element, Store &store, std::unordered_map<uint32_t, Entity> &byId
+		) {
+			if (element.Attribute("class") != "CloudShadows" || !element.HasAttribute("id")) return;
+			uint32_t local = 0;
+			const std::string_view text = element.Attribute("id");
+			if (std::from_chars(text.data(), text.data() + text.size(), local).ec != std::errc{}) return;
+			const auto found = byId.find(local);
+			if (found == byId.end() || !scene::FoldCloudShadows(store, found->second)) return;
+			bool parent = false;
+			store.EachChild(found->second, [&](Entity) { parent = true; });
+			if (parent) return;
+			ENGINE_INFO(
+				"game file: CloudShadows '{}' was moved into the properties of its cloud",
+				element.Attribute("name")
+			);
+			store.DestroyInstance(found->second);
+			byId.erase(found);
+		}
+
 		bool ReadInstance(
 			const XmlDocument &document,
 			const XmlElement &element,
@@ -926,6 +985,7 @@ namespace engine::game {
 
 			// Apply legacy aliases first so canonical properties win in either
 			// document order, including an explicit default-valued selector.
+			uint32_t aliasesRead = 0;
 			for (const bool aliases : {true, false}) {
 				for (const uint32_t childIndex : element.Children) {
 					const XmlElement *child = document.At(childIndex);
@@ -948,6 +1008,7 @@ namespace engine::game {
 							)) {
 							return false;
 						}
+						FoldRetiredCloudShadows(*child, store, byId);
 						continue;
 					}
 
@@ -1020,6 +1081,11 @@ namespace engine::game {
 					bool aliasRequired = false;
 					bool aliasSatisfied = false;
 					if (!descriptor->DocumentSupersededBy.empty()) {
+						if (++aliasesRead > MAXIMUM_INSTANCE_ALIASES) {
+							error = "an instance of '" + std::string(className) + "' repeats property '" +
+									std::string(property.Text()) + "' too many times";
+							return false;
+						}
 						for (const uint32_t siblingIndex : element.Children) {
 							const XmlElement *sibling = document.At(siblingIndex);
 							if (sibling == nullptr || sibling->Name != "Property") continue;
@@ -1203,6 +1269,7 @@ namespace engine::game {
 		void ReadRenderingProfiles(const XmlElement &element, graph::PipelineSet &profiles) {
 			graph::PipelineDocumentError error;
 			if (graph::Read(element.Text, profiles, error) == graph::PipelineDocumentStatus::Ok) {
+				graph::OfferFrames(profiles);
 				return;
 			}
 
@@ -1241,6 +1308,7 @@ namespace engine::game {
 				}
 			}
 
+			graph::OfferFrames(renderingProfiles);
 			store.RemoveResource<graph::PipelineSet>();
 			return selected;
 		}
@@ -1628,6 +1696,11 @@ namespace engine::game {
 			writer.Close();
 		}
 
+		// The most a game file may ask for on each of its bus limits. A host runs
+		// files it did not write, and these numbers bound what one world's script
+		// can queue in the host's own memory.
+		constexpr uint32_t MAXIMUM_FILE_BUS_LIMIT = 4096;
+
 		world::UniverseSettings
 		ReadUniverseSettings(const XmlElement &element, const world::UniverseSettings &fallback) {
 			world::UniverseSettings settings = fallback;
@@ -1640,9 +1713,14 @@ namespace engine::game {
 			settings.WorldParallelFloorMilliseconds = static_cast<float>(
 				NumberOf(element, "worldParallelFloor", settings.WorldParallelFloorMilliseconds)
 			);
-			settings.BusBudgetPerTick = CountOf(element, "busBudget", settings.BusBudgetPerTick);
-			settings.ChannelQueueLimit = CountOf(element, "channelQueue", settings.ChannelQueueLimit);
-			settings.ChannelsPerWorld = CountOf(element, "channelsPerWorld", settings.ChannelsPerWorld);
+			settings.BusBudgetPerTick =
+				std::min(CountOf(element, "busBudget", settings.BusBudgetPerTick), MAXIMUM_FILE_BUS_LIMIT);
+			settings.ChannelQueueLimit = std::min(
+				CountOf(element, "channelQueue", settings.ChannelQueueLimit), MAXIMUM_FILE_BUS_LIMIT
+			);
+			settings.ChannelsPerWorld = std::min(
+				CountOf(element, "channelsPerWorld", settings.ChannelsPerWorld), MAXIMUM_FILE_BUS_LIMIT
+			);
 			return settings;
 		}
 
@@ -1733,11 +1811,19 @@ namespace engine::game {
 			settings.IsolationLevel = TextOf(source, "isolation", "Shared") == "Dedicated"
 										  ? world::Isolation::Dedicated
 										  : world::Isolation::Shared;
-			settings.RenderingProfile = core::Name(TextOf(source, "renderingProfile", "Default PBR"));
+			settings.RenderingProfile =
+				world::FrameNameInFile(TextOf(source, "renderingProfile", "DefaultPBR"));
 			return settings;
 		}
 
+		// Refuses what `ReadFile`'s callers would refuse, while the file from before is still there.
 		bool WriteFile(const std::filesystem::path &path, const std::string &text, std::string &error) {
+			if (text.size() > MAXIMUM_WORLD_BYTES) {
+				error = "nothing was written: " + path.string() + " would take " +
+						std::to_string(text.size() >> 20) + " MiB, and only up to " +
+						std::to_string(MAXIMUM_WORLD_BYTES >> 20) + " MiB could be opened again";
+				return false;
+			}
 			// The parent directory, because "Save As" into a folder that does
 			// not exist yet is a thing somebody does once per project and a
 			// failure there reads as the editor refusing to save.
@@ -1812,6 +1898,9 @@ namespace engine::game {
 	// What each component is for, shown on hover in Studio. Hidden rows are
 	// bookkeeping the Components panel leaves out unless asked.
 	constexpr ecs::ComponentDoc GAME_COMPONENT_DOCS[] = {
+		{"game.MotionLibraries",
+		 "Each `MotionDatabase` decoded for searching, once per edit; never saved or sent.",
+		 true},
 		{"bake.PipelineSet",
 		 "Per-world singleton holding the asset bake pipelines a world document carries, written and read as "
 		 "one text block.",
@@ -1820,6 +1909,17 @@ namespace engine::game {
 		 "What a partitioned world document still owes: the references into and out of the cells that are "
 		 "not "
 		 "loaded. Gone once every baked cell is back.",
+		 true},
+		{"game.ShardPiles",
+		 "What touches what in the current tick of a shard, to find the piles over its borders. Never "
+		 "saved.",
+		 true},
+		{"game.WaterSpray",
+		 "Which falls and waves throw spray on this machine, and the emitters it throws them with. Never "
+		 "saved.",
+		 true},
+		{"game.WaterSprayEmitter",
+		 "Marks an emitter that the spray of a body of water made for itself on this machine.",
 		 true},
 	};
 
@@ -1843,6 +1943,10 @@ namespace engine::game {
 		// other document-wide registrations rather than behind a client setup
 		// path that happens to draw ribbons.
 		effects::RegisterEffectClasses();
+		vegetation::RegisterVegetationClasses();
+
+		// `InputActionMap`, which a project keeps under `ReplicatedStorage`.
+		inputactions::RegisterInputActionClasses();
 
 		script::ScriptClass();
 
@@ -1875,6 +1979,9 @@ namespace engine::game {
 		graph::RegisterPipelineComponents();
 		script::RegisterProceduralComponents();
 		RegisterCellPartition();
+		RegisterMotionLibraries();
+		RegisterShardPiles();
+		RegisterWaterSpray();
 	}
 
 	std::vector<InstanceDocumentExternalReference>
@@ -2090,7 +2197,18 @@ namespace engine::game {
 			}
 		}
 
-		std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language, limits);
+		// The top level of a client's script may already ask for an action, and
+		// its heartbeat reads what the tick's sample left.
+		if (limits.Role.Client) {
+			inputactions::InstallInputActions(store, scheduler);
+			script::InstallDeviceActions(scheduler);
+		}
+
+		std::shared_ptr<script::Runtime> runtime;
+		{
+			ENGINE_PROFILE_CAT("open script runtime", core::ProfileCategory::Script);
+			runtime = script::MakeRuntime(store, language, limits);
+		}
 
 		// **Before the scripts run, and that ordering is the whole point.** A
 		// script's top level has already executed by the time this function
@@ -2126,7 +2244,10 @@ namespace engine::game {
 		}
 		// The character step binds `StarterPlayer.CharacterController` in this
 		// world's Luau runtime; a replica uses the binding only to predict.
-		script::InstallCharacterController(store, scheduler, runtime);
+		{
+			ENGINE_PROFILE_CAT("bind character controller", core::ProfileCategory::Script);
+			script::InstallCharacterController(store, scheduler, runtime);
+		}
 		if (!runtime->LastError().empty()) {
 			error = runtime->LastError();
 		}
@@ -2217,7 +2338,12 @@ namespace engine::game {
 		return ecs::SystemOrder{
 			{},
 			{},
-			{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+			{"resolve-materials",
+			 "sync-rendered",
+			 "aim-surface-cameras",
+			 "wormhole.camera",
+			 "collect-instances",
+			 "collect-replicated"},
 			{"replica-camera"}
 		};
 	}
@@ -2506,7 +2632,7 @@ namespace engine::game {
 					CellBakeReport report;
 					partitioned = true;
 					baked = BakeCells(store, settings.Name.Text(), nullptr, report, error) &&
-							WriteBakedCells(options.BakedCells, settings.Name.Text(), report, error);
+							WriteBakedCells(options.BakedCells, report, error);
 				});
 				if (!baked) return false;
 			}
@@ -3383,21 +3509,6 @@ namespace engine::game {
 		return true;
 	}
 
-	bool ReadInstanceForestDocument(
-		Store &store,
-		std::string_view document,
-		Entity parent,
-		std::string &error,
-		std::vector<Entity> &roots,
-		std::vector<InstanceDocumentIdentity> *identities
-	) {
-		roots.clear();
-		if (identities != nullptr) identities->clear();
-		PreparedInstanceForest forest;
-		return PrepareInstanceForest(document, forest, error) &&
-			   RestoreInstanceForest(store, forest, {&parent, 1}, false, error, roots, identities);
-	}
-
 	bool WriteForestReference(
 		Store &store,
 		Entity instance,
@@ -3459,6 +3570,7 @@ namespace engine::game {
 
 		bool written = false;
 		const world::WorldStatus status = universe.Enter(world, [&](Store &store) {
+			ENGINE_PROFILE_CAT("write world document", core::ProfileCategory::ECS);
 			written = WriteWorldBodyWithIdentities(
 				writer, store, error, identities != nullptr ? &writtenIdentities : nullptr, partitioned
 			);
@@ -3492,16 +3604,19 @@ namespace engine::game {
 		// Keep the parser bounded, but do not let the writer produce a normal world
 		// that its paired reader refuses at the generic 64 MiB document limit.
 		XmlDocument parsed;
-		if (!Parse(
-				std::string(document),
-				WORLD_ROOT,
-				parsed,
-				error,
-				PARTITIONED_FORMAT_VERSION,
-				MAXIMUM_WORLD_BYTES,
-				MAXIMUM_WORLD_ELEMENTS
-			)) {
-			return world::WorldId{};
+		{
+			ENGINE_PROFILE_CAT("parse world document", core::ProfileCategory::ECS);
+			if (!Parse(
+					std::string(document),
+					WORLD_ROOT,
+					parsed,
+					error,
+					PARTITIONED_FORMAT_VERSION,
+					MAXIMUM_WORLD_BYTES,
+					MAXIMUM_WORLD_ELEMENTS
+				)) {
+				return world::WorldId{};
+			}
 		}
 
 		const XmlElement &root = *parsed.Root();
@@ -3524,6 +3639,7 @@ namespace engine::game {
 		std::string worldError;
 		std::vector<InstanceDocumentIdentity> restoredIdentities;
 		universe.Enter(id, [&](Store &store) {
+			ENGINE_PROFILE_CAT("build world from document", core::ProfileCategory::ECS);
 			if (restore == nullptr) {
 				ReadWorldBodyWithIdentities(
 					parsed, root, store, worldError, identities != nullptr ? &restoredIdentities : nullptr

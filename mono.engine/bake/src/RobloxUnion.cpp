@@ -21,7 +21,7 @@ namespace engine::bake {
 		constexpr size_t HASH = 32;			   // versions 2 and 4
 		constexpr uint32_t VERTEX_STRIDE = 84; // versions 2 and 4
 
-		bool Fail(std::string &failure, std::string_view why) {
+		bool FailUnion(std::string &failure, std::string_view why) {
 			failure = "union mesh: " + std::string(why);
 			return false;
 		}
@@ -30,9 +30,10 @@ namespace engine::bake {
 			cursor.Skip(HASH);
 			const uint32_t vertices = cursor.Word();
 			const uint32_t stride = cursor.Word();
-			if (cursor.Broken) return Fail(failure, "truncated header");
-			if (stride != VERTEX_STRIDE) return Fail(failure, "vertex stride is not 84");
-			if (!cursor.Has(vertices, VERTEX_STRIDE)) return Fail(failure, "vertex count exceeds the data");
+			if (cursor.Broken) return FailUnion(failure, "truncated header");
+			if (stride != VERTEX_STRIDE) return FailUnion(failure, "vertex stride is not 84");
+			if (!cursor.Has(vertices, VERTEX_STRIDE))
+				return FailUnion(failure, "vertex count exceeds the data");
 			mesh.Positions.reserve(vertices);
 			mesh.Normals.reserve(vertices);
 			mesh.UVs.reserve(vertices);
@@ -48,14 +49,14 @@ namespace engine::bake {
 			}
 			const uint32_t indices = cursor.Word();
 			if (cursor.Broken || !cursor.Has(indices, 4))
-				return Fail(failure, "index count exceeds the data");
+				return FailUnion(failure, "index count exceeds the data");
 			mesh.Indices.reserve(indices);
 			for (uint32_t i = 0; i < indices; ++i)
 				mesh.Indices.push_back(cursor.Word());
 			if (version == 4) {
 				const uint32_t extra = cursor.Word();
 				if (cursor.Broken || !cursor.Has(extra, 4))
-					return Fail(failure, "trailing list exceeds the data");
+					return FailUnion(failure, "trailing list exceeds the data");
 				cursor.Skip(static_cast<size_t>(extra) * 4);
 			}
 			return true;
@@ -64,27 +65,27 @@ namespace engine::bake {
 		bool ReadVersion5(detail::Cursor &cursor, RobloxMesh &mesh, std::string &failure) {
 			// Each per-vertex array must hold exactly one entry per position.
 			const uint16_t vertices = cursor.Half();
-			if (!cursor.Has(vertices, 12)) return Fail(failure, "position count exceeds the data");
+			if (!cursor.Has(vertices, 12)) return FailUnion(failure, "position count exceeds the data");
 			mesh.Positions.reserve(vertices);
 			for (uint16_t i = 0; i < vertices; ++i)
 				mesh.Positions.push_back(cursor.Vector());
 
 			const auto expect = [&](uint16_t count, std::string_view what) {
 				if (cursor.Broken || count != vertices)
-					return Fail(failure, std::string(what) + " count differs from the position count");
+					return FailUnion(failure, std::string(what) + " count differs from the position count");
 				return true;
 			};
 			const uint16_t normals = cursor.Half();
 			const uint32_t normalBytes = cursor.Word();
 			if (!expect(normals, "normal") || normalBytes != uint32_t{normals} * 6 || !cursor.Has(normals, 6))
-				return Fail(failure, "normals do not fit");
+				return FailUnion(failure, "normals do not fit");
 			mesh.Normals.reserve(vertices);
 			for (uint16_t i = 0; i < vertices; ++i)
 				mesh.Normals.push_back(cursor.Quantised());
 
 			const uint16_t colours = cursor.Half();
 			if (!expect(colours, "colour") || !cursor.Has(colours, 4))
-				return Fail(failure, "colours do not fit");
+				return FailUnion(failure, "colours do not fit");
 			for (uint16_t i = 0; i < vertices; ++i) {
 				const uint8_t r = cursor.Byte(), g = cursor.Byte(), b = cursor.Byte(), a = cursor.Byte();
 				detail::Colour(mesh, r, g, b, a);
@@ -95,7 +96,7 @@ namespace engine::bake {
 			cursor.Skip(faceIds);
 
 			const uint16_t uvs = cursor.Half();
-			if (!expect(uvs, "UV") || !cursor.Has(uvs, 8)) return Fail(failure, "UVs do not fit");
+			if (!expect(uvs, "UV") || !cursor.Has(uvs, 8)) return FailUnion(failure, "UVs do not fit");
 			mesh.UVs.reserve(vertices);
 			for (uint16_t i = 0; i < vertices; ++i) {
 				const float u = cursor.Real();
@@ -105,14 +106,14 @@ namespace engine::bake {
 			const uint16_t tangents = cursor.Half();
 			const uint32_t tangentBytes = cursor.Word();
 			if (!expect(tangents, "tangent") || tangentBytes != uint32_t{tangents} * 6)
-				return Fail(failure, "tangents do not fit");
+				return FailUnion(failure, "tangents do not fit");
 			cursor.Skip(tangentBytes);
 
 			// Every index takes at least one byte, which bounds the count.
 			const uint32_t indexCount = cursor.Word();
 			const uint32_t indexBytes = cursor.Word();
 			if (cursor.Broken || indexBytes > cursor.Remaining() || indexCount > indexBytes)
-				return Fail(failure, "index data exceeds the mesh");
+				return FailUnion(failure, "index data exceeds the mesh");
 			std::vector<uint32_t> all;
 			all.reserve(indexCount);
 			{
@@ -136,7 +137,7 @@ namespace engine::bake {
 					all.push_back(running & 0x7FFFFFu);
 				}
 				if (deltas.Broken || used != indexBytes)
-					return Fail(failure, "index deltas do not fill their data");
+					return FailUnion(failure, "index deltas do not fill their data");
 			}
 			cursor.Skip(indexBytes);
 
@@ -144,23 +145,23 @@ namespace engine::bake {
 			// is the full mesh.
 			const uint8_t markers = cursor.Byte();
 			if (markers < 2 || !cursor.Has(markers, 4))
-				return Fail(failure, "missing level-of-detail markers");
+				return FailUnion(failure, "missing level-of-detail markers");
 			std::vector<uint32_t> bounds(markers);
 			for (auto &bound : bounds)
 				bound = cursor.Word();
 			if (bounds[0] > bounds[1] || bounds[1] > all.size())
-				return Fail(failure, "level-of-detail markers out of range");
+				return FailUnion(failure, "level-of-detail markers out of range");
 			mesh.Indices.assign(all.begin() + bounds[0], all.begin() + bounds[1]);
 			return true;
 		}
 	}
 
 	bool ReadRobloxUnionMesh(std::span<const std::byte> meshData, RobloxMesh &out, std::string &failure) {
-		if (meshData.size() < HEADER) return Fail(failure, "shorter than its header");
+		if (meshData.size() < HEADER) return FailUnion(failure, "shorter than its header");
 		std::array<uint8_t, HEADER> header{};
 		for (size_t i = 0; i < HEADER; ++i)
 			header[i] = static_cast<uint8_t>(meshData[i]) ^ OBFUSCATION[i % OBFUSCATION.size()];
-		if (std::memcmp(header.data(), "CSGMDL", 6) != 0) return Fail(failure, "not a CSGMDL mesh");
+		if (std::memcmp(header.data(), "CSGMDL", 6) != 0) return FailUnion(failure, "not a CSGMDL mesh");
 		const uint32_t version =
 			header[6] | (header[7] << 8) | (header[8] << 16) | (static_cast<uint32_t>(header[9]) << 24);
 
@@ -181,13 +182,14 @@ namespace engine::bake {
 		else if (version == 5)
 			read = ReadVersion5(cursor, mesh, failure);
 		else
-			return Fail(failure, "unsupported CSGMDL version " + std::to_string(version));
+			return FailUnion(failure, "unsupported CSGMDL version " + std::to_string(version));
 		if (!read) return false;
-		if (cursor.Broken) return Fail(failure, "truncated");
-		if (!cursor.AtEnd()) return Fail(failure, "unread bytes after the mesh");
-		if (mesh.Indices.size() % 3 != 0) return Fail(failure, "index count is not whole triangles");
+		if (cursor.Broken) return FailUnion(failure, "truncated");
+		if (!cursor.AtEnd()) return FailUnion(failure, "unread bytes after the mesh");
+		if (mesh.Indices.size() % 3 != 0) return FailUnion(failure, "index count is not whole triangles");
 		for (const uint32_t index : mesh.Indices)
-			if (index >= mesh.Positions.size()) return Fail(failure, "an index names a vertex past the last");
+			if (index >= mesh.Positions.size())
+				return FailUnion(failure, "an index names a vertex past the last");
 		out = std::move(mesh);
 		return true;
 	}

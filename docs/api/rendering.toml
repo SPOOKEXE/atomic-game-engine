@@ -1,0 +1,313 @@
+title = "Rendering, cameras and light"
+order = 8
+summary = "Cameras, lights, post effects, ray tracing and the frames that draw a world."
+
+[classes.Lighting]
+summary = "The service that says how a world is lit and drawn."
+details = """
+Sun, ambient light, shadows and ray tracing are properties of this service. Sky, fog and post effect instances go under it.
+
+- Most effect classes follow one rule: the first one under `Lighting` in tree order wins.
+- A client can change the sun and ambient light for its own player.
+- Set the `Raytrace*` properties on the server. A player's own graphics menu names a frame with `RenderingProfile` from a `LocalScript`.
+"""
+example = '''
+--!strict
+local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 19
+Lighting.Brightness = 0.5
+
+local bloom = Instance.new("BloomEffect")
+bloom.Intensity = 0.6
+bloom.Threshold = 1
+bloom.Parent = Lighting
+
+local haze = Instance.new("FogEffect")
+haze.Color = Color3.fromRGB(120, 110, 130)
+haze.HazeDistance = 800
+haze.Parent = Lighting
+'''
+guides = ["skills/atomic-rendering/SKILL.md", "docs/engine/RENDERING_PRESETS.md", "docs/engine/SUN_SHADOWS.md"]
+
+[classes.Camera]
+summary = "The point of view that a world is drawn from."
+details = """
+`workspace.CurrentCamera` is the live camera of this client. Set `CameraType` to `Enum.CameraType.Scriptable` to move it from a script.
+
+`Projection` selects perspective, orthographic or oblique drawing. A camera is local to the machine that has it.
+"""
+example = '''
+--!strict
+local camera = workspace.CurrentCamera :: Camera
+camera.CameraType = Enum.CameraType.Scriptable
+camera:CutTo(CFrame.lookAt(Vector3.new(0, 20, 30), Vector3.zero))
+
+local middle = camera.ViewportSize / 2
+local ray = camera:ViewportPointToRay(middle.X, middle.Y)
+local hit = workspace:Raycast(ray.Origin, ray.Direction * 500)
+if hit then
+	print(hit.Instance.Name)
+end
+'''
+guides = ["skills/atomic-rendering/SKILL.md", "docs/engine/VIEW_MODES.md"]
+[classes.Camera.members]
+CutTo = "Places the camera at `frame` at once, with no motion drawn between the two places. Returns `false` and changes nothing when the frame is not finite or its rotation is not a unit rotation."
+ViewportPointToRay = "Returns the ray through one pixel, with a direction of length 1. The pixel is in the same units as the mouse location. The ray starts `depth` metres out, 0 when you leave it out."
+
+[classes.WorldCamera]
+summary = "The camera class that a world makes for itself."
+details = "A script cannot create it. Use it as a `Camera`."
+
+[classes.SurfaceCamera]
+summary = "A camera that turns the face of a flat part into a mirror."
+details = """
+Parent it to the pane. The engine fits the view to the face that `Face` names. The picture is one frame old and runs no `RenderPass`.
+
+Recursion depth is a setting of the frame, not of this instance.
+"""
+guides = ["skills/atomic-rendering/references/cameras.md"]
+
+[classes.RenderCamera]
+summary = "A camera that draws the world into a texture for a screen or a sign."
+details = """
+Put its `ContentId` on `ImageLabel.Image`, `Decal.Texture` or `Material.EmissiveMap`. It must be under `workspace` to draw.
+
+- A world draws at most 16 of them and four pictures a frame. Each picture is a full render of the world.
+- `ScreenGui`, highlights and adornments are not in the picture.
+"""
+example = '''
+--!strict
+local camera = Instance.new("RenderCamera")
+camera.CFrame = CFrame.lookAt(Vector3.new(8, 8, 0), Vector3.new(0, 2, -10))
+camera.ImageWidth = 256
+camera.ImageHeight = 256
+camera.AutoRender = false
+camera.Parent = workspace
+
+local screen = Instance.new("Part")
+screen.Anchored = true
+screen.Size = Vector3.new(6, 6, 0.2)
+screen.Parent = workspace
+
+local decal = Instance.new("Decal")
+decal.Texture = camera.ContentId
+decal.Parent = screen
+
+camera:Render()
+'''
+guides = ["docs/engine/RENDER_CAMERAS.md"]
+[classes.RenderCamera.members]
+Render = "Asks for one picture, drawn before the next frame. Use it when `AutoRender` is off. A call on the server reaches every client."
+
+[classes.LensShader]
+summary = "Source code for your own lens program."
+details = "`Source` is a whole fragment shader. Name the instance, then set `ShaderLens.Shader` to that name."
+guides = ["skills/atomic-rendering/references/effects.md"]
+
+[classes.RenderPass]
+summary = "An extra shader pass over the picture."
+details = """
+Parent it to `Lighting` for the whole world, or to a `RenderCamera` for its picture only. `Shader` names a `ShaderScript` that defines `vec4 Pass(PassInput i)`.
+
+A view runs at most 8 passes. A shader that defines `Compute` is a compute pass and is never composite.
+"""
+guides = ["skills/atomic-rendering/references/pipelines.md"]
+
+[classes.RenderPipelineService]
+summary = "The service that reads and edits the node graphs that draw a frame."
+details = """
+Only Studio plugins can get it. A game script cannot.
+
+Each edit is one undo step and affects every world that selects the profile. An edit raises with the reason when it is refused.
+"""
+guides = ["skills/atomic-rendering/references/pipelines.md", "docs/engine/RENDERING_PRESETS.md"]
+[classes.RenderPipelineService.members]
+AddEffect = "Puts a composite of `subgraph` into a layer and wires it to the picture there. `point` is `start`, `end`, `before` or `after`, and `end` when you leave it out. The last two need `node`, a node name from `GetNodes`."
+AddLayer = "Adds an empty layer in front of the layer `before`, or last without it."
+AddNode = "Adds a node of a registered kind, or a composite when `kind` names a subgraph. The node goes to `(x, y)` on the canvas with no port wired."
+ConnectPorts = "Wires an output into an input of the same resource kind and returns the name of the shared resource. An unwired output gets a resource named `<node>.<port>`. The writing node moves in front of the reading node when it ran after it."
+DisconnectPort = "Leaves the row of one port empty."
+GetInstances = "Returns every composite, in every profile, that names the subgraph."
+GetLayers = "Returns the layers of a frame in the order they draw. Returns an empty list for a frame with no layers and nil for an unknown profile."
+GetNodeKinds = "Returns what `AddNode` accepts: every registered node kind sorted by `Kind`, then every subgraph with the category `Subsystem`."
+GetNodePositions = "Returns the canvas position of each node that was moved. A node never moved is absent. Returns nil for an unknown profile."
+GetNodes = "Returns every node in run order, with composites expanded. While a composite waits for an input, it returns the profile's own nodes instead. Returns nil for an unknown profile."
+GetProfiles = "Returns every profile that a world can select. Subgraphs are not in the list."
+MoveEffect = "Moves an effect to another layer or point. The arguments mean the same as in `AddEffect`."
+MoveLayer = "Moves a layer and all that is in it in front of `before`, or last without it. Raises when the frame cannot run in that order."
+MoveNode = "Sets the canvas position of a node."
+PublishSubgraph = "Adds a copy of a subgraph that never changes, named `name@version`, and returns that name. Raises when that version already exists with other content."
+RemoveLayer = "Removes a layer that holds nothing."
+SetLayerHidden = "Hides or shows a layer. The picture that a hidden layer draws on goes to the next layer unchanged."
+SetNodeEnabled = "Turns a node on or off."
+SetNodeParameter = "Sets a parameter of a node, or restores the default with nil. Use the name from `GetNodes` for a node inside a composite. `precision` sets the width of every output that can take it, and `precision.<port>` of one output."
+WhatIsLost = "Returns what is lost when a `from` output feeds a `to` input, such as `RGBA16F` into `RGBA8`. Returns nil when nothing is lost."
+
+[classes.RaytraceOptions]
+summary = "A deprecated instance that holds ray tracing settings for old saves and scripts."
+details = "Use the `Lighting.Raytrace*` properties. While one exists under `Lighting`, those properties read and write it."
+
+[classes.Light]
+summary = "The base class of the lamps."
+details = """
+A lamp takes its place from its parent part or attachment. `Range` is a hard cutoff in metres. One view carries 16 local lights.
+"""
+
+[classes.PointLight]
+summary = "A lamp that shines in every direction."
+example = '''
+--!strict
+local post = Instance.new("Part")
+post.Anchored = true
+post.Position = Vector3.new(0, 4, -12)
+post.Parent = workspace
+
+local lamp = Instance.new("PointLight")
+lamp.Color = Color3.fromRGB(255, 200, 140)
+lamp.Range = 12
+lamp.Brightness = 3
+lamp.Shadows = true
+lamp.Parent = post
+'''
+
+[classes.SpotLight]
+summary = "A lamp that shines a cone out of one face of its parent."
+
+[classes.SurfaceLight]
+summary = "A lamp that shines from one face of its parent."
+
+[classes.LightEmitter]
+summary = "A glow around a part or attachment, drawn after every lens."
+details = "Its parent gives its place and shape. It is a drawn glow. Add a `Light` when it must light other things."
+
+[classes.BloomEffect]
+summary = "A post effect that makes bright pixels glow."
+
+[classes.DepthOfFieldEffect]
+summary = "A post effect that blurs what is nearer or farther than the focus range."
+
+[classes.GodRaysEffect]
+summary = "A post effect that draws shafts of light from the sun."
+
+[classes.GravitationalLens]
+summary = "A lens that bends the scene around a dark core, as a black hole does."
+details = "It is a `ShaderLens` preset on the built-in `gravitational-lens` program. A lens adds no light. Add a `LightEmitter` for a glow."
+guides = ["skills/atomic-rendering/references/effects.md"]
+
+[enums.AmbientOcclusionQuality]
+summary = "The resolution of ambient occlusion."
+[enums.AmbientOcclusionQuality.items]
+Full = "Traces every pixel."
+Half = "Traces a quarter of the pixels and upsamples by depth."
+
+[enums.CameraProjection]
+summary = "How a camera maps the world to the picture."
+[enums.CameraProjection.items]
+Perspective = "Has a vanishing point. `FieldOfView` sets the angle."
+Orthographic = "Parallel rays. `OrthographicSize` sets the picture height in metres."
+Oblique = "Parallel rays with depth drawn at an angle, for a pseudo 3D look."
+
+[enums.CameraType]
+summary = "How the pose of a camera is driven."
+[enums.CameraType.items]
+Fixed = "Left to the game's scripts."
+Attach = "Left to the game's scripts."
+Watch = "Left to the game's scripts."
+Track = "Left to the game's scripts."
+Follow = "The default camera script orbits the subject."
+Custom = "The default camera script orbits the subject. This is the default."
+Scriptable = "Only scripts set the pose."
+
+[enums.LightEmitterShapeStyle]
+summary = "Where the glow of a `LightEmitter` is brightest."
+[enums.LightEmitterShapeStyle.items]
+Volume = "Brightest at the centre."
+Surface = "Brightest on the sphere inside the box of the parent."
+
+[enums.NormalId]
+summary = "One of the six faces of a box."
+
+[enums.PassStage]
+summary = "Where in the frame a `RenderPass` runs."
+[enums.PassStage.items]
+Lighting = "After deferred lighting. The pass is skipped when nothing is drawn."
+Transparent = "Before the tone map."
+
+[enums.RaytraceMode]
+summary = "How rays make the picture."
+[enums.RaytraceMode.items]
+Hybrid = "Raster drawing with rays for some effects."
+PathTraced = "Full light paths."
+
+[enums.RaytraceProfile]
+summary = "A preset that fills every ray tracing setting of `Lighting`."
+[enums.RaytraceProfile.items]
+Off = "No ray tracing."
+Custom = "The settings match no preset."
+
+[enums.RenderingProfile]
+summary = "The frame a world is drawn with. A game's own frames join the set when the game loads."
+[enums.RenderingProfile.items]
+WorldSetting = "No choice: the world's own setting draws it."
+Default2D = "Lit surfaces, a sky, blended surfaces and bloom, for a flat game."
+DefaultOrthographic = "`DefaultPBR` without cloud volumes, depth of field and god rays."
+DefaultPBR = "A world in 3D at full size, with shadow maps."
+DefaultPseudo3D = "`DefaultOrthographic` with the camera held on whole pixels."
+PathTraced = "Paths for all of the light, drawn small and built back up."
+RasterUpscaled = "`DefaultPBR` drawn small and built back up."
+RayTracedPerformance = "Traced shadows, bounced light and reflections at the lowest cost."
+RayTracedQuality = "Traced light with more rays and bounces."
+
+[enums.RaytraceResolution]
+summary = "The size at which one ray traced effect is computed."
+[enums.RaytraceResolution.items]
+Off = "The effect is not traced."
+
+[enums.RaytraceUpscaler]
+summary = "The upscaler for a traced picture."
+[enums.RaytraceUpscaler.items]
+None = "No upscaling, so edges are not smoothed."
+Temporal = "Temporal upscaling. At scale 1 it smooths edges."
+
+[enums.ScreenSpaceReflectionsQuality]
+summary = "The resolution of screen space reflections."
+[enums.ScreenSpaceReflectionsQuality.items]
+Off = "No screen space reflections."
+
+[classes.LightProbeVolume]
+summary = "A box in which baked light reaches everything, moving things too."
+details = """
+In the box stand probes at even distances, and each knows the light that comes to its place. Studio bakes them: insert the box, set `Size` and `Spacing`, and press `Bake light` in its properties. Bake again after a change of the room.
+"""
+guides = ["docs/engine/BOUNCED_LIGHT.md", "skills/atomic-rendering/SKILL.md"]
+
+[classes.ReflectionProbe]
+summary = "A baked picture of a room, for the shiny things in it."
+details = """
+Metal, gloss and wet floors in the box show that picture where the screen does not show what they reflect. Studio bakes it: insert one a room, set `Size` from wall to wall, and press `Bake reflections` in its properties. Bake again after a change of the room. The sky is not in the picture, so a window shows the sky of the moment.
+"""
+guides = ["docs/engine/BOUNCED_LIGHT.md", "skills/atomic-rendering/SKILL.md"]
+
+[enums.BouncedLightQuality]
+summary = "How `Lighting.BouncedLight` traces the light that surfaces throw on each other."
+[enums.BouncedLightQuality.items]
+Off = "No bounced light."
+Half = "Traced at half the size of the picture."
+Full = "Traced at the full size of the picture."
+
+[enums.Upscaler]
+summary = "What builds a smaller picture up to the size of the screen."
+[enums.Upscaler.items]
+Default = "Leaves the choice to what comes next: a player to the game, a game to its frame."
+None = "Every pixel of the target is drawn."
+Neural = "The engine's own network, on any card. It draws half the size."
+DLSS = "The network of NVIDIA, on their cards."
+
+[types]
+RenderPipelineBinding = "One port of a pipeline node and the resource wired to it."
+RenderPipelineInstance = "One composite that names a subgraph, with its profile and path."
+RenderPipelineLayer = "One layer of a frame, with its nodes and effects."
+RenderPipelineNode = "One node of a rendering profile."
+RenderPipelineNodeKind = "A kind of node that `AddNode` accepts, with its ports."
+RenderPipelineParameter = "A setting of a node kind, with its default."
+RenderPipelinePort = "One input or output of a node kind."

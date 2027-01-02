@@ -21,6 +21,7 @@
 #include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/quic/Tls.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Protocol.hpp>
@@ -189,6 +190,7 @@ TEST_CASE("bulk prerequisites share a reliable route apart from controls", "[rep
 	CHECK(QuicRouteFor(MessageKind::Schemas).Channel == QuicRouteFor(MessageKind::SnapshotChunk).Channel);
 	CHECK(QuicRouteFor(MessageKind::Structure).Reliable);
 	CHECK(QuicRouteFor(MessageKind::Input).Reliable);
+	CHECK_FALSE(QuicRouteFor(MessageKind::InputsAgain).Reliable);
 
 	// And the one whose loss is covered by the next one arriving does not go on
 	// a stream at all.
@@ -232,6 +234,31 @@ TEST_CASE("a client refuses a server it did not pin", "[replication][quic]") {
 		stranger.Advance(pair.Now);
 	}
 	CHECK_FALSE(stranger.Admitted());
+}
+
+// A person with last month's client is told so in one round trip, and by which numbers.
+TEST_CASE("a client of another version is told which one the server runs", "[replication][quic]") {
+	Pair pair;
+	for (const std::string &speaks : {std::string("atomic/1.0"), std::string("something else")}) {
+		ConnectorSettings connecting;
+		connecting.Quic.Connection.Tls.Protocol = speaks;
+		Connector stranger(*pair.ClientWire, pair.ServerWire->Local(), pair.Now, connecting);
+		int ticks = 0;
+		for (; ticks < 60 && !stranger.Rejected(); ++ticks) {
+			pair.Now += 1.0 / 60.0;
+			stranger.Poll(pair.Replica, pair.Now);
+			pair.Server->Poll(pair.Now);
+			pair.Server->Advance(pair.Now);
+			stranger.Advance(pair.Now);
+		}
+		CHECK_FALSE(stranger.Admitted());
+		// No wait for the other wire, which only drops what is of another version.
+		CHECK(ticks < 10);
+		const std::string version = std::to_string(engine::replication::PROTOCOL_VERSION);
+		CHECK(stranger.Advice().find("server has network version " + version) != std::string::npos);
+	}
+	// Any other failure gives no such advice.
+	CHECK(pair.Client->Advice().empty());
 }
 
 // --- the world --------------------------------------------------------------
@@ -295,6 +322,52 @@ TEST_CASE("an input reaches the server over QUIC", "[replication][quic]") {
 	REQUIRE(inputs[0].Inputs.size() == 1);
 	CHECK(inputs[0].Inputs[0].Tick == 7);
 	CHECK(Text(inputs[0].Inputs[0].Bytes) == "jump");
+}
+
+TEST_CASE("an input leaves in its own tick, and no answer goes ahead of it", "[replication][quic]") {
+	RegisterTypes();
+	double now = 0.0;
+	uint64_t tick = 0;
+	auto ends = MakeLoopbackTransport(2);
+	Listener server(*ends[0], ListenerSettings{});
+	server.Authority().Replicate(Name("endtoend_test.Spot"));
+	Connector client(*ends[1], ends[0]->Local(), now);
+	Store world{"server"};
+	Store copy{"client"};
+	const Entity spot = world.Create();
+	size_t used = 0;
+	const auto step = [&](bool submit) {
+		tick++;
+		now = static_cast<double>(tick) / 60.0;
+		server.Poll(now);
+		for (const auto &submission : server.Inputs())
+			used += submission.Inputs.size();
+		server.ClearInputs();
+		// News every tick, so every tick has an answer.
+		world.Set(spot, Spot{static_cast<float>(tick), 0.0f});
+		server.Publish(world, tick, now);
+		server.Advance(now);
+		world.ClearChanges();
+		const uint64_t before = client.LinkStats().PacketsSent;
+		client.Poll(copy, now);
+		if (submit) {
+			// While BBR keeps the window small, an answer sent here takes the room
+			// that the input needs.
+			CHECK(client.LinkStats().PacketsSent == before);
+			REQUIRE(client.Submit(tick, std::array{std::byte{1}, std::byte{2}}, now));
+		}
+		client.Advance(now);
+		if (submit) CHECK(client.LinkStats().PacketsSent > before);
+	};
+	for (int wait = 0; wait < 600 && !client.Joined(); wait++)
+		step(false);
+	REQUIRE(client.Joined());
+	REQUIRE(client.Wire() == WireKind::Quic);
+	for (int count = 1; count <= 120; count++) {
+		step(true);
+		// All but the one that has just left.
+		CHECK(used == static_cast<size_t>(count) - 1);
+	}
 }
 
 TEST_CASE("a user message crosses over QUIC", "[replication][quic]") {
@@ -383,8 +456,8 @@ TEST_CASE("what a client says is read after the proof of who it is", "[replicati
 	for (uint64_t seed = 1; seed <= 12; ++seed) {
 		CAPTURE(seed);
 		LossSettings bad;
-		bad.LossChance = 0.2f;
-		bad.ReorderChance = 0.2f;
+		bad.Inbound.LossChance = 0.2f;
+		bad.Inbound.ReorderChance = 0.2f;
 		bad.Seed = seed;
 		Pair pair(bad);
 		ConnectorSettings connecting;
@@ -410,7 +483,7 @@ TEST_CASE("a join uses the room its link has", "[replication][quic]") {
 	const bool lossy = GENERATE(false, true);
 	CAPTURE(lossy);
 	LossSettings loss;
-	loss.LossChance = lossy ? 0.05f : 0.0f;
+	loss.Inbound.LossChance = lossy ? 0.05f : 0.0f;
 	loss.Seed = 3;
 	// The server's ceiling on steady play is not the join's: at 8 KiB a tick
 	// this would take over 70.
@@ -433,7 +506,7 @@ TEST_CASE("a join uses the room its link has", "[replication][quic]") {
 
 TEST_CASE("a world replicates over QUIC across a lossy link", "[replication][quic]") {
 	LossSettings loss;
-	loss.LossChance = 0.15f;
+	loss.Inbound.LossChance = 0.15f;
 	loss.Seed = 11;
 
 	Pair pair(loss, loss);
@@ -617,4 +690,87 @@ TEST_CASE(
 	pair.World.SetComponent(entity, schema.Id, &changed);
 	pair.Settle(235, 16);
 	CHECK(*static_cast<const double *>(pair.Replica.GetComponent(entity, schema.Id)) == 19);
+}
+
+TEST_CASE("many clients are written to at once and each holds the world", "[replication][quic][parallel]") {
+	RegisterTypes();
+	// A few workers whatever the machine has, or every session is written inline.
+	struct Pool {
+		Pool() {
+			engine::parallel::Jobs::Start(3);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	} pool;
+	constexpr size_t CLIENTS = 7, ENTITIES = 300;
+	auto ends = MakeLoopbackTransport(CLIENTS + 1);
+	double now = 0.0;
+	ListenerSettings serving;
+	Listener server(*ends[0], serving);
+	server.Authority().Replicate(Name("endtoend_test.Spot"));
+	Store world("server");
+	world.Observe<Spot>();
+	std::vector<Entity> entities;
+	for (size_t index = 0; index < ENTITIES; index++) {
+		entities.push_back(world.Create());
+		world.Set(entities.back(), Spot{0.0f, static_cast<float>(index)});
+	}
+
+	struct Guest {
+		std::unique_ptr<Connector> Client;
+		std::unique_ptr<Store> Held;
+	};
+	std::vector<Guest> guests(CLIENTS);
+	for (size_t index = 0; index < CLIENTS; index++) {
+		guests[index].Client = std::make_unique<Connector>(*ends[index + 1], ends[0]->Local(), now);
+		guests[index].Held = std::make_unique<Store>("client");
+	}
+	uint64_t tick = 0;
+	const auto run = [&](int ticks, bool moving) {
+		for (int step = 0; step < ticks; step++) {
+			now += 1.0 / 60.0;
+			++tick;
+			if (moving)
+				for (size_t index = 0; index < ENTITIES; index++)
+					world.Set(entities[index], Spot{static_cast<float>(tick), static_cast<float>(index)});
+			server.Poll(now);
+			server.Publish(world, tick, now);
+			server.Advance(now);
+			world.ClearChanges();
+			for (Guest &guest : guests) {
+				if (guest.Client == nullptr) continue;
+				guest.Client->Poll(*guest.Held, now);
+				guest.Client->Advance(now);
+			}
+		}
+	};
+	const auto agree = [&] {
+		for (const Guest &guest : guests) {
+			if (guest.Client == nullptr) continue;
+			CHECK(guest.Client->Admitted());
+			size_t apart = 0;
+			for (const Entity entity : entities) {
+				const Spot *held = guest.Held->Get<Spot>(entity);
+				apart += held == nullptr || held->X != world.Get<Spot>(entity)->X;
+			}
+			CHECK(apart == 0);
+		}
+	};
+	run(200, true);
+	run(60, false);
+	CHECK(server.Count() == CLIENTS);
+	agree();
+
+	// One goes away. What comes from the rest still finds its session,
+	// before the server gives the lost one up and after.
+	guests[2] = {};
+	run(120, true);
+	run(60, false);
+	agree();
+	run(60 * 40, false);
+	CHECK(server.Count() == CLIENTS - 1);
+	run(30, true);
+	run(60, false);
+	agree();
 }

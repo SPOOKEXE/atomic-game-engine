@@ -1,3 +1,4 @@
+#include <engine/assets/Packaged.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
@@ -5,6 +6,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/game/PackagedContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/WeatherGround.hpp>
@@ -28,6 +30,9 @@
 #include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
@@ -88,6 +93,7 @@ namespace server {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
 		engine::scene::RegisterFallHeightSystem(scheduler);
+		engine::water::RegisterWaterSystem(scheduler);
 		// Not presenting: cloth is simulated for server queries and never
 		// written into replicated rows.
 		engine::deform::RegisterClothSystem(scheduler, false);
@@ -100,10 +106,12 @@ namespace server {
 		// reads ownership yet, because the day something does is the day this
 		// being absent is a bug rather than a gap.
 		engine::scene::RegisterOwnershipSystem(scheduler);
-		engine::scene::RegisterCellSimulationSystem(
-			scheduler, {.Viewed = false, .Spill = std::make_shared<engine::world::CellSpill>(spill)}
+		const auto files = std::make_shared<engine::world::CellSpill>(spill);
+		engine::scene::RegisterCellSimulationSystem(scheduler, {.Viewed = false, .Spill = files});
+		engine::scene::RegisterTerrainSystem(scheduler, files);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Colliders
 		);
-		engine::scene::RegisterTerrainSystem(scheduler);
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
@@ -123,6 +131,7 @@ namespace server {
 		// keyboard, and what moves a player's character here is its submitted
 		// move input.
 		engine::physics::RegisterCharacterSystems(scheduler);
+		engine::game::RegisterPackagedContentSystem(scheduler, engine::assets::PackagedRoot());
 		engine::scene::RegisterAnimationClockSystem(scheduler);
 		engine::scene::RegisterSoundClockSystem(scheduler);
 		// Root motion moves bodies here, so clients receive it as movement.
@@ -193,15 +202,10 @@ namespace server {
 		// **A world with no attachments pays an archetype match and nothing
 		// else**, which is what makes it safe to register unconditionally.
 		//
-		// **It does put bytes on the wire, and that is worth knowing.**
-		// `scene.Attachment` is replicated whole, so an attachment whose part
-		// moves is now a dirty row every tick where it was dirty never - 56
-		// bytes an attachment per tick that a client then recomputes anyway,
-		// against its own interpolated transforms. The row that is *authored*
-		// has to cross; the derived half arguably does not, and taking it off
-		// would mean a hand-written pair for this one component. Left as it is
-		// until a stress run says the traffic matters: `just stress` is where
-		// that number would come from.
+		// **It puts no bytes on the wire.** Only the authored half of an
+		// attachment crosses (`scene::AttachmentWire`), and a row is signed by
+		// what crosses, so one whose part moves is not sent again. A client works
+		// the world frame out against its own interpolated transforms.
 		scheduler.Add("resolve-attachments", Phase::PostSimulation, [](Store &store) {
 			(void)engine::scene::ResolveAttachments(store);
 		});
@@ -243,6 +247,7 @@ namespace server {
 		// Factory packages can open a script runtime after the server seals the
 		// component table. Its effect probes need these stable ids beforehand.
 		engine::effects::RegisterEffectComponents();
+		engine::vegetation::RegisterVegetationComponents();
 
 		// `PhysicsWorld` is a resource, and a resource is keyed by a component
 		// id like any other - so one never registered here is minted by the
@@ -251,6 +256,7 @@ namespace server {
 		// including the default scene, because the cost is a hash lookup and
 		// the failure is a crash in a program that did nothing wrong.
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 
 		// `Chatter` holds a `core::Name`, which is a process-local id - writing
 		// it as an object representation would restore as whatever name

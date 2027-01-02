@@ -9,6 +9,7 @@ struct SurfaceInput {
 	vec4 Tint;        // part colour and opacity
 	vec4 Attributes[4];
 	float Time;
+	float Shell;      // which layer of `#pragma shells`: 0 the skin to 1 the outermost
 };
 
 struct SurfaceOutput {
@@ -26,6 +27,10 @@ struct SurfaceOutput {
 	float User;
 	// Free values a Surface hands to its Light.
 	vec4 Custom[4];
+	// How far light bleeds past the edge of shade, and how much the grains flash, 0 to 1.
+	// The Material's numbers at first. A Light of the author's own leaves them out.
+	float Scattering;
+	float Sparkle;
 };
 
 struct LightSample {
@@ -33,12 +38,17 @@ struct LightSample {
 	vec3 Colour;      // after distance and cone, before Shadow
 	float Shadow;     // 0 fully shadowed to 1 lit
 	bool IsSun;
+	float Distance;   // metres to the light, 0 for the sun
+	float Radius;     // the lamp's own size in metres, 0 for the sun
 };
 
 layout(location = 11) in vec4 inAttribute0;
 layout(location = 12) in vec4 inAttribute1;
 layout(location = 13) in vec4 inAttribute2;
 layout(location = 14) in vec4 inAttribute3;
+#if defined(SURFACE_SHELLS) && !defined(SURFACE_BAKE)
+layout(location = 15) in float inShell;
+#endif
 
 // Tangent-space normal `mapped` (0 to 1) at `uv`, in world space.
 vec3 ApplyNormalMap(vec3 normal, vec2 uv, vec3 mapped) {

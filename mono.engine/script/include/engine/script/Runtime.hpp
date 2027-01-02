@@ -38,6 +38,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/streaming/StreamingEventCursor.hpp>
@@ -47,12 +48,15 @@
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/HttpRequestBridge.hpp>
+#include <engine/script/InputActionSignals.hpp>
 #include <engine/script/Language.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/script/WebSocketBridge.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
@@ -145,6 +149,8 @@ namespace engine::script {
 		Audio = 1u << 5,
 		StudioDebug = 1u << 6,
 		PluginHost = 1u << 7,
+		// Playing the game through the player's own input. See `AutomationService.hpp`.
+		Automation = 1u << 8,
 
 		// Ask `RuntimeLimits` to derive the profile. This bit is never present in
 		// the effective set exposed by a runtime.
@@ -187,6 +193,8 @@ namespace engine::script {
 			return "studio-debug";
 		case ScriptCapabilities::PluginHost:
 			return "plugin-host";
+		case ScriptCapabilities::Automation:
+			return "automation";
 		case ScriptCapabilities::None:
 			return "none";
 		case ScriptCapabilities::Automatic:
@@ -204,6 +212,11 @@ namespace engine::script {
 			ScriptCapabilities::World | ScriptCapabilities::Input | ScriptCapabilities::Audio;
 		if (role.Server || role.Client) {
 			granted |= ScriptCapabilities::Teleport;
+		}
+		// A game's own client scripts. A plugin works beside the editor's input, and a
+		// server has no player to be.
+		if (role.Client && origin == ScriptOrigin::Game) {
+			granted |= ScriptCapabilities::Automation;
 		}
 		if (role.Server) {
 			granted |= ScriptCapabilities::Messaging;
@@ -243,6 +256,7 @@ namespace engine::script {
 	};
 
 	struct NodeGraphHost;
+	class BreakpointHost;
 
 	// What bounds a script, and what a host may change about it.
 	//
@@ -265,6 +279,12 @@ namespace engine::script {
 		std::shared_ptr<const NodeGraphHost> NodeGraphs{};
 		// Host-bound typed GPU work. Empty on hosts without a renderer.
 		ComputeBridgeFactory Compute{};
+		// Opens sockets for `WebSocketService`, within what the host allows. Empty
+		// on a host that allows none and in every replay, and unused unless `Role`
+		// is a server alone.
+		WebSocketBridgeFactory WebSockets{};
+		// Makes `HttpService`'s requests, under the same rule.
+		HttpRequestBridgeFactory HttpRequests{};
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an
@@ -275,7 +295,9 @@ namespace engine::script {
 
 		// How many interpreter safepoints one call may pass before it is cut
 		// off. Loop back-edges and calls are safepoints, so this bounds
-		// `while true do end` without bounding ordinary work.
+		// `while true do end` without bounding ordinary work. A library call that
+		// works through a whole array or string, and a large allocation, count
+		// as the safepoints their work stands for.
 		//
 		// Zero disables the check, which is for a host that has some other way
 		// to bound a script and knows it.
@@ -288,11 +310,10 @@ namespace engine::script {
 
 		// How many queued jobs one call may drain before the drain is refused.
 		//
-		// **JavaScript's microtask queue is the one thing `StepBudget` cannot
-		// bound.** A reaction that queues another reaction never empties the
-		// queue, and QuickJS polls the interrupt handler on a divider - one
-		// call per ten thousand safepoints - so a storm of tiny jobs can run
-		// essentially forever without the step counter noticing. That is a tick
+		// **JavaScript's microtask queue is what `StepBudget` bounds badly.** A
+		// reaction that queues another reaction never empties the queue, and a
+		// tiny job is a safepoint or two however much the VM does around it, so
+		// a storm of them runs for minutes on one step budget. That is a tick
 		// that never ends, which is the boundary rule 5 rests on.
 		//
 		// Counted rather than timed, for `StepBudget`'s reason exactly: a
@@ -325,6 +346,12 @@ namespace engine::script {
 		// Leaves the `[server]`/`[client]` suffix off chunk names. A plugin's
 		// role never varies, so its tracebacks read as plain file paths.
 		bool BareChunkNames = false;
+
+		// Starts source sampling before the first script. Switching it on later
+		// with `SetScriptProfiling` misses every top level that already ran.
+		//
+		// @since v0.28
+		bool ProfileSources = false;
 
 		// Resolves an automatic profile or returns the explicitly granted set.
 		constexpr ScriptCapabilities EffectiveCapabilities() const {
@@ -493,6 +520,14 @@ namespace engine::script {
 
 		bool Collecting = false;
 		std::vector<ScriptProfileNode> Tree;
+		// The children of each node as a chain, so finding one compares against
+		// its siblings and not against the whole tree. Same length as `Tree`.
+		struct Links {
+			uint32_t FirstChild = UINT32_MAX;
+			uint32_t NextSibling = UINT32_MAX;
+		};
+		std::vector<Links> Chains;
+		uint32_t FirstRoot = UINT32_MAX;
 		std::vector<ActiveExecution> Active;
 		std::vector<const void *> Running;
 		size_t Dropped = 0;
@@ -531,15 +566,9 @@ namespace engine::script {
 		// @return `true` when it compiled and ran without error.
 		virtual bool Run(std::string_view source, std::string_view name = "script") = 0;
 
-		// Reads a file and runs it.
-		//
-		// @param path The file to load.
-		// @return `true` when it was read, compiled and ran without error.
-		bool RunFile(const std::string &path);
-
 		// Runs one script **instance**, with `script` naming it.
 		//
-		// **The difference from `RunFile` is the global.** A chunk run this way
+		// **The difference from `Run` is the global.** A chunk run this way
 		// knows which instance it is, so it can reach its own parent, its own
 		// siblings and its own properties - which is what makes a game of many
 		// scripts possible rather than one file that happens to build a world.
@@ -773,9 +802,10 @@ namespace engine::script {
 
 		// Whether this runtime runs opted-in chunks as native code.
 		//
-		// True only for a Luau plugin runtime on a machine the native backend
-		// supports; every other runtime interprets. Studio names it in the
-		// plugin's start line so a machine without the backend is visible.
+		// True for Luau on a machine the native backend supports, but for a client
+		// that joined a server and for a data package. A script answers the same
+		// either way. Studio names it in a plugin's start line, so a machine
+		// without the backend is visible.
 		//
 		// @return True when native code generation is on.
 		virtual bool NativeCode() const {
@@ -807,7 +837,7 @@ namespace engine::script {
 			return {};
 		}
 
-		// The error from the last `Run` or `RunFile` that returned false.
+		// The error from the last `Run` that returned false.
 		//
 		// @return The message, or empty when nothing has failed.
 		const std::string &LastError() const {
@@ -881,11 +911,6 @@ namespace engine::script {
 		// Whether this runtime was created for game or plugin source.
 		ScriptOrigin Origin() const {
 			return ScriptOriginValue;
-		}
-
-		// The effective capability set after resolving the runtime profile.
-		ScriptCapabilities Access() const {
-			return ScriptCapabilitiesValue;
 		}
 
 		// Reports whether this runtime grants every required capability.
@@ -1071,10 +1096,10 @@ namespace engine::script {
 		// per chunk, or on a budget trip - reported nothing for whichever
 		// script had just spent the most.
 		//
-		// **Not comparable between languages.** Luau counts one safepoint per
-		// step and QuickJS counts one interrupt poll, which the VM raises once
-		// per ten thousand safepoints. Both are stable on every machine, which
-		// is the property this is for, and nothing puts the two in one table.
+		// **Only roughly comparable between languages.** Both count safepoints,
+		// but the two compile one loop to different ones, and QuickJS reports
+		// them ten thousand at a time. Both are stable on every machine, which
+		// is the property this is for.
 		//
 		// Zero from a VM with no equivalent counter, which is honest rather than
 		// approximate - a fabricated number here would be compared against a
@@ -1094,11 +1119,12 @@ namespace engine::script {
 		// Start a new peak window without changing limits or cumulative totals.
 		virtual void BeginMemoryWindow() {}
 
-		// What each script cost when it last ran, most expensive first.
+		// What each script cost when it last ran, in the order they ran.
 		//
-		// **Filled by `RunWorldScripts` and by nothing else**, so it measures a
-		// script's own top level rather than the heartbeat work it went on to
-		// connect. That distinction is worth keeping rather than blurring: the
+		// **Filled where a script's top level runs** (`RunWorldScripts`, and
+		// `RunNewScripts` for one that arrives later, which is every script of a
+		// replica), so it does not measure the heartbeat work a script went on
+		// to connect. That distinction is worth keeping rather than blurring: the
 		// connections are held by `SignalTable` as opaque callables and nothing
 		// records which script made one, so attributing beat time to a script
 		// would be a guess wearing a number's clothes.
@@ -1147,6 +1173,22 @@ namespace engine::script {
 			return Breakpoints;
 		}
 
+		// Ends every open measurement and hands the debugger over, so what it saw
+		// can be read after this runtime is gone. The runtime keeps an empty one
+		// and never breaks again.
+		//
+		// @since v0.28
+		virtual Debugger TakeDebugger();
+
+		// Gives `BreakpointService` here an editor's list and runs to work on,
+		// beside this runtime's own. For a plugin's runtime.
+		//
+		// @param host Borrowed, and null to take it back. Must outlive its use.
+		// @since v0.28
+		void SetBreakpointHost(BreakpointHost *host) {
+			BreakHost = host;
+		}
+
 		// Returns the typed compute endpoint bound to this VM and storage incarnation.
 		const std::shared_ptr<ComputeBridge> &ComputeEndpoint() const {
 			return Compute;
@@ -1157,19 +1199,19 @@ namespace engine::script {
 			return Procedural;
 		}
 
-		// The host-owned capture adapter for this runtime.
-		const std::shared_ptr<DataCaptureBridge> &CaptureBridge() const {
-			return DataCapture;
-		}
-		// Returns the host-owned lifecycle adapter, or an empty pointer when absent.
-		const std::shared_ptr<DataLifecycleBridge> &LifecycleBridge() const {
-			return DataLifecycle;
-		}
-
 	  protected:
 		// Calls every `OriginMoved` handler. The default has none.
 		virtual void FireOriginMoved(const core::Vector3 &shift) {
 			(void)shift;
+		}
+
+		// Compiles programs before something runs them, on the job pool. A
+		// runtime that keeps no compiled programs has nothing to do here.
+		//
+		// @param programs Texts in this runtime's language. A text that does not
+		//                 compile is skipped: whoever runs it reports it.
+		virtual void CompileAhead(std::span<const std::string_view> programs) {
+			(void)programs;
 		}
 
 		// Binds a runtime to the world it builds into and the role it believes
@@ -1213,9 +1255,19 @@ namespace engine::script {
 		// See `LastErrorLogged`. Set by a runtime that names its failures.
 		bool ErrorLogged = false;
 
-		// What each script cost, rebuilt by every `RunWorldScripts`. Read
-		// through `Costs`.
+		// What each script cost, rebuilt by every `RunWorldScripts` and added
+		// to by `RunNewScripts`. Read through `Costs`.
 		std::vector<ScriptCost> ScriptCosts;
+
+		// Hands every program the world holds in memory to `CompileAhead`, once
+		// per runtime. A server script still on disk is left for whoever runs it.
+		void CompileHeldPrograms();
+		bool HeldProgramsCompiled = false;
+
+		// Keeps one entry per instance. A game that makes and destroys scripts
+		// all day holds at most `MAXIMUM_COSTS`: the dead go first.
+		static constexpr size_t MAXIMUM_COSTS = 4096;
+		void RecordCost(const ScriptCost &cost);
 
 		// Source-level profile data. The concrete VM records samples into this
 		// neutral tree only while the editor asks for it.
@@ -1269,6 +1321,9 @@ namespace engine::script {
 		// The next `scene::AffordanceInteractionLog` sequence this runtime has
 		// not delivered. Starts at the log's end when the runtime is made.
 		uint64_t AffordanceInteractionCursor = 1;
+		// The next vegetation event this runtime has not delivered. Starts at the
+		// log's end when the runtime is made.
+		uint64_t VegetationEventCursor = 1;
 		// The next `TextChatState::Log` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t TextChatCursor = 1;
@@ -1281,6 +1336,8 @@ namespace engine::script {
 		// The next `scene::AnimationEvents` sequence this runtime has not
 		// delivered. The log holds one tick, so a new runtime sees at most that.
 		uint64_t AnimationEventCursor = 0;
+		// How far this runtime has heard the world's named input actions.
+		InputActionCursor InputCursor;
 		// The next `scene::CharacterChanges` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t CharacterCursor = 1;
@@ -1296,16 +1353,24 @@ namespace engine::script {
 		BreakNewsCursor BreakCursor;
 		// What this runtime has heard of `scene::StreamingEvents`.
 		scene::StreamingEventCursor StreamingCursor;
+		// The next change of `scene::TakeTerrainRegionChanges` this runtime has not delivered.
+		// Starts at the log's end when the runtime is made.
+		uint64_t TerrainRegionCursor = 1;
 		// Where the world's zero was when scripts last heard of it.
 		world::WorldPoint HeardOrigin = world::WorldPointOf(Store, {});
 		// What this runtime has heard of the world's tags. Starts at now when
 		// the runtime is made.
 		scene::TagCursor TagChangeCursor;
+		// What this runtime has heard of painted surface masks.
+		scene::MaskCursor MaskChangeCursor;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 
 		// Where execution should be reported from. Read through `Debug`.
 		Debugger Breakpoints;
+
+		// The editor `BreakpointService` speaks for, or null.
+		BreakpointHost *BreakHost = nullptr;
 
 		// What `MirrorSourcePrograms` remembered, for the beat to hand back.
 		//
@@ -1336,7 +1401,8 @@ namespace engine::script {
 		// reads can have changed, so the walk would find what it found then.
 		struct DiscoveryKey {
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
+			// Every component that a script or its place carries, in one sum.
+			uint64_t Scripts = 0;
 			uint64_t Classes = 0;
 			uint64_t Parents = 0;
 			uint64_t Names = 0;
@@ -1344,6 +1410,7 @@ namespace engine::script {
 			uint64_t ClassRevision = 0;
 			ecs::Entity LocalPlayer;
 			bool Joining = false;
+			bool Sharded = false;
 			bool operator==(const DiscoveryKey &) const = default;
 		};
 		std::optional<DiscoveryKey> LastDiscovery;

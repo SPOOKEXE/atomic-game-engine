@@ -64,9 +64,6 @@ namespace engine::game {
 	// Classifies one path without opening it.
 	ProjectKind ClassifyProject(const std::filesystem::path &path);
 
-	// Returns a stable name for a project kind.
-	const char *Describe(ProjectKind kind);
-
 	// The public delivery preference recorded by a package.
 	//
 	// A server policy may override or refuse this hint.

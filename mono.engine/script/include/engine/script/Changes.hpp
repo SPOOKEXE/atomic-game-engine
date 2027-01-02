@@ -13,6 +13,10 @@
 //     Bounds     ->  Size
 //     Visual     ->  Color, Visible, Mesh, Transparency
 //
+// So a queue keeps what each of those names last read, and tells the ones that
+// read something else: a part that is painted says `Color`, and not that its
+// `Transparency` moved too.
+//
 // A script told that `Transform` moved would have to learn the component layout
 // to make sense of it, which is exactly the coupling `PropertyDescriptor` exists
 // to prevent. `PropertyDescriptor::Reads` is the map the fan-out needs, and it
@@ -79,7 +83,7 @@ namespace engine::script {
 
 		// Starts reporting changes for one instance.
 		//
-		// Subscribes to every component any of its properties reads, once per
+		// Subscribes to every component a property listened to reads, once per
 		// component for the whole world rather than once per instance -
 		// `Store::OnChangedComponent` fires for every entity, and the filter is
 		// what makes it per instance.
@@ -154,8 +158,16 @@ namespace engine::script {
 		// calls it before draining; a value this VM wrote itself was already
 		// recorded and the queue's dedup keeps it to one call.
 		//
+		// On a client it also queues each watched reference that read as nil while
+		// what it names was arriving, once that is there. No component is written
+		// then, and a script waiting for the value would never wake.
+		//
+		// A property may show that a component is there, as `Anchored` does, and
+		// taking a component away writes nothing. So each watched instance that
+		// gained or lost one since the last poll is compared too.
+		//
 		// @param store The world.
-		void Poll(const ecs::Store &store);
+		void Poll(ecs::Store &store);
 
 		// Hands over everything the last barrier recorded and empties the queue.
 		//
@@ -189,8 +201,40 @@ namespace engine::script {
 		// than one call with the value it ended at.
 		static uint64_t KeyOf(ecs::Entity instance, core::Name property);
 
-		// Fans one component write out to the property names reading it.
+		// What one property last read, for the instances watched.
+		struct Reading {
+			core::Name Property;
+			// Of the value's bytes. Two values that share one are not told apart, once in 2^64.
+			uint64_t Value = 0;
+			// The round it last moved in. The one after for a move `Poll` told, which
+			// the barrier has yet to report the write of, if there was one.
+			uint64_t Moved = 0;
+			bool Listened = false;
+			// Whether `Value` answers: an opaque value has no bytes to compare.
+			bool Known = false;
+		};
+		struct WatchedInstance {
+			// `.Changed` rather than one property's signal.
+			bool All = false;
+			// Each property that shares a component with one listened to.
+			std::vector<Reading> Readings;
+		};
+
+		// Fans one component write out to the property names listened to that read
+		// it, and of those to the ones whose value moved. One whose value cannot
+		// be compared is told each time. When no value moved, all of them are: a
+		// script may have set one and set it back, or the engine a field that no
+		// property shows. Not a structural one, which shows that a component is there.
 		void Fan(const ecs::Store &store, ecs::Entity instance, ecs::ComponentId component);
+
+		// Compares the watched instances that gained or lost a component read here.
+		void CompareMembers(ecs::Store &store);
+
+		// Tells what of one instance reads other than it last did.
+		void Compare(const ecs::Store &store, ecs::Entity instance, WatchedInstance &watched);
+
+		// Queues one that `Poll` does not compare by itself.
+		void Tell(ecs::Entity instance, core::Name property);
 
 		// The keys queued since the last drain. Open addressed over a power of
 		// two and emptied by advancing a stamp, so a tick of records allocates
@@ -216,7 +260,19 @@ namespace engine::script {
 			size_t Count = 0;
 		};
 
-		std::unordered_set<uint64_t> Watched;
+		static bool Read(
+			const ecs::Store &store,
+			ecs::Entity instance,
+			const ecs::PropertyDescriptor &property,
+			uint64_t &value
+		);
+
+		// Whether a write of `property` or a read of it reaches the component.
+		static bool Touches(const ecs::PropertyDescriptor &property, ecs::ComponentId component);
+
+		std::unordered_map<uint64_t, WatchedInstance> Watched;
+		// Counts the drains, so that what one barrier told is known by its number.
+		uint64_t Round = 1;
 		KeySet Queued;
 		std::vector<Change> Pending;
 		// The last drain's storage, handed back to `Pending` by the next one.
@@ -225,6 +281,11 @@ namespace engine::script {
 		// One per component, not one per watched instance.
 		std::vector<ecs::Store::Connection> Subscriptions;
 		std::unordered_set<uint32_t> Subscribed;
+		// The same components as a list, and the name their gains and losses are
+		// kept under: two runtimes of one world each read all of them.
+		std::vector<ecs::ComponentId> Subjects;
+		core::Name Membership;
+		std::vector<ecs::Entity> Moved;
 
 		// Attributes a script listens to, with the revision last seen. By
 		// instance, because a destroy forgets one instance among thousands.
@@ -248,12 +309,25 @@ namespace engine::script {
 			ecs::Entity Instance;
 			core::Name Property;
 			bool (*Get)(const ecs::Store &, ecs::Entity, void *) = nullptr;
+			// Whether it names an instance, which reads as nil while that arrives.
+			bool Reference = false;
 			std::array<std::byte, BYTES> Last{};
 
 			// The value now, all zero when the instance cannot answer.
 			std::array<std::byte, BYTES> Read(const ecs::Store &store) const;
 		};
 		std::unordered_map<uint64_t, std::vector<WatchedValue>> Values;
+
+		// Watched references to an instance that is still arriving. See `Poll`.
+		struct AwaitedReference {
+			ecs::Entity Instance;
+			core::Name Property;
+			bool (*Get)(const ecs::Store &, ecs::Entity, void *) = nullptr;
+		};
+		std::vector<AwaitedReference> Awaited;
+
+		// Adds `property` of `instance` to those when it is one.
+		void Await(const ecs::Store &store, ecs::Entity instance, const ecs::PropertyDescriptor &property);
 
 		// Whether `property` of `instance` is one `Poll` compares.
 		bool Compared(ecs::Entity instance, core::Name property) const;

@@ -95,6 +95,22 @@ namespace quantisation_test {
 		float Ballast[399] = {};
 	};
 
+	// A value of which half is worked out again by whoever holds it.
+	struct Worked {
+		float Authored = 0.0f;
+		float Derived = 0.0f;
+	};
+
+	void WriteWorked(ByteWriter &writer, const void *source, size_t count) {
+		for (size_t index = 0; index < count; index++)
+			writer.WriteFloat(static_cast<const Worked *>(source)[index].Authored);
+	}
+
+	void ReadWorked(ByteReader &reader, void *destination, size_t count) {
+		for (size_t index = 0; index < count; index++)
+			static_cast<Worked *>(destination)[index].Authored = reader.ReadFloat();
+	}
+
 	// Metres per code on the coarse axes, and codes per unit on the fine ones.
 	constexpr float GRID_SCALE = 512.0f;
 	constexpr int32_t GRID_STEPS = 32767;
@@ -624,4 +640,51 @@ TEST_CASE("a component too large for a message crosses in its compact form", "[r
 	const Bulky *held = peer.World.Get<Bulky>(entity);
 	REQUIRE(held != nullptr);
 	CHECK(held->Anchor == -12.25f);
+}
+
+TEST_CASE("a field each end works out is neither sent nor written over", "[replication][quantisation]") {
+	Components::Register<Worked>(
+		"quantisation_test.Worked", WireFormat{WriteWorked, ReadWorked, sizeof(float)}
+	);
+	Store server("worked_server");
+	Store client("worked_client");
+	Authority source;
+	source.Replicate(Name("quantisation_test.Worked"), engine::replication::ChangeDetection::Signature);
+	Replica receiver;
+	const Entity entity = server.Create();
+	server.Set<Worked>(entity, Worked{1.0f, 10.0f});
+	const ClientId handle = source.Admit();
+	uint64_t now = 0;
+	const auto tick = [&] {
+		source.Publish(server, ++now);
+		server.ClearChanges();
+		for (const std::vector<std::byte> &message : source.Outgoing(handle))
+			receiver.Receive(client, message);
+		if (const auto heard = receiver.Acknowledge(); !heard.empty()) source.Receive(handle, heard);
+	};
+	for (int attempt = 0; attempt < 256 && !receiver.Joined(); attempt++)
+		tick();
+	REQUIRE(receiver.Joined());
+	// The first frame after a join has the whole value.
+	CHECK(client.Get<Worked>(entity)->Authored == 1.0f);
+	CHECK(client.Get<Worked>(entity)->Derived == 10.0f);
+	for (int settling = 0; settling < 8; settling++)
+		tick();
+
+	// The derived half moves on every tick of the server and nothing is owed for it.
+	client.GetMutable<Worked>(entity)->Derived = 77.0f;
+	size_t offered = 0;
+	for (int moved = 0; moved < 20; moved++) {
+		server.GetMutable<Worked>(entity)->Derived += 1.0f;
+		tick();
+		offered += source.Stats().Offered;
+	}
+	CHECK(offered == 0);
+	CHECK(client.Get<Worked>(entity)->Derived == 77.0f);
+
+	server.GetMutable<Worked>(entity)->Authored = 2.0f;
+	tick();
+	CHECK(source.Stats().Offered == 1);
+	CHECK(client.Get<Worked>(entity)->Authored == 2.0f);
+	CHECK(client.Get<Worked>(entity)->Derived == 77.0f);
 }

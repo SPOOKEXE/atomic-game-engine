@@ -358,16 +358,6 @@ namespace engine::ui {
 	// @return The colour, in imgui's `IM_COL32` byte order.
 	unsigned int MutedColour();
 
-	// The colour a matched run of characters takes in a filtered list.
-	//
-	// **A filter that only hides is half a filter.** Showing *why* a row
-	// survived is what makes a fuzzy match legible rather than magic, and the
-	// reference this look is based on highlights the matched characters for
-	// exactly that reason.
-	//
-	// @return The colour, in imgui's `IM_COL32` byte order.
-	unsigned int LinkColour();
-
 	// The colour text takes when it is the thing being looked at.
 	//
 	// @return The colour, in imgui's `IM_COL32` byte order.

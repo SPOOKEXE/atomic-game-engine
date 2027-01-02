@@ -8,6 +8,7 @@
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "StaticColliders.hpp"
+#include "StepUndo.hpp"
 #include "VehiclesInternal.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldOriginShift.hpp"
@@ -30,16 +31,21 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Solver.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <span>
 #include <stdexcept>
+#include <unordered_set>
 #include <vector>
 
 namespace engine::physics {
@@ -168,7 +174,7 @@ namespace engine::physics {
 		// Runs `half` against each ViewportFrame root in id order. A root that
 		// runs out of budget stops stepping and Workspace goes on; its frame
 		// starts fresh when PhysicsEnabled is set again.
-		template <class Half> void EachRoot(PhysicsRootWorlds *worlds, Half &&half) {
+		template <class Half> void EachRoot(ecs::Store &store, PhysicsRootWorlds *worlds, Half &&half) {
 			if (worlds == nullptr) return;
 			for (auto &[id, state] : worlds->Roots) {
 				if (state.Failed) continue;
@@ -177,6 +183,7 @@ namespace engine::physics {
 				try {
 					half(scope);
 				} catch (const std::runtime_error &error) {
+					(void)UndoStep(store, scope);
 					state.Failed = true;
 					state.Budget.InProgress = false;
 					ENGINE_ERROR("physics root {} stopped: {}", id, error.what());
@@ -186,12 +193,14 @@ namespace engine::physics {
 
 		// The integration half of one step, up to the index rebuild.
 		void StepIntegration(ecs::Store &store, const PhysicsScope &scope) {
+			OpenStep(store, scope);
 			AimKinematics(store, scope);
 			ApplyPersistentLoads(store, scope);
 			BeginAssemblies(store, scope);
 			DriveVehicles(store, scope);
 			RefreshJointedPairs(store, scope);
 			RouseIslands(store, scope);
+			NoteWoken(store, scope);
 			IntegrateMotion(store, scope);
 			MoveAssemblies(store, scope);
 
@@ -210,9 +219,24 @@ namespace engine::physics {
 			NarrowPhase(store, scope);
 			Solve(store, scope);
 			Publish(store, scope);
+			CloseStep(scope);
 			ApplyJointBreaks(store, scope);
 			ReportBreaks(store, scope);
 			ReportWheels(store, scope);
+		}
+
+		// Runs part of a scheduled tick's physics. Out of work, what it left
+		// unfinished is undone and physics sits out the rest of the tick.
+		//
+		// @return Whether it ran to its end.
+		template <class Work> bool WithinBudget(ecs::Store &store, Work &&work) {
+			try {
+				work();
+				return true;
+			} catch (const PhysicsWorkExhausted &failure) {
+				LeaveTick(store, failure.what());
+				return false;
+			}
 		}
 	}
 
@@ -221,7 +245,7 @@ namespace engine::physics {
 			IsPhysicsPaused(store))
 			return false;
 		const PhysicsWorkBudget *found = PhysicsWorkBudgetOf(store);
-		if (found == nullptr || found->InProgress || found->Blocked) return false;
+		if (found == nullptr || found->InProgress || found->Blocked || PhysicsHeld(store)) return false;
 		std::vector<uint64_t> only;
 		only.reserve(bodies.size());
 		for (const ecs::Entity body : bodies)
@@ -230,7 +254,7 @@ namespace engine::physics {
 		only.erase(std::unique(only.begin(), only.end()), only.end());
 		store.ResourceMutable<PhysicsWorkBudget>()->Only = std::move(only);
 		bool stepped = false;
-		try {
+		const bool finished = WithinBudget(store, [&] {
 			BeginPhysicsWorkTick(store);
 			BeginPhysicsTick(store);
 			while (BeginPhysicsStep(store)) {
@@ -239,12 +263,10 @@ namespace engine::physics {
 				stepped = true;
 			}
 			FinishPhysicsWorkTick(store);
-		} catch (const std::runtime_error &error) {
-			ENGINE_ERROR("physics: stepping {} owned bodies stopped: {}", bodies.size(), error.what());
-			stepped = false;
-		}
+			TickSolved(store);
+		});
 		store.ResourceMutable<PhysicsWorkBudget>()->Only.clear();
-		return stepped;
+		return finished && stepped;
 	}
 
 	// What each component is for, shown on hover in Studio and written into
@@ -265,8 +287,8 @@ namespace engine::physics {
 		 "stressed part has behind it.",
 		 true},
 		{"physics.PhysicsWorkBudget",
-		 "Per-world deterministic scheduled physics work limits, shared tick accounting and sticky overload "
-		 "status.",
+		 "Per-world deterministic scheduled physics work limits and shared tick accounting. After "
+		 "a tick that needed more, when physics tries again.",
 		 true},
 		{"physics.PhysicsRootWorlds",
 		 "Per-world physics state of each ViewportFrame whose PhysicsEnabled is true: its own broadphase, "
@@ -337,33 +359,135 @@ namespace engine::physics {
 		// `SyncBroadphase` would decide the static geometry never moved - an
 		// index describing where the world used to be, and no diagnostic.
 		// `ApplyPersistentLoads` reads the third, for a force put on a sleeper, and
-		// `LiveWelds` the last two.
+		// `LiveWelds` the last two. `scene::CapturePreviousTransforms` lists what moved
+		// from the first and `PreviousTransform`.
 		store.Observe<scene::Transform>();
+		store.Observe<scene::PreviousTransform>();
 		store.Observe<scene::Collider>();
 		store.Observe<scene::RigidBody>();
+		store.Observe<scene::PhysicsProperties>();
+		store.Observe<scene::Surface>();
 		store.Observe<scene::JointInstance>();
 		store.Observe<scene::WeldConstraint>();
+		// `scene::FittedShapes` places the baked shapes again from these.
+		store.Observe<scene::Visual>();
+		store.Observe<scene::Bounds>();
+		store.Observe<scene::EditableMesh>();
+		store.Observe<scene::EditableMeshFit>();
+	}
+
+	namespace {
+		// Has every static index look again at these colliders, whose shape is another though
+		// nobody wrote them.
+		void ListReshaped(ecs::Store &store, std::span<const ecs::Entity> owners) {
+			if (owners.empty()) return;
+			const auto list = [&](PhysicsWorld &world) {
+				std::vector<ecs::Entity> &reshaped = PipelineInternals::Reshaped(world);
+				reshaped.insert(reshaped.end(), owners.begin(), owners.end());
+			};
+			if (PhysicsWorld *world = PreparedWorldMutable(store)) list(*world);
+			// The kept roots share the shapes.
+			if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return;
+			if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
+				for (auto &[id, state] : roots->Roots)
+					list(state.World);
+		}
+
+		// What `ListReshaped` does, for the shapes set or forgotten since the table had this
+		// edition. A shape stays where it is in memory when others come and go, so ground that
+		// streams in is no reason to look at everything that stands.
+		void ListReshapedSince(ecs::Store &store, uint64_t edition) {
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			std::vector<core::Name> names;
+			if (shapes == nullptr || !shapes->ChangedSince(edition, names))
+				return MarkCollisionShapesChanged(store);
+			std::vector<ecs::Entity> owners;
+			scene::ShapedCollidersOf(store).OwnersOf(names, owners);
+			ListReshaped(store, owners);
+		}
 	}
 
 	void SyncMeshCollision(ecs::Store &store) {
 		// Big static mesh colliders collide through cells cut here.
 		const bool split = scene::SyncSplitCollision(store);
 		const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
-		// A bake moves the shape table, and static colliders hold pointers
-		// into it, so the static index re-resolves them. Dynamic shapes are
-		// resolved again every tick.
+		const scene::CollisionShapes *const shapes = scene::CollisionShapesOf(store);
+		const uint64_t edition = shapes != nullptr ? shapes->Edition() : 0;
+		// Static colliders hold pointers to the shapes, so the static index asks again for
+		// those that were baked. Dynamic shapes are asked for again every tick.
 		const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
 							 scene::RefreshCompoundShapes(store, deferred);
-		if (baked != 0 || split) MarkCollisionShapesChanged(store);
+		if (split)
+			MarkCollisionShapesChanged(store);
+		else if (baked != 0)
+			ListReshapedSince(store, edition);
+		// Outside a tick everything is fitted at once. In one, what the bakes left
+		// of their share, and never none.
+		uint64_t left = std::numeric_limits<uint64_t>::max();
+		const PhysicsWorkBudget *budget = PhysicsWorkBudgetOf(store);
+		const bool counted = budget != nullptr && budget->InProgress;
+		if (counted) {
+			const uint64_t share = budget->Limits.WorkPerTick / 2;
+			left = share - std::min(share, budget->Used);
+		}
+		const uint64_t placed = SyncFittedCollision(store, left);
+		// The first shape is placed whatever it costs, so the charge is capped: a
+		// mesh from content may be larger than any script could bake.
+		if (counted) ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, std::min(placed, left));
+	}
+
+	namespace {
+		// Lets go of the shapes that were replaced or forgotten, once no static index
+		// points to them: each is marked stale by the change, and until it was built again
+		// a ray reads the old shape. One without colliders, as in a world that never
+		// stepped, points to none.
+		void ReleaseReplacedShapes(ecs::Store &store) {
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			if (shapes == nullptr || !shapes->HoldsReplaced()) return;
+			const auto points = [](const PhysicsWorld &world) {
+				return world.StaticDirty() && world.StaticColliders() != 0;
+			};
+			if (HasPhysicsWorld(store) && points(*PreparedWorldMutable(store))) return;
+			if (ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid())
+				if (const PhysicsRootWorlds *roots = store.Resource<PhysicsRootWorlds>())
+					for (const auto &[id, state] : roots->Roots)
+						if (points(state.World)) return;
+			store.ResourceMutable<scene::CollisionShapes>()->ReleaseReplaced();
+		}
+	}
+
+	uint64_t SyncFittedCollision(ecs::Store &store, uint64_t limit) {
+		ReleaseReplacedShapes(store);
+		const scene::FittedShapes &fitted = scene::RefreshFittedShapes(store, limit);
+		const std::span<const ecs::Entity> moved = fitted.Moved();
+		const uint64_t placed = fitted.Placed();
+		ListReshaped(store, moved);
+		return placed;
 	}
 
 	void MarkCollisionShapesChanged(ecs::Store &store) {
-		if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+		// Content reaches worlds that never step, which is no fault to report.
+		if (HasPhysicsWorld(store)) PreparedWorldMutable(store)->MarkStaticDirty();
 		// Each kept root has a static index of its own over the same table.
 		if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return;
 		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
 			for (auto &[id, state] : roots->Roots)
 				state.World.MarkStaticDirty();
+	}
+
+	void MarkCollisionShapesChanged(ecs::Store &store, uint64_t edition) {
+		if (!HasPhysicsWorld(store)) return;
+		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		std::vector<core::Name> names;
+		if (shapes == nullptr || !shapes->ChangedSince(edition, names))
+			return MarkCollisionShapesChanged(store);
+		if (names.empty()) return;
+		const std::unordered_set<core::Name> asked(names.begin(), names.end());
+		std::vector<ecs::Entity> owners;
+		store.Query<const scene::Collider>().Each([&](ecs::Entity entity, const scene::Collider &collider) {
+			if (collider.Geometry.IsValid() && asked.contains(collider.Geometry)) owners.push_back(entity);
+		});
+		ListReshaped(store, owners);
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {
@@ -401,16 +525,30 @@ namespace engine::physics {
 		// calls `RegisterPhysicsSystems` gets it with nothing else edited.
 		//
 		// `PreSimulation`, so the shape exists before the broad phase indexes
-		// the collider that names it. A mesh whose revision has not moved costs
-		// one integer compare, which is what makes this affordable in a world
-		// that streams a chunk a frame.
+		// the collider that names it. Only the meshes that were written are looked
+		// at, which is what makes this affordable in a world that streams a
+		// chunk a frame and keeps hundreds.
 		scheduler.Add("physics.editable-mesh", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 0);
 			if (IsPhysicsPaused(store)) return;
-			BeginPhysicsWorkTick(store);
-			SyncMeshCollision(store);
+			if (PhysicsHeld(store)) return ParkEveryBody(store);
+			(void)WithinBudget(store, [&] {
+				BeginPhysicsWorkTick(store);
+				SyncMeshCollision(store);
+			});
 		});
 		scheduler.SetCategory("physics.editable-mesh", core::ProfileCategory::Physics);
+
+		// After the marks are known and before anything is weighed by them.
+		scheduler.Add(
+			"physics.turned-gravity",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (!store.AdoptOnly() && !IsPhysicsPaused(store)) (void)WakeTurnedGravity(store);
+			},
+			ecs::SystemOrder{{}, {}, {"scene.gravity"}, {"scene.gravity-controllers"}}
+		);
+		scheduler.SetCategory("physics.turned-gravity", core::ProfileCategory::Physics);
 
 		// One system per phase rather than one per step. `SyncBroadphase`
 		// reading what integration and the rigid assemblies wrote is a tight dependency, so
@@ -418,35 +556,38 @@ namespace engine::physics {
 		// profiler span, so the overlay still separates them.
 		scheduler.Add("physics.simulation", ecs::Phase::Simulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::Integration, 0);
-			if (!IsPhysicsPaused(store)) BeginPhysicsWorkTick(store);
-			// **The tick is charged here and spent across both systems.** A
-			// world at the default rate owes exactly one step and this reads as
-			// it always did; a world with a rate of its own may owe none, in
-			// which case both systems are a branch and nothing else.
-			//
-			// **A world with no clock at all steps once**, which is a world
-			// somebody registered the systems on without preparing. Every
-			// other step in the pipeline already refuses that world loudly
-			// through `PreparedWorld`; making this one silently integrate
-			// nothing would turn a noisy misconfiguration into a still one.
-			if (PhysicsClockOf(store) != nullptr) {
-				BeginPhysicsTick(store);
-				if (!BeginPhysicsStep(store)) {
-					return;
+			if (PhysicsHeld(store)) return;
+			(void)WithinBudget(store, [&] {
+				if (!IsPhysicsPaused(store)) BeginPhysicsWorkTick(store);
+				// **The tick is charged here and spent across both systems.** A
+				// world at the default rate owes exactly one step and this reads as
+				// it always did; a world with a rate of its own may owe none, in
+				// which case both systems are a branch and nothing else.
+				//
+				// **A world with no clock at all steps once**, which is a world
+				// somebody registered the systems on without preparing. Every
+				// other step in the pipeline already refuses that world loudly
+				// through `PreparedWorld`; making this one silently integrate
+				// nothing would turn a noisy misconfiguration into a still one.
+				if (PhysicsClockOf(store) != nullptr) {
+					BeginPhysicsTick(store);
+					if (!BeginPhysicsStep(store)) {
+						return;
+					}
 				}
-			}
 
-			StepIntegration(store, PrimaryScope(store));
+				StepIntegration(store, PrimaryScope(store));
 
-			// **Each ViewportFrame root steps after Workspace, on its own
-			// state.** Nothing a root's stages touch belongs to another root,
-			// so the order between roots changes no answer.
-			if (PreparedWorld(store) == nullptr) return;
-			PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
-			if (roots == nullptr) return;
-			BeginRootTicks(store, *roots);
-			TakeRootStatics(store, *roots);
-			EachRoot(roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
+				// **Each ViewportFrame root steps after Workspace, on its own
+				// state.** Nothing a root's stages touch belongs to another root,
+				// so the order between roots changes no answer.
+				if (PreparedWorld(store) == nullptr) return;
+				PhysicsRootWorlds *roots = SyncPhysicsRoots(store);
+				if (roots == nullptr) return;
+				BeginRootTicks(store, *roots);
+				TakeRootStatics(store, *roots);
+				EachRoot(store, roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
+			});
 		});
 		scheduler.SetCategory("physics.simulation", core::ProfileCategory::Physics);
 
@@ -468,37 +609,41 @@ namespace engine::physics {
 		// a wall on every other step.
 		scheduler.Add("physics.contacts", ecs::Phase::PostSimulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::Admission, 0);
-			const PhysicsClock *clock = PhysicsClockOf(store);
-			if (clock != nullptr && !clock->Stepping) {
-				// `physics.simulation` owed no step this tick, so there is
-				// nothing integrated for a contact to be against. A world with
-				// no clock is the unprepared one above, and it falls through
-				// to the same four steps it always ran.
-				FinishPhysicsWorkTick(store);
-				return;
-			}
+			if (PhysicsHeld(store)) return;
+			(void)WithinBudget(store, [&] {
+				const PhysicsClock *clock = PhysicsClockOf(store);
+				if (clock != nullptr && !clock->Stepping) {
+					// `physics.simulation` owed no step this tick, so there is
+					// nothing integrated for a contact to be against. A world with
+					// no clock is the unprepared one above, and it falls through
+					// to the same four steps it always ran.
+					FinishPhysicsWorkTick(store);
+					return;
+				}
 
-			StepContacts(store, PrimaryScope(store));
-
-			// The roots `physics.simulation` opened this tick.
-			PhysicsRootWorlds *roots =
-				PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
-					? store.ResourceMutable<PhysicsRootWorlds>()
-					: nullptr;
-			if (roots != nullptr && roots->Roots.empty()) roots = nullptr;
-			EachRoot(roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
-
-			while (BeginPhysicsStep(store)) {
-				StepIntegration(store, PrimaryScope(store));
 				StepContacts(store, PrimaryScope(store));
-				if (roots != nullptr) TakeRootStatics(store, *roots);
-				EachRoot(roots, [&](const PhysicsScope &scope) {
-					StepIntegration(store, scope);
-					StepContacts(store, scope);
-				});
-			}
-			FinishRootTicks(roots);
-			FinishPhysicsWorkTick(store);
+
+				// The roots `physics.simulation` opened this tick.
+				PhysicsRootWorlds *roots =
+					PreparedWorld(store) != nullptr && store.HasResource<PhysicsRootWorlds>()
+						? store.ResourceMutable<PhysicsRootWorlds>()
+						: nullptr;
+				if (roots != nullptr && roots->Roots.empty()) roots = nullptr;
+				EachRoot(store, roots, [&](const PhysicsScope &scope) { StepContacts(store, scope); });
+
+				while (BeginPhysicsStep(store)) {
+					StepIntegration(store, PrimaryScope(store));
+					StepContacts(store, PrimaryScope(store));
+					if (roots != nullptr) TakeRootStatics(store, *roots);
+					EachRoot(store, roots, [&](const PhysicsScope &scope) {
+						StepIntegration(store, scope);
+						StepContacts(store, scope);
+					});
+				}
+				FinishRootTicks(roots);
+				FinishPhysicsWorkTick(store);
+				TickSolved(store);
+			});
 		});
 		scheduler.SetCategory("physics.contacts", core::ProfileCategory::Physics);
 

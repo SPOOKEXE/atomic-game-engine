@@ -28,8 +28,10 @@
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/planets/Planets.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -249,6 +251,10 @@ namespace engine::scene {
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[3] = {};
+
+		// How far light spreads through the cloud, 0 to 1: thin edges glow toward the sun and
+		// lamps light the body around them, while the thick middle turns dark.
+		float Scattering = 0.0f;
 	};
 
 	// The weather field a `CloudCompute` draws.
@@ -266,11 +272,14 @@ namespace engine::scene {
 		ecs::Entity Source;
 	};
 
-	// Sun shadows cast by a cloud body, authored on a `CloudShadows` child of
-	// the drawn cloud. Present, it replaces the shadow settings of the weather
-	// the cloud draws; with `Enabled` false the clouds cast no shadow. Absent,
-	// the weather's own shadow settings apply, or these defaults when the cloud
-	// draws no weather.
+	// Sun shadows cast by a cloud body. A `CloudCompute` gets this row when one of
+	// its shadow properties is first written. Present, it replaces the shadow
+	// settings of the weather the cloud draws; with `Enabled` false the clouds
+	// cast no shadow. Absent, the weather's own settings apply, or these defaults
+	// when the cloud draws no weather.
+	//
+	// It was an instance of its own once, a child of the cloud. That class loads
+	// still; see `FoldCloudShadows`.
 	//
 	// @since v0.26
 	struct CloudShadows {
@@ -283,7 +292,26 @@ namespace engine::scene {
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[3] = {};
+
+		bool operator==(const CloudShadows &) const = default;
 	};
+
+	// What the clouds round a planet drop. A `CloudCompute` gets this row when one of its rain
+	// properties is first written. Absent, these defaults apply. A world without a `TerrainPlanet`
+	// has its rain from a `WeatherCompute` and does not read it.
+	//
+	// @since v0.28
+	struct CloudRain {
+		// Multiplies how much falls, 0 to `MAX_CLOUD_RAIN`. At 1 the heaviest showers are cloudbursts.
+		float Strength = 1.0f;
+		bool Enabled = true;
+
+		// Explicit padding, for the reason `Components.hpp` opens with.
+		uint8_t Reserved[3] = {};
+
+		bool operator==(const CloudRain &) const = default;
+	};
+	inline constexpr float MAX_CLOUD_RAIN = 4.0f;
 
 	// Extra scattering controls carried by an `AtmosphereProcedural` instance.
 	// The common authored appearance remains the `Atmosphere` component.
@@ -332,19 +360,27 @@ namespace engine::scene {
 		SkyboxCompute SkyCompute;
 		Atmosphere Air;
 		AtmosphereProcedural AirCompute;
+		// The round bodies, relative to the world's origin. Where there is one the sky is that of the
+		// nearest, by its `HasAir`, and `Air` and `AirCompute` say what its air is like.
+		PlanetSet Planets;
 		Clouds CloudLayer;
 		CloudCompute CloudVolume;
+		// Of the drawn cloud, for the weather round a planet.
+		CloudRain Rain;
 		// The drawn weather. Its shadow settings also hold for a cloud without
 		// weather, which leaves the rest at their defaults and `Enabled` false.
 		WeatherCompute Weather;
 		WeatherClock Clock;
 		// Local timeline corrections invalidate retained weather histories.
 		uint64_t WeatherHistoryRevision = 0;
+		// What the author made of the wind. `FeltWind` applies it.
+		GlobalWind Wind;
 		//@}
 
 		// Deterministic animation time supplied by the world's simulation clock.
 		// It is resolved render state rather than authored component storage, so
 		// moving clouds do not dirty or replicate their recipe sixty times a second.
+		// Where there are round bodies it is the server's, so that every client has the same weather.
 		double CloudTime = 0.0;
 
 		// Selected providers and their availability.
@@ -378,33 +414,36 @@ namespace engine::scene {
 		uint8_t Reserved[2] = {};
 	};
 
-	// The world's atmosphere, or the defaults when it has none.
-	//
-	// **A free function rather than a lookup at every call site**, which is
-	// `SunOf`'s arrangement: "no `Atmosphere` instance" and "an atmosphere of zero
-	// density" have to be the same answer, so a world authored before this reads
-	// as clear air rather than as a null a caller forgot to check.
-	//
-	// @param store The world.
-	// @return Its atmosphere, clamped into range.
-	Atmosphere AtmosphereOf(const ecs::Store &store);
-
-	// The world's cloud layer, or the defaults when it has none.
-	//
-	// A world with no `CloudCompute` instance answers a layer with `Enabled` false,
-	// which is the same "nothing to draw" a density of zero gives.
-	//
-	// @param store The world.
-	// @return Its clouds, clamped into range.
-	Clouds CloudsOf(const ecs::Store &store);
-
 	// Resolves the first skybox, atmosphere and cloud provider beneath
 	// `Lighting`. Each category is independent and follows tree order. Parts,
 	// models and rigs under `Lighting` are storage and are not entered.
 	//
+	// A world with no `Atmosphere` answers a density of zero and one with no
+	// cloud answers `Enabled` false, so clear air is never a null to check for.
+	//
 	// @param store The world.
-	// @return The selected authored environment.
+	// @return The selected authored environment, clamped into range.
 	Environment EnvironmentOf(const ecs::Store &store);
+
+	// The wind near the ground under `clouds`, in metres a second: half of what drives them.
+	// `FeltWind` makes of it what plants and water take.
+	[[nodiscard]] core::Vector3 BreezeOf(const Clouds &clouds);
+
+	// The nearest settings that mean something: what a file, a peer or a script gave may
+	// be out of range or no number at all, and a value that is none becomes the default.
+	CloudShadows Clamped(CloudShadows shadows);
+	CloudRain Clamped(CloudRain rain);
+
+	// Copies the settings of a retired `CloudShadows` instance onto the cloud it hangs
+	// under, where they are read. A document is folded as it loads, and the instance
+	// goes.
+	//
+	// @param shadows The retired instance.
+	// @return Whether it hangs under a cloud.
+	bool FoldCloudShadows(ecs::Store &store, ecs::Entity shadows);
+
+	// `FoldCloudShadows` for each instance a script made and may still write.
+	void FoldCloudShadows(ecs::Store &store);
 
 	// The `Atmosphere` class id, registering the scene tree on first call.
 	//

@@ -2,6 +2,7 @@
 #include "EditorState.hpp"
 #include "PlayedInput.hpp"
 #include "StreamedWorlds.hpp"
+#include "UpscaleWidgets.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -65,7 +66,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v26";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v32";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -87,7 +88,10 @@ namespace studio {
 		constexpr const char *STATISTICS = "Statistics";
 		constexpr const char *FRAMEGRAPH = "CPU FrameGraph###Frame Graph";
 		constexpr const char *GPU_FRAMEGRAPH = "GPU FrameGraph";
+		constexpr const char *CPU_MEMORY_GRAPH = "CPU Memory Graph";
+		constexpr const char *GPU_MEMORY_GRAPH = "GPU Memory Graph";
 		constexpr const char *GPU_TRAFFIC = "GPU Traffic";
+		constexpr const char *UPDATES = "Updates";
 		constexpr const char *HEAP = "CPU Heap###Heap";
 		constexpr const char *GPU_HEAP = "GPU Heap";
 		constexpr const char *ROJO_SYNC = "Sync Rojo";
@@ -114,18 +118,23 @@ namespace studio {
 			{STATISTICS, PluginDock::Right},
 			{FRAMEGRAPH, PluginDock::Bottom},
 			{GPU_FRAMEGRAPH, PluginDock::Bottom},
+			{CPU_MEMORY_GRAPH, PluginDock::Bottom},
+			{GPU_MEMORY_GRAPH, PluginDock::Bottom},
 			{GPU_TRAFFIC, PluginDock::Bottom},
+			{UPDATES, PluginDock::Bottom},
 			{HEAP, PluginDock::Bottom},
 			{GPU_HEAP, PluginDock::Bottom},
 			{ROJO_SYNC, PluginDock::Right},
 			{"History", PluginDock::Left},
 			{"Assets", PluginDock::Left},
 			{"Asset Profiler", PluginDock::Bottom},
+			{"Content Processing", PluginDock::Bottom},
 			{"Physics Profiler", PluginDock::Bottom},
 			{"Scripting", PluginDock::Bottom},
 			{"Render Pipeline", PluginDock::Bottom},
 			{"Asset Pipeline", PluginDock::Bottom},
 			{"Material Preview", PluginDock::Right},
+			{"Material Graph", PluginDock::Bottom},
 			{"Image Composer", PluginDock::Bottom},
 			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},
@@ -133,14 +142,20 @@ namespace studio {
 			{"Team Create", PluginDock::Right},
 			{"Team Chat", PluginDock::Right},
 			{"Control (MCP)", PluginDock::Bottom},
+			{"Web Dashboard", PluginDock::Bottom},
 			{"Plugins", PluginDock::Right},
 			{TOOLBAR_EDITOR, PluginDock::Bottom},
 			{DOCK_WIDGET_EDITOR, PluginDock::Right},
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
+			{"Input Actions", PluginDock::Bottom},
+			{"Effect Timeline", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
+			{"Virtual Devices", PluginDock::Bottom},
+			{"Vegetation", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
+			{"Surface Masks", PluginDock::Right},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
 			{"Bus", PluginDock::Bottom},
@@ -149,6 +164,7 @@ namespace studio {
 			{"Debugger", PluginDock::Bottom},
 			{"Call Stack", PluginDock::Bottom},
 			{"Breakpoints", PluginDock::Bottom},
+			{"Breakpoint History", PluginDock::Bottom},
 		};
 
 		constexpr auto SKINNABLE = [] {
@@ -455,12 +471,16 @@ namespace studio {
 					}
 				}
 			}
-			// Play clients split their source dock when drawn, so do not split them
-			// twice.
-			const bool splitViewports =
-				std::any_of(Extras.begin(), Extras.end(), [](const ViewportState &view) {
-					return view.Open && view.SplitBeside == 0;
-				});
+			// Play clients split their source dock when drawn, and take their share of
+			// what it is then. A half made here would empty as they leave it, and the
+			// server's panel alone would get that room.
+			bool splitViewports = false;
+			bool splitByClients = false;
+			for (const ViewportState &view : Extras) {
+				if (!view.Open) continue;
+				(view.SplitBeside == 0 && view.TabBeside == 0 ? splitViewports : splitByClients) = true;
+			}
+			splitViewports = splitViewports && !splitByClients;
 			BuildDefaultLayout(dockspace, extraTitles, splitViewports, pluginWindows);
 		}
 
@@ -500,9 +520,8 @@ namespace studio {
 			detail::SubmitStudioDockSpace(dockspace, viewport);
 		}
 
-		// Reset before any panel draws: the claim is a within-frame fact, not
-		// state that carries. See `ViewportClaimed`.
-		ViewportClaimed = false;
+		// Reset before any panel draws: which panel is steered is a within-frame
+		// fact, not state that carries.
 		SteeredViewport = NO_VIEWPORT;
 
 		// Draw lists and rectangles belong to this frame. The rendered camera
@@ -519,7 +538,7 @@ namespace studio {
 		// almost nothing, which is the correct reading rather than an absence.
 		// The `+` on a tab strip is added by whichever panel draws first in each
 		// node - see `DrawViewport` - so the record of which nodes have one is a
-		// within-frame fact, like `ViewportClaimed` above it.
+		// within-frame fact, like `SteeredViewport` above it.
 		TabbedNodes.clear();
 
 		{
@@ -587,7 +606,10 @@ namespace studio {
 			ENGINE_PROFILE_CAT("frame graph", engine::core::ProfileCategory::Render);
 			Skinned(FRAMEGRAPH, [&] { DrawFrameGraph(); });
 			Skinned(GPU_FRAMEGRAPH, [&] { DrawGpuFrameGraph(); });
+			Skinned(CPU_MEMORY_GRAPH, [&] { DrawMemoryGraph(false); });
+			Skinned(GPU_MEMORY_GRAPH, [&] { DrawMemoryGraph(true); });
 			Skinned(GPU_TRAFFIC, [&] { DrawGpuTraffic(); });
+			Skinned(UPDATES, [&] { DrawUpdates(); });
 		}
 
 		// Beside it, and the same argument: a panel that walks the tag tree and
@@ -610,17 +632,29 @@ namespace studio {
 			Skinned("History", [&] { DrawHistory(); });
 			Skinned("Assets", [&] { DrawAssets(); });
 			Skinned("Asset Profiler", [&] { DrawAssetProfiler(); });
+			Skinned("Content Processing", [&] { DrawContentProcessing(); });
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
+			Skinned("Input Actions", [&] { DrawInputActions(); });
+			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
+			Skinned("Foliage", [&] { DrawFoliagePanel(); });
+			Skinned("Terrain", [&] { DrawTerrainPanel(); });
+			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
+			Skinned("Vegetation", [&] { DrawVegetation(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
+			Skinned("Surface Masks", [&] { DrawSurfaceMasks(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
 			Skinned("Image Composer", [&] { DrawImageComposer(); });
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
+			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
+			Skinned("Strand Editor", [&] { DrawStrandEditor(); });
+			Skinned("Biome Editor", [&] { DrawBiomeEditor(); });
+			Skinned("Planet", [&] { DrawPlanetPanel(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -628,6 +662,7 @@ namespace studio {
 			Skinned("Team Create", [&] { DrawTeamCreate(); });
 			Skinned("Team Chat", [&] { DrawTeamChat(); });
 			Skinned("Control (MCP)", [&] { DrawControl(); });
+			Skinned("Web Dashboard", [&] { DrawDashboard(); });
 			Skinned("Plugins", [&] { DrawPlugins(); });
 			Skinned(TOOLBAR_EDITOR, [&] { DrawToolbarEditor(); });
 			Skinned(DOCK_WIDGET_EDITOR, [&] { DrawDockWidgetEditor(); });
@@ -670,6 +705,7 @@ namespace studio {
 			Skinned("Debugger", [&] { DrawDebugger(); });
 			Skinned("Call Stack", [&] { DrawCallStack(); });
 			Skinned("Breakpoints", [&] { DrawBreakpointsWatch(); });
+			Skinned("Breakpoint History", [&] { DrawBreakpointHistory(); });
 		}
 
 		// After every panel, so each tab rect and script window is current.
@@ -707,9 +743,11 @@ namespace studio {
 			} else {
 				DriveCamera();
 			}
+			DriveRumble();
 			// The frame's ordered key presses have been copied into the played
 			// world; drop them so the next frame starts empty.
 			PlayedInput->Translator.ConsumePresentation();
+			PlayedInput->Scripted.ConsumePresentation();
 		}
 
 		// **Immediately after the camera moves and before the frame ends.** See
@@ -733,17 +771,22 @@ namespace studio {
 		// somebody closes the wrong window.
 		{
 			ENGINE_PROFILE_CAT("actions", engine::core::ProfileCategory::Render);
-			ApplyPendingActions();
-			FollowScriptSources();
-			// Every tab, not just the one in front, so a file saved in the
-			// external editor reaches a hidden tab too.
-			for (OpenScript &tab : Scripts)
-				RefreshExternalScript(tab);
-			TrackScenePanels();
+			{
+				ENGINE_PROFILE_CAT("pending actions", engine::core::ProfileCategory::Render);
+				ApplyPendingActions();
+			}
+			{
+				ENGINE_PROFILE_CAT("follow script sources", engine::core::ProfileCategory::Script);
+				FollowScriptSources();
+				// Every tab, not just the one in front, so a file saved in the
+				// external editor reaches a hidden tab too.
+				for (OpenScript &tab : Scripts)
+					RefreshExternalScript(tab);
+			}
 		}
 	}
 
-	void Editor::FocusSelection(Vector3 &position, float yaw, float pitch) {
+	void Editor::FocusSelection(Vector3 &position, float yaw, float pitch, bool flat) {
 		if (Selection.empty() || !SelectionWorld.IsValid()) {
 			return;
 		}
@@ -782,7 +825,7 @@ namespace studio {
 		// same reason the centre is a mean of positions: without bounds there
 		// is nothing to measure, and a fixed step is honest about that.
 		const CFrame rotation = CFrame::Angles(pitch, yaw, 0.0f);
-		position = centre - rotation.LookVector() * 18.0f;
+		position = flat ? centre : centre - rotation.LookVector() * 18.0f;
 	}
 
 	void Editor::DriveCamera() {
@@ -790,7 +833,8 @@ namespace studio {
 		// drag that started in the selected panel, but hovering another panel must
 		// never redirect keyboard, controller, mouse or wheel input into it. The
 		// one exception is a right or middle drag held on another panel's
-		// surface, which steers that panel until it is let go.
+		// surface, which steers that panel until it is let go and leaves the
+		// keyboard with it. See `EditorState::FlownViewport`.
 		constexpr size_t NONE = ~size_t{0};
 		size_t target = NONE;
 		if (SteeredViewport != NO_VIEWPORT && ViewportOpen(SteeredViewport)) {
@@ -800,14 +844,13 @@ namespace studio {
 			if (focused == nullptr || focused->Open) {
 				target = FocusedViewport;
 			}
+		} else if (State->FlownViewport != NO_VIEWPORT && ViewportOpen(State->FlownViewport)) {
+			target = State->FlownViewport;
 		}
 
-		// **A viewport showing a client with a body in it is played, not
-		// flown.** Both readings of WASD are legitimate and only one can have
-		// the frame; the presence of a character settles it, which is
-		// discoverable without a menu - you press Play, you walk. A client view
-		// that has not received its character yet still flies, so the panel is
-		// usable in the gap.
+		// **A viewport showing a client is played, not flown**, with or without
+		// a character: its picture comes from the client's own camera, so there
+		// is no free camera to see. Until its player has arrived it takes nothing.
 		//
 		// The free camera is skipped entirely rather than driven as well: two
 		// things moving on one key is the state where neither works.
@@ -858,18 +901,14 @@ namespace studio {
 			if (!mine && alreadyOpen) {
 				continue;
 			}
-			const bool pointer =
-				panel != nullptr ? panel->Hovered || panel->Panning : ViewportHovered || ViewportPanning;
+			// A press on the panel's own buttons is not one in the game.
+			const bool pointer = !ViewControlHeld && (PanelHovered(index) ||
+													  (panel != nullptr ? panel->Panning : ViewportPanning));
+			const bool held = !ViewControlHeld && (panel != nullptr ? panel->Active : ViewportActive);
 
-			EmulateTouch(index, mine && (pointer || (panel != nullptr ? panel->Active : ViewportActive)));
+			EmulateTouch(index, mine && (pointer || held));
 			if (mine) PlayQueuedTouches(index);
-			if (DrivePlayer(
-					world,
-					mine && pointer,
-					mine && (panel != nullptr ? panel->Active : ViewportActive),
-					mine,
-					&PanelPreview(index).Device
-				)) {
+			if (DrivePlayer(world, mine && pointer, mine && held, mine, &PanelPreview(index).Device)) {
 				played = index;
 			}
 		}
@@ -901,9 +940,16 @@ namespace studio {
 		// `ExtraAt` returns null for index 0, which is the main viewport's own
 		// fields - the one place the extras array does not hold the state.
 		ViewportState *view = ExtraAt(target);
-		const bool focused = FocusedIsViewport && FocusedViewport == target;
+		const bool focused =
+			(FocusedIsViewport && FocusedViewport == target) || State->FlownViewport == target;
+		const float panelHeight = target < Overlays.size() ? Overlays[target].Height : 0.0f;
 
 		if (played == target) {
+			// The game zooms the picture where its camera follows the player. Any other camera
+			// of it has no size to give, so there the wheel is the panel's.
+			ViewportFlatness &flatness = FlatnessOf(target);
+			if (flatness.Flat && !flatness.SizedByPlayer && PanelHovered(target))
+				flatness.Zoom(ImGui::GetIO().MouseWheel);
 			return;
 		}
 
@@ -917,7 +963,9 @@ namespace studio {
 				ViewportHovered,
 				ViewportActive,
 				ViewportPanning,
-				focused
+				focused,
+				MainViewportFlatness,
+				panelHeight
 			);
 			return;
 		}
@@ -931,7 +979,9 @@ namespace studio {
 			view->Hovered,
 			view->Active,
 			view->Panning,
-			focused
+			focused,
+			view->Flatness,
+			panelHeight
 		);
 	}
 
@@ -944,7 +994,9 @@ namespace studio {
 		bool hovered,
 		bool active,
 		bool &panning,
-		bool focused
+		bool focused,
+		ViewportFlatness &flatness,
+		float panelHeight
 	) {
 		ImGuiIO &io = ImGui::GetIO();
 
@@ -1054,7 +1106,10 @@ namespace studio {
 				upInput -= 1.0f;
 			}
 		}
-		const Vector3 move = CameraRelativeMovement(rotation, forwardInput, rightInput, upInput);
+		// Going forward shows nothing in a flat view, so W and S go up and down it.
+		const Vector3 move = flatness.Flat
+								 ? CameraRelativeMovement(rotation, 0.0f, rightInput, upInput + forwardInput)
+								 : CameraRelativeMovement(rotation, forwardInput, rightInput, upInput);
 
 		// --- pan, dolly and focus -------------------------------------------
 		//
@@ -1087,7 +1142,10 @@ namespace studio {
 			// is no picked point to measure against, and a pan that changed
 			// pace with whatever happened to be in front of it is worse than
 			// one that is merely constant.
-			const float pace = speed * 0.0016f;
+			// A flat view does have a size, so there the pan holds what is under
+			// the pointer exactly.
+			const float pace =
+				flatness.Flat && panelHeight > 0.0f ? flatness.Height / panelHeight : speed * 0.0016f;
 			position = position - right * (io.MouseDelta.x * pace);
 			position = position + rotation.UpVector() * (io.MouseDelta.y * pace);
 		} else if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
@@ -1099,7 +1157,10 @@ namespace studio {
 		// the `looking` branch above already claimed the second - so this is
 		// the other half rather than a conflict.
 		if (overViewport && !looking && io.MouseWheel != 0.0f) {
-			position = position + forward * (io.MouseWheel * speed * 0.12f);
+			if (flatness.Flat)
+				flatness.Zoom(io.MouseWheel);
+			else
+				position = position + forward * (io.MouseWheel * speed * 0.12f);
 		}
 
 		// F frames the selection, which is the one navigation command that
@@ -1108,7 +1169,7 @@ namespace studio {
 		// It had the identical `WantCaptureKeyboard` guard and was dead in
 		// exactly the same circumstances.
 		if ((overViewport || focused) && keyboardAvailable && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
-			FocusSelection(position, yaw, pitch);
+			FocusSelection(position, yaw, pitch, flatness.Flat);
 		}
 
 		const float length = std::sqrt(move.X * move.X + move.Y * move.Y + move.Z * move.Z);
@@ -1118,7 +1179,7 @@ namespace studio {
 			// the same rate whether or not the game is running, and tying it to
 			// a fixed tick would freeze it in Edit mode where nothing ticks at
 			// all.
-			const float step = speed * io.DeltaTime / length;
+			const float step = (flatness.Flat ? flatness.Height : speed) * io.DeltaTime / length;
 			position = position + move * step;
 		}
 
@@ -1190,17 +1251,27 @@ namespace studio {
 			extra->Undocked = false;
 		}
 
-		// A Play client owns one split. New source panels need a completed frame
-		// before their dock sizes reflect the host's available space.
-		if (extra != nullptr && extra->SplitBeside != 0) {
-			const size_t sourceIndex = extra->SplitBeside - 1;
-			if (const ImGuiWindow *source = ImGui::FindWindowByName(ViewportIdentity(sourceIndex));
-				source != nullptr && source->WasActive && source->DockId != 0) {
-				const ImGuiID clientDock =
-					ImGui::DockBuilderSplitNode(source->DockId, ImGuiDir_Right, 0.5f, nullptr, nullptr);
-				ImGui::SetNextWindowDockID(clientDock, ImGuiCond_Always);
-				extra->SplitBeside = 0;
+		// The first Play client splits the panel it came from, and the next ones join
+		// it as tabs. New source panels need a completed frame before their dock sizes
+		// reflect the host's available space.
+		if (extra != nullptr && extra->AwaitsDock()) {
+			const size_t sourceIndex = std::max(extra->SplitBeside, extra->TabBeside) - 1;
+			const ImGuiWindow *source = ImGui::FindWindowByName(ViewportIdentity(sourceIndex));
+			if ((source == nullptr || !source->WasActive) && ViewportOpen(sourceIndex)) {
+				// Not drawn meanwhile. This window would appear in whatever dock a
+				// person last left it, over the tool that is in front there.
+				target = engine::render::SceneTarget{};
+				return;
 			}
+			if (source != nullptr && source->WasActive && source->DockId != 0) {
+				const ImGuiID clientDock =
+					extra->TabBeside != 0
+						? source->DockId
+						: ImGui::DockBuilderSplitNode(source->DockId, ImGuiDir_Right, 0.5f, nullptr, nullptr);
+				ImGui::SetNextWindowDockID(clientDock, ImGuiCond_Always);
+			}
+			extra->SplitBeside = 0;
+			extra->TabBeside = 0;
 		}
 
 		// A panel opened from another's tab strip joins that strip, once. See
@@ -1317,8 +1388,14 @@ namespace studio {
 		// picture lands in, and therefore a slight stretch and a gizmo that does
 		// not sit on the thing it is drawn for. Rounding halves that error and
 		// costs nothing.
-		target.Width = static_cast<uint32_t>(std::lround(std::max(size.x, 1.0f) * density));
-		target.Height = static_cast<uint32_t>(std::lround(std::max(size.y, 1.0f) * density));
+		const ViewportTargetSize drawn = State->PanelImages.SizeFor(
+			index,
+			{static_cast<uint32_t>(std::lround(std::max(size.x, 1.0f) * density)),
+			 static_cast<uint32_t>(std::lround(std::max(size.y, 1.0f) * density))},
+			ImGui::IsMouseDown(ImGuiMouseButton_Left)
+		);
+		target.Width = drawn.Width;
+		target.Height = drawn.Height;
 
 		// An emulated device asks for its own shape: its aspect at this panel's
 		// density, or its physical pixels. The picture is then fitted inside the
@@ -1481,11 +1558,9 @@ namespace studio {
 			// to learn.
 			//
 			// **`NoFocus` and `NoNavFocus`, so a press does not focus the panel by
-			// itself.** imgui focuses a button's window on any button's press and
-			// `ResolveFocusedViewport` follows that focus, so without them a
-			// right-drag to look around another panel would retarget the
-			// inspectors. The left click focuses in the claim below; right and
-			// middle only steer.
+			// itself.** The claims below focus it, because the left button and the
+			// other two mean different things: a left click also retargets the
+			// inspectors, and a drag to look around another panel must not.
 			ImGui::InvisibleButton(
 				"##surface",
 				size,
@@ -1493,6 +1568,19 @@ namespace studio {
 					ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_NoFocus |
 					ImGuiButtonFlags_NoNavFocus
 			);
+
+			// **A look round in a client's view ends where it began.** The pointer
+			// moves with the drag, so without this a long turn leaves it over the
+			// next panel, and the next press goes to that one instead of the game.
+			if (ImGui::IsItemDeactivated() && IsReplicaWorld(ViewportWorld(index))) {
+				const ImGuiIO &io = ImGui::GetIO();
+				for (const ImGuiMouseButton button : {ImGuiMouseButton_Right, ImGuiMouseButton_Middle}) {
+					const ImVec2 pressed = io.MouseClickedPos[button];
+					if (ImGui::IsMouseReleased(button) &&
+						(pressed.x != io.MousePos.x || pressed.y != io.MousePos.y))
+						ImGui::TeleportMousePos(pressed);
+				}
+			}
 
 			// Recorded rather than acted on: picking enters the store, and a panel
 			// acts from outside `Universe::Enter` - the rule at the top of
@@ -1541,16 +1629,38 @@ namespace studio {
 			}
 
 			// **A left click is how a person says "this is the viewport I am
-			// working in"**, so it is the one press that focuses the panel and
-			// moves the toolbar and the inspectors to it. The surface does not
-			// focus its window on a press, so this claim is what does. See
-			// `FocusedViewport`.
+			// working in"**, so in an edited scene it is the one press that
+			// focuses the panel and moves the toolbar and the inspectors to it. The
+			// surface does not focus its window on a press, so this claim is what
+			// does. See `FocusedViewport`.
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) ViewControlHeld = false;
+
+			// **A right or middle press takes the keyboard too.** A drag that only
+			// steered would hand the keys back to the panel before it when let go,
+			// so W would fly nothing, or walk a character in the panel beside. In a
+			// client's view it is a press in the game like any other. In an edited
+			// or a server's view of another world the inspectors stay where they are.
+			if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+							ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+				const WorldId pressedWorld = ViewportWorld(index);
+				ImGui::SetWindowFocus();
+				if (IsReplicaWorld(pressedWorld) ||
+					(index == FocusedViewport && pressedWorld == SelectionWorld)) {
+					State->FlownViewport = NO_VIEWPORT;
+					EditThroughViewport(index);
+					FocusedIsViewport = true;
+				} else {
+					State->FlownViewport = index;
+				}
+			}
 			if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				ImGui::SetWindowFocus();
+				State->FlownViewport = NO_VIEWPORT;
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
+				ViewControlHeld = OverViewControls(index);
 
-				if (CurrentTool != ToolMode::None) {
+				if (CurrentTool != ToolMode::None && !ViewControlHeld) {
 					const ImVec2 at = ImGui::GetIO().MousePos;
 					SurfaceGesture = ViewportGesture{
 						.Active = true,
@@ -1561,10 +1671,6 @@ namespace studio {
 						.Add = ImGui::GetIO().KeyCtrl,
 					};
 				}
-
-				// Held for the rest of the frame so a later panel's stale
-				// `IsWindowFocused` cannot take it back. See the note above.
-				ViewportClaimed = true;
 			}
 		}
 
@@ -1681,14 +1787,22 @@ namespace studio {
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
+			{"inputActions", "Input Actions", &ShowInputActions},
+			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
+			{"foliage", "Foliage", &ShowFoliage},
+			{"terrain", "Terrain", &ShowTerrain},
+			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
+			{"vegetation", "Vegetation", &ShowVegetation},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
+			{"surfaceMasks", "Surface Masks", &ShowSurfaceMasks},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
 			{"preferences", "Preferences", &ShowSettings},
 			{"history", "History", &ShowHistory},
 			{"assets", "Assets", &ShowAssets},
 			{"assetProfiler", "Asset Profiler", &ShowAssetProfiler},
+			{"contentProcessing", "Content Processing", &ShowContentProcessing},
 			{"physicsProfiler", "Physics Profiler", &ShowPhysicsSolver},
 			{"renderPipeline", "Render Pipeline", &ShowRenderPipeline},
 			{"pipelineProfile", "Pipeline Profile", &ShowPipelineProfile},
@@ -1696,8 +1810,13 @@ namespace studio {
 			{"assetPipeline", "Asset Pipeline", &ShowAssetPipeline},
 			{"procedural", "Procedural Generation", &ShowProcedural},
 			{"materialPreview", "Material Preview", &ShowMaterialPreview},
+			{"materialGraph", "Material Graph", &ShowMaterialGraph},
+			{"strandEditor", "Strand Editor", &ShowStrandEditor},
+			{"biomeEditor", "Biome Editor", &ShowBiomeEditor},
+			{"planet", "Planet", &ShowPlanet},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
+			{"webDashboard", "Web Dashboard", &State->ShowWeb},
 			{"teamCreate", "Team Create", &ShowTeamCreate},
 			{"teamChat", "Team Chat", &ShowTeamChat},
 			{"commandBar", "Command Bar", &ShowCommandBar},
@@ -1713,88 +1832,50 @@ namespace studio {
 			{"statistics", "Statistics", &ShowStatistics},
 			{"frameGraph", "CPU FrameGraph", &ShowFrameGraph},
 			{"gpuFrameGraph", "GPU FrameGraph", &ShowGpuFrameGraph},
+			{"memoryGraph", "CPU Memory Graph", &State->Memory.ShowCpu},
+			{"gpuMemoryGraph", "GPU Memory Graph", &State->Memory.ShowGpu},
 			{"gpuTraffic", "GPU Traffic", &ShowGpuTraffic},
+			{"updates", "Updates", &State->Updates.Show},
 			{"heap", "CPU Heap", &ShowHeap},
 			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
 			{"callStack", "Call Stack", &ShowCallStack},
 			{"breakpoints", "Breakpoints", &ShowBreakpointsWatch},
+			{"breakpointHistory", "Breakpoint History", &ShowBreakpointHistory},
 			{"rojoSync", "Sync Rojo", &ShowRojoSync},
 		};
 	}
 
-	void Editor::RememberScenePanels() {
-		if (PanelSceneKey.empty() || Universe == nullptr) {
-			return;
-		}
-		ScenePanels::Layout &layout = ScenePanelMemory.Scenes[PanelSceneKey];
-		layout.Open.clear();
-		for (const PanelToggle &panel : PanelToggles()) {
-			layout.Open[panel.Id] = *panel.Open;
-		}
-
-		// Only the extra viewports pinned to this scene. One pinned elsewhere
-		// is another scene's, and one following the active scene is not tied
-		// to any.
-		layout.Viewports = 0;
-		for (const ViewportState &viewport : Extras) {
-			if (viewport.Open && viewport.World.IsValid() && viewport.World == PanelSceneWorld) {
-				layout.Viewports++;
-			}
-		}
-	}
-
-	void Editor::TrackScenePanels() {
-		if (Universe == nullptr || !Active.IsValid()) {
-			return;
-		}
-		const std::string key = ScenePanels::Key(GamePath, Label(Universe->NameOf(Active), ""));
-		if (key == PanelSceneKey) {
-			return;
-		}
-
-		const bool first = PanelSceneKey.empty();
-		RememberScenePanels();
-		PanelSceneKey = key;
-		PanelSceneWorld = Active;
-
-		const auto found = ScenePanelMemory.Scenes.find(key);
-		if (found != ScenePanelMemory.Scenes.end()) {
-			const ScenePanels::Layout &layout = found->second;
+	void Editor::RestoreOpenPanels() {
+		OpenPanels saved;
+		if (saved.Load()) {
 			for (const PanelToggle &panel : PanelToggles()) {
-				if (const auto open = layout.Open.find(panel.Id); open != layout.Open.end()) {
+				if (const auto open = saved.Open.find(panel.Id); open != saved.Open.end()) {
 					*panel.Open = open->second;
 				}
 			}
-
-			// Match the count of viewports pinned to this scene, opening or
-			// closing only those. Viewports on other scenes are left alone.
-			size_t pinned = 0;
-			for (ViewportState &viewport : Extras) {
-				if (viewport.Open && viewport.World == Active) {
-					if (pinned < layout.Viewports) {
-						pinned++;
-					} else {
-						viewport.Open = false;
-					}
-				}
-			}
-			for (; pinned < layout.Viewports; pinned++) {
-				const size_t index = AddExtraViewport();
-				if (ViewportState *opened = ExtraAt(index)) {
-					opened->World = Active;
-				}
-			}
 		}
 
-		// The command line's panels win on the first scene of a run: a
-		// `--stats` asked for this run, over what the scene remembered.
-		if (first) {
-			ShowStatistics = ShowStatistics || Settings.ShowStatistics;
-			ShowFrameGraph = ShowFrameGraph || Settings.ShowFrameGraph;
-			ShowAssets = ShowAssets || Settings.ShowAssetsPanel;
-			if (Settings.ShowEveryPanel) SetEveryPanel(true);
+		// The command line's panels win: a `--stats` asked for this run. Editor state
+		// from here on, because the menu and the keys toggle the same flags.
+		ShowStatistics = ShowStatistics || Settings.ShowStatistics;
+		ShowFrameGraph = ShowFrameGraph || Settings.ShowFrameGraph;
+		ShowAssets = ShowAssets || Settings.ShowAssetsPanel;
+	}
+
+	void Editor::SaveOpenPanels() {
+		const auto asked = [this](const bool *panel) {
+			return Settings.ShowEveryPanel || (Settings.ShowStatistics && panel == &ShowStatistics) ||
+				   (Settings.ShowFrameGraph && panel == &ShowFrameGraph) ||
+				   (Settings.ShowAssetsPanel && panel == &ShowAssets);
+		};
+		// What a flag opened is this run's alone, so the file keeps what it said.
+		OpenPanels now;
+		now.Load();
+		for (const PanelToggle &panel : PanelToggles()) {
+			if (*panel.Open && asked(panel.Open)) continue;
+			now.Open[panel.Id] = *panel.Open;
 		}
-		ScenePanelMemory.Save();
+		now.Save();
 	}
 
 	void Editor::SetEveryPanel(bool open) {
@@ -1887,6 +1968,7 @@ namespace studio {
 				 Action::ToolMove,
 				 Action::ToolRotate,
 				 Action::ToolScale,
+				 Action::ToolPaintMask,
 				 Action::ClientSettings,
 				 Action::StopAll,
 				 Action::ShowStatistics,
@@ -1896,6 +1978,7 @@ namespace studio {
 				 Action::ShowGpuHeap,
 				 Action::ShowPreferences,
 				 Action::TakeScreenshot,
+				 Action::ToggleScriptInput,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);
@@ -1938,10 +2021,33 @@ namespace studio {
 			}
 		}
 
+		// Play puts the keyboard in the first client's panel. Left in the panel Play
+		// was pressed in, the keys fly the server's free camera and the game hears
+		// nothing. The other clients' tabs come forward as they are added, and so does
+		// the Worlds panel when Studio starts in Play, so this waits for the last one and
+		// asks until the panel is in front.
+		if (State->PlayedWorldToFocus.IsValid() && (FocusWorlds <= 0 || !ShowWorlds) &&
+			std::none_of(Extras.begin(), Extras.end(), [](const ViewportState &view) {
+				return view.Open && view.AwaitsDock();
+			})) {
+			bool waiting = false;
+			for (size_t index = 0; index <= Extras.size(); index++) {
+				if (!ViewportOpen(index) || ViewportWorld(index) != State->PlayedWorldToFocus) continue;
+				const ImGuiWindow *window = ImGui::FindWindowByName(ViewportIdentity(index));
+				const ImGuiWindow *held = ImGui::GetCurrentContext()->NavWindow;
+				waiting = window == nullptr || held == nullptr || held->RootWindow != window ||
+						  !detail::PanelInFront(window);
+				if (waiting) ImGui::SetWindowFocus(ViewportIdentity(index));
+				break;
+			}
+			if (!waiting) State->PlayedWorldToFocus = {};
+		}
+
 		const ImGuiContext *context = ImGui::GetCurrentContext();
 		if (context == nullptr || context->NavWindow == nullptr) {
 			// Keep the last viewport for reporting, but release its input.
 			FocusedIsViewport = false;
+			State->FlownViewport = NO_VIEWPORT;
 			Keybinds::SetScope(Scope::Global);
 			return;
 		}
@@ -1986,6 +2092,16 @@ namespace studio {
 			}
 
 			if (window == focused || window == context->NavWindow) {
+				// The keyboard flies this panel and the inspectors stay on theirs. A
+				// click on its tab moves them, as it does for any other panel.
+				const bool tabClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+										window->DC.DockTabItemRect.Contains(ImGui::GetIO().MousePos);
+				if (State->FlownViewport == index && !tabClicked && !IsReplicaWorld(ViewportWorld(index))) {
+					FocusedIsViewport = false;
+					Keybinds::SetScope(Scope::Viewport);
+					return;
+				}
+				State->FlownViewport = NO_VIEWPORT;
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
 				Keybinds::SetScope(Scope::Viewport);
@@ -2004,6 +2120,7 @@ namespace studio {
 		// viewport" does not, and a camera driven by the first would fly while
 		// somebody typed a number into a field. See `FocusedIsViewport`.
 		FocusedIsViewport = false;
+		State->FlownViewport = NO_VIEWPORT;
 	}
 
 	void Editor::DrawTransportTools() {
@@ -2873,7 +2990,8 @@ namespace studio {
 			return;
 		}
 
-		const WorldId playing = ViewportWorld(FocusedViewport);
+		// The run belongs to the scene, so a client's view asks after the scene it plays.
+		const WorldId playing = RunScope();
 		if (ModeOf(playing) != RunMode::Play) {
 			ShowClientSettings = false;
 			return;
@@ -2898,6 +3016,16 @@ namespace studio {
 		ImGui::Checkbox("EditableImage updates", &ClientSettings.EnableEditableImages);
 		ImGui::Checkbox("Particles", &ClientSettings.EnableParticles);
 		ImGui::Checkbox("Post-processing", &ClientSettings.EnablePostProcessing);
+		ImGui::SeparatorText("Upscaling");
+		const engine::render::SceneTarget &shownIn = FocusedViewport == 0 || FocusedViewport > Extras.size()
+														 ? WorldTarget
+														 : Extras[FocusedViewport - 1].Target;
+		(void)DrawUpscaleSettings(
+			ClientSettings.Upscale,
+			client::UpscalerChoicesOf(Renderer),
+			{shownIn.Width, shownIn.Height},
+			"the game"
+		);
 
 		WorldRun *run = RunOwning(playing);
 		std::vector<engine::gui::SettingsMenuAction> scriptActions;
@@ -2933,6 +3061,7 @@ namespace studio {
 
 	void Editor::DrawDialogs() {
 		PumpWorldImport();
+		PumpRobloxImport();
 		PumpCellWait();
 		if (PendingDestructiveAction != DestructiveAction::None) {
 			ImGui::OpenPopup("Unsaved Changes");
@@ -3271,8 +3400,9 @@ namespace studio {
 				BuildExportRequest(std::filesystem::path(PathBuffer), ExportChoices, requestReport);
 			AskingExportDestination = false;
 			if (PreparedExportRequest) {
-				PreparedExportPreflight =
-					PreflightExport(*PreparedExportRequest, *Universe, Content, ContentClient.get(), Active);
+				PreparedExportPreflight = PreflightExport(
+					*PreparedExportRequest, *Universe, Content, SourcedContentClient(), Active
+				);
 				AskingExportPreflight = true;
 			} else if (!requestReport.Findings.empty()) {
 				Say("export request: " + requestReport.Findings.front().Explanation, LogLevel::Error);

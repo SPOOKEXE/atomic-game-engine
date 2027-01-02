@@ -1,77 +1,56 @@
 #include "Common.hpp"
 
 #include <engine/wormhole/Rider.hpp>
+#include <engine/wormhole/Traverse.hpp>
 
-#include <algorithm>
 #include <cmath>
 
 namespace engine::wormhole {
 
 	namespace {
-		using detail::PlacedState;
 		using detail::SETTLE_ITERATIONS;
+	}
+
+	namespace {
+		// The nearest point a body could have come in by, for one that starts inside a
+		// mouth: pushed there by others, or let go there. Neither sheet reaches in
+		// there, so a rider placed at the point itself is lost on its first step, and
+		// put back it is lost again every tick after. A doorway is come into by a
+		// face, never by its rim. From the very middle it is the way it came.
+		Double3 WhereItCameIn(const WormholeShape &shape, Double3 position, Double3 heading) {
+			constexpr int PUSHES = 16;
+			const bool thin = IsThinShape(shape);
+			const double probe = 1e-6 * BoundingRadius(shape);
+			for (int push = 0; push < PUSHES; ++push) {
+				const double inside = -CaptureDistance(shape, position);
+				if (!(inside > 0.0)) break;
+				if (thin) {
+					const double half = std::abs(position.Z) - CaptureDistance(shape, {0.0, 0.0, position.Z});
+					const bool front = position.Z != 0.0 ? position.Z > 0.0 : heading.Z <= 0.0;
+					position.Z = front ? half : -half;
+					break;
+				}
+				const auto slope = [&](Double3 along) {
+					return CaptureDistance(shape, position + along * probe) -
+						   CaptureDistance(shape, position - along * probe);
+				};
+				const Double3 out{slope({1.0, 0.0, 0.0}), slope({0.0, 1.0, 0.0}), slope({0.0, 0.0, 1.0})};
+				position = position + (out.Length() > 0.0 ? out.Unit() : heading * -1.0) * inside;
+			}
+			return position;
+		}
 	}
 
 	std::optional<WormholeRider>
 	EnterRider(const WormholeShape &shape, MouthSide side, Double3 position, Double3 velocity) {
 		const double speed = velocity.Length();
 		const Double3 heading = speed > 0.0 ? velocity * (1.0 / speed) : Double3{1.0, 0.0, 0.0};
-		const std::optional<SurfaceState> state = PlaceOnSide(shape, side, position, heading);
+		const std::optional<SurfaceState> state =
+			PlaceOnSide(shape, side, WhereItCameIn(shape, position, heading), heading);
 		if (!state) {
 			return std::nullopt;
 		}
 		return WormholeRider{*state, speed};
-	}
-
-	RiderStep AdvanceRider(
-		const WormholeShape &authored,
-		double authoredLens,
-		WormholeRider &rider,
-		double seconds,
-		const MarchSettings &settings
-	) {
-		const double lensRadius = LensBound(authored, authoredLens);
-		RiderStep result;
-		result.W = rider.State.Position.W;
-		if (!(rider.Speed > 0.0) || !(seconds > 0.0)) {
-			return result;
-		}
-		const double total = rider.Speed * seconds;
-		const detail::ResolvedShape shape = detail::Resolve(authored);
-		PlacedState placed = detail::Place(shape, rider.State);
-		double travelled = 0.0;
-		// Stop a rounding hair short rather than take a step of 1e-18.
-		const double finish = total - 1e-12 * shape.Feature;
-		while (travelled < finish && result.Substeps < settings.MaximumSteps) {
-			double length =
-				std::min(detail::RiderStepLength(shape, rider.State, settings), total - travelled);
-			const std::optional<PlacedState> next = detail::StepHalving(shape, placed, length);
-			if (!next) {
-				result.Lost = true;
-				break;
-			}
-			const double before = rider.State.Position.W;
-			const double after = next->State.Position.W;
-			if (!result.CrossedCentre && (before < 0.0) != (after < 0.0)) {
-				result.CrossedCentre = true;
-				const double fraction = before / (before - after);
-				result.CrossingSeconds = (travelled + fraction * length) / rider.Speed;
-			}
-			placed = *next;
-			rider.State = placed.State;
-			travelled += length;
-			++result.Substeps;
-			if (detail::HasLeftLens(shape, lensRadius, rider.State)) {
-				result.Left = true;
-				result.LeftSide = SideOf(rider.State.Position);
-				result.Position = rider.State.Position.Spatial();
-				result.Velocity = rider.State.Direction.Spatial().Unit() * rider.Speed;
-				result.RemainingSeconds = std::max(total - travelled, 0.0) / rider.Speed;
-				break;
-			}
-		}
-		result.W = rider.State.Position.W;
-		return result;
 	}
 
 	bool RescaleRider(WormholeRider &rider, const WormholeShape &from, const WormholeShape &target) {

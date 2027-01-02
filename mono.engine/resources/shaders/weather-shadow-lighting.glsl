@@ -16,7 +16,20 @@ layout(set = 3, binding = 3) uniform WeatherShadowLighting {
 } weatherShadow;
 #endif
 
+#include "planet-cloud-shade.glsl"
+#include "planet-cloud-sun.glsl"
+
+// The same for the clouds of a planet, whose map lies across the sunlight. `Receiver` is the planet's
+// middle and its radius.
+float PlanetCloudShadow(vec3 world) {
+	vec3 from = world - weatherShadow.Receiver.xyz, right, over;
+	PlanetSunAxes(weatherShadow.ToSun.xyz, right, over);
+	return PlanetCloudShade(weatherShadowImage, weatherShadow.Regions, weatherShadow.Controls,
+		vec2(dot(from, right), dot(from, over)), length(from) - weatherShadow.Receiver.w);
+}
+
 float WeatherShadowFactor(vec3 world) {
+	if (weatherShadow.Controls.w < 0.0) return PlanetCloudShadow(world);
 	uint cascades = uint(weatherShadow.Controls.w);
 	if (cascades == 0u || weatherShadow.Controls.x <= 0.0 || weatherShadow.ToSun.y <= 0.0 ||
 		world.y >= weatherShadow.Controls.z) return 1.0;

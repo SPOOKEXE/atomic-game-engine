@@ -1,6 +1,8 @@
 #include "DrawSignature.hpp"
+#include "EncodedImages.hpp"
 #include "PlatformWindows.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/Renderer.hpp>
@@ -97,6 +99,10 @@ namespace engine::ui {
 		// Whether the backends are running. False headless, where the context
 		// exists and nothing draws it.
 		bool Drawable = false;
+
+		// Whose textures `Encoded` shows in their own colours. Null headless.
+		render::Renderer *Host = nullptr;
+		encoded_images_detail::EncodedImages Encoded;
 
 		// What the display size is, when there is no window to ask.
 		ImVec2 Display{0.0f, 0.0f};
@@ -214,7 +220,7 @@ namespace engine::ui {
 
 		ApplyEditorTheme(scale);
 
-		if (drawable && !State->Spatial.Initialise(backend.Device, backend.ColourFormat, 16.0f * scale)) {
+		if (drawable && !renderer.OpenInterface(State->Spatial, 16.0f * scale)) {
 			ENGINE_ERROR("ui::Interface could not initialise the spatial GUI pass");
 			discardContext();
 			return false;
@@ -285,6 +291,8 @@ namespace engine::ui {
 			discardContext();
 			return false;
 		}
+		State->Host = &renderer;
+		State->Encoded.Initialise(backend);
 
 		State->Ready = true;
 		State->Drawable = true;
@@ -332,6 +340,8 @@ namespace engine::ui {
 		// releases GPU objects it registered with the context, so destroying
 		// the context first leaves them to be freed by a device that has been
 		// told nothing about them.
+		State->Encoded.Shutdown();
+		State->Host = nullptr;
 		ImGui_ImplSDLGPU3_Shutdown();
 		ImGui_ImplSDL3_Shutdown();
 	}
@@ -447,8 +457,13 @@ namespace engine::ui {
 
 		ImGui::Render();
 		State->Draw = ImGui::GetDrawData();
+		if (State->Host != nullptr) {
+			ENGINE_PROFILE_CAT("ui.encoded images", core::ProfileCategory::Render);
+			State->Encoded.Mark(*State->Host);
+		}
 		{
 			ENGINE_PROFILE_CAT("ui.signature", core::ProfileCategory::Render);
+			ENGINE_DELTA("ui.draws.sign");
 			State->DrawSignature = draw_signature_detail::DrawGeometrySignature(State->Draw);
 		}
 	}
@@ -466,7 +481,7 @@ namespace engine::ui {
 		ENGINE_PROFILE_CAT("ui.platform windows", core::ProfileCategory::Render);
 		ImGui::UpdatePlatformWindows();
 		if (!HasPlatformWindows()) return;
-		ImGui::RenderPlatformWindowsDefault();
+		ImGui::RenderPlatformWindowsDefault(nullptr, State->Host->Backend().Device);
 		// Secondary windows upload into the backend's shared geometry buffers.
 		// The main overlay must restore its vertices even if its chrome stayed still.
 		State->UploadedSignatureValid = false;
@@ -498,6 +513,12 @@ namespace engine::ui {
 		if (!State->Ready) return false;
 		const ScopedContext context(State->Context);
 		return ImGui::GetIO().WantCaptureKeyboard;
+	}
+
+	bool Interface::WantsText() const {
+		if (!State->Ready) return false;
+		const ScopedContext context(State->Context);
+		return ImGui::GetIO().WantTextInput;
 	}
 
 	render::OverlayRecordStatus Interface::LayerAvailability(render::OverlayLayer layer) const {
@@ -541,6 +562,7 @@ namespace engine::ui {
 		}
 		if (!State->UploadedSignatureValid || State->UploadedSignature != State->DrawSignature ||
 			texturesChanged) {
+			ENGINE_DELTA("ui.draws.upload");
 			ImGui_ImplSDLGPU3_PrepareDrawData(
 				State->Draw, static_cast<SDL_GPUCommandBuffer *>(commandBuffer)
 			);
@@ -554,6 +576,14 @@ namespace engine::ui {
 		const render::WorldInterfaceCapture &capture, bool alwaysOnTop, render::WorldColourTarget target
 	) {
 		return State->Spatial.RecordWorld(capture, alwaysOnTop, target);
+	}
+
+	std::optional<uint64_t> Interface::WorldContent(const render::InterfaceSight *sight) {
+		return State->Spatial.WorldContent(sight);
+	}
+
+	uint64_t Interface::CameraPictures(const render::InterfaceSight *sight) {
+		return State->Spatial.CameraPictures(sight);
 	}
 
 	render::OverlayRecordStatus Interface::RecordWorldChecked(
@@ -577,8 +607,8 @@ namespace engine::ui {
 		}
 		const ScopedContext context(State->Context);
 
-		ImGui_ImplSDLGPU3_RenderDrawData(
-			State->Draw,
+		encoded_images_detail::RecordDrawData(
+			*State->Draw,
 			static_cast<SDL_GPUCommandBuffer *>(commandBuffer),
 			static_cast<SDL_GPURenderPass *>(renderPass)
 		);

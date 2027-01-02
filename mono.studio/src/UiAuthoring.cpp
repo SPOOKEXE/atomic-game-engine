@@ -1547,8 +1547,8 @@ namespace studio {
 					const engine::gui::StyleSet *theme = nullptr;
 					if (const auto *binding = store.Get<engine::gui::ThemeBinding>(collector);
 						binding != nullptr && store.Alive(binding->Theme)) {
-						if (const auto *value = store.Get<engine::gui::UITheme>(binding->Theme)) {
-							theme = &value->Tokens;
+						if (const auto *boundTheme = store.Get<engine::gui::UITheme>(binding->Theme)) {
+							theme = &boundTheme->Tokens;
 							summary.StyleThemeName = store.InstanceNameOf(binding->Theme);
 						}
 					}

@@ -338,6 +338,12 @@
       "uri": "atomic://agents/root"
     },
     {
+      "description": "The invariants specific to browserclient. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (browserclient)",
+      "uri": "atomic://agents/browserclient"
+    },
+    {
       "description": "The invariants specific to cdn. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (cdn)",
@@ -434,6 +440,12 @@
       "uri": "atomic://agents/engine/core"
     },
     {
+      "description": "The invariants specific to engine/dashboard. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/dashboard)",
+      "uri": "atomic://agents/engine/dashboard"
+    },
+    {
       "description": "The invariants specific to engine/datastore. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/datastore)",
@@ -498,6 +510,12 @@
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/input)",
       "uri": "atomic://agents/engine/input"
+    },
+    {
+      "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/inputactions)",
+      "uri": "atomic://agents/engine/inputactions"
     },
     {
       "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
@@ -602,10 +620,22 @@
       "uri": "atomic://agents/engine/ui"
     },
     {
+      "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/vegetation)",
+      "uri": "atomic://agents/engine/vegetation"
+    },
+    {
       "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/videocodec)",
       "uri": "atomic://agents/engine/videocodec"
+    },
+    {
+      "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/water)",
+      "uri": "atomic://agents/engine/water"
     },
     {
       "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",
@@ -624,6 +654,12 @@
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/wormhole)",
       "uri": "atomic://agents/engine/wormhole"
+    },
+    {
+      "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (installer)",
+      "uri": "atomic://agents/installer"
     },
     {
       "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
@@ -666,6 +702,12 @@
       "mimeType": "text/markdown",
       "name": "AGENTS.md (unified_tests)",
       "uri": "atomic://agents/unified_tests"
+    },
+    {
+      "description": "The invariants specific to scripts. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (scripts)",
+      "uri": "atomic://agents/scripts"
     },
     {
       "description": "Every class, property, enum and datatype a script may name, generated from the class table by `just bindings`. Large - a couple of hundred kilobytes.",

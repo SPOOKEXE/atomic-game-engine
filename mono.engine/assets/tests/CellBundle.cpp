@@ -123,6 +123,22 @@ TEST_CASE("a cell bundle has one encoding and comes back whole", "[assets][cell]
 	const std::array<int32_t, 3> group{CellBundle::GROUP_AXIS, 3, 0};
 	CHECK(assets::CellBundleName("Town", group) == "cells/Town/group_3.acell");
 
+	// A baked one also says which bytes it holds, and is still of the same cell.
+	const std::string baked = assets::BakedCellName("Town", {-12, 0, 7}, assets::ContentHash{});
+	CHECK(baked == "cells/Town/-12_0_7.0000000000000000.acell");
+	CHECK(assets::CellContentPlace(baked) == assets::CellBundleName("Town", {-12, 0, 7}));
+	CHECK(
+		assets::CellContentPlace("cells/Town/0_0_0.far.0123456789abcdef.amesh") ==
+		"cells/Town/0_0_0.far.amesh"
+	);
+	CHECK(assets::CellContentPlace("cells/Town/0_0_0.far.amesh") == "cells/Town/0_0_0.far.amesh");
+	CHECK(assets::CellContentPlace("props/a.0123456789abcdef.amesh").empty());
+	CHECK(assets::CellBundleBlock(baked) == "cells/Town/-6_0_3");
+	CHECK(
+		assets::CellBundleBlock(assets::BakedCellName("Town", group, assets::ContentHash{})) ==
+		"cells/Town/group_3"
+	);
+
 	// Eight cells are downloaded together, a group alone, and nothing else is a block.
 	const auto blockOf = [](const std::array<int32_t, 3> &cell) {
 		return assets::CellBundleBlock(assets::CellBundleName("Town", cell));
@@ -141,6 +157,8 @@ TEST_CASE("a cell bundle has one encoding and comes back whole", "[assets][cell]
 		  "cells/Town/0_0_0_0.acell",
 		  "cells/Town/a_0_0.acell",
 		  "cells/Town/99999999999_0_0.acell",
+		  "cells/Town/0_0_0.12.acell",
+		  "cells/Town/0_0_0.00000000000000zz.acell",
 		  "cells/Town/0_0_0.amesh"})
 		CHECK(assets::CellBundleBlock(name).empty());
 	town.Coordinate = group;

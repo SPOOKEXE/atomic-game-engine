@@ -430,7 +430,11 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK(sourcecheck::Gating("name-id"));
 	CHECK_FALSE(sourcecheck::Gating("public-header"));
 	CHECK(sourcecheck::Gating("unity-name"));
-	CHECK(sourcecheck::RuleNames().size() == 5);
+	CHECK(sourcecheck::Gating("depth-sense"));
+	CHECK(sourcecheck::Gating("environment-read"));
+	CHECK(sourcecheck::Gating("gpu-transfer"));
+	CHECK(sourcecheck::Gating("delta-name"));
+	CHECK(sourcecheck::RuleNames().size() == 10);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -520,4 +524,266 @@ TEST_CASE("Two private definitions of one name in a unity batch collide", "[sour
 			tree({{"mod/src/platform/windows/A.cpp", FINITE}, {"mod/src/platform/windows/B.cpp", FINITE}})
 		).size() == 1
 	);
+}
+
+TEST_CASE("a test file the runner builds declares its suite", "[tools][sourcecheck]") {
+	constexpr std::string_view BARE = "#include <x>\n\nTEST_CASE(\"adds\", \"[x]\") {}\n";
+	const auto check = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.TestTargets = {"mod"};
+		return sourcecheck::CheckSuiteId(builder.Result);
+	};
+
+	const std::vector<Finding> bare = check("mod/tests/deep/Adds.cpp", BARE);
+	REQUIRE(bare.size() == 1);
+	CHECK(bare[0].Rule == "suite-id");
+	CHECK(bare[0].Line == 3);
+	CHECK(bare[0].Status == State::Open);
+	CHECK(sourcecheck::Gating("suite-id"));
+
+	// The other ways to write a case, and a suite id that is only a comment, a
+	// string, or another name. A waiver changes nothing.
+	CHECK(check("mod/tests/A.cpp", "TEMPLATE_TEST_CASE(\"a\", \"[x]\", int) {}\n").size() == 1);
+	CHECK(check("mod/tests/A.cpp", "SCENARIO(\"a\") {}\n").size() == 1);
+	const std::string body(BARE);
+	CHECK(check("mod/tests/A.cpp", "// TEST_SUITE_ID(\"a\")\n" + body).size() == 1);
+	CHECK(check("mod/tests/A.cpp", "auto s = \"TEST_SUITE_ID(a)\";\n" + body).size() == 1);
+	CHECK(check("mod/tests/A.cpp", "// arch-waiver suite-id: no\n" + body)[0].Status == State::Open);
+
+	// Declared before or after the case, no case at all, outside `tests/`, and a
+	// test program the runner does not build.
+	CHECK(check("mod/tests/A.cpp", "TEST_SUITE_ID(\"a\")\n" + body).empty());
+	CHECK(check("mod/tests/A.cpp", body + "TEST_SUITE_ID(\"a\")\n").empty());
+	CHECK(check("mod/tests/Shared.hpp", "// TEST_CASE(\"a\")\nint Shared();\n").empty());
+	CHECK(check("mod/src/A.cpp", BARE).empty());
+	CHECK(check("other/tests/A.cpp", BARE).empty());
+}
+
+TEST_CASE("two test files cannot share a suite name", "[tools][sourcecheck]") {
+	Builder builder;
+	builder.Add("mod/tests/A.cpp", "TEST_SUITE_ID(\"mod.a\")\nTEST_CASE(\"a\", \"[x]\") {}\n");
+	builder.Add("mod/tests/B.cpp", "\nTEST_SUITE_ID(\"mod.a\");\nTEST_CASE(\"b\", \"[x]\") {}\n");
+	builder.Add("mod/tests/C.cpp", "TEST_SUITE_ID(\"mod.c\")\nTEST_CASE(\"c\", \"[x]\") {}\n");
+	builder.Result.TestTargets = {"mod"};
+
+	const std::vector<Finding> shared = sourcecheck::CheckSuiteId(builder.Result);
+	REQUIRE(shared.size() == 1);
+	CHECK(shared[0].Path == "mod/tests/B.cpp");
+	CHECK(shared[0].Line == 2);
+	CHECK(shared[0].Status == State::Open);
+	CHECK(shared[0].Message.find("mod/tests/A.cpp") != std::string::npos);
+}
+
+TEST_CASE("a shader names the planes of a stored depth", "[tools][sourcecheck]") {
+	Tree tree;
+	const auto add = [&](std::string_view path, std::string_view text) {
+		tree.Shaders.push_back(sourcecheck::Parse(path, text));
+	};
+	const auto lines = [&] {
+		std::vector<size_t> found;
+		for (const Finding &finding : sourcecheck::CheckDepthSense(tree)) {
+			CHECK(finding.Rule == "depth-sense");
+			if (finding.Status == State::Open) {
+				found.push_back(finding.Line);
+			}
+		}
+		return found;
+	};
+
+	// The file that says what the planes are may write numbers.
+	add("m/shaders/scene-depth.glsl",
+		"const float DEPTH_NEAR = 1.0;\nbool NothingDrawn(float raw) { return raw <= 0.0; }\n");
+	add("m/shaders/place.glsl", R"(#include "scene-depth.glsl"
+vec3 PlaceAt(mat4 inverseViewProjection, vec2 clip, float raw) {
+	vec4 world = inverseViewProjection * vec4(clip, raw, 1.0);
+	return world.xyz / world.w;
+}
+vec3 Middle(mat4 m, float depth) { return PlaceAt(m, vec2(0.0), depth); }
+)");
+	CHECK(lines().empty());
+
+	SECTION("where a number is a plane") {
+		add("m/shaders/bad.frag", R"(#include "place.glsl"
+void main() {
+	vec4 far = pass.ClipToEye * vec4(clip.x, clip.y, 1.0, 1.0);
+	vec4 near = inverse(pass.ViewProjection) * vec4(clip, 0, 1);
+	vec3 a = PlaceAt(pass.Back, clip, 0.0);
+	vec3 b = Middle(pass.Back, 1.0);
+	float raw = 1.0;
+	raw = texture(depthImage, uv).r;
+	if (raw >= 1.0) discard;
+	if (1.0 == raw) discard;
+	float c = min(raw, 1.0);
+	vec3 d = PlaceAt(pass.Back, clip, raw);
+	if (gl_FragCoord.z < 1.0) discard;
+	gl_FragDepth = 0.0;
+	if (NothingDrawn(0.0)) discard;
+}
+)");
+		CHECK(lines() == std::vector<size_t>{3, 4, 5, 6, 7, 9, 10, 11, 13, 14, 15});
+	}
+
+	SECTION("where it is not") {
+		add("m/shaders/good.frag", R"(#include "place.glsl"
+void main() {
+	// PlaceAt(pass.Back, clip, 0.0)
+	vec4 clip = pass.ViewProjection * vec4(place, 1.0);
+	vec4 local = pass.InverseModel * vec4(x, y, 0.0, 1.0);
+	vec3 a = PlaceAt(pass.Back, vec2(0.0, 1.0), DEPTH_FAR);
+	float raw = texture(depthImage, uv).r;
+	vec3 b = PlaceAt(pass.Back, clip.xy, raw);
+	float turned = 1.0 - raw;
+	float shade = raw < pass.Edge ? 1.0 : 0.0;
+	float metres = texture(linearDepth, uv).r;
+	if (metres <= 0.0) discard;
+	depth.raw = 1.0;
+	float other = raw * 1.0002;
+	// arch-waiver depth-sense: any point of the line will do
+	vec4 start = pass.InverseViewProjection * vec4(clip.xy, 0.0, 1.0);
+}
+)");
+		// Same name, and nothing here says it is a stored depth.
+		add("m/shaders/apart.frag",
+			"vec3 PlaceAt(vec2 uv, float metres, int n) { return vec3(uv, metres); }\n"
+			"void main() { vec3 a = PlaceAt(uv, 0.0, 1); gl_FragDepth = 1.0; }\n");
+		CHECK(lines().empty());
+		CHECK(sourcecheck::CheckDepthSense(tree).size() == 1);
+	}
+}
+
+TEST_CASE("a setting is declared and not read with getenv", "[tools][sourcecheck]") {
+	const auto open = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		// `Scan` marks these from the path. `Builder` does not.
+		builder.Result.Files.back().Test = path.find("/tests/") != std::string_view::npos;
+		std::vector<size_t> lines;
+		for (const Finding &finding : sourcecheck::CheckEnvironmentRead(builder.Result)) {
+			CHECK(finding.Rule == "environment-read");
+			if (finding.Status == State::Open) {
+				lines.push_back(finding.Line);
+			}
+		}
+		return lines;
+	};
+	using Lines = std::vector<size_t>;
+
+	CHECK(open("mod/src/A.cpp", "int a;\nbool On() { return std::getenv (\"ON\"); }\n") == Lines{2});
+	CHECK(open("mod/app/main.cpp", "auto a = SDL_GetEnvironmentVariable(all, \"ON\");\n") == Lines{1});
+	CHECK(open("mod/src/A.cpp", "auto a = secure_getenv(\"ON\");\n") == Lines{1});
+
+	// A name that only contains it, a mention, and an address are no reads.
+	CHECK(open("mod/src/A.cpp", "// getenv(\"ON\")\nauto a = my_getenv(b);\nauto c = &getenv;\n").empty());
+	CHECK(open("mod/tests/A.cpp", "auto a = getenv(\"ON\");\n").empty());
+	CHECK(open("mono.tools/a/src/A.cpp", "auto a = getenv(\"ON\");\n").empty());
+
+	CHECK(open(
+			  "mod/src/A.cpp",
+			  "// arch-waiver environment-read: the home folder\nauto a = getenv(\"HOME\");\n"
+	)
+			  .empty());
+	CHECK(
+		open("mod/src/A.cpp", "// arch-waiver environment-read:\nauto a = getenv(\"HOME\");\n") == Lines{2}
+	);
+}
+
+TEST_CASE("bytes reach the device through the counted calls", "[tools][sourcecheck]") {
+	const auto found = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.Files.back().Test = path.find("/tests/") != std::string_view::npos;
+		size_t open = 0;
+		for (const Finding &finding : sourcecheck::CheckGpuTransfer(builder.Result)) {
+			CHECK(finding.Rule == "gpu-transfer");
+			open += finding.Status == State::Open;
+		}
+		return open;
+	};
+	const std::string copies = "void A() { SDL_UploadToGPUBuffer(c, &f, &t, false); }\n"
+							   "void B() { SDL_DownloadFromGPUTexture (c, &f, &t); }\n"
+							   "// SDL_UploadToGPUTexture(c)\n"
+							   "void C() { SDL_CopyGPUBufferToBuffer(c, &f, &t, 4, false); }\n";
+	CHECK(found("mod/src/A.cpp", copies) == 2);
+	CHECK(found("mono.engine/render/src/diagnostics/GpuTransfers.hpp", copies) == 0);
+	CHECK(found("mod/benchmarks/A.cpp", copies) == 0);
+	CHECK(found("mod/tests/A.cpp", copies) == 0);
+	CHECK(
+		found(
+			"mod/src/A.cpp",
+			"// arch-waiver gpu-transfer: before the table is made\nvoid A() { SDL_UploadToGPUBuffer(c); }\n"
+		) == 0
+	);
+}
+
+TEST_CASE(
+	"a mark of the update profiler has a name of its module and honest counts", "[tools][sourcecheck]"
+) {
+	const auto open = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.Files.back().Test = path.find("/tests/") != std::string_view::npos;
+		std::vector<size_t> lines;
+		for (const Finding &finding : sourcecheck::CheckDeltaName(builder.Result)) {
+			CHECK(finding.Rule == "delta-name");
+			if (finding.Status == State::Open) {
+				lines.push_back(finding.Line);
+			}
+		}
+		return lines;
+	};
+	using Lines = std::vector<size_t>;
+	constexpr std::string_view RENDER = "mono.engine/render/src/A.cpp";
+
+	// The module or the program comes first, and digits and dashes are fine after it.
+	CHECK(open(RENDER, "ENGINE_DELTA(\"render.terrain.lod-2.upload\");\n").empty());
+	CHECK(open("mono.client/src/A.cpp", "ENGINE_DELTA(\"client.views.gather\");\n").empty());
+	CHECK(open(RENDER, "ENGINE_DELTA_ROWS(\"render.a\", rows.size(), Count(rows, 1));\n").empty());
+	CHECK(open(RENDER, "ENGINE_DELTA(\"scene.a.b\");\n") == Lines{1});
+	CHECK(open("mono.client/src/A.cpp", "ENGINE_DELTA(\"render.a\");\n") == Lines{1});
+
+	for (const std::string name :
+		 {"render", "Render.a", "render..a", "render.a.", "render.-a", "render.a b", "render.a_b", ""}) {
+		CAPTURE(name);
+		CHECK(open(RENDER, "ENGINE_DELTA(\"" + name + "\");\n") == Lines{1});
+	}
+	const std::string longest = "render." + std::string(89, 'a');
+	CHECK(open(RENDER, "ENGINE_DELTA(\"" + longest + "\");\n").empty());
+	CHECK(open(RENDER, "ENGINE_DELTA(\"" + longest + "a\");\n") == Lines{1});
+
+	// One literal, and not a name put together.
+	CHECK(open(RENDER, "ENGINE_DELTA(name);\nENGINE_DELTA(\"render.\" \"a\");\n") == Lines{1, 2});
+
+	// Spelled twice, over two lines and with other spaces as well.
+	CHECK(
+		open(RENDER, "int a;\nENGINE_DELTA_ROWS(\"render.a\", rows.size(),\n\trows.size( ));\n") == Lines{2}
+	);
+	CHECK(open(RENDER, "ENGINE_DELTA_ROWS(\"render.a\", At(\"x\"), At(\"y\"));\n").empty());
+	CHECK(open(
+			  RENDER,
+			  "// arch-waiver delta-name: only the changed rows are gathered\n"
+			  "ENGINE_DELTA_ROWS(\"render.a\", n, n);\n"
+	)
+			  .empty());
+	CHECK(open(RENDER, "// arch-waiver delta-name:\nENGINE_DELTA_ROWS(\"render.a\", n, n);\n") == Lines{2});
+
+	// The macros, a mention and a name that only contains one are no marks.
+	CHECK(
+		open(
+			"mono.engine/core/include/A.hpp",
+			"#define ENGINE_DELTA(name) \\\n\tdo {} while (false)\n// ENGINE_DELTA(x)\nMY_ENGINE_DELTA(x);\n"
+		)
+			.empty()
+	);
+	CHECK(open("mono.engine/render/tests/A.cpp", "ENGINE_DELTA(name);\n").empty());
+
+	// Reading is for reports.
+	const std::string reads = "void A() { core::DeltaProfile::Read(sample); }\nauto b = JudgeDelta(s, 9);\n";
+	CHECK(open(RENDER, reads) == Lines{1, 2});
+	CHECK(open("mono.engine/core/src/A.cpp", reads).empty());
+	CHECK(open("mono.engine/control/src/A.cpp", reads).empty());
+	CHECK(open("mono.engine/dashboard/src/A.cpp", reads).empty());
+	CHECK(open("mono.studio/src/A.cpp", reads).empty());
+	CHECK(open("mono.engine/render/src/diagnostics/DebugPanels.cpp", reads).empty());
+	CHECK(open(RENDER, "if (core::DeltaProfile::IsEnabled()) changed = Count();\n").empty());
 }

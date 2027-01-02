@@ -77,6 +77,10 @@ namespace engine::audio {
 		bool operator==(const AudioFormat &other) const = default;
 	};
 
+	// The most samples, over every channel, a conversion may produce: 768 MiB of
+	// floats. It holds the longest sound the MP3 decoder returns at 44.1 kHz.
+	inline constexpr size_t MAXIMUM_CONVERTED_SAMPLES = 192u * 1024u * 1024u;
+
 	// Interleaved float samples, and the format they are in.
 	//
 	// @since v0.9
@@ -177,8 +181,8 @@ namespace engine::audio {
 		// rather than a mixer.
 		//
 		// @param target The format to produce.
-		// @return The converted buffer, or an empty one when `target` is
-		//         invalid.
+		// @return The converted buffer, or an empty one when `target` is invalid
+		//         or the result would pass `MAXIMUM_CONVERTED_SAMPLES`.
 		SampleBuffer ConvertTo(const AudioFormat &target) const;
 
 	  private:

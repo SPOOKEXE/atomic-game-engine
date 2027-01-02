@@ -3,7 +3,8 @@
 //
 // The includer defines MEDIUM_LIGHTS_BINDING to the uniform slot the pass pushes
 // `LightUniforms` into. The block layout matches `surface-shading.glsl` so the
-// same C++ struct feeds both.
+// same C++ struct feeds both. One whose own block has them defines `mediumLights` as what they are
+// called there.
 //
 // Fragment stages take samplers in set 2 and uniforms in set 3; a compute
 // includer defines MEDIUM_SAMPLER_SET 0 and MEDIUM_UNIFORM_SET 2.
@@ -19,12 +20,14 @@
 	#define MEDIUM_SAMPLER_SET 2
 #endif
 
+#ifndef mediumLights
 layout(set = MEDIUM_UNIFORM_SET, binding = MEDIUM_LIGHTS_BINDING) uniform MediumLights {
 	vec4 Position[MAX_LIGHTS];
 	vec4 Colour[MAX_LIGHTS];
 	vec4 Direction[MAX_LIGHTS];
 	vec4 Count;
 } mediumLights;
+#endif
 
 // How much of light `index` reaches `world`, before any occlusion: the windowed
 // inverse square and the soft spot cone the surface path uses, with no Lambert

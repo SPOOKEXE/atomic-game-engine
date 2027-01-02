@@ -1,464 +1,150 @@
 # Wormholes plan
 
-Replace planar portals with spherical wormhole mouths. A planar portal cuts a
-body on a zero-thickness plane, so every pass (opaque, shadow, transparent,
-particles, physics, camera) must agree on that plane to the pixel. That is the
-source of the seam bugs in [`portals.md`](portals.md). A wormhole has no plane:
-the transition is a volume (the throat), light bends smoothly through it, and a
-body is in one place at a time.
+**Status: wormholes, the far view and the hand-over between worlds are built. Open: who may look into a world (D2), bent
+mouths between worlds (FV7), 64 viewers and faults (FV8), the server-made pictures (D6), Studio, and the limits below.
+Checked against 8ef3b6cb4 on 2027-01-02.**
 
-Reference: "What would a wormhole look like in real life" (4D spatial model,
-smooth union of two 3D planes and an extruded sphere, rays follow geodesics).
+How it works now: [wormholes guide](../engine/WORMHOLES.md). The ids K, U, D, P and FV come from the far view plan of
+2026-12-22. Tags: [M] measured, [C] read in code, [D] deduced and not run, [U] said by the user, [G] a guess.
 
-## Model
+## Decisions
 
-- A `Wormhole` joins mouth A and mouth B. Each mouth is a sphere with throat
-  radius `a` and lens radius `R` (about `3a`). Outside `R` space is flat.
-- Space near a mouth is spherically symmetric. Use the Ellis profile
-  `r(l) = sqrt(a^2 + l^2)`, `l` in `(-inf, inf)`, `l < 0` is side A, `l > 0` is
-  side B. `L` (throat length) is an optional flat stretch at `l = 0`.
-- One scalar `l` per point replaces the seam plane. `l = 0` is the throat
-  centre and the only authority boundary.
-- Orientation: mouth B carries the rotation and uniform scale that mouth A's
-  directions map through. Same `destination * source^-1` convention as
-  `scene::PortalTransform`, applied to directions and to positions at `|l| = R`.
-
-## Light (the lens table)
-
-By symmetry a ray stays in the plane through the eye, the mouth centre and the
-ray direction. So one 2D table covers every ray:
-
-- Input: eye coordinate `l_eye` and the angle `theta` between the ray and the
-  direction to the mouth centre.
-- Output: exit side, exit angle `phi` in the same plane, and travel distance.
-  Rays that orbit the photon sphere at `l = 0` past a turn limit return black,
-  which is the dark ring in the video.
-
-Integrate the geodesics once on the CPU per `(a, L)` shape (RK4 on the Ellis
-equations, deterministic doubles), store as an RGBA16F texture, about 512 x 512.
-Inside and outside the throat use the same table, because `l_eye` is an input.
-
-## Mouth shapes
-
-The mouth is any 3D shape with a signed distance function, same as the video's
-torus example. Space is the 4D surface `smooth_union(planeA, planeB,
-extrude_w(shape, h))`: world A at `w = -h`, world B at `w = +h`, the extruded
-shape is the throat. `l` generalises to `w`, so `w = 0` is still the authority
-boundary.
-
-| Shape | SDF | Look |
+| # | question | answer |
 |---|---|---|
-| Sphere | sphere | Classic lens, enter from any side |
-| Circle | thin cylinder (disc) | Round doorway with lensed rim |
-| Square | thin box | Square doorway with lensed rim |
-| Triangle | thin triangular prism | Triangular doorway |
-| Ring | torus | Hole in the middle stays flat space |
-| Box, cylinder, prism | thick versions | Solid shapes you walk into |
+| D2 | who may look into a world | proposed: only through a door that the far world has itself, with a ticket its server issued. Not answered yet. Today anyone who can dial the address is sent what stands near its doors |
+| D4 | doors seen through doors | answered [U]: as deep as it looks, each inner door showing its last picture. Built |
+| D5 | 3D clicks while the camera is in the other world | ignored; ScreenGui and movement keep working. Needs a remote-pick protocol and authority rules to change |
+| D6 | the server-made cube images (`--presentation-program`) | proposed: delete in FV8 if nobody ships with them. Until FV7 they are the only thing that fills a bent mouth between servers |
 
-Thin shapes give flat doorways: the face of the opening is nearly flat, and
-only the rim bends light. This is what replaces flat planar portals, so "room
-bigger on the inside" still works with a square mouth in a wall. The union
-radius (`k`) sets how soft the rim is. Shape, size, `h` and `k` are authored on
-the `Wormhole` component; the shape is one enum plus a size vector, not
-arbitrary meshes.
+Real uses [U]: a hub with several doors; two worlds joined by A, B, C, D and walked four times round
+(`WormholeLoop`); a third-person camera whose arm is still in world 1 when the body is in world 2.
 
-The sphere keeps the lens table fast path. Every other shape breaks the
-symmetry the table needs, so it uses the march below.
+## Budgets still to be proved
 
-## Throat tuning
-
-Three authored numbers set how big the inside is, independent of the mouth
-shape and size:
-
-- `Depth` (`h`): half-length of the throat along `w`, read up to 10 studs. Large gives the long tunnel
-  with repeating worlds. Tiny gives a gap you only see at grazing angles.
-- `Squash`: scale of the throat cross-section against the mouth. Below 1 the
-  throat pinches in the middle (hourglass), above 1 it bulges.
-- `Softness` (`k`): smooth-union radius at both rims. Near 0 the rim is a hard
-  edge, so the lens ring is thin.
-
-`Depth` and `Softness` near 0 with `Squash` 1 looks like a flat portal but is
-still a volume: rays and riders still pass through `w = 0`, so there is no
-plane to disagree on. Limits that keep it stable:
-
-- March in throat-local units scaled by `h`, so step size and the projection
-  tolerance shrink with the throat. Floor `h` at 1 mm.
-- Riders cross a tiny throat in one tick. The integrator substeps by `h`, not
-  by frame time, and the authority band around `w = 0` scales with `h`.
-- All three are animatable at runtime (a mouth that opens, a throat that
-  stretches). A change while riders are inside rescales their `w` so they
-  keep the same fraction of the way through.
-
-## Light (shape march)
-
-Per pixel inside the mouth's screen bounds, march the ray on the 4D surface the
-way the video does: step along the velocity, project back onto the surface with
-the SDF gradient, project velocity onto the tangent space and renormalise. Exit
-when the ray is back on a flat plane outside the lens bounds; `w` sign picks
-cube A or cube B, the 4D velocity maps back to a 3D direction.
-
-- Step size from the SDF distance to the rim, so flat stretches take big steps.
-- Step cap per pixel: 96, rising to 512 for a throat long against its mouth. A
-  ray that runs out shows the world it was heading into.
-- Same integrator in a CPU library (doubles) for tests and for riders.
-- Cost scales with mouth screen area. Budget the step cap with the mouth count.
-- Rays march at half resolution. A pixel blends its four exits where they
-  agree within 0.25 degrees (however many steps they took), blends four
-  shaded exits where any is scattered (lost or past a third of the cap), and
-  marches its own ray elsewhere: four rays across the pixel with the eye in
-  a throat, so the seam between the worlds is not stepped.
-
-
-1. Capture an environment cube at each mouth centre, per side: cube A sees
-   world A from mouth A, cube B sees world B from mouth B. Use the existing
-   capture and cross-world image runtime (`render/src/portal/PortalImage*`,
-   `SurfaceCapturePlan`) with a cube target instead of a pane target.
-   Wormhole interiors are excluded from their own cube.
-2. Draw each mouth as a sphere proxy of radius `R`, back faces with depth test
-   off when the eye is inside `R`. The fragment shader builds the eye ray,
-   reads the lens table, rotates the exit direction back into 3D, and samples
-   cube A or cube B. Far field (`theta` small enough to miss the lens) is
-   identity, so the proxy edge blends to nothing. An exit whose parallax
-   point (step 4) the lit frame shows, on screen at the frame's depth there,
-   shows the frame at that point instead of the cube, so the lens bends the
-   scene the eye sees and no second image of it, seen from the mouth centre,
-   is blended in. A sphere exit on the drawn side fades to the scene under
-   the pixel between 4 and 0.5 degrees of bend, eased in from the rider
-   release radius to `R`, by reading the frame between that point and the
-   pixel, so neither the lens edge nor the eye leaving `R` shows a step.
-3. Depth: write the proxy depth only where the ray exits on the far side; the
-   near side keeps scene depth so objects in front of the mouth still occlude.
-   A pixel keeps the scene when its geometry is nearer than where the ray can
-   first bend: the lens sphere for a sphere mouth, and for a marched shape the
-   first point within `Softness` plus `Depth` of the shape, found by sphere
-   tracing its distance field. A body in front of a doorway sits inside the
-   lens sphere but short of the opening, and stays in front of the view.
-4. Parallax: a cube is exact only for things far from the mouth. A depth cube
-   and a search along each exit line (Illinois regula falsi, up to ten depth
-   reads) find what the line meets within 6 `R`, or 48 `R` with the eye
-   inside the lens or a throat, where the cube fills the view from up to `R`
-   off its centre and a nearer limit misplaces the room's far walls. A wall
-   seen edge-on from the mouth centre needs about ten; four left it bent
-   into arcs. Where the cube's depth steps around the result (a silhouette,
-   behind which the cube saw nothing), the sample moves to the side that saw
-   farthest, so the hidden background is not filled with the object's
-   smeared edge.
-5. Budget: cube face size from the view's angular resolution (a doorway shows
-   its cube at one screen pixel per pixel angle), capped at 512 and by the
-   mouth's screen extent; update rate by distance; a cap on live mouths. Past
-   the texel budget the largest faces halve first, so mouths at one distance
-   share it evenly.
-6. Flat doorways: a thin mouth whose size, depth and softness along its normal
-   are within 5% of the opening's inner radius, at squash 1 and with both
-   mouths in one world, bends nothing the eye can see (`IsFlatDoorway`). It is
-   drawn as a hole and skips steps 2 and 4: the world past the partner is
-   drawn from the eye carried through the doorway, with the near plane on the
-   partner's plane (`ViewThroughDoorway`), and shown inside the opening. A cube
-   lacks every side the mouth's centre cannot see, which put streaks beside a
-   pillar behind a door and moved them with the eye. The cubes of a flat
-   doorway stay at the smallest face and only give its ambient light.
-
-Shadows and lights do not cross. A mouth can emit an ambient term sampled from
-the far cube's low mip, which replaces the seam light and beam shadow work. All
-of it is added to the scene before any mouth is drawn, so the light of mouths
-side by side on one wall adds up.
-Cubes take that term too, so the ground around a mouth seen through another
-mouth is lit as the view lights it; a cross-world mouth's cube faces arrive
-with their linear depth, so the near world's light lights the far floor
-around the far mouth (`WormholeLightWorlds.luau`).
-
-## Bodies and traversal
-
-- A body whose reference point enters the lens bounds becomes a throat rider.
-  Its physics body is parked (kinematic, no contacts) and its reference point
-  moves on the 4D surface with the same integrator light uses, carrying its
-  speed. So a body goes where the image showed it would go. Rider-rider
-  contact is not supported.
-- Thin-shape mouths: the solid frame around the opening is a normal collider in
-  each world. Only the opening makes riders.
-- A part halfway through a doorway (thin shapes, both mouths in one world) that
-  is no rider, such as an anchored part, is drawn at both mouths: a twin row
-  (`AppendDoorwayTwins`) stands at the partner, and the lens takes both from the
-  doorway layer. It is drawing only; the twin has no collider.
-- Nothing is split. Observers see a rider through the lens: draw it at its
-  lens-mapped apparent position with the table's magnification, so it shrinks
-  toward the throat like the video's flyby. The rider is drawn once, with one
-  pose.
-- At `l = 0` authority moves with the existing Offer, Ready, Commit, Done,
-  Cancel protocol (`script/src/PortalTransfer.cpp`). Reversal before Commit
-  cancels; reversal after Commit is a new crossing back. Hysteresis is a band
-  around `l = 0`, not a plane.
-- At `|l| = R` on the far side the rider is placed in world B through the mouth
-  transform, its physics body unparked with mapped linear and angular velocity.
-- Camera: the eye has its own `l_eye`. Inside `R` the whole frame is the lens
-  pass, so there is no camera route switch to pop.
-- A rider's character is not stepped while parked, and the ticks it rode are
-  not owed: its first step out covers one tick.
-- A connected client predicts its own character through a throat with the
-  same rider rules (`physics::StepPredictedThroat`, `CapturePredictedThroat`),
-  seeded from the authority's `WormholeRiding` at each reconcile, held at a
-  stand-in's edge until the handoff, and drawn and turned from its prediction
-  (`mono.client/AGENTS.md`).
-
-## What is kept
-
-- Transfer protocol, incarnation fencing, `BodyKey`, and the fenced handoff,
-  journal recovery, exact-once input and per-client render readiness of
-  `portals.md`. Interest uses a sphere around each mouth instead of an
-  aperture frustum.
-- Cross-world capture transport, image runtime, readiness and prewarm.
-- Mirrors. They still use the planar surface path.
-
-## What is deleted
-
-Deleted in phase 6. A saved `Portal` is skipped on load with a logged message.
-
-- `SeamCut`, seam-plane discard in opaque and shadow, oblique near clipping.
-- Body draw splitting (`PortalGeometryDraw.cpp` `FarHalfOfRow`).
-- Static contact proxies (`physics/src/Portals.cpp`), copied islands
-  (`PortalIsland.cpp`, `PortalIslandScene.cpp`, `PortalSeamCoordinator.cpp`
-  seam solve parts).
-- `PortalEyeHandoff`, camera portal routing, beam shadows, seam light,
-  particles and ribbons across a seam.
-- The four-condition contract and the sub-pixel seam acceptance in
-  `portals.md`, which now covers only the transfer protocol.
-- The `Portal` component and class, `GatherPortalSeams`, pane capture
-  (`PortalNodes`, `SurfaceCaptureKind::Portal`), the retained-body eye
-  composition and the cross-world shadow transport.
-
-## Phases
-
-Each phase ships with the system working.
-
-1. Lens table: integrator, texture bake, tests (far field is identity, A to B
-   symmetry, energy along a ray, photon sphere orbit count).
-2. Same-world `Wormhole` component and sphere proxy pass with live cubes.
-   Planar `Portal` stays untouched. Image checks against a reference ray march.
-3. Shape march: 4D SDF library (sphere, disc, box, prism, torus), CPU and
-   shader integrators, `Depth`, `Squash` and `Softness`, image checks per
-   shape. `WormholeLab.luau` lands here. Square doorway in a wall is the
-   gate for deleting planar portals later.
-4. Throat riders and traversal for the local player, same world, every shape.
-5. Cross-world: cubes over the image runtime, transfer protocol at `l = 0`,
-   remote observers.
-6. Port demos (`PortalSeam.luau`, `ImmersivePortals.luau`, Tunnels) to
-   wormholes, then delete the planar portal path listed above. Done:
-   `WormholeDoors.luau` and `WormholeLight.luau` added, Tunnels, Hallway,
-   Portals-1-world, NonEuclidean, CrossWorldSeam and ImmersivePortals ported,
-   the seam demos dropped.
-7. Parallax correction, mouth ambient light, moving mouths.
-
-## Tests
-
-One CPU geodesic library is the reference. Everything else is checked against
-it, so a test failure points at one layer.
-
-Geometry (`mono.engine`, fast, no GPU):
-
-| Test | Assertion |
-|---|---|
-| Far field | Ray that misses the lens bounds exits unchanged |
-| Symmetry | A to B then B to A returns the start ray within 1e-9 |
-| Straight through the centre | Exits on the axis, every shape |
-| Speed | Ray and rider speed are constant along the march |
-| Lens table vs march (sphere) | Mean exit-direction error under 0.1 degree |
-| Tiny throat sweep | `h` from 1 m to 1 mm: no NaN, side choice stable, error bounded |
-| Squash and softness sweep | Exit direction is continuous as each parameter moves |
-| Live rescale | Rider keeps its fraction of the way through |
-
-Render (image checks, existing `ImageChecks` harness):
-
-| Test | Assertion |
-|---|---|
-| Shader vs CPU | Read back exit direction per pixel for each shape; under 0.1 degree |
-| Golden views | Checker worlds A and B, one view per shape, outside, rim and inside |
-| No seam | Square doorway with `h` 1 mm vs flat reference: no gap row, no duplicate row. Passes: 1339 seam pixels, 0 gap, 0 duplicate; 96.6% of the opening matches the reference |
-| Occlusion | Object in front of the mouth stays in front |
-
-Traversal and network:
-
-| Test | Assertion |
-|---|---|
-| Walk through each shape | One authority change; eye frame has no pop (frame-to-frame diff bound) |
-| Jump or fall into a mouth | `physics` character jumping through an 8 stud wall doorway at three take-off points, character dropped into a floor-facing disc (from rest and drifting) | Pass | Pass | Pass | Pass |
-| Camera arm into a mouth | `physics` poppercam cast through the throat: a wall behind mouth A does not pull the arm in, one in front does, one past mouth B does by the length along the throat, and an eye parked in the throat behind a wall at B's face follows the wall out as it slides away | Pass | Pass | Pass | Pass |
-| Carried eye flights (GPU, real mouths, `physics` carrying the eye, closed card rooms) | `render` Studio eye through sphere, disc and box (no black or non-finite pixels, worst pop, plain-scene match after B); follow camera swept through a doorway; follow camera parked in the throat behind a wall at B, then out as it slides away | Pass, pop 0.98, 1.00, 1.05 | Pass, pop 1.08, 1.10, 1.01 | Pass, pop 1.16, 1.07, 1.19 | Pass, pop 1.22, 1.70, 1.17 |
-| Stop at `w = 0`, turn around | One cancel before Commit, a new crossing after |
-| Fast body through a 1 mm throat | Arrives on side B, mapped velocity matches |
-| Hit the thin frame | Bounces, never becomes a rider |
-| Observer watches a rider | One drawn copy, never two |
-| Client predicts its walk through a throat | Reconciles move the prediction under 0.1 studs and the drawn pose not at all; drawn once; held at a cross-world handoff |
-| Cross-world at 30, 60, 144, 240 FPS; 0 to 300 ms RTT; loss and reorder | Same fences as `portals.md`; pass (`script/tests/WormholeTransfer.cpp`) |
-
-Cost: release build at 4K with 4 visible mouths of mixed shape, record march
-steps per pixel, lens pass time and cube update time. A gate, not a smoke test.
-`just wormhole-gpu-bench` (bench preset, RTX 4090, sphere, square doorway,
-torus and squashed cylinder, 4.9M of 8.3M pixels lensed). The gate is a lens
-pass under 4 ms.
-
-| Build | Steps per lensed pixel | Lens pass | Cube update |
+| budget | limit | scene, machine | state |
 |---|---|---|---|
-| Full-resolution march, 3 corner rays where the throat speckles | 7.79 | 43.6 ms | 0.43 ms |
-| Half-resolution march with blended exits | 5.64 | 3.6 to 3.8 ms | 0.16 to 0.24 ms |
-| With parallax cube-depth reads and the smooth mouth light (2026-12-04) | 5.64 | 3.2 ms | 0.14 ms |
-| Ten-read parallax search, faces up to 512 (2026-12-04) | 5.64 | 3.2 ms | 0.18 ms |
-| Sphere scene fade and parallax depth edge reads (2026-12-04) | 5.64 | 3.2 to 3.7 ms | 0.18 to 0.20 ms |
+| far draw, GPU | at most 1.25 times the far world drawn as the main view at the same pixels | door fills 1920x1080, RTX 4090, `release` | no number found (U1) |
+| far draw, CPU | 1.0 ms a far world, 2.5 ms for all far views | WormholeLoop, `release` | no number found (U2) |
+| first live picture | before the body is 20 studs from the door | walking at 16 studs/s, 100 ms RTT | no number found |
+| steady data | 20 KB/s a far world | about 700 entities, 30 ticks/s | no number found |
+| server, 64 viewers | 1.0 ms a tick over the same 64 players without viewers | far server, 30 ticks/s | not measured (U4) |
+| eye crossing between worlds | worst frame change over its neighbours at most 4, no black frame | 30, 60, 144, 240 FPS | measured for mouths in one world only |
 
-Where the 43.6 ms went: the corner rays 35 ms, the march 8.6 ms, the ambient
-light under 0.5 ms (but its sphere-sized scissor ran the march shader over
-the whole screen per mouth). What took it down, in order: corner rays
-replaced by blending four shaded half-resolution exits, the half-resolution
-exit pass, analytic surface gradients (the normal and Newton slope from one
-evaluation instead of 8 and 2), `-O` on the lens shader, the ambient light in
-its own light shader, and skipping pixels a nearer mouth's lens covers.
-Steps per pixel count each 2x2 block's half-resolution ray once, plus every
-pixel that marched its own ray.
+## Unknown
 
-Kept exits (2026-12-18). The half-resolution exits read only the pass
-uniforms (camera, mouth, shape), plus the scene depth where a sphere mouth
-drawn later covers the lens. Each marched mouth now has its own exit texture
-per viewport, sized to the texels its lens covers. A frame whose exit pass
-would get the same uniforms over the same texels, with no cover, keeps the
-last exits. It does not march them again or break the output pass around
-them (`render.wormhole.exits_kept`). Release build, 1280x720, RTX 4090, demo
-camera scripts, 5 s each, one binary with keeping switched off and on in turn:
+| # | question | matters because | probe | settles |
+|---|---|---|---|---|
+| U1 | Is a second world drawn at full size in the same frame inside the GPU budget? | the whole design rests on it | door filling 1920x1080, GPU timings on | over 1.25 times: far view at 0.7 scale; still over: half rate with the image reused |
+| U2 | What does collecting a second world cost the render thread each frame? | three copies multiply it | spans at 26, 450 and 12,816 entities | over 1.0 ms at 450: keep rows of unchanged ticks |
+| U3 | What does one copy cost the client in memory? | three are held | process and device bytes before and after opening | over 64 MB beside shared assets: hold two |
+| U4 | What do 64 viewers cost a far server at once? Two joins a tick means at least 32 ticks, 1.07 s. A 10,000 entity join took about 113 ms [M]; 450 may take about 5 ms [G, linear] | a stalled tick hurts players | FV8, 64 viewers through one door | over budget: one viewer join a tick, players first |
+| U6 | Do a far world's LocalScripts run in a copy that is only looked at? | a room only looked at must not run code | a test with a counting LocalScript | if they do: stop the heartbeat until adoption, as `RetainPortalObservation` does |
 
-| Demo | `wormholes` GPU ms, marched again | kept |
+## Slices
+
+| id | what | done when | cost limit | stop when |
+|---|---|---|---|---|
+| FV2 rest | Ticket and consent, see below. Viewer slots and the bounded ball are built | a wrong, used or missing ticket gets 0 rows; 64 viewers leave 64 player places free | 0.1 ms a publish for 16 mouths | over 0.5 ms with streaming off |
+| FV7 | Bent mouths: cube faces drawn on this machine from the copy, at the same-world size (up to 512) and with depth, two faces a frame | P11: a bent door between worlds matches the same-world one, mean difference at most 4/255, for an eye that moves 1 stud | 2 faces a frame | over U1's budget: one face a frame |
+| FV8 | 64 viewers and faults: lookers added to `loadtest`, far server restart, 0, 1 and 5% loss, retargeted mouth. Then D6 | P12: 64 players at one door and 64 on the far server: U4 within 1.0 ms a tick, 0 players refused for slots, 0 stalls over 33 ms. P13: every row of Failure has a test | 1.2 MB/s out | over 2.0 ms a tick: hold two copies a client |
+| FV9 | Studio draws other worlds through doors. `DoorwayPictures` has no caller in `mono.studio` [C] | a flat door to another open world shows it in the editor and in Play | as the client | none |
+
+FV7 needs no new wire work: `Client::PortalCopies` has the far world already. Today a bent mouth asks for six faces over
+the image mailbox, 32 to 256 texels a side, shared out of half the pixel budget (`AppendWormholeFaceDemands`,
+`mono.client/src/Scene.cpp:437`), imported without a parallax depth. Without `--presentation-program` it stays black.
+The `WormholeWorlds` demo is the scene: its mouths are 0.25 deep and bend.
+
+### Ticket and consent (FV2 rest)
+
+- Consent is authored: the far world must own a real mouth that names the source world, with its stand-in within 1 stud
+  of the asking mouth. No such mouth: refused.
+- The far server issues a 64-bit ticket for one mouth. The near server passes it over the player's own authenticated
+  connection. It works once, dies after 10 s unused, and dies with the view.
+- In a world that admits players, a connection gets no rows until it is a player, holds a ticket or holds a transfer
+  lease (it then sees the ball round its arrival mouth). Without one it is dropped after 5 s. The server's own image
+  process is exempt while it exists.
+- A viewer gets no player-only or owner-only rows, no input, no ownership, and no user messages except the ticket,
+  locale and content requests.
+- A game may refuse a view, and private or full worlds do by default. The door is closed; it does not say why, beyond a
+  log line on both servers.
+- A client that opens doors it is not near learns only what those doors' balls hold. Games that hide rooms behind doors
+  must refuse views.
+- Three copies need 3 x 18.3 = 55 KB/s, near the 64 KB/s join floor, so a client whose link is behind should hold only
+  the nearest. Not checked whether it does.
+
+Where: the `Approach` branch in `mono.server/src/Server.cpp:2568` puts any caller into `Viewers` with no check [C].
+
+### Failure, the table FV8 has to test
+
+| event | what should happen |
+|---|---|
+| slow far server | closed door until live; walking in works, through the transfer |
+| refused or no mouth back | closed door; asked again after 10 s |
+| far server restarts | the picture holds for 1 s, then closes. An eye inside returns to the near side in one cut; a body inside follows the lost-session path |
+| packet loss | last received state, as any replica |
+| mouth moved | near side: the same frame. Far side: the ball follows the far mouth |
+| mouth retargeted or deleted | that copy closes and a new one opens |
+| crossing during a join | the transfer takes the half-joined copy over |
+
+Counters planned for it and not in the tree: bytes and open time of each copy, closed doors with a reason, views
+refused, and a span for choosing what viewers are sent. Closed doors are counted already
+(`RenderCounter::WormholeClosedDoors`), and `server.viewers.far` says how much is kept from viewers.
+
+## Goes away
+
+| old part | do | when |
 |---|---|---|
-| WormholeBalls (four marched mouths, inset view) | 1.67 | 0.26 |
-| WormholeHub (three box mouths) | 0.93 | 0.17 |
+| `PortalObservation` and its pump (`mono.client/src/ClientPortal.cpp:47` to `:119`) | fold into `PortalCopy`: the room just left is one more copy | with FV7 |
+| `HoldDisplayEye` and its one held frame (`ClientPortal.cpp:80`, `:328`) | delete once the eye's world decides the display alone | with FV7 |
+| `AdmittedPortalCaptureWorld`, `PORTAL_TRAILING_VIEW` | delete with the local use of the image mailbox | FV7 |
+| `--presentation-program` cube images and the capture-tree wire format | delete if D6 agrees | FV8 |
 
-More is saved than the exit pass costs alone (0.68 ms in WormholeBalls,
-from extra pass marks), because each re-marched mouth also closed and
-reopened the output pass, and the full-resolution draw waited on it. A moving
-camera or mouth marches each frame as before (WormholeFlythrough, about
-1.0 ms). Captures (`capture-wormholes.sh`) are bit-identical with keeping on
-and off. `render` test "a still camera on a still marched mouth keeps its
-exits" checks that the kept exits match freshly marched ones, and that a
-camera or mouth move marches again.
+## Limits worth lifting
 
-The CPU `wormholes` span has child spans: `wormhole.cube` (one per cube
-capture), `wormhole.cube-light`, `wormhole.doorway-bodies`,
-`wormhole.body-layer`, `wormhole.lens` and, inside it, `wormhole.far-world`.
-In WormholeDoors (release, 1280x720, loaded machine) the span is 0.43 ms. Of
-that, the cube captures take 0.10 ms (3.5 a frame, most of it recording each
-face's world draws), the lens 0.10 ms (0.04 of it the far worlds behind the
-flat doorways), the cube light 0.06 ms and the doorway bodies 0.016 ms. The
-doorway bodies are now marked only for a cube captured that frame and a drawn
-mouth's partner. Before, every live mouth was marked every frame, measured at
-0.07 ms with timers in the same demo. Captures are unchanged.
+- **Lamps do not shine through a flat door to another world.** A door that shows a picture takes no cube, so it lights
+  nothing (`WormholeNodes.cpp:1204` says so) [C]. Before the far view it gave the far world's glow to the near floor.
+  Fix: keep small cubes, 32 texels, one face a frame, drawn here from the copy, for light only.
+- **A camera that follows nobody** can be one door away from its world, not two. Not checked again.
+- **A marched mouth has a small step where the eye leaves its throat**: the throat draw shows the cube for every ray,
+  and the marched draw then sends unbent rays to the scene at once. About 0.003 mean per pixel at 240 FPS against
+  neighbours near 0.0001. A sphere eases it (`sceneWeight` in `wormhole.frag` is set for `mode == 1` alone). The same
+  fade for marched mouths would remove it.
+- **Behind a near object in the far world a cube saw nothing**, so a band beside its outline shows background. Left in
+  mouths that bend. A flat door has no cube and no band.
+- **One far side a frame gets a fine map of the sun**, that of the nearest mouth that needs one. Further ones are shaded
+  by the wide maps, with texels of a metre or more.
+- A cube holds no ball that is in no plan, and no doorway (`mono.engine/render/AGENTS.md`).
+- Bounced light in what the eye sees inside a round mouth: F10 of [light through things](../engine/LIGHT_THROUGH_THINGS.md).
 
-Refused: skipping the cube light for cubes whose level 0 no lens shows (flat
-doorways, pairs kept for their light). The mouth light reads level 0, not the
-low mips its comments name. `SurfaceSampler` has `max_lod` 0, so every
-`textureLod` level clamps to 0, and the mipmaps generated after each capture
-are never read. Making the light read the mips it was built for changes the
-light, so the change is not made here. Until then, `SDL_GenerateMipmapsForGPUTexture`
-on each cube is work that changes no pixel.
+## Bad code
 
-## Demos
+- **The light of a mouth is read from the wrong picture.** `wormhole-ambient.frag:39` asks for the second lowest mip of
+  the cube, an average of the far side. `SurfaceSampler` (`RenderTargets.cpp:1354`) leaves `max_lod` at 0, so every
+  level reads as level 0: one texel in the middle of each face. The glow therefore follows whatever small thing stands
+  there, and `SDL_GenerateMipmapsForGPUTexture` at `WormholeNodes.cpp:1633` and `:1837` is work that changes no pixel.
+  Comments there and in the shader describe the light that was meant. Give this read a sampler with `max_lod` above the
+  chain. That changes the picture, so it needs new goldens and a look at the gain.
+- **`WormholeLightWorlds` no longer shows what it says.** Its comment promises that the near lamp's glow comes back out
+  of the far mouth and lights the far floor. Its doors are flat (0.001 deep), so they show a picture and light nothing
+  [D, not run]. Mend it with the light cubes above, or change the demo.
 
-Each demo is a Luau scene with a client camera script, and doubles as a capture
-scene for the render tests.
+## Not doing
 
-- `WormholeLab.luau`: one mouth, every shape on a key, sliders for `Depth`,
-  `Squash`, `Softness` and size. Checker world on each side so the bend reads.
-- `WormholeFlythrough.luau`: scripted camera flies into a long sphere throat,
-  stops at the middle and looks sideways (the video's repeating worlds shot).
-- `WormholeDoors.luau`: square, circle and triangle doors in walls with tiny
-  throats; a room bigger on the inside; a hallway that turns five right angles.
-  Replaces `PortalSeam.luau` and `ImmersivePortals.luau`.
-- `WormholeBalls.luau`: physics balls rolled through every shape at many
-  speeds, some hitting frames, counted on arrival. Its client script shows room
-  A full screen and room B's arrival row in an inset (a `ViewportFrame` holding
-  a copy of room B and the balls in it), so a ball is seen going in and coming
-  out at once. Balls live 12 seconds, so the slowest is seen rolling on past
-  mouth B.
-- `WormholeWorlds.luau`: cross-world mouth between two servers, remote player
-  walks through while another watches.
-- `WormholeLightWorlds.luau`: `WormholeLight.luau` across two worlds; the near
-  room's lamp lights the far floor around the far mouth.
-- `WormholeBreath.luau`: a mouth that opens from a point, a throat that
-  stretches and pinches while a player stands inside.
+- Physics, bullets, picking or prompts through a door to another world before the body crosses.
+- Sound heard through a door to another world.
+- Scaled doors between worlds; the pair's scale stays 1.
+- A camera that roams beyond the ball of 128 studs.
+- Contact between two riders in a throat, by design.
+- Sharing encoded packets between viewers. Reopen if publishing is over half of the server budget in FV8.
 
-Every doorway a player can walk leaves room for a character (four wide at its
-arms, five tall); a circle door sinks below the floor so its frame does not
-narrow to a point at the feet.
-`mono.complexsims/suites/physics/tests/Wormholes.cpp` walks a character through each demo's doorway.
+## Tried or thought through, and refused
 
-`scripts/demos/capture-wormholes.sh` captures fixed views from these scenes and
-compares them with the PNG goldens in `scripts/demos/goldens/wormholes`
-(`SEED=1` writes new ones).
-
-## Acceptance
-
-All tests above pass at 30, 60, 144 and 240 FPS. The square doorway with a 1 mm
-throat passes the no-seam check before planar portals are deleted.
-
-Each tick-rate dependent test takes its rate from a Catch2 generator and gives
-its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
-
-| Row | Tests | 30 | 60 | 144 | 240 |
-|---|---|---|---|---|---|
-| Walk through each shape | `physics` straight pass, free camera, Studio editor eye (`RideFreeEye`), character demo doorways; `examples` WormholeDoors and doorway demo rolls; `server` WormholeWalk (Datagram and QUIC) | Pass | Pass | Pass | Pass |
-| Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.84 to 1.71 | 0.90 to 2.06 |
-| Eye no pop, sphere | same, sphere only | 0.83 | 0.76 | 0.84 | 0.90 |
-| Stop at `w = 0`, turn around | `physics` character and free camera; `script` turn back, plain and impaired | Pass | Pass | Pass | Pass |
-| Fast body through a 1 mm throat | `physics` 100 m/s ball; `wormhole` rider ridden a frame at a time | Pass | Pass | Pass | Pass |
-| Hit the thin frame | `physics` frame hit, frame shots at 2 to 120 m/s, three balls in a line against the disc, square and triangle frames, every ball in front of the frame face | Pass | Pass | Pass | Pass |
-| Ball into resting balls (no overlap past 1 cm, never passed) | `physics` behaviour, 20 and 40 m/s into one and two balls at rest | Pass | Pass | Pass | Pass |
-| Hit the thin frame, WormholeBalls demo | frame shots bounced per framed lane (needs 2) | 2 | 2 | 2 | 2 |
-| Observer watches a rider | `physics` and `client` replica, one drawn copy | Pass | Pass | Pass | Pass |
-| Client predicts its walk through a throat (0 and 100 ms RTT, square and turned mouth B, cross-world held) | `client` replica built by `BuildReplicatedWorld` alone | Pass | Pass | Pass | Pass |
-| Rider shrink (GPU, green pixels, one blob) | `render` rider sinking over half a second | 144 to 4 | 144 to 4 | 144 to 4 | 144 to 4 |
-| Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
-| No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |
-| No seam, 1920 by 1080 | same | 5983, 0, 0, 98.1% | same | same | same |
-| No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 0 of 33536 | same | same | same |
-
-No frame rate: the Geometry table (CPU library, no time step), and Shader vs
-CPU, Golden views and Occlusion, which render fixed poses. The no-seam numbers
-are the same at every rate because cubes are captured from the mouth centre,
-not the eye.
-
-The eye no-pop ratio grows with the rate because a fixed-size image step sits
-among smaller per-frame changes. The sphere's step where the eye left the lens
-sphere on side B (3.65 at 240 FPS) is gone: table exits the throat barely bent
-fade to the scene, and the fade eases in from the rider release radius, where
-the eye's own throat draw hands over to the table. What is left is where a
-marched shape's eye leaves its throat: the throat draw shows the cube for every
-ray and the marched draw then sends unbent rays to the scene at once (box 2.06
-and cylinder 2.04 at 240 FPS, about 0.003 mean per pixel against neighbours
-near 0.0001). The same eased fade for marched mouths would remove it.
-
-A fast ball against balls at rest: a pair already touching at the start of a
-step had no closing speed in the sweep, so it was let through, and a ball
-driven into the ball it rested against went through it at 30 Hz. Continuous
-collision now stops a touching pair 2 cm deeper along its contact normal and
-sweeps a dynamic pair once it closes by more than 1 cm in a step (see
-`physics/AGENTS.md`). The 4000 fast-body tick bench rises about 5%, from 2.86
-to 3.01 ms; contact, pile and stack ticks are unchanged within noise.
-
-Known limits:
-
-- Behind a near object in the far world a cube saw nothing, so the depth edge
-  test shows the background beside the silhouette there instead of the edge
-  smeared across it. That band is not what the eye would see. It is left in
-  mouths that bend light and in doorways between two worlds; a flat doorway in
-  one world uses no cube.
-- The world seen through a doorway has the shadow cascades of the near camera,
-  so far from it the sun shadows appear once the eye is through.
-- The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
-  the depth edge reads (3.26 ms before them in the same session).
-
-Doorway frame boxes reach along the mouth normal as far as the frame band is
-wide, at most half a stud. At a 30 Hz step a frame shot driven into two settled
-ones passes through the middle one and into the frame; a frame only as deep as
-the capture slab pushed it out of its back face, past the doorway plane.
-
-## Open decisions
-
-- Thin-shape mouths replace flat doorways. Planar portals are deleted in phase
-  6 once the square doorway passes its image checks.
-- Throat length `L`: zero (Ellis) or authorable. Longer throats give the
-  repeating-world look inside but make traversal slower.
+| idea | why | reopen when |
+|---|---|---|
+| a square of 128 x 128 round the far door | reaches 64 studs past it, cuts both demo islands, wastes width | never; the radius does the same job |
+| a hard fog wall at the edge | a thing 10 studs tall is 56 pixels there at 1080p | never |
+| sending only a view cone | turning the head would show holes for a round trip | a dense world where the ball is over 5,000 rows |
+| far images streamed as video | a round trip late, no parallax, a GPU on the server | clients too weak to draw two worlds |
+| far rows added to the near world's draw list | one sky, sun and fog for both, and overlapping coordinates | never |
+| skipping the cube light for cubes no lens shows | the light reads level 0, see Bad code | once the light reads the mips |
+| drawing a ball's cube a face a frame | the sand in a ball jumps, for the lens reads a cube by where a ray meets the world | never |

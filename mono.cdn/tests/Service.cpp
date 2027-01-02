@@ -383,6 +383,32 @@ TEST_CASE("a bundle this origin does not have is a miss, not a refusal", "[cdn][
 	CHECK(origin.Listening->Counters().Missing == 1);
 }
 
+TEST_CASE("a peer with no grant leaves nothing behind in the origin", "[cdn][service]") {
+	// Anybody can reach the port and make up hashes, so a request that is
+	// refused or missing must not stay in the table.
+	Deployment origin;
+	const std::string held = origin.Catalogue->Bundles()[0].Root.ToHex();
+
+	for (uint8_t guess = 0; guess < 8; ++guess) {
+		const std::array<uint8_t, 1> seed{guess};
+		const ContentHash absent = engine::assets::Hasher::Of(std::as_bytes(std::span(seed)));
+
+		const auto refused = origin.Ask(origin.Get("/bundle/" + (guess % 2 == 0 ? held : absent.ToHex())));
+		REQUIRE(refused.has_value());
+		CHECK(refused->Code == Status::Forbidden);
+
+		Request admitted = origin.Get("/bundle/" + absent.ToHex());
+		admitted.Headers.push_back({.Name = "x-atomic-grant", .Value = ToHex(origin.Token(absent))});
+		const auto missing = origin.Ask(admitted);
+		REQUIRE(missing.has_value());
+		CHECK(missing->Code == Status::NotFound);
+	}
+	CHECK(origin.Serving->Outstanding() == 0);
+
+	// Nor may a peer that connects and says nothing keep its slot for ever.
+	CHECK(ServiceSettings{}.Server.IdlePolls > 0);
+}
+
 TEST_CASE("an unknown route is answered rather than dropped", "[cdn][service]") {
 	Deployment origin;
 	const auto answer = origin.Ask(origin.Get("/admin"));

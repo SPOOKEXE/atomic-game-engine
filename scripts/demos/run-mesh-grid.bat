@@ -6,14 +6,13 @@ REM `mono.engine\examples\assets\scripts\MeshGrid.luau` needs content that has b
 REM signed, so running it with `--script` alone shows nine fallback cubes. This
 REM does the three steps in front of it, with the flags that matter already set.
 REM
+REM   scripts\demos\run-mesh-grid.bat                    the importers' own Blender and FBX files
 REM   scripts\demos\run-mesh-grid.bat ART                bake ART\ and run
 REM   scripts\demos\run-mesh-grid.bat ART --frames 600   extra flags reach the client
 REM   set MAX_FPS=60  (then run it)                      hold a different rate
 REM
-REM `ART` is a directory of source art laid out however you like; the scene names
-REM the nine meshes it expects, so the paths under it have to match. The header
-REM of `MeshGrid.luau` lists them. Its POSIX half (`run-mesh-grid.sh`) carries
-REM the note about Blender files not being source art.
+REM `ART` is a directory of source art laid out however you like. Its POSIX half
+REM (`run-mesh-grid.sh`) says which formats, and what a Blender file gives.
 REM
 REM Run this from a Developer Command Prompt for Visual Studio, or build first
 REM with `scripts\build-windows.bat`, which opens that environment itself and
@@ -27,7 +26,7 @@ if "%MAX_FPS%"=="" set "MAX_FPS=165"
 set "BUILD=%ROOT%\.cache\build\%PRESET%"
 
 set "ART=%~1"
-if "%ART%"=="" set "ART=%ROOT%\ART"
+if "%ART%"=="" set "ART=%ROOT%\mono.engine\bake\tests\fixtures"
 if not "%~1"=="" shift
 
 if not exist "%ART%\" (
@@ -49,14 +48,13 @@ REM where. The public half is derived from it, so the client below can be pinned
 REM to the same identity without a second file.
 if "%MESH_GRID_KEY%"=="" set "MESH_GRID_KEY=7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
 
-if exist "%CONTENT%" rmdir /s /q "%CONTENT%"
 if exist "%STORE%" rmdir /s /q "%STORE%"
 
 REM `--model-size 1`, and it is the flag this whole script exists to get right.
 REM A `MeshPart`'s `Size` multiplies the mesh's own coordinates rather than
 REM fitting it into a box, so baking at the default of four and asking for a
 REM four-metre part draws sixteen metres and the grid overlaps itself.
-"%BUILD%\tools\assetc.exe" --input "%ART%" --output "%CONTENT%" --no-copy --model-size 1
+"%BUILD%\tools\assetc.exe" --input "%ART%" --output "%CONTENT%" --no-copy --model-size 1 --cache "%MESH_GRID_WORK%\cook" --profiles desktop --mesh-lods
 if errorlevel 1 exit /b 1
 
 set "PUBLISHER="

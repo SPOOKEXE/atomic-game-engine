@@ -25,12 +25,16 @@
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
+#include <engine/script/AutomationService.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/WorldQueries.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <cmath>
 #include <cstdint>
@@ -113,6 +117,55 @@ namespace engine::script {
 			return JS_NULL;
 		}
 
+		// --- device handles --------------------------------------------------
+
+		void FreeDeviceHandle(JSRuntime *, JSValue value) {
+			JSClassID id = 0;
+			delete static_cast<VirtualDeviceHandle *>(JS_GetAnyOpaque(value, &id));
+		}
+
+		// The handle an object carries, or null for any other value.
+		const VirtualDeviceHandle *DeviceHandleOf(JSContext *context, JSValueConst value) {
+			for (const auto kind :
+				 {VirtualDeviceHandle::Kind::Definition, VirtualDeviceHandle::Kind::Device}) {
+				const JSClassID id = JsOf(context).DeviceClasses[static_cast<size_t>(kind)];
+				if (const void *held = JS_GetOpaque(value, id)) {
+					return static_cast<const VirtualDeviceHandle *>(held);
+				}
+			}
+			return nullptr;
+		}
+
+		JSValue MakeDeviceHandle(JSContext *context, const VirtualDeviceHandle &handle) {
+			const JSClassID id = JsOf(context).DeviceClasses[static_cast<size_t>(handle.What)];
+			JSValue object = JS_NewObjectClass(context, static_cast<int>(id));
+			if (!JS_IsException(object)) JS_SetOpaque(object, new VirtualDeviceHandle(handle));
+			return object;
+		}
+
+		// Freezes the tables of a value, which `value` describes.
+		void FreezeTables(JSContext *context, JSValueConst object, const ScriptValue &value) {
+			if (value.Tag != ValueTag::Map && value.Tag != ValueTag::Array) return;
+			const auto under = [&](JSValue child, const ScriptValue &described) {
+				FreezeTables(context, child, described);
+				JS_FreeValue(context, child);
+			};
+			for (size_t index = 0; index < value.Items.size(); index++) {
+				under(
+					JS_GetPropertyUint32(context, object, static_cast<uint32_t>(index)), value.Items[index]
+				);
+			}
+			for (const auto &[key, entry] : value.Entries)
+				under(JS_GetPropertyStr(context, object, key.c_str()), entry);
+			JS_FreezeObject(context, object);
+		}
+
+		JSValue MakeFrozen(JSContext *context, const ScriptValue &value) {
+			JSValue object = FromScriptValue(context, value);
+			FreezeTables(context, object, value);
+			return object;
+		}
+
 		// One call, on a QuickJS argument vector.
 		//
 		// **`this` is the receiver and `argv` starts at the first argument**,
@@ -135,6 +188,15 @@ namespace engine::script {
 			JsCall(JSContext *context, OnService, int argc, JSValueConst *argv)
 				: Context(context), Argv(argv), Argc(argc < 0 ? 0u : static_cast<size_t>(argc)),
 				  Self(ecs::NULL_ENTITY) {}
+
+			// The same call on a device handle, which the trampoline has checked.
+			JsCall(JSContext *context, const VirtualDeviceHandle &handle, int argc, JSValueConst *argv)
+				: Context(context), Argv(argv), Argc(argc < 0 ? 0u : static_cast<size_t>(argc)),
+				  Self(
+					  handle.What == VirtualDeviceHandle::Kind::Device ? ecs::Entity{handle.Id}
+																	   : ecs::NULL_ENTITY
+				  ),
+				  DeviceHandle(handle) {}
 
 			~JsCall() override {
 				// Results the trampoline never took, because something raised
@@ -166,7 +228,7 @@ namespace engine::script {
 
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < Results.size(); index++) {
-					JS_SetPropertyUint32(Context, array, static_cast<uint32_t>(index), Results[index]);
+					DefineJsItem(Context, array, static_cast<uint32_t>(index), Results[index]);
 				}
 				Results.clear();
 				return array;
@@ -218,6 +280,21 @@ namespace engine::script {
 
 			const std::shared_ptr<DataLifecycleBridge> &DataLifecycle() const override {
 				return JsOf(Context).DataLifecycle;
+			}
+
+			WebSockets &Sockets() override {
+				if (JsOf(Context).Package != nullptr) Raise("data-script packages may not open sockets");
+				return JsOf(Context).Sockets;
+			}
+
+			HttpRequests &Requests() override {
+				if (JsOf(Context).Package != nullptr) Raise("data-script packages may not make requests");
+				if (JsOf(Context).ReadOnlyDepth > 0) Raise("a read-only callback may not make requests");
+				return JsOf(Context).Requests;
+			}
+
+			ecs::Entity Source() const override {
+				return JsExecutionSource(Context);
 			}
 
 			TweenTable &Tweens() override {
@@ -277,7 +354,7 @@ namespace engine::script {
 					bound.ReadOnlyDepth++;
 				}
 				JSValue answer =
-					JS_Call(Context, function, JS_UNDEFINED, static_cast<int>(values.size()), values.data());
+					InvokeJsCallback(Context, callback, static_cast<int>(values.size()), values.data());
 				if (readOnly) {
 					bound.ReadOnlyDepth--;
 				}
@@ -309,12 +386,26 @@ namespace engine::script {
 				return index >= Argc || JS_IsNull(Argv[index]) || JS_IsUndefined(Argv[index]);
 			}
 
+			bool IsString(size_t index) const override {
+				return index < Argc && JS_IsString(Argv[index]);
+			}
+
 			size_t Arguments() const override {
 				return Argc;
 			}
 
 			bool ReadEnum(size_t index, Name enumName, Name &member) override {
 				return index < Argc && ReadJsEnumValue(Context, Argv[index], enumName, member);
+			}
+
+			uint32_t ReadTouch(size_t index) override {
+				const auto *report = index < Argc
+										 ? static_cast<const InputReport *>(
+											   JS_GetOpaque(Argv[index], JsOf(Context).InputObjectClass)
+										   )
+										 : nullptr;
+				if (report == nullptr) Raise("expected an InputObject");
+				return report->Contact;
 			}
 
 			std::string AsString(size_t index) override {
@@ -340,65 +431,11 @@ namespace engine::script {
 			}
 
 			std::string AsBoundedString(size_t index, size_t maximum) override {
-				if (index >= Argc || !JS_IsString(Argv[index])) Raise("expected a string");
-				const JSValue size = JS_GetPropertyStr(Context, Argv[index], "length");
-				int64_t characters = 0;
-				const int read = JS_ToInt64(Context, &characters, size);
-				JS_FreeValue(Context, size);
-				if (read < 0 || characters < 0 || static_cast<uint64_t>(characters) > maximum)
-					Raise("string is too large");
-				size_t length = 0;
-				const char *text = JS_ToCStringLen(Context, &length, Argv[index]);
-				if (text == nullptr) Raise("expected a string");
-				if (length > maximum) {
-					JS_FreeCString(Context, text);
-					Raise("string is too large");
-				}
-				std::string value(text, length);
-				JS_FreeCString(Context, text);
-				return value;
+				return BoundedText(index < Argc ? Argv[index] : JS_UNDEFINED, maximum);
 			}
 
 			std::vector<std::byte> AsBytes(size_t index, size_t maximum) override {
-				if (index >= Argc) {
-					Raise("expected an ArrayBuffer");
-				}
-				size_t length = 0;
-				const uint8_t *data = nullptr;
-				if (JS_IsArrayBuffer(Argv[index])) {
-					data = JS_GetArrayBuffer(Context, &length, Argv[index]);
-				} else {
-					// A typed array view, such as the `Float32Array` an author
-					// fills, reads as the bytes it covers.
-					size_t offset = 0;
-					size_t viewLength = 0;
-					size_t element = 0;
-					JSValue backing =
-						JS_GetTypedArrayBuffer(Context, Argv[index], &offset, &viewLength, &element);
-					if (JS_IsException(backing)) {
-						JS_FreeValue(Context, JS_GetException(Context));
-						Raise("expected an ArrayBuffer or a typed array");
-					}
-					size_t backingLength = 0;
-					const uint8_t *base = JS_GetArrayBuffer(Context, &backingLength, backing);
-					JS_FreeValue(Context, backing);
-					if (base == nullptr || offset + viewLength > backingLength) {
-						Raise("expected an ArrayBuffer or a typed array");
-					}
-					data = base + offset;
-					length = viewLength;
-				}
-				if (data == nullptr && length != 0) {
-					Raise("expected an ArrayBuffer");
-				}
-				if (length > maximum) {
-					Raise("buffer is too large");
-				}
-				if (length == 0) {
-					return {};
-				}
-				const auto *first = reinterpret_cast<const std::byte *>(data);
-				return std::vector<std::byte>(first, first + length);
+				return BytesOf(index < Argc ? Argv[index] : JS_UNDEFINED, maximum);
 			}
 
 			double AsNumber(size_t index) override {
@@ -708,6 +745,21 @@ namespace engine::script {
 				}
 			}
 
+			void ReadFrames(size_t index, std::vector<core::CFrame> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 0; at < count; at++) {
+					JSValue item = JS_GetPropertyUint32(Context, Argv[index], static_cast<uint32_t>(at));
+					// Qualified, because a member shares the free function's name.
+					const core::CFrame *frame = script::AsCFrame(Context, item);
+					const bool found = frame != nullptr;
+					if (found) out.push_back(*frame);
+					JS_FreeValue(Context, item);
+					if (!found) Raise("expected an array of CFrame values");
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				if (index >= Argc || !JS_IsArray(Argv[index])) {
@@ -730,7 +782,7 @@ namespace engine::script {
 			}
 
 			void ReadAttribute(size_t index, AttributeValue &out) override {
-				out = AttributeValue{};
+				out.Type = ecs::PropertyType::Opaque;
 				if (index >= Argc) {
 					return;
 				}
@@ -829,6 +881,23 @@ namespace engine::script {
 					return false;
 				out = std::move(candidate);
 				return true;
+			}
+
+			bool ReadField(
+				size_t index, const char *field, ScriptValue &out, CodecStatus &why, size_t maximum
+			) override {
+				const HeldValue held{Context, FieldOf(index, field)};
+				ValueReadBudget budget{maximum};
+				return Answer(ToScriptValue(Context, held.Value, out, 0, Begin(), &budget), why);
+			}
+
+			std::vector<std::byte> ReadFieldBytes(size_t index, const char *field, size_t maximum) override {
+				const HeldValue held{Context, FieldOf(index, field)};
+				if (JS_IsUndefined(held.Value) || JS_IsNull(held.Value)) return {};
+				if (!JS_IsString(held.Value)) return BytesOf(held.Value, maximum);
+				const std::string text = BoundedText(held.Value, maximum);
+				const auto bytes = std::as_bytes(std::span(text));
+				return {bytes.begin(), bytes.end()};
 			}
 
 			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
@@ -986,7 +1055,7 @@ namespace engine::script {
 				JSValue record = FromScriptValue(Context, fields);
 				for (const NamedBytes &buffer : buffers) {
 					const auto *data = reinterpret_cast<const uint8_t *>(buffer.Bytes.data());
-					JS_SetPropertyStr(
+					DefineJsField(
 						Context,
 						record,
 						std::string(buffer.Name).c_str(),
@@ -1005,7 +1074,7 @@ namespace engine::script {
 				// and none of them work on a plain object.
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < values.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1022,9 +1091,7 @@ namespace engine::script {
 			void ReturnInstanceLists(std::span<const std::span<const Entity>> lists) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < lists.size(); index++)
-					JS_SetPropertyUint32(
-						Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index])
-					);
+					DefineJsItem(Context, array, static_cast<uint32_t>(index), MakeInstances(lists[index]));
 				Set(array);
 			}
 
@@ -1035,7 +1102,7 @@ namespace engine::script {
 			void ReturnHits(std::span<const ScriptHit> hits) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < hits.size(); index++)
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1063,7 +1130,7 @@ namespace engine::script {
 			void ReturnVector2s(std::span<const core::Vector2> values) override {
 				JSValue list = JS_NewArray(Context);
 				for (uint32_t index = 0; index < values.size(); index++)
-					JS_SetPropertyUint32(Context, list, index, MakeVector2(Context, values[index]));
+					DefineJsItem(Context, list, index, MakeVector2(Context, values[index]));
 				Set(list);
 			}
 
@@ -1080,7 +1147,7 @@ namespace engine::script {
 				// `filter` and `length` are how a JavaScript author reads a list.
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < members.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1093,7 +1160,7 @@ namespace engine::script {
 			void ReturnInputObjects(std::span<const InputReport> reports) override {
 				JSValue array = JS_NewArray(Context);
 				for (size_t index = 0; index < reports.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						array,
 						static_cast<uint32_t>(index),
@@ -1114,9 +1181,7 @@ namespace engine::script {
 				// afterwards.
 				JSValue object = JS_NewObject(Context);
 				for (const BoundActionReport &report : reports) {
-					JS_SetPropertyStr(
-						Context, object, std::string(report.Name).c_str(), MakeBoundAction(report)
-					);
+					DefineJsField(Context, object, std::string(report.Name).c_str(), MakeBoundAction(report));
 				}
 				Set(object);
 			}
@@ -1124,6 +1189,7 @@ namespace engine::script {
 			void ReturnInstance(ecs::Entity value) override {
 				const auto &role = Role();
 				value = InstanceForScriptRead(World(), value, role.Client && !role.Server);
+				if (world::IsArriving(World(), value)) value = ecs::NULL_ENTITY;
 				// Nil for a null, which this language spells `null` - see the
 				// interface. `MakeJsInstance` makes the same call.
 				Set(MakeJsInstance(Context, value));
@@ -1144,7 +1210,7 @@ namespace engine::script {
 						JS_FreeValue(Context, held);
 						continue;
 					}
-					JS_SetPropertyStr(Context, object, entry.first.Text().data(), held);
+					DefineJsField(Context, object, entry.first.Text().data(), held);
 				}
 				Set(object);
 			}
@@ -1155,6 +1221,73 @@ namespace engine::script {
 
 			void ReturnTween(ecs::Entity tween) override {
 				Set(MakeJsTween(Context, tween));
+			}
+
+			VirtualDeviceHandle Device() const override {
+				return DeviceHandle;
+			}
+
+			VirtualDeviceHost &Devices() override {
+				return JsOf(Context).Devices;
+			}
+
+			void ReturnDevice(const VirtualDeviceHandle &handle) override {
+				Set(MakeDeviceHandle(Context, handle));
+			}
+
+			void ReturnDevices(std::span<const VirtualDeviceHandle> handles) override {
+				JSValue array = JS_NewArray(Context);
+				for (size_t index = 0; index < handles.size(); index++) {
+					DefineJsItem(
+						Context,
+						array,
+						static_cast<uint32_t>(index),
+						MakeDeviceHandle(Context, handles[index])
+					);
+				}
+				Set(array);
+			}
+
+			void ReturnFrozen(const ScriptValue &value) override {
+				Set(MakeFrozen(Context, value));
+			}
+
+			void ReturnCallback(CallbackRef callback) override {
+				Set(JS_DupValue(Context, Held(Context, callback)));
+			}
+
+			bool Listening(SignalKind kind, ecs::Entity subject) const override {
+				return JsOf(Context).Signals.Connected(kind, subject);
+			}
+
+			std::string DispatchDevice(
+				SignalKind kind,
+				ecs::Entity subject,
+				std::span<const VirtualDeviceArgument> arguments,
+				ecs::Entity alive
+			) override {
+				std::vector<JSValue> values;
+				values.reserve(arguments.size());
+				for (const VirtualDeviceArgument &argument : arguments) {
+					const auto *handle = std::get_if<VirtualDeviceHandle>(&argument);
+					values.push_back(
+						handle != nullptr ? MakeDeviceHandle(Context, *handle)
+										  : MakeFrozen(Context, std::get<ScriptValue>(argument))
+					);
+				}
+				std::string failed = FireJsSignal(
+					Context, kind, subject, static_cast<int>(values.size()), values.data(), {}, alive
+				);
+				for (JSValue value : values)
+					JS_FreeValue(Context, value);
+				return failed;
+			}
+
+			void ForgetDevice(ecs::Entity device) override {
+				std::vector<CallbackRef> released;
+				JsOf(Context).Signals.DropSubject(device, VirtualDeviceSignals(), released);
+				for (const CallbackRef reference : released)
+					Release(Context, reference);
 			}
 
 			void ForgetSubject(ecs::Entity subject) override {
@@ -1188,6 +1321,14 @@ namespace engine::script {
 				const JsContext::HostAwait await = MakeJsAwait(Context, promise);
 				if (JS_IsException(promise)) throw JsRaised{};
 				JsOf(Context).AwaitedAnswers.insert_or_assign(question, await);
+				Set(promise);
+			}
+
+			void AwaitRequest(uint64_t request) override {
+				JSValue promise = JS_UNDEFINED;
+				const JsContext::HostAwait await = MakeJsAwait(Context, promise);
+				if (JS_IsException(promise)) throw JsRaised{};
+				JsOf(Context).AwaitedRequests.insert_or_assign(request, await);
 				Set(promise);
 			}
 
@@ -1229,14 +1370,84 @@ namespace engine::script {
 			}
 
 		  private:
+			// A value this call owns, let go when the scope ends however it ends.
+			struct HeldValue {
+				JSContext *Context;
+				JSValue Value;
+				~HeldValue() {
+					JS_FreeValue(Context, Value);
+				}
+			};
+
+			// A record's field. A getter that throws raises.
+			JSValue FieldOf(size_t index, const char *field) {
+				if (index >= Argc || !JS_IsObject(Argv[index])) Raise("expected an object of named fields");
+				const JSValue value = JS_GetPropertyStr(Context, Argv[index], field);
+				if (JS_IsException(value)) throw JsRaised{};
+				return value;
+			}
+
+			// A string as UTF-8, bounded before the copy.
+			std::string BoundedText(JSValueConst value, size_t maximum) {
+				if (!JS_IsString(value)) Raise("expected a string");
+				const JSValue size = JS_GetPropertyStr(Context, value, "length");
+				int64_t characters = 0;
+				const int read = JS_ToInt64(Context, &characters, size);
+				JS_FreeValue(Context, size);
+				if (read < 0 || characters < 0 || static_cast<uint64_t>(characters) > maximum)
+					Raise("string is too large");
+				size_t length = 0;
+				const char *text = JS_ToCStringLen(Context, &length, value);
+				if (text == nullptr) Raise("expected a string");
+				if (length > maximum) {
+					JS_FreeCString(Context, text);
+					Raise("string is too large");
+				}
+				std::string copy(text, length);
+				JS_FreeCString(Context, text);
+				return copy;
+			}
+
+			// The bytes of an `ArrayBuffer`, or those a typed array view covers, such
+			// as the `Float32Array` an author fills.
+			std::vector<std::byte> BytesOf(JSValueConst value, size_t maximum) {
+				size_t length = 0;
+				const uint8_t *data = nullptr;
+				if (JS_IsArrayBuffer(value)) {
+					data = JS_GetArrayBuffer(Context, &length, value);
+				} else {
+					size_t offset = 0;
+					size_t viewLength = 0;
+					size_t element = 0;
+					JSValue backing = JS_GetTypedArrayBuffer(Context, value, &offset, &viewLength, &element);
+					if (JS_IsException(backing)) {
+						JS_FreeValue(Context, JS_GetException(Context));
+						Raise("expected an ArrayBuffer or a typed array");
+					}
+					size_t backingLength = 0;
+					const uint8_t *base = JS_GetArrayBuffer(Context, &backingLength, backing);
+					JS_FreeValue(Context, backing);
+					if (base == nullptr || offset + viewLength > backingLength)
+						Raise("expected an ArrayBuffer or a typed array");
+					data = base + offset;
+					length = viewLength;
+				}
+				if (data == nullptr && length != 0) Raise("expected an ArrayBuffer");
+				if (length > maximum) Raise("buffer is too large");
+				if (length == 0) return {};
+				const auto *first = reinterpret_cast<const std::byte *>(data);
+				return std::vector<std::byte>(first, first + length);
+			}
+
 			JSValue MakeInstances(std::span<const Entity> values) {
 				JSValue array = JS_NewArray(Context);
 				uint32_t written = 0;
 				const auto &role = Role();
 				const bool client = role.Client && !role.Server;
 				for (const Entity value : values) {
-					if (!InstanceVisibleToScript(World(), value, client)) continue;
-					JS_SetPropertyUint32(Context, array, written++, MakeJsInstance(Context, value));
+					if (!InstanceVisibleToScript(World(), value, client) || world::IsArriving(World(), value))
+						continue;
+					DefineJsItem(Context, array, written++, MakeJsInstance(Context, value));
 				}
 				return array;
 			}
@@ -1245,17 +1456,17 @@ namespace engine::script {
 			// string, empty for a part nobody gave a surface.
 			JSValue MakeHit(const ScriptHit &hit) {
 				JSValue result = JS_NewObject(Context);
-				JS_SetPropertyStr(Context, result, "Instance", MakeJsInstance(Context, hit.Instance));
-				JS_SetPropertyStr(Context, result, "Position", MakeVector3(Context, hit.Position));
-				JS_SetPropertyStr(Context, result, "Normal", MakeVector3(Context, hit.Normal));
-				JS_SetPropertyStr(Context, result, "Distance", JS_NewFloat64(Context, hit.Distance));
-				JS_SetPropertyStr(
+				DefineJsField(Context, result, "Instance", MakeJsInstance(Context, hit.Instance));
+				DefineJsField(Context, result, "Position", MakeVector3(Context, hit.Position));
+				DefineJsField(Context, result, "Normal", MakeVector3(Context, hit.Normal));
+				DefineJsField(Context, result, "Distance", JS_NewFloat64(Context, hit.Distance));
+				DefineJsField(
 					Context,
 					result,
 					"Material",
 					JS_NewStringLen(Context, hit.Material.data(), hit.Material.size())
 				);
-				JS_SetPropertyStr(Context, result, "StartsInside", JS_NewBool(Context, hit.StartsInside));
+				DefineJsField(Context, result, "StartsInside", JS_NewBool(Context, hit.StartsInside));
 				JS_PreventExtensions(Context, result);
 				return result;
 			}
@@ -1285,14 +1496,14 @@ namespace engine::script {
 
 			// One action's record as a plain object.
 			//
-			// Roblox's four fields, and the two it does not have are absent from
-			// the *binding* rather than from the record - see the Luau twin.
+			// Roblox's fields. `title`, `description` and `image` are there once a script
+			// has set them.
 			JSValue MakeBoundAction(const BoundActionReport &report) {
 				JSValue record = JS_NewObject(Context);
 
 				JSValue keys = JS_NewArray(Context);
 				for (size_t index = 0; index < report.Claims.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						Context,
 						keys,
 						static_cast<uint32_t>(index),
@@ -1300,12 +1511,21 @@ namespace engine::script {
 					);
 				}
 
-				JS_SetPropertyStr(Context, record, "inputTypes", keys);
-				JS_SetPropertyStr(Context, record, "priorityLevel", JS_NewInt32(Context, report.Priority));
-				JS_SetPropertyStr(Context, record, "stackOrder", JS_NewInt32(Context, report.StackOrder));
-				JS_SetPropertyStr(
+				DefineJsField(Context, record, "inputTypes", keys);
+				DefineJsField(Context, record, "priorityLevel", JS_NewInt32(Context, report.Priority));
+				DefineJsField(Context, record, "stackOrder", JS_NewInt32(Context, report.StackOrder));
+				DefineJsField(
 					Context, record, "createTouchButton", JS_NewBool(Context, report.CreateTouchButton)
 				);
+				const auto text = [&](const char *field, std::string_view value) {
+					if (!value.empty())
+						DefineJsField(
+							Context, record, field, JS_NewStringLen(Context, value.data(), value.size())
+						);
+				};
+				text("title", report.Title);
+				text("description", report.Description);
+				text("image", report.Image);
 				return record;
 			}
 
@@ -1321,6 +1541,7 @@ namespace engine::script {
 			JSValueConst *Argv;
 			size_t Argc;
 			Entity Self;
+			VirtualDeviceHandle DeviceHandle;
 			std::vector<JSValue> Results;
 		};
 
@@ -1345,7 +1566,10 @@ namespace engine::script {
 				const bool client = call.World().AdoptOnly() || (role.Client && !role.Server);
 				if (!client && ecs::IsClientLocalInstance(call.World(), call.Subject()))
 					call.Raise("client-owned instances are private to client execution");
-				NeutralInstanceMethods()[static_cast<size_t>(magic)].Function(call);
+				if (const std::string refusal = ShardCopyRefusal(call.World(), call.Subject(), name);
+					!refusal.empty())
+					call.Raise(refusal.c_str());
+				InstanceMethodFor(call.World(), call.Subject(), static_cast<size_t>(magic)).Function(call);
 			} catch (const JsRaised &) {
 				return JS_EXCEPTION;
 			} catch (...) {
@@ -1448,6 +1672,139 @@ namespace engine::script {
 
 			return JS_UNDEFINED;
 		}
+	}
+
+	namespace {
+		// A member of a device handle: its kind in the high part, its row in the low one.
+		constexpr int DEVICE_ROW_BITS = 8;
+
+		template <class Rows> const auto &DeviceRow(const Rows &rows, int magic) {
+			return rows[static_cast<size_t>(magic & ((1 << DEVICE_ROW_BITS) - 1))];
+		}
+
+		VirtualDeviceHandle::Kind DeviceKind(int magic) {
+			return static_cast<VirtualDeviceHandle::Kind>(magic >> DEVICE_ROW_BITS);
+		}
+
+		// Runs one member on a handle of the kind it belongs to.
+		JSValue RunOnDevice(
+			JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic, ScriptMethod body
+		) {
+			const VirtualDeviceHandle *handle = DeviceHandleOf(context, self);
+			if (handle == nullptr || handle->What != DeviceKind(magic)) {
+				return JS_ThrowTypeError(context, "not a virtual device");
+			}
+			// A copy, because the body may let go of the object that holds it.
+			JsCall call(context, VirtualDeviceHandle(*handle), argc, argv);
+			try {
+				body(call);
+			} catch (const JsRaised &) {
+				return JS_EXCEPTION;
+			} catch (...) {
+				// Nothing may unwind into QuickJS, which is C.
+				return JS_ThrowInternalError(context, "a virtual device member failed");
+			}
+			return call.Take();
+		}
+
+		JSValue DeviceMethod(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, int magic) {
+			const ServiceMethod &row = DeviceRow(VirtualDeviceHandleMethods(DeviceKind(magic)), magic);
+			if (!row.ReadsOnly && !JsWorldWritable(context, row.Name)) return JS_EXCEPTION;
+			return RunOnDevice(context, self, argc, argv, magic, row.Function);
+		}
+
+		JSValue DeviceGet(JSContext *context, JSValueConst self, int magic) {
+			const ServiceProperty &row = DeviceRow(VirtualDeviceHandleProperties(DeviceKind(magic)), magic);
+			return RunOnDevice(context, self, 0, nullptr, magic, row.Get);
+		}
+
+		JSValue DeviceSet(JSContext *context, JSValueConst self, JSValueConst value, int magic) {
+			const ServiceProperty &row = DeviceRow(VirtualDeviceHandleProperties(DeviceKind(magic)), magic);
+			if (row.Set == nullptr) return JS_ThrowTypeError(context, "%s cannot be assigned", row.Name);
+			if (!JsWorldWritable(context, row.Name)) return JS_EXCEPTION;
+			const JSValue result = RunOnDevice(context, self, 1, &value, magic, row.Set);
+			if (JS_IsException(result)) return result;
+			JS_FreeValue(context, result);
+			return JS_UNDEFINED;
+		}
+
+		// Whether two handles name one thing. `===` compares the two objects, and
+		// every return builds a fresh one.
+		JSValue DeviceEquals(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			const VirtualDeviceHandle *left = DeviceHandleOf(context, self);
+			if (left == nullptr) return JS_ThrowTypeError(context, "not a virtual device");
+			const VirtualDeviceHandle *right = argc > 0 ? DeviceHandleOf(context, argv[0]) : nullptr;
+			return JS_NewBool(context, right != nullptr && *left == *right);
+		}
+	}
+
+	void OpenJsVirtualDeviceHandles(JSContext *context) {
+		JsContext &bound = JsOf(context);
+		bound.Devices.Start(*bound.World);
+		if (const auto *automation = bound.World->Resource<scene::AutomationState>())
+			bound.AutomationStops = automation->Cancels();
+		// Static, because the runtime keeps the pointers for as long as it lives.
+		static JSClassDef definitions[] = {
+			{},
+			{"VirtualDeviceDefinition", FreeDeviceHandle, nullptr, nullptr, nullptr},
+			{"VirtualDevice", FreeDeviceHandle, nullptr, nullptr, nullptr},
+		};
+		JSRuntime *runtime = JS_GetRuntime(context);
+		for (const auto kind : {VirtualDeviceHandle::Kind::Definition, VirtualDeviceHandle::Kind::Device}) {
+			const auto which = static_cast<size_t>(kind);
+			JSClassID &id = JsOf(context).DeviceClasses[which];
+			JS_NewClassID(runtime, &id);
+			JS_NewClass(runtime, id, &definitions[which]);
+
+			JSValue prototype = JS_NewObject(context);
+			int magic = static_cast<int>(which) << DEVICE_ROW_BITS;
+			for (const ServiceMethod &method : VirtualDeviceHandleMethods(kind)) {
+				JS_SetPropertyStr(
+					context,
+					prototype,
+					method.Name,
+					JS_NewCFunctionMagic(
+						context, DeviceMethod, method.Name, 1, JS_CFUNC_generic_magic, magic++
+					)
+				);
+			}
+			JS_SetPropertyStr(
+				context, prototype, "Equals", JS_NewCFunction(context, DeviceEquals, "Equals", 1)
+			);
+
+			magic = static_cast<int>(which) << DEVICE_ROW_BITS;
+			for (const ServiceProperty &property : VirtualDeviceHandleProperties(kind)) {
+				JSCFunctionType getter{};
+				getter.getter_magic = DeviceGet;
+				JSCFunctionType setter{};
+				setter.setter_magic = DeviceSet;
+				const JSAtom name = JS_NewAtom(context, property.Name);
+				JS_DefinePropertyGetSet(
+					context,
+					prototype,
+					name,
+					JS_NewCFunction2(context, getter.generic, property.Name, 0, JS_CFUNC_getter_magic, magic),
+					JS_NewCFunction2(context, setter.generic, property.Name, 1, JS_CFUNC_setter_magic, magic),
+					JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE
+				);
+				JS_FreeAtom(context, name);
+				magic++;
+			}
+			JS_SetClassProto(context, id, prototype);
+		}
+	}
+
+	std::string PumpJsDevices(JSContext *context) {
+		JsCall call(context, JsCall::OnService{}, 0, nullptr);
+		std::string error = PumpVirtualDevices(call);
+		std::string stopped = PumpAutomation(call, JsOf(context).AutomationStops);
+		return error.empty() ? stopped : error;
+	}
+
+	void StopJsDevices(JSContext *context, ecs::Entity script) {
+		JsCall call(context, JsCall::OnService{}, 0, nullptr);
+		StopVirtualDevices(call, script);
+		StopAutomation(call, script);
 	}
 
 	void InstallJsNeutralMethods(JSContext *context, JSValueConst methods) {
@@ -1577,7 +1934,7 @@ namespace engine::script {
 			if (completion.Error.empty()) {
 				value = JS_NewArray(context);
 				for (size_t index = 0; index < completion.Values.size(); index++) {
-					JS_SetPropertyUint32(
+					DefineJsItem(
 						context,
 						value,
 						static_cast<uint32_t>(index),

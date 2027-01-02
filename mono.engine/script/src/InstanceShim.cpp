@@ -1,3 +1,4 @@
+#include <engine/core/FindName.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -6,9 +7,13 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <array>
 #include <cstdint>
@@ -19,70 +24,104 @@
 namespace engine::script {
 
 	namespace {
-		// Server visibility answers for one store, kept while nothing the
-		// ancestor walk reads can have changed. Membership, parents and
-		// creation move the layout revision; class and projection values move
-		// their mutation versions, and an escaped pointer to either disables the
-		// memo. Direct mapped by entity id: a collision recomputes, so it is
-		// sized above a scene of several thousand scripted parts.
+		// Whether another shard says what is under an instance. `Workspace` is everybody's,
+		// because each shard puts its own parts there.
+		bool IsClosedParent(const ecs::Store &store, ecs::Entity parent) {
+			return scene::IsGhost(store, parent) ||
+				   (scene::IsHomeService(store, parent) && parent != scene::WorkspaceOf(store));
+		}
+	}
+
+	namespace {
+		// Whether scripts see an instance, for one store and one side of it, kept
+		// while nothing the ancestor walk reads can have changed: `Versions` holds
+		// the mutation versions of those components, and an escaped pointer to one
+		// of them disables the memo. Direct mapped by entity id: a collision
+		// recomputes, so it is sized above a scene of several thousand scripted
+		// parts.
 		struct VisibilityMemo {
 			static constexpr size_t SLOTS = 16384;
+			static constexpr uint32_t LAST_EPOCH = 0x7FFFFFFF;
 
 			uint64_t Identity = 0;
-			uint64_t Layout = 0;
-			uint64_t Classes = 0;
-			uint64_t Projections = 0;
-			uint64_t Parents = 0;
 			uint64_t ClassRevision = 0;
+			std::array<uint64_t, 5> Versions{};
 			std::array<uint64_t, SLOTS> Ids{};
-			std::array<bool, SLOTS> Visible{};
+			// The epoch an answer was taken in, times two, plus the answer. A
+			// script that makes parts moves the key after every one, so the old
+			// answers go stale by number and not by clearing every slot.
+			std::array<uint32_t, SLOTS> Marks{};
+			uint32_t Epoch = 0;
 		};
 
-		bool ServerVisible(const ecs::Store &store, ecs::Entity instance) {
-			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
-			const ecs::ComponentId projections = ecs::Components::Of<ecs::InstanceProjection>();
-			const auto walk = [&] {
-				return !ecs::IsClientLocalInstance(store, instance) && !gui::IsPlayerGuiCopy(store, instance);
-			};
-			// A snapshot apply writes parents as values without a reparent.
-			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
-			if (store.ComponentMutationEscaped(classes) || store.ComponentMutationEscaped(projections) ||
-				store.ComponentMutationEscaped(parents))
-				return walk();
-
-			thread_local VisibilityMemo memo;
-			const uint64_t layout = store.LayoutRevision();
-			const uint64_t classVersion = store.ComponentMutationVersion(classes);
-			const uint64_t projectionVersion = store.ComponentMutationVersion(projections);
-			const uint64_t parentVersion = store.ComponentMutationVersion(parents);
+		// The answer of `walk` for a live `instance`, from `memo` where it holds.
+		// The first `Written` components are also written in place; the others are
+		// marks that are only ever set and removed, which moves their version.
+		template <size_t Written, class... Read, class Walk>
+		bool
+		Remembered(VisibilityMemo &memo, const ecs::Store &store, ecs::Entity instance, const Walk &walk) {
+			// A snapshot apply writes parents as values without a reparent, so
+			// the walk's own components are the key and not the tree's revision.
+			const std::array<ecs::ComponentId, sizeof...(Read)> read{ecs::Components::Of<Read>()...};
+			std::array<uint64_t, sizeof...(Read)> versions;
+			for (size_t index = 0; index < read.size(); index++) {
+				if (index < Written && store.ComponentMutationEscaped(read[index])) return walk();
+				versions[index] = store.ComponentMutationVersion(read[index]);
+			}
 			const uint64_t classRevision = ecs::Classes::Revision();
-			if (memo.Identity != store.Identity() || memo.Layout != layout || memo.Classes != classVersion ||
-				memo.Projections != projectionVersion || memo.Parents != parentVersion ||
-				memo.ClassRevision != classRevision) {
+			if (memo.Identity != store.Identity() || memo.ClassRevision != classRevision ||
+				memo.Versions != versions) {
 				memo.Identity = store.Identity();
-				memo.Layout = layout;
-				memo.Classes = classVersion;
-				memo.Projections = projectionVersion;
-				memo.Parents = parentVersion;
 				memo.ClassRevision = classRevision;
-				memo.Ids.fill(0);
+				memo.Versions = versions;
+				if (++memo.Epoch > VisibilityMemo::LAST_EPOCH) {
+					memo.Marks.fill(0);
+					memo.Epoch = 1;
+				}
 			}
 
 			const size_t slot = (instance.Id ^ (instance.Id >> 21)) % VisibilityMemo::SLOTS;
-			if (memo.Ids[slot] == instance.Id) return memo.Visible[slot];
+			if (memo.Ids[slot] == instance.Id && memo.Marks[slot] >> 1 == memo.Epoch)
+				return (memo.Marks[slot] & 1) != 0;
 			const bool visible = walk();
 			memo.Ids[slot] = instance.Id;
-			memo.Visible[slot] = visible;
+			memo.Marks[slot] = (memo.Epoch << 1) | (visible ? 1u : 0u);
 			return visible;
+		}
+
+		bool ServerVisible(const ecs::Store &store, ecs::Entity instance) {
+			thread_local VisibilityMemo memo;
+			return Remembered<
+				3,
+				ecs::InstanceClass,
+				ecs::InstanceProjection,
+				ecs::Hierarchy,
+				ecs::ClientLocal,
+				gui::PlayerGuiCopy>(memo, store, instance, [&] {
+				return !ecs::IsClientLocalInstance(store, instance) && !gui::IsPlayerGuiCopy(store, instance);
+			});
+		}
+
+		// A client sees its own copies, never the server rows they come from,
+		// including a row whose copy the projection has not made yet.
+		bool ClientVisible(const ecs::Store &store, ecs::Entity instance) {
+			thread_local VisibilityMemo memo;
+			return Remembered<
+				2,
+				ecs::Hierarchy,
+				ecs::InstanceName,
+				ecs::ClientLocal,
+				gui::PlayerGuiSource,
+				gui::PlayerGuiCopy>(memo, store, instance, [&] {
+				return !gui::IsPlayerGuiSource(store, instance) &&
+					   !gui::IsUnprojectedPlayerGuiRow(store, instance);
+			});
 		}
 	}
 
 	bool InstanceVisibleToScript(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
 		if (!store.Alive(instance)) return false;
-		// A client sees its own copies, never the server rows they come from,
-		// including a row whose copy the projection has not made yet.
-		return clientExecution || store.AdoptOnly() ? !gui::IsPlayerGuiSource(store, instance) &&
-														  !gui::IsUnprojectedPlayerGuiRow(store, instance)
+		return clientExecution || store.AdoptOnly() ? ClientVisible(store, instance)
 													: ServerVisible(store, instance);
 	}
 
@@ -96,6 +135,7 @@ namespace engine::script {
 		if (!clientExecution && !store.AdoptOnly()) {
 			return store.Alive(instance) && ServerVisible(store, instance) ? instance : ecs::NULL_ENTITY;
 		}
+		if (store.Alive(instance) && ClientVisible(store, instance)) return instance;
 		// A client reads a server row through its copy.
 		if (!store.Alive(instance) || gui::IsPlayerGuiSource(store, instance)) {
 			return gui::FindPlayerGuiCopy(store, instance);
@@ -146,17 +186,6 @@ namespace engine::script {
 		store.EachDescendant(instance, [&](ecs::Entity child) {
 			if (InstanceVisibleToScript(store, child, clientExecution)) body(child);
 		});
-	}
-
-	std::vector<const ecs::PropertyDescriptor *>
-	ScriptableProperties(const ecs::Store &store, ecs::Entity instance) {
-		std::vector<const ecs::PropertyDescriptor *> properties;
-		for (const ecs::PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (property.Scriptable) {
-				properties.push_back(&property);
-			}
-		}
-		return properties;
 	}
 
 	namespace {
@@ -242,6 +271,8 @@ namespace engine::script {
 		if (property.Type == ecs::PropertyType::Reference && bytes == sizeof(ecs::Entity)) {
 			auto &reference = *static_cast<ecs::Entity *>(value);
 			reference = InstanceForScriptRead(store, reference, clientExecution);
+			// The change signal comes when it is there: see `ChangeQueue::Poll`.
+			if (world::IsArriving(store, reference)) reference = ecs::NULL_ENTITY;
 			// A service is at the top of the tree, under `game`.
 			static const core::Name PARENT("Parent");
 			if (reference == ecs::NULL_ENTITY && property.Name == PARENT && IsGameService(store, instance))
@@ -268,6 +299,11 @@ namespace engine::script {
 				 bytes == sizeof(ecs::Entity) && *static_cast<const ecs::Entity *>(value) == DATA_MODEL)
 			return false;
 		const bool client = clientExecution || store.AdoptOnly();
+		// What another shard owns is neither written here nor given children.
+		if (scene::IsGhost(store, instance) || scene::IsHomeService(store, instance) ||
+			(property.Name == PARENT && value != nullptr && bytes == sizeof(ecs::Entity) &&
+			 IsClosedParent(store, *static_cast<const ecs::Entity *>(value))))
+			return false;
 		if (!client && ecs::IsClientLocalInstance(store, instance)) return false;
 		if (!client && property.Type == ecs::PropertyType::Reference && value != nullptr &&
 			bytes == sizeof(ecs::Entity) &&
@@ -300,8 +336,18 @@ namespace engine::script {
 		bool recursive,
 		bool clientExecution
 	) {
-		if (name.empty()) return ecs::NULL_ENTITY;
-		const core::Name wanted(name);
+		// A name nothing has is a name no child has.
+		const core::Name wanted = core::FindName(name);
+		if (!wanted.IsValid()) return ecs::NULL_ENTITY;
+		// The store stops at the first match, and that is the answer unless the
+		// script may not see it. Only then are all of them looked at.
+		if (instance != DATA_MODEL) {
+			const ecs::Entity held = InstanceForScriptRead(store, instance, clientExecution);
+			if (held == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
+			const ecs::Entity nearest = store.FindFirstChild(held, name, recursive);
+			if (nearest == ecs::NULL_ENTITY || InstanceVisibleToScript(store, nearest, clientExecution))
+				return nearest;
+		}
 		ecs::Entity found;
 		const auto match = [&](ecs::Entity child) {
 			if (found == ecs::NULL_ENTITY && store.InstanceNameOf(child) == wanted) found = child;
@@ -335,7 +381,7 @@ namespace engine::script {
 	InstanceCreateResult CreateScriptInstance(
 		ecs::Store &store, std::string_view className, ecs::Entity parent, bool clientExecution
 	) {
-		const ecs::ClassId id = ecs::Classes::Find(core::Name(className));
+		const ecs::ClassId id = ecs::Classes::Find(core::FindName(className));
 		// Under `game` and no service is loose, as it is for a written `Parent`.
 		if (parent == DATA_MODEL) parent = ecs::NULL_ENTITY;
 		if (!id.IsValid()) {
@@ -359,7 +405,8 @@ namespace engine::script {
 
 		if (local) store.Set(instance, ecs::ClientLocal{});
 
-		if (parent != ecs::NULL_ENTITY && !store.SetParent(instance, parent)) {
+		if (parent != ecs::NULL_ENTITY &&
+			(IsClosedParent(store, parent) || !store.SetParent(instance, parent))) {
 			store.DestroyInstance(instance);
 			return {.Failure = InstanceCreateFailure::ParentRefused};
 		}
@@ -370,6 +417,15 @@ namespace engine::script {
 			return ecs::NULL_ENTITY;
 		const bool local = clientExecution || store.AdoptOnly() || ecs::IsClientLocalInstance(store, source);
 		const ecs::Entity copy = local ? store.ClonePredictedInstance(source) : store.CloneInstance(source);
+		// Made from another shard's, it is this one's own.
+		if (scene::IsGhost(store, copy)) {
+			std::vector<ecs::Entity> rows{copy};
+			store.EachDescendant(copy, [&](ecs::Entity below) { rows.push_back(below); });
+			for (const ecs::Entity row : rows) {
+				store.Remove<scene::ShardGhost>(row);
+				store.Remove<scene::Suspended>(row);
+			}
+		}
 		if (local && copy != ecs::NULL_ENTITY) {
 			std::vector<ecs::Entity> pending{copy};
 			while (!pending.empty()) {

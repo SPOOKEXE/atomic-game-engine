@@ -62,8 +62,12 @@ namespace {
 			}
 			REQUIRE(store.Has<Component>(part));
 			const auto added = collect();
-			CHECK(added.Full);
-			CHECK_FALSE(added.Pose);
+			// Whether the one that joined is drawn is asked of the journal later on.
+			constexpr bool named = Descriptor::Change == ChangePolicy::ChangedRows;
+			CHECK(added.Full == !named);
+			constexpr bool below = Descriptor::Damage == DamageClass::Below;
+			CHECK(added.Joined == (named && !below));
+			CHECK(added.Inherited == below);
 			checkEpoch();
 			store.ClearChanges();
 			const auto steadyAfterAdd = collect();
@@ -81,19 +85,23 @@ namespace {
 			} else {
 				store.Set(part, Component{});
 				const auto changed = collect();
-				CHECK(changed.Full == (Descriptor::Damage == DamageClass::Full));
+				CHECK_FALSE(changed.Full);
+				CHECK(changed.Inherited == (Descriptor::Damage == DamageClass::Below));
 				CHECK(changed.Pose == (Descriptor::Damage == DamageClass::Pose));
+				CHECK(changed.Rows.size() == (Descriptor::Damage == DamageClass::Rows ? 1 : 0));
 				checkEpoch();
 				store.ClearChanges();
 				const auto steadyAfterChange = collect();
 				CHECK_FALSE(steadyAfterChange.Full);
 				CHECK_FALSE(steadyAfterChange.Pose);
+				CHECK_FALSE(steadyAfterChange.RowsWritten);
 				store.Remove<Component>(part);
 			}
 			CHECK_FALSE(store.Has<Component>(part));
 			const auto removed = collect();
-			CHECK(removed.Full);
-			CHECK_FALSE(removed.Pose);
+			CHECK(removed.Full == !named);
+			CHECK(removed.Joined == (named && !below));
+			CHECK(removed.Inherited == below);
 			checkEpoch();
 			store.ClearChanges();
 			const auto steadyAfterRemove = collect();
@@ -134,9 +142,13 @@ namespace {
 						},
 						damage
 					);
-					CHECK(visited == 1);
-					CHECK(damage.Full == (relevant && Descriptor::Damage == DamageClass::Full));
+					// Who stands below one that was written is looked for later on.
+					CHECK(visited == (Descriptor::Damage == DamageClass::Below ? 0 : 1));
+					CHECK_FALSE(damage.Full);
 					CHECK(damage.Pose == (relevant && Descriptor::Damage == DamageClass::Pose));
+					CHECK(
+						damage.Rows.size() == (relevant && Descriptor::Damage == DamageClass::Rows ? 1 : 0)
+					);
 					CHECK_FALSE(store.ComponentMutationEscaped(componentId));
 				}
 			}
@@ -174,7 +186,7 @@ TEST_CASE(
 		[&](const auto &...source) { (CheckSource(source, index++), ...); },
 		engine::render::presentation_source_damage_detail::SOURCE_TABLE
 	);
-	CHECK(index == 16);
+	CHECK(index == 19);
 	constexpr auto revisions = std::apply(
 		[](const auto &...source) {
 			return std::array{std::remove_cvref_t<decltype(source)>::RevisionMember...};
@@ -206,6 +218,8 @@ TEST_CASE(
 	draw.Instances.emplace_back();
 	draw.Instances.back().Source = visible.Id;
 	draw.Instances.back().Transparency = 1.0f;
+	// The first look has everything built, and from then on it is known who joins.
+	CHECK(render::CollectPresentationSourceDamage(store, draw, 0, 0, 0).Full);
 	render::FinalizePresentationSourceRows(store, draw, true);
 	CHECK(draw.Instances.empty());
 	REQUIRE(draw.DrawableSourcesReady);
@@ -251,8 +265,9 @@ TEST_CASE(
 		draw.SkeletonCount,
 		draw.BoneCount
 	);
-	CHECK(addition.Full);
-	CHECK_FALSE(draw.DrawableSourcesReady);
+	CHECK_FALSE(addition.Full);
+	CHECK(addition.Members == std::vector{added});
+	CHECK(draw.DrawableSourcesReady);
 
 	draw.Instances.clear();
 	draw.Instances.resize(2);
@@ -274,6 +289,7 @@ TEST_CASE(
 		draw.SkeletonCount,
 		draw.BoneCount
 	);
-	CHECK(removal.Full);
-	CHECK_FALSE(draw.DrawableSourcesReady);
+	CHECK_FALSE(removal.Full);
+	CHECK(removal.Members == std::vector{added});
+	CHECK(draw.DrawableSourcesReady);
 }

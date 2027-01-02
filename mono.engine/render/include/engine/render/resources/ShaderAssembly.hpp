@@ -15,13 +15,16 @@
 //                    (always present in a surface)
 //   engine/pass      PassInput and the images a `vec4 Pass(PassInput i)` or a
 //                    `void Compute(PassInput i, ivec2 pixel)` reads, and
-//                    `Store` for the latter (always present in a pass)
+//                    `Store` for the latter, with `CameraRay` and `CameraPosition` of
+//                    the picture it is drawn over (always present in a pass)
 //   engine/brdf      lobes for a Light function (always present in a surface)
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the
-//                    surface draws through, shadows included
+//                    surface draws through, shadows and the motion image included
 //   engine/look      noise, tiles, shells and sprites in the part's own space, for
 //                    a script whose Vertex calls `PassObjectSpace`
+//   engine/ground    GroundMaterial: ground of up to four materials at a point, read from two
+//                    texture arrays, three sided and without visible repeats
 //   engine/rain      RainExposure, RainRate, RainDirection and Lagarde's ripples
 //   engine/wet       ApplyWetness, standing water and the part's `SurfaceWetness`
 //                    state (brings engine/rain)
@@ -31,9 +34,14 @@
 //   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
 //                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //
+// Whatever way the engine stores depth, a script's `gl_FragCoord.z` and `gl_FragDepth` are
+// 0 at the near plane and 1 at the far one.
+//
 // Text in, text out: nothing here touches a device or a store.
 //
 // @tier L12 · client
+
+#include <engine/scene/materials/MaterialLayout.hpp>
 
 #include <array>
 #include <cstdint>
@@ -51,14 +59,6 @@ namespace engine::render {
 
 	// The text of a world's module, or nothing when the world holds none.
 	using ShaderModuleResolver = std::function<std::optional<std::string>(std::string_view name)>;
-
-	// The pass an assembled surface is drawn in.
-	enum class SurfacePass : uint8_t {
-		// One lit colour: transparent, mirrored and portal draws.
-		Forward,
-		// The eight G-buffer targets of the main opaque pass.
-		GBuffer,
-	};
 
 	// The engine programs a `Content` hook is compiled into, in
 	// `ShaderAssembly::ContentPrograms` order.
@@ -80,7 +80,19 @@ namespace engine::render {
 	}
 
 	// The engine vertex stages a surface's `Vertex` hook is placed in.
-	enum class VertexStage : uint8_t { Opaque, PackedOpaque, Shadow, PackedShadow };
+	// `Fin` stands the edges of a shelled surface up at its silhouette. `Velocity` draws
+	// where a surface is and was, for the motion image.
+	enum class VertexStage : uint8_t {
+		Opaque,
+		PackedOpaque,
+		Shadow,
+		PackedShadow,
+		Fin,
+		PackedFin,
+		Velocity,
+		PackedVelocity,
+	};
+	inline constexpr size_t VERTEX_STAGE_COUNT = 8;
 
 	// What assembly produced.
 	struct ShaderAssembly {
@@ -96,8 +108,10 @@ namespace engine::render {
 		// Whether it declared a Pass, which is drawn over the lit image.
 		bool Pass = false;
 		// A surface's `void Vertex(inout VertexInput v)` inside each engine vertex
-		// stage it draws through, in `VertexStage` order; empty without one.
-		std::array<std::string, 4> Vertex;
+		// stage it draws through, in `VertexStage` order; empty without one. The motion
+		// stages are empty as well for one that leaves `Position` alone, the shadow stages
+		// for one that leaves `UV` alone too, and the fin stages for one without shells.
+		std::array<std::string, VERTEX_STAGE_COUNT> Vertex;
 		// Whether the pass is `void Compute(PassInput i, ivec2 pixel)`, compiled
 		// for the compute stage.
 		bool Compute = false;
@@ -106,8 +120,13 @@ namespace engine::render {
 		// A `Content` hook inside each engine program, in `ContentProgram` order;
 		// `IsContentCompute` says which are compute stages. `Forward` holds the first.
 		std::array<std::string, CONTENT_PROGRAM_COUNT> ContentPrograms;
+		// Whether what it draws may change with the clock alone. A guess from its words,
+		// which may be wrong only by saying yes.
+		bool Timed = true;
 		// Whether it declared a Light as well.
 		bool Lit = false;
+		// How it is drawn in layers, from `#pragma shells`.
+		scene::SurfaceShells Shells;
 		// The named images a pass reads, in binding order.
 		std::vector<std::string> Images;
 		// Why there is no text; empty on success.

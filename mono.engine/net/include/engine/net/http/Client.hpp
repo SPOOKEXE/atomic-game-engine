@@ -101,9 +101,6 @@ namespace engine::net::http {
 		// A whole response arrived and is waiting to be taken.
 		Ready,
 
-		// Abandoned by the caller.
-		Cancelled,
-
 		// The connection failed, the peer answered something that is not a
 		// message, or the idle bound was reached.
 		//
@@ -112,12 +109,6 @@ namespace engine::net::http {
 		// this layer is a taxonomy every caller then has to switch on.
 		Failed,
 	};
-
-	// Returns a stable, human-readable name for a fetch state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(FetchState state);
 
 	// Issues requests and collects responses, without blocking.
 	//

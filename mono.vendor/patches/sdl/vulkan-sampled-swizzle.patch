@@ -9,7 +9,7 @@ WHY THIS IS A PATCH
     image shares that view and must not be remapped, so its property is ignored.
 
 WHEN IT STOPS APPLYING
-    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Pinned SDL commit: 4efb4a0d95e8187a77f2574d197e6843e483c5bf.
     Re-point the fullView creation in VULKAN_INTERNAL_CreateTexture. Remove the patch
     if SDL_GPUTextureCreateInfo gains a swizzle. Do not edit the SDL submodule.
 

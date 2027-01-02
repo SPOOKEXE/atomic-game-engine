@@ -25,11 +25,12 @@
 // contiguous bytes per particle instead of striding over the twenty-eight it does
 // not want, and the step never pulls a colour into cache to ignore it.
 //
-// ## Blocks, and why a particle never moves between them
+// ## Blocks, and why no particle goes to another emitter's
 //
-// Each emitter owns a **contiguous capacity block**, sized when it first emits
-// and never resized. Inside a block the live particles are a prefix; a particle
-// that dies is swapped with the last live one and the count drops.
+// Each emitter owns a **contiguous capacity block**, sized when it first emits. One
+// that comes to need more rows moves to a larger block and takes its particles along.
+// Inside a block the live particles are a prefix; a particle that dies is swapped with the
+// last live one and the count drops.
 //
 // **A swap inside a block rather than a global compaction**, and that is the
 // decision the whole parallel step rests on: a global compaction is a data
@@ -70,6 +71,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -101,7 +103,7 @@ namespace engine::effects {
 
 	// One emitter's curves, sampled flat.
 	//
-	// **256 bytes, against about a kilobyte for the four sequences it comes
+	// **384 bytes, against about a kilobyte for the four sequences it comes
 	// from**, and the saving is not the point - the point is that reading it is an
 	// index rather than a scan. The step does this four times per particle per
 	// frame.
@@ -110,6 +112,9 @@ namespace engine::effects {
 	struct ParticleCurves {
 		// Width in metres at each sixteenth of a life.
 		float Size[CURVE_SAMPLES] = {};
+
+		// How much wider or narrower than that one particle may be, in metres.
+		float SizeSpread[CURVE_SAMPLES] = {};
 
 		// Alpha - one minus transparency - at each. **Stored as opacity rather
 		// than as transparency**, because that is what the packed colour needs and
@@ -127,13 +132,24 @@ namespace engine::effects {
 		// clamps, and doing it sixteen times per emitter beats doing it once per
 		// particle.
 		uint32_t Colour[CURVE_SAMPLES] = {};
+
+		// What that is multiplied by. One, unless the colour is brighter than white:
+		// then its strongest channel, and `Colour` is the hue alone.
+		float Glow[CURVE_SAMPLES] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+
+		// Whether any `SizeSpread` is not zero.
+		bool Spread = false;
 	};
 
 	// Samples one emitter's curves.
 	//
 	// @param emitter The authored emitter.
 	// @param out     Filled in.
-	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out);
+	// @param solid   For a mesh, whose glow is lit apart: the colour is not brightened.
+	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid = false);
+
+	// Takes what is brighter than white back to it, for a picture that has no more.
+	void HoldToWhite(ParticleCurves &curves);
 
 	// Reads a sampled curve at a normalised age, interpolating between samples.
 	//
@@ -189,7 +205,9 @@ namespace engine::effects {
 		// sampled from the much wider authored component when it changes.
 		//@{
 		bool Enabled = true;
-		bool Configured = false;
+		bool Configured : 1 = false;
+		// Whether it lays its particles along another's, so has to be seen to after it.
+		bool Trail : 1 = false;
 		//@}
 
 		// Whether the next refresh invalidates every particle in the block.
@@ -346,6 +364,37 @@ namespace engine::effects {
 		// Whether particles are recomputed from the parent's frame each step.
 		bool Locked = false;
 
+		// Whether they live on a canvas, where nothing moves along Z. Only an
+		// `InterfaceParticles` pool has such a block, and no device steps one.
+		bool Flat = false;
+
+		// Whether the particles are meshes, whose cell bits are a direction, and
+		// whether they follow their velocity. See `ParticleInstance::RotationAndCell`.
+		//@{
+		bool Solid = false;
+		bool AlongVelocity = false;
+		//@}
+
+		// How many times as wide as its particle a quad is drawn, for its halo. A mesh has none.
+		float Widened = 1.0f;
+
+		// For an emitter with `TrailOf`: the block whose particles it lays its own along,
+		// or `NO_SLOT` while that has none, and how many a second along each.
+		//
+		// Its rows are cut into `Lanes` equal lanes. The particles laid along one source
+		// particle take turns in one of them, so none pushes out those of another.
+		//@{
+		uint32_t Source = NO_SLOT;
+		uint32_t Lanes = 0;
+		float TrailRate = 0.0f;
+		//@}
+
+		// `ParticleEmitter::Flicker` and `FlickerRate`.
+		//@{
+		float Flicker = 0.0f;
+		float FlickerRate = 0.0f;
+		//@}
+
 		// Which refresh last saw the emitter that owns this block.
 		//
 		// A generation stamp avoids a separate strided write over all blocks just
@@ -442,9 +491,28 @@ namespace engine::effects {
 		float ShapePartial = 0.0f;
 		float VelocityInheritance = 0.0f;
 
+		// `ParticleEmitter::EvenCount` and `EvenTurned`.
+		//@{
+		uint32_t EvenCount = 0;
+		bool EvenTurned = false;
+		//@}
+
+		// Whether they are laid along another emitter's particles.
+		bool Trails = false;
+
 		ParticleShape Shape = ParticleShape::Box;
 		ParticleShapeStyle ShapeStyle = ParticleShapeStyle::Volume;
 		ParticleShapeDirection ShapeDirection = ParticleShapeDirection::Outward;
+		//@}
+
+		// What a flat emitter has instead of the three above, and the radius of its
+		// parent's corners. Its `Half`, `Emission` and `SpreadX` are on the canvas: X is
+		// right and Z is up.
+		//@{
+		InterfaceEmitterShape FlatShape = InterfaceEmitterShape::Point;
+		InterfaceEmitterAim FlatAim = InterfaceEmitterAim::Angle;
+		bool Flat = false;
+		float Corner = 0.0f;
 		//@}
 	};
 
@@ -523,6 +591,10 @@ namespace engine::effects {
 		// where it is going. Random playback keeps that cell, while a randomized
 		// start uses it as the phase of an otherwise age-driven playback mode.
 		uint32_t Rotation = 0;
+
+		// How large it is drawn and how fast it was thrown, over what its emitter says.
+		// Set by the burst that made it, see `ParticleStart::Scale`.
+		float Scale = 1.0f;
 	};
 
 	// What one step did, for the panel and for a test.
@@ -565,6 +637,58 @@ namespace engine::effects {
 		uint32_t SpawnsDropped = 0;
 	};
 
+	// Where a burst starts instead of at its emitter.
+	//
+	// @since v0.28
+	struct ParticleStart {
+		// The point in the world the emitter's shape is laid around, when `Placed`.
+		core::Vector3 Position;
+		// Added to what each particle starts with, in the world.
+		core::Vector3 Velocity;
+		// The `VisualEffect` that wants to know of each birth and death.
+		ecs::Entity Follower = ecs::NULL_ENTITY;
+		bool Placed = false;
+		// How deep inside others the `Follower` plays. Only it reads this.
+		uint8_t Depth = 0;
+		// Multiplies their size, their own speed and the shape they start on.
+		float Scale = 1.0f;
+	};
+
+	// A burst with a `ParticleStart`, from the ask until every machine that steps the
+	// pool has had time to see it.
+	//
+	// The particles are told from the block's others by their place among those asked
+	// for, which both the host and the device count.
+	//
+	// @since v0.28
+	struct ParticleBirths {
+		ecs::Entity Emitter = ecs::NULL_ENTITY;
+		ParticleStart Start;
+		uint32_t Count = 0;
+		// Asked for before these: on the emitter's row, and once `Resolved` of the
+		// block's whole tenancy.
+		uint32_t First = 0;
+		// Whose block they went to. Meaningless until `Resolved`.
+		//@{
+		uint32_t Block = 0;
+		uint32_t Generation = 0;
+		//@}
+		// The number of the first one, as `ParticleState::Seed` has it. A device pool
+		// knows it only for an emitter with no rate of its own.
+		uint32_t Index = 0;
+		// Seconds since the block took them.
+		float Age = 0.0f;
+		bool Resolved = false;
+		// Whether `Index` is known, which on a host pool is once they are born.
+		bool Numbered = false;
+	};
+
+	// The most bursts with a start in flight in one world.
+	inline constexpr size_t MAX_PARTICLE_BIRTHS = 4096;
+	// How long one is kept, in seconds: longer than a renderer goes without looking at
+	// a world it draws.
+	inline constexpr float PARTICLE_BIRTH_SECONDS = 0.5f;
+
 	// The pool, the blocks, and the two passes' scratch.
 	//
 	// @since v0.10
@@ -595,12 +719,28 @@ namespace engine::effects {
 		// are actually stopping instead of restoring an all-emitter CPU step.
 		std::vector<uint32_t> RetiringBlocks;
 
+		// Bursts that start somewhere else than their emitter. See `EmitParticlesAt`.
+		std::vector<ParticleBirths> Births;
+
+		// The particles each emitter is about to be asked for, by its id. See
+		// `ReserveParticles`.
+		std::unordered_map<uint64_t, uint32_t> Reserved;
+
 		// The immediate parent used to resolve each block's cached frame.
 		//
 		// Kept beside rather than inside `EmitterBlock`: the device and particle
 		// step never read it, and growing their hot row made the earlier cached
 		// spawn-plan experiment slower. The index is the block index.
 		std::vector<ecs::Entity> FrameParents;
+
+		// The cuts of the part under that parent when the frame was cached, by
+		// block index. At another count the emitter has gone no way.
+		std::vector<uint32_t> FrameCuts;
+
+		// Whether a block's emitter has to be asked for itself when anything moved, by block
+		// index. The others under one parent all became what that parent said last, so one of
+		// them speaks for all.
+		std::vector<uint8_t> AskedAlone;
 
 		// A fold of the authored fields `render::CollectParticleBatches` copies
 		// into each batch, by block index. An authored edit moves
@@ -617,6 +757,7 @@ namespace engine::effects {
 		//@{
 		uint64_t EmitterChangeVersion = 0;
 		uint64_t ContentEffectChangeVersion = 0;
+		uint64_t ParticleMeshChangeVersion = 0;
 		uint64_t EmitterSlotChangeVersion = 0;
 		uint64_t TransformChangeVersion = 0;
 		uint64_t AttachmentChangeVersion = 0;
@@ -658,6 +799,18 @@ namespace engine::effects {
 		// therefore advance for any number of ticks without making presentation
 		// scan every block to rediscover that all per-block revisions still match.
 		uint64_t ResidentRevision = 1;
+
+		// The `ResidentRevision` that last may have changed a block's rows, by block index,
+		// and the one that may have changed all of them. A reader that remembers the last
+		// revision it saw reads these and not every wide row.
+		//@{
+		std::vector<uint64_t> RowRevisions;
+		uint64_t AllRowsRevision = 1;
+
+		bool RowChangedSince(uint32_t index, uint64_t seen) const {
+			return AllRowsRevision > seen || index >= RowRevisions.size() || RowRevisions[index] > seen;
+		}
+		//@}
 
 		// The current block-claim generation. Zero remains the unclaimed marker.
 		uint32_t ClaimGeneration = 0;
@@ -736,19 +889,29 @@ namespace engine::effects {
 		// emitter with a runaway rate cannot take the whole pool.
 		uint32_t BlockCeiling = 4096;
 
+		// The same for an emitter with `TrailOf`, which has the particles of many trails.
+		uint32_t TrailCeiling = 65536;
+
 		// What the last step did.
 		ParticleStatistics Statistics;
 
 		// How far the pool has been handed out, in slots.
 		//
-		// **A bump allocator with a free list and not a general one**, because
-		// blocks are all that is allocated and they are never resized. Freeing a
-		// block pushes its range here; allocating takes an exact-fit range if
-		// there is one and bumps otherwise.
+		// Falls again when the last of them comes back, so an empty pool is as new.
 		uint32_t Used = 0;
 
-		// Ranges freed by dead emitters, as `(first, capacity)` pairs.
+		// Ranges below `Used` that no block has, as `(first, count)` pairs in order.
+		// No two touch: a range given back joins its neighbours.
 		std::vector<std::pair<uint32_t, uint32_t>> Free;
+
+		// Rows a device block has left for more of them. The device fetches its particles
+		// from there on its next step, so nobody gets them while one can be alive.
+		struct VacatedRows {
+			uint32_t First = 0;
+			uint32_t Count = 0;
+			float Seconds = 0.0f;
+		};
+		std::vector<VacatedRows> Vacated;
 	};
 
 	// Gives a world a pool with an initial size and an optional growth ceiling.
@@ -770,6 +933,32 @@ namespace engine::effects {
 	// @param count   How many particles to request.
 	// @return False when the entity is not a ParticleEmitter.
 	bool EmitParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count);
+
+	// Asks for a burst that starts somewhere else, or whose particles an effect
+	// follows. They are `EmitParticles`' in every other way: one block, one pool.
+	//
+	// @return `false` for anything but an emitter, and when `MAX_PARTICLE_BIRTHS` are
+	//         already in flight.
+	bool EmitParticlesAt(ecs::Store &store, ecs::Entity emitter, uint32_t count, const ParticleStart &start);
+
+	// Says how many particles an emitter will be asked for before the first of them
+	// dies, so that the block it is given holds them all. Zero forgets it.
+	void ReserveParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count);
+
+	// Makes on the host the state one of a burst's particles was born with, exactly as
+	// the pool does. For whoever wants to know where it goes without asking a device.
+	//
+	// @param at Which of the burst's.
+	// @return `false` when its block has gone to another emitter.
+	bool
+	FollowBirth(const ParticleSystem &system, const ParticleBirths &births, uint32_t at, ParticleState &out);
+
+	// Moves such a particle on.
+	//
+	// @return `false` when it has died, or when its block was cleared, in which case its
+	//         `Lifetime` is zero. A block given back unasked has outlived its particles, also
+	//         when another emitter has it already.
+	bool FollowStep(const ParticleSystem &system, uint32_t block, float delta, ParticleState &state);
 
 	// Clears every live particle owned by an emitter on the next refresh.
 	//

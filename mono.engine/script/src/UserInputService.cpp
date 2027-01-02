@@ -452,7 +452,7 @@ namespace engine::script {
 		// `UserInputService:GetPropertyChangedSignal("TouchEnabled")`, fired by the
 		// input pump when the property's answer changes.
 		void GetPropertyChangedSignal(ScriptCall &call) {
-			const std::string_view property = call.AsString(0);
+			const std::string property = call.AsString(0);
 			for (const ServiceProperty &row : UserInputServiceSurface().Properties) {
 				if (property != row.Name) continue;
 				call.ReturnSignal(SignalKind::Input, InputPropertySignal(property));

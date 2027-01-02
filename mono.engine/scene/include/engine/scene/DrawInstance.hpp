@@ -50,6 +50,8 @@
 #include <vector>
 
 namespace engine::scene {
+	class RowFacts;
+	class RowRanks;
 
 	// One thing to draw, flat and copyable.
 	//
@@ -115,6 +117,10 @@ namespace engine::scene {
 		float TransmissionFactor = 0.0f;
 		float IndexOfRefraction = 1.5f;
 		float Thickness = 0.0f;
+		core::Name ScatterMap;
+		float Scattering = 0.0f;
+		float Sparkle = 0.0f;
+		float SparkleGrains = 512.0f;
 		// Values an authored shader reads; see `SurfaceAppearance`.
 		core::Name MaterialTexture0;
 		core::Name MaterialTexture1;
@@ -268,9 +274,10 @@ namespace engine::scene {
 		// Inherited `LODHider::Distance`. Zero never hides; each view compares it
 		// with its own eye in `HideByDistance`.
 		float LodHideDistance = 0.0f;
-		// Explicit padding: the distance alone leaves the eight-aligned row with a
-		// four-byte tail hole.
-		uint32_t LodHideReserved = 0;
+		// Inherited `LODImpostor::Distance`: where the coarsest mesh hands over to
+		// an impostor. Zero works it out while the strategy is automatic, and below
+		// zero never does.
+		float LodImpostorDistance = 0.0f;
 		// Rule used to interpret the LOD inputs.
 		LodStrategy LodStrategyMode = LodStrategy::None;
 		// Number of valid levels including Mesh.
@@ -282,11 +289,19 @@ namespace engine::scene {
 		// parameters; the instance only selects stable node names.
 		RenderEffects Effects;
 
+		// Which share of its pixels is drawn, from `LocalReveal`: 0 and 1 are all
+		// of them.
+		float Reveal = 0.0f;
+
 		// Number of consecutive transforms this drawable owns in the palette.
 		uint16_t SkinCount = 0;
 
+		// The low bits of `PlacementCut::Count`. A row of another count is another
+		// thing to what remembers the frame before.
+		uint16_t Cuts = 0;
+
 		// Keeps the flat payload free of implicit tail padding.
-		uint16_t SkinReserved[5] = {};
+		uint16_t SkinReserved[2] = {};
 	};
 
 	// Puts a row's LOD, hide and effect state back to a fresh row's, so the
@@ -303,6 +318,7 @@ namespace engine::scene {
 		instance.LodBillboard = fresh.LodBillboard;
 		instance.LodTargetQuadArea = fresh.LodTargetQuadArea;
 		instance.LodHideDistance = fresh.LodHideDistance;
+		instance.LodImpostorDistance = fresh.LodImpostorDistance;
 		instance.LodStrategyMode = fresh.LodStrategyMode;
 		instance.LodLevels = fresh.LodLevels;
 		instance.Effects = fresh.Effects;
@@ -313,14 +329,28 @@ namespace engine::scene {
 		instance.LodHideDistance = hider == nullptr ? 0.0f : hider->Distance;
 	}
 
+	// Copies an inherited impostor distance into a draw row. Null works it out.
+	inline void ApplyDrawImpostor(DrawInstance &instance, const LODImpostor *impostor) {
+		instance.LodImpostorDistance = impostor == nullptr ? 0.0f : impostor->Distance;
+	}
+
+	// Whether a row may ever end in an impostor: its policy is automatic, or it has
+	// a distance of its own.
+	inline bool MayEndInImpostor(const DrawInstance &instance) {
+		return instance.LodImpostorDistance > 0.0f ||
+			   (instance.LodImpostorDistance == 0.0f && (instance.LodStrategyMode == LodStrategy::Decimated ||
+														 instance.LodStrategyMode == LodStrategy::Reduced));
+	}
+
 	// Whether any row carries a hide distance. A view skips `HideByDistance` without one.
 	bool AnyLodHider(std::span<const DrawInstance> instances);
 
 	// Whether a row is past its hide distance for an eye.
 	//
 	// The comparison is `distance >= LodHideDistance`, the same edge the LOD
-	// distance floors use, and a distance of zero or below never hides.
-	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye);
+	// distance floors use, and a distance of zero or below never hides. `scale` is the
+	// eye's `Viewer::DistanceScale`.
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye, float scale = 1.0f);
 
 	// Copies the rows one view draws, dropping those past their hide distance.
 	// Marked indices are remapped exactly as `KeepLoaded` remaps them.
@@ -330,13 +360,15 @@ namespace engine::scene {
 	// @param out       Cleared, then filled with the rows to draw.
 	// @param marked    Sorted indices into `instances` to carry across.
 	// @param retained  Cleared and filled with marked indices into `out`, when supplied.
+	// @param scale     Multiplies a distance before it is compared.
 	// @since v0.26
 	void HideByDistance(
 		std::span<const DrawInstance> instances,
 		const core::Vector3 &eye,
 		std::vector<DrawInstance> &out,
 		std::span<const uint32_t> marked = {},
-		std::vector<uint32_t> *retained = nullptr
+		std::vector<uint32_t> *retained = nullptr,
+		float scale = 1.0f
 	);
 
 	// Copies optional LOD and graph-effect state into an existing draw row.
@@ -435,6 +467,23 @@ namespace engine::scene {
 		std::span<const DrawInstance> instances,
 		std::span<const uint32_t> from,
 		const core::Vector3 &eye,
+		std::vector<uint32_t> &order
+	);
+
+	// The same, with the blended instances in order along a direction, the farthest along
+	// it first.
+	//
+	// The way the camera looks is the exact depth of a picture with parallel rays, where
+	// a distance to any point would let a step sideways count as depth. The way up on
+	// the screen gives the order of a flat world seen from above, where what stands
+	// lower is nearer. An instance stands where its centre is.
+	//
+	// @param along The direction. Any length but zero.
+	// @since v0.28
+	size_t OrderAlong(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &along,
 		std::vector<uint32_t> &order
 	);
 
@@ -793,10 +842,16 @@ namespace engine::scene {
 	// @since v0.8
 	uint64_t MixSignature(uint64_t hash, uint64_t word);
 
-	// Names the portal form of one already-identified draw row. A plain row keeps
-	// the pane identity for compatibility; a synthetic source also contributes so
-	// two source forms cannot collapse into one portal-resident row.
-	uint64_t PortalVariant(uint64_t sourceVariant, uint64_t pane);
+	// A signature for a place where zero means that there is none.
+	//
+	// Only zero itself is moved. `| 1` in its place takes the lowest bit of every
+	// signature, which may be all that the last word changed.
+	//
+	// @param signature What `MixSignature` gave.
+	// @return The same signature, or one for zero.
+	constexpr uint64_t NonzeroSignature(uint64_t signature) {
+		return signature != 0 ? signature : 1;
+	}
 
 	// What a draw list looks like, as one number.
 	//
@@ -844,6 +899,29 @@ namespace engine::scene {
 	// @since v0.8
 	uint64_t SignatureOf(std::span<const DrawInstance> instances);
 
+	// Has an order of `OrderScene` fit a list of which some rows were written since, by moving
+	// those and one more for each run they pass, whatever the length of the list.
+	//
+	// Each run holds what it would after `OrderScene`, in another order: a row that joins a run
+	// stands at an end of it, not with those that look like it, and blended rows are not sorted.
+	//
+	// @param instances The list now. Rows behind the last one it had are new, and if it is
+	//                  shorter, the ones that are missing were the last ones.
+	// @param written   The rows that may be others than they were, each once, with all new ones.
+	// @param plan      Where the runs start. Has to be without blended surfaces.
+	// @param order     The order that belongs to the list as it was.
+	// @param places    Where each row stands in `order`.
+	// @return False, with nothing changed, when a surface is among them or `places` is not of
+	//         this order.
+	// @since v0.28
+	bool KeepSceneOrder(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> written,
+		ScenePlan &plan,
+		std::vector<uint32_t> &order,
+		std::vector<uint32_t> &places
+	);
+
 	// Divides one view's draw list into the runs its passes submit.
 	//
 	// Orders the list - opaque in world order, blended back to front from `eye`
@@ -861,11 +939,16 @@ namespace engine::scene {
 	// @param order     Filled with indices into `instances`. Resized first.
 	// @param grouping  Given, the plain opaque casters and the plain opaque
 	//                  rest are each put through `GroupByLook`.
+	// @param ranks     Given, no other row has a say in which of two solid ones comes first, or
+	//                  of two blended ones that are equally far away.
+	// @param facts     What is known of the rows, or null to ask each of them.
 	// @return Where each pass starts and how long it is.
 	ScenePlan OrderScene(
 		std::span<const DrawInstance> instances,
 		const core::Vector3 &eye,
 		std::vector<uint32_t> &order,
-		LookGrouping *grouping = nullptr
+		LookGrouping *grouping = nullptr,
+		const RowRanks *ranks = nullptr,
+		const RowFacts *facts = nullptr
 	);
 }

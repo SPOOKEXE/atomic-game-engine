@@ -6,20 +6,25 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -271,6 +276,12 @@ namespace engine::scene {
 			});
 			for (const auto &[entity, point] : attachments)
 				store.Set(entity, point);
+			std::vector<std::pair<Entity, SoundSpot>> spots;
+			store.Each<const SoundSpot>([&](Entity entity, const SoundSpot &spot) {
+				spots.emplace_back(entity, SoundSpot{spot.Position + delta});
+			});
+			for (const auto &[entity, spot] : spots)
+				store.Set(entity, spot);
 
 			if (auto *leases = store.ResourceMutable<StreamingLeases>())
 				for (StreamingLease &lease : leases->Leases)
@@ -292,6 +303,7 @@ namespace engine::scene {
 					Move(joint, delta);
 			}
 			MoveSpringBones(store, delta);
+			MoveFootLocks(store, delta);
 			MovePhysicalParticles(store, delta);
 		}
 
@@ -326,6 +338,16 @@ namespace engine::scene {
 			return found;
 		}
 
+		double Apart(const WorldPoint &left, const WorldPoint &right) {
+			return std::max(
+				{std::abs(left.X - right.X), std::abs(left.Y - right.Y), std::abs(left.Z - right.Z)}
+			);
+		}
+
+		// How far everybody gets from the origin of a world with round bodies before it moves,
+		// when its settings name no distance, in metres.
+		constexpr float PLANET_ORIGIN_DISTANCE = 2'048.0f;
+
 		// Where everybody the origin serves is: see `FollowWorldOrigin`.
 		std::vector<WorldPoint> PointsToFollow(const ecs::Store &store, const WorldOrigin &origin) {
 			std::vector<WorldPoint> points;
@@ -339,14 +361,45 @@ namespace engine::scene {
 				if (const auto *leases = store.Resource<StreamingLeases>())
 					for (const StreamingLease &lease : leases->Leases)
 						points.push_back(world::WorldPointOf(origin, lease.Centre));
-			if (points.empty())
-				if (const auto *active = store.Resource<ActiveCamera>())
-					if (const auto *placement = store.Get<Transform>(active->Entity))
-						points.push_back(world::WorldPointOf(origin, placement->Frame.Position));
-			std::erase_if(points, [](const WorldPoint &point) {
+			const auto nowhere = [](const WorldPoint &point) {
 				return !std::isfinite(point.X) || !std::isfinite(point.Y) || !std::isfinite(point.Z);
+			};
+			std::erase_if(points, nowhere);
+			std::vector<WorldPoint> eyes;
+			if (const auto *onlookers = store.Resource<OriginOnlookers>()) eyes = onlookers->Eyes;
+			if (eyes.empty()) {
+				const auto *active = store.Resource<ActiveCamera>();
+				if (const auto *placement =
+						active == nullptr ? nullptr : store.Get<Transform>(active->Entity))
+					eyes.push_back(world::WorldPointOf(origin, placement->Frame.Position));
+			}
+			std::erase_if(eyes, nowhere);
+			if (eyes.empty()) return points;
+			// On a planet an eye that leaves its one player behind is what the picture shakes for,
+			// and a body that stands still gets its place back to the bit (`world::FarPlace`).
+			const bool free = points.size() == 1 && eyes.size() == 1 && PlanetsOf(store).Any() &&
+							  Apart(points[0], eyes[0]) > world::EXACT_REACH;
+			return points.empty() || free ? eyes : points;
+		}
+
+		// How far below the world's zero the lowest player with nothing underfoot is, in metres.
+		// Zero in a world whose `FallHeight` ends a fall.
+		double DepthOfFall(const ecs::Store &store, const WorldOrigin &origin) {
+			const auto *limit = store.Resource<FallHeight>();
+			if (limit != nullptr && std::isfinite(limit->Lowest)) return 0.0;
+			const PlanetSet planets = PlanetsOf(store);
+			double depth = 0.0;
+			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
+			store.EachChild(ServiceOf(store, players), [&](Entity player) {
+				const auto *rig = store.Get<Character>(CharacterOf(store, player));
+				if (rig == nullptr) return;
+				const auto *placed = store.Get<Transform>(rig->Root);
+				const auto *humanoid = store.Get<Humanoid>(rig->Humanoid);
+				if (placed == nullptr || humanoid == nullptr || humanoid->Grounded) return;
+				const WorldPoint at = world::WorldPointOf(origin, placed->Frame.Position);
+				depth = std::max(depth, -planets.AltitudeAt({at.X, at.Y, at.Z}));
 			});
-			return points;
+			return depth;
 		}
 
 		// The larger side of the box around the points, in metres.
@@ -360,12 +413,6 @@ namespace engine::scene {
 			return std::max({high.X - low.X, high.Y - low.Y, high.Z - low.Z});
 		}
 
-		double Apart(const WorldPoint &left, const WorldPoint &right) {
-			return std::max(
-				{std::abs(left.X - right.X), std::abs(left.Y - right.Y), std::abs(left.Z - right.Z)}
-			);
-		}
-
 		std::string Kilometres(double metres) {
 			const int64_t tenths = std::llround(std::min(metres, 1e15) / 100.0);
 			return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " km";
@@ -375,7 +422,9 @@ namespace engine::scene {
 		// when it never does.
 		float FollowDistanceOf(const ecs::Store &store, const WorldOrigin &origin) {
 			const float authored = StreamingSettingsOf(store).OriginDistance;
-			return authored > 0.0f ? std::max(authored, origin.Step) : origin.RebaseDistance;
+			if (authored > 0.0f) return std::max(authored, origin.Step);
+			if (origin.RebaseDistance > 0.0f || !PlanetsOf(store).Any()) return origin.RebaseDistance;
+			return std::max(PLANET_ORIGIN_DISTANCE, origin.Step);
 		}
 	}
 
@@ -442,6 +491,9 @@ namespace engine::scene {
 		// them.
 		if (!std::isfinite(distance) || distance <= limit || distance <= spread) return false;
 
+		// Said once a world by `OriginAdviceOf`.
+		if (PlanetsOf(store).Any() && !world::OriginHeldBy(store).empty()) return false;
+
 		// To the step nearest the reference, one bounded move at a time.
 		const auto stepsTo = [&](double metres, int64_t from) {
 			const double nearest = std::round(metres / static_cast<double>(origin.Step));
@@ -470,15 +522,29 @@ namespace engine::scene {
 
 	std::string OriginAdviceOf(ecs::Store &store) {
 		const WorldOrigin origin = world::WorldOriginOf(store);
+		// First, because an origin that follows a fall, or a world for each player, cures nothing.
+		if (const double depth = DepthOfFall(store, origin); depth > 2.0 * double{world::EXACT_REACH})
+			return "a player has fallen " + Kilometres(depth) + " below " +
+				   (PlanetsOf(store).Any() ? "the zero height of a planet" : "the world's zero") +
+				   ", and nothing ends the fall. Put ground under the spawn, set "
+				   "Workspace.FallenPartsDestroyHeight, or turn Players.CharacterAutoLoads off in a world "
+				   "nobody walks in";
 		const std::vector<WorldPoint> points = PointsToFollow(store, origin);
 		if (std::string apart = OriginAdviceFor(points, "players"); !apart.empty()) return apart;
 		const WorldPoint zero = world::WorldPointOf(origin, {});
 		double farthest = 0.0;
 		for (const WorldPoint &point : points)
 			farthest = std::max(farthest, Apart(point, zero));
-		if (farthest <= 2.0 * double{world::EXACT_REACH}) return {};
+		const bool round = PlanetsOf(store).Any();
+		if (farthest <= (round ? 1.0 : 2.0) * double{world::EXACT_REACH}) return {};
 		const std::string where = "players are " + Kilometres(farthest) + " from the world's origin, ";
-		if (const std::string_view feature = world::OriginHeldBy(store); !feature.empty())
+		const std::string_view feature = world::OriginHeldBy(store);
+		if (!feature.empty() && round)
+			return where + "which " + std::string(feature) +
+				   " keeps where it is. On a planet things shake and sink there, the more the farther. "
+				   "Take " +
+				   std::string(feature) + " out of this world, or stay near its zero";
+		if (!feature.empty())
 			return where + "which " + std::string(feature) +
 				   " keeps where it is. Build this region around its world's zero";
 		if (FollowDistanceOf(store, origin) == 0.0f)

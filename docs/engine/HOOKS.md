@@ -7,10 +7,10 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 | Family | Hooks | In a shipped build | Turned on by |
 |---|---|---|---|
 | data-factory | 23 | yes | A live hook connection of a data factory session |
-| render | 16 | yes | `HookSwitch::Ask` on the renderer |
+| render | 17 | yes | `HookSwitch::Ask` on the renderer |
 | physics | 12 | yes | `Store::AskHooks` on the world |
 | replication | 11 | yes | `Store::AskHooks` on the world |
-| test | 20 | no | `TestHook::Arm` in a test or benchmark |
+| test | 28 | no | `TestHook::Arm` in a test or benchmark |
 
 ## Rules
 
@@ -34,7 +34,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 - Registered in: `mono.engine/render/src/capture/DataFactoryHookBind.cpp`
 - Read by: `mono.engine/render/src/capture/ScriptDataCaptureBridge.cpp`
 - Tests: `mono.engine/render/tests/capture/DataFactoryHookBind.cpp`
-- Benchmark: `just data-capture-hook-bench 5`
+- Benchmark: `just bench suite.engine.render.bench.data-capture-hooks`
 
 | Hook | Boundary |
 |---|---|
@@ -111,7 +111,7 @@ What each `Renderer::Render` call did: records per world, view, graph node and p
 - Registered in: `mono.engine/render/include/engine/render/pipeline/PipelineRecords.hpp`
 - Read by: `mono.engine/render/include/engine/render/pipeline/PipelineReaders.hpp`, `mono.client/src/RenderObservation.cpp`, `mono.studio/src/RenderPipelineFrames.cpp`
 - Tests: `mono.engine/render/tests/pipeline/PipelineRecords.cpp`, `mono.engine/render/tests/pipeline/PipelineReaders.cpp`, `mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp`
-- Benchmark: `just render-hook-bench`
+- Benchmark: `just bench suite.engine.render.bench.render-hooks`
 
 | Hook | Boundary |
 |---|---|
@@ -124,10 +124,11 @@ What each `Renderer::Render` call did: records per world, view, graph node and p
 | `render.shadow` | The shadow maps a frame drew or cleared |
 | `render.surface-capture` | The mirror and portal views a frame captured and the panes it looked up |
 | `render.wormholes` | The lens pass: mouths, pixels, cube texels and table uploads |
+| `render.water` | Water surfaces and the view under them: draws, triangles and uploads |
 | `render.weather` | Weather fields, rays, history, wetness and rain maps |
 | `render.weather-shadow` | The cloud shadow map: dispatches, rebuilds and refusals |
 | `render.weather-simulation` | The stateful weather cells stepped on the device |
-| `render.particles` | Particle emission and integration, and the bytes they uploaded |
+| `render.particles` | Particle emission and integration, the bytes they uploaded, and the mesh particles over the limit |
 | `render.composite` | Clears, copies, transparency, overlays and the other full-screen work |
 | `render.capture` | Scene and data capture readbacks |
 | `render.image-release` | A resource, portal or capture tree image was asked to leave, frame or not |
@@ -196,10 +197,18 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 | `test.gbuffer-pipeline-failure` | Before `Initialise` creates the eight-target G-buffer pipeline |
 | `test.deferred-pipeline-failure` | Before a pipeline variant is created on first use |
 | `test.particle-field-allocation-failure` | Before the next device particle field buffer is created |
+| `test.planet-narrow-heights` | Where many heights of a planet are asked for, which are then worked out as on a processor without wide lanes |
+| `test.mesh-buffer-failure` | Before the mesh table makes a larger buffer |
+| `test.mesh-submission-failure` | Before the mesh table submits the piece of an upload the hook's value counts to |
 | `test.wormhole-exit-output` | The lens pass writes each pixel's encoded exit instead of colour |
 | `test.wormhole-step-output` | The lens pass writes each pixel's march step count instead of colour |
 | `test.wormhole-synchronous-bake` | A missing lens table is baked on the recording thread |
 | `test.wormhole-parallax-off` | The lens pass samples its cubes without parallax correction |
+| `test.scatter-points-off` | The pieces of scattered parts stay with the slices and get no points |
+| `test.ray-water-off` | Traced rays go by every body of water, as if the world had none |
+| `test.ray-doors-off` | Traced rays go by the mouths of wormholes, as if the world had none |
+| `test.sun-tint-off` | The rasteriser leaves the sun behind clear things white |
+| `test.eye-tint-off` | Drawn glass colours what is seen through it once and by itself, not by its metres nor with the glass behind it |
 | `test.weather-presentation-clock` | Weather presents at the hook's value in nanoseconds, not the live clock |
 | `test.portal-producer-restart` | A destination server stops its portal image producer at a lease request |
 | `test.portal-acknowledgement-loss` | A source server loses the next portal lease acknowledgement |

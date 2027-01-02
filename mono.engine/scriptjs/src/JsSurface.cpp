@@ -47,6 +47,8 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainEdits.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DataModel.hpp>
@@ -263,7 +265,7 @@ namespace engine::script {
 					// The Luau side's reason, unchanged: `PlayerRemoving` rides
 					// this hook because a game saving somebody's progress on the
 					// way out needs the player still there to read.
-					if (IsPlayerOfService(*world, ancestor, leaving)) {
+					if (IsPlayerLeaving(*world, ancestor, leaving)) {
 						const std::string left =
 							FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
 						if (!left.empty()) {
@@ -1049,7 +1051,8 @@ namespace engine::script {
 			int64_t characters = 0;
 			const auto status = JS_ToInt64(context, &characters, size);
 			JS_FreeValue(context, size);
-			return status >= 0 && characters >= 0 && static_cast<uint64_t>(characters) <= CODEC_MAX_BYTES &&
+			return status >= 0 && characters >= 0 &&
+				   static_cast<uint64_t>(characters) <= budget->LongestString &&
 				   static_cast<uint64_t>(characters) < budget->Remaining / 2;
 		}
 		// An `ArrayBuffer`, or the bytes a typed array covers.
@@ -1138,7 +1141,7 @@ namespace engine::script {
 				size_t length = 0;
 				const bool fits = CodecReadStringFits(context, key, budget);
 				const char *text = fits ? JS_ToCStringLen(context, &length, key) : nullptr;
-				if (!fits || (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))) {
+				if (!fits || (budget && (length > budget->LongestString || !budget->Charge(length + 1, 2)))) {
 					ok = why.Because(CodecStatus::TooLarge);
 				}
 
@@ -1188,6 +1191,10 @@ namespace engine::script {
 			// status a script sees for a self-referencing object is `TooDeep`.
 			return why.Because(CodecStatus::TooDeep);
 		}
+		if (budget == nullptr) {
+			ValueReadBudget local{LOCAL_VALUE_READ_BYTES, false, LOCAL_VALUE_READ_BYTES};
+			return ToScriptValue(context, value, out, depth, why, &local);
+		}
 
 		if (JS_IsNull(value) || JS_IsUndefined(value)) {
 			out = ScriptValue{ValueTag::Nil};
@@ -1220,7 +1227,7 @@ namespace engine::script {
 				return why.Because(CodecStatus::Unsupported);
 			}
 
-			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
+			if (budget && (length > budget->LongestString || !budget->Charge(length + 1, 2))) {
 				JS_FreeCString(context, text);
 				return why.Because(CodecStatus::TooLarge);
 			}
@@ -1300,7 +1307,7 @@ namespace engine::script {
 		case ValueTag::Array: {
 			JSValue array = JS_NewArray(context);
 			for (size_t index = 0; index < value.Items.size(); index++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, array, static_cast<uint32_t>(index), FromScriptValue(context, value.Items[index])
 				);
 			}
@@ -1498,7 +1505,7 @@ namespace engine::script {
 				// The Luau pump's reason, unchanged: a player joining *is* a
 				// reparent, so this is that arrival filtered rather than a
 				// second recording of the same fact.
-				if (IsPlayerOfService(*bound.World, change.To, change.Instance)) {
+				if (HasPlayerJoined(*bound.World, change.To, change.Instance)) {
 					fire(SignalKind::PlayerAdded, change.To, change.Instance);
 				}
 
@@ -1566,8 +1573,10 @@ namespace engine::script {
 			// what every other lookup on this surface answers with - see
 			// `ReturnInstance`. A promise resolving to `undefined` would read as
 			// one nobody gave a value to.
-			JSValue child =
-				resumption.Child == ecs::NULL_ENTITY ? JS_NULL : MakeJsInstance(context, resumption.Child);
+			JSValue child = resumption.Met ? JS_NewBool(context, *resumption.Met)
+							: resumption.Child == ecs::NULL_ENTITY
+								? JS_NULL
+								: MakeJsInstance(context, resumption.Child);
 
 			// **Taken off the context whether or not it is reported**, which is
 			// what `ExceptionOf` does: a pending exception left there would
@@ -1809,6 +1818,24 @@ namespace engine::script {
 		if (news.UnderPressure) {
 			JSValue active = JS_NewBool(context, *news.UnderPressure);
 			fire(SignalKind::BudgetPressureChanged, 1, &active);
+		}
+		return firstError;
+	}
+
+	std::string PumpJsTerrainRegions(JSContext *context, uint64_t &cursor) {
+		const ecs::Store &store = *JsOf(context).World;
+		std::string firstError;
+		std::vector<scene::TerrainRegionKey> changed;
+		scene::TakeTerrainRegionChanges(store, cursor, changed);
+		const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+		if (!JsOf(context).Signals.Connected(SignalKind::TerrainRegionChanged, terrain)) return firstError;
+		for (const scene::TerrainRegionKey &key : changed) {
+			const std::string name = scene::TerrainRegionName(key);
+			JSValue argument = JS_NewStringLen(context, name.data(), name.size());
+			std::string failed =
+				FireJsSignal(context, SignalKind::TerrainRegionChanged, terrain, 1, &argument);
+			JS_FreeValue(context, argument);
+			if (firstError.empty()) firstError = std::move(failed);
 		}
 		return firstError;
 	}
@@ -2059,7 +2086,7 @@ namespace engine::script {
 	}
 
 	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype) {
-		static const JSCFunctionListEntry MEMBERS[] = {
+		static const JSCFunctionListEntry entries[] = {
 			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::SoundLoaded>, nullptr),
 			JS_CGETSET_DEF("Played", InstanceTreeSignal<SignalKind::SoundPlayed>, nullptr),
 			JS_CGETSET_DEF("Paused", InstanceTreeSignal<SignalKind::SoundPaused>, nullptr),
@@ -2069,8 +2096,29 @@ namespace engine::script {
 			JS_CGETSET_DEF("Ended", InstanceTreeSignal<SignalKind::SoundEnded>, nullptr),
 		};
 		JS_SetPropertyFunctionList(
-			context, prototype, MEMBERS, static_cast<int>(sizeof(MEMBERS) / sizeof(MEMBERS[0]))
+			context, prototype, entries, static_cast<int>(sizeof(entries) / sizeof(entries[0]))
 		);
+	}
+
+	void InstallJsWebSocketMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample) {
+		static const JSCFunctionListEntry SOCKET[] = {
+			JS_CGETSET_DEF("Opened", InstanceTreeSignal<SignalKind::WebSocketOpened>, nullptr),
+			JS_CGETSET_DEF(
+				"MessageReceived", InstanceTreeSignal<SignalKind::WebSocketMessageReceived>, nullptr
+			),
+			JS_CGETSET_DEF("Closed", InstanceTreeSignal<SignalKind::WebSocketClosed>, nullptr),
+			JS_CGETSET_DEF("Error", InstanceTreeSignal<SignalKind::WebSocketError>, nullptr),
+		};
+		static const JSCFunctionListEntry SERVER[] = {
+			JS_CGETSET_DEF(
+				"ClientConnected", InstanceTreeSignal<SignalKind::WebSocketClientConnected>, nullptr
+			),
+		};
+		const ecs::Store &store = *JsOf(context).World;
+		if (store.IsA(sample, ecs::Classes::Find(core::Name("WebSocket"))))
+			JS_SetPropertyFunctionList(context, prototype, SOCKET, static_cast<int>(std::size(SOCKET)));
+		if (store.IsA(sample, ecs::Classes::Find(core::Name("WebSocketServer"))))
+			JS_SetPropertyFunctionList(context, prototype, SERVER, static_cast<int>(std::size(SERVER)));
 	}
 
 	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype) {
@@ -2130,6 +2178,8 @@ namespace engine::script {
 			JS_CGETSET_DEF("PlayerLeftRegion", InstanceTreeSignal<SignalKind::PlayerLeftRegion>, nullptr),
 			JS_CGETSET_DEF("RegionReady", InstanceTreeSignal<SignalKind::RegionReady>, nullptr),
 			JS_CGETSET_DEF("RegionLeaving", InstanceTreeSignal<SignalKind::RegionLeaving>, nullptr),
+			// `Terrain`'s.
+			JS_CGETSET_DEF("RegionChanged", InstanceTreeSignal<SignalKind::TerrainRegionChanged>, nullptr),
 			JS_CGETSET_DEF(
 				"BudgetPressureChanged", InstanceTreeSignal<SignalKind::BudgetPressureChanged>, nullptr
 			),
@@ -2292,6 +2342,7 @@ namespace engine::script {
 		// `Tween`, and a class registered after the service that answers with one
 		// would be a class id of zero at the first call.
 		OpenJsTweenHandle(context);
+		OpenJsVirtualDeviceHandles(context);
 
 		// **The services, from the catalogue.** `ServiceCatalogue.hpp` carries
 		// the argument: which services exist is one fact and it was two lists,

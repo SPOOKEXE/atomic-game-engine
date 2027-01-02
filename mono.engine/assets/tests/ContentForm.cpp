@@ -14,7 +14,6 @@ using engine::assets::AllForms;
 using engine::assets::AssetKind;
 using engine::assets::ContentForm;
 using engine::assets::Describe;
-using engine::assets::FormFromName;
 using engine::assets::FormOfName;
 using engine::assets::IsRuntimeReadable;
 using engine::assets::IsSourceForm;
@@ -44,6 +43,8 @@ namespace {
 		{"gltf", ContentForm::Gltf, AssetKind::Mesh, true},
 		{"obj", ContentForm::Obj, AssetKind::Mesh, true},
 		{"fbx", ContentForm::Fbx, AssetKind::Mesh, true},
+		{"blend", ContentForm::Blend, AssetKind::Mesh, true},
+		{"psd", ContentForm::Psd, AssetKind::Texture, true},
 		{"pmx", ContentForm::Pmx, AssetKind::Mesh, true},
 		{"aanim", ContentForm::AAnim, AssetKind::Animation, false},
 		{"ashader", ContentForm::AShader, AssetKind::Shader, false},
@@ -52,6 +53,7 @@ namespace {
 		{"rga", ContentForm::RegionArtifact, AssetKind::Data, true},
 		{"aproc", ContentForm::AProcedural, AssetKind::Data, false},
 		{"acell", ContentForm::ACell, AssetKind::Data, false},
+		{"planet", ContentForm::Planet, AssetKind::Data, false},
 
 		{"atex", ContentForm::ATex, AssetKind::Texture, false},
 		{"aseq", ContentForm::ASeq, AssetKind::Animation, false},
@@ -123,10 +125,10 @@ TEST_CASE("every extension names one form, one kind and one side of the bake", "
 	}
 }
 
-TEST_CASE("a form's name round-trips and is its canonical extension", "[content][form]") {
+TEST_CASE("a form's name is its canonical extension", "[content][form]") {
 	for (const ContentForm form : AllForms()) {
 		INFO(Describe(form));
-		CHECK(FormFromName(Describe(form)) == form);
+		CHECK(FormOfName(std::string("thing.") + Describe(form)) == form);
 	}
 
 	// Where two extensions name one form, the canonical one is what a setting
@@ -134,7 +136,6 @@ TEST_CASE("a form's name round-trips and is its canonical extension", "[content]
 	CHECK(std::string(Describe(ContentForm::Jpeg)) == "jpeg");
 	CHECK(FormOfName("photo.jpg") == ContentForm::Jpeg);
 
-	CHECK(FormFromName("nonesuch") == ContentForm::Unknown);
 	CHECK(std::string(Describe(ContentForm::Unknown)) == "unknown");
 }
 

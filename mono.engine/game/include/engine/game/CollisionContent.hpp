@@ -33,8 +33,13 @@
 // @since v0.17
 
 #include <engine/core/Name.hpp>
+#include <engine/parallel/Tasks.hpp>
 
 #include <cstddef>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <span>
 
 namespace engine::assets {
 	struct MeshData;
@@ -69,6 +74,12 @@ namespace engine::game {
 	// @param name What a `Collider::Geometry` will say. The mesh's own name.
 	// @param mesh The geometry, in the part's object space.
 	void AddCollisionShapes(scene::CollisionShapes &into, core::Name name, const assets::MeshData &mesh);
+
+	// The same, from the bytes of a cooked mesh.
+	//
+	// @return `false` when there is no shape in it: a mesh without a vertex, or, after
+	//         a warning, bytes that are not a mesh this engine reads.
+	bool AddCollisionShapes(scene::CollisionShapes &into, core::Name name, std::span<const std::byte> bytes);
 
 	// Bakes the built-in meshes into a table.
 	//
@@ -141,9 +152,56 @@ namespace engine::game {
 	// Puts a prebuilt table on a world, keeping what the world already had.
 	//
 	// The many-worlds path: bake once with the `Add` functions, merge into each
-	// world as it is created. Names in `shapes` win, per `SetHull`.
+	// world as it is created. Names in `shapes` win, per `SetHull`. Tells physics,
+	// so static parts that waited for their mesh have its shape from the next step.
+	// The worlds share the shapes and copy none.
 	//
 	// @param store  The world.
 	// @param shapes The table.
 	void MergeCollisionShapes(ecs::Store &store, const scene::CollisionShapes &shapes);
+
+	// The shapes of meshes that arrive while a world runs, baked on the pool and
+	// handed over in the order the meshes came.
+	//
+	// **Nothing falls through a floor that is still being baked.** Until its shape is
+	// in the world's table a collider is the whole box of its part, which the mesh is
+	// fitted into, and one whose mesh is replaced keeps the shape it had. So a body
+	// stands too high for some frames and never too low.
+	//
+	// One thread uses it. The destructor waits for the bake that is running.
+	//
+	// @since v0.28
+	class ArrivingCollision {
+	  public:
+		ArrivingCollision();
+
+		// Starts baking one mesh, per `AddCollisionShapes`, and keeps it until it is
+		// done. Nobody may write to it.
+		void Bake(core::Name name, std::shared_ptr<const assets::MeshData> mesh);
+
+		// Drops what is still baked for a name, for a host that has its shapes from
+		// somewhere else by now. It is never handed over.
+		void Forget(core::Name name);
+
+		// Hands over what is ready, one mesh a call. A mesh waits for those before it,
+		// so the newer of two under one name is the one that stays.
+		//
+		// @param give Called with a table that holds one mesh's shapes.
+		// @return How many meshes were handed over.
+		size_t Collect(const std::function<void(const scene::CollisionShapes &)> &give);
+
+		// How many bakes have not ended yet, or not been collected.
+		size_t Waiting() const {
+			return Baking.size();
+		}
+
+	  private:
+		struct Entry {
+			// Not valid once it was forgotten.
+			core::Name Name;
+			parallel::Arrival<std::shared_ptr<const scene::CollisionShapes>> Shapes;
+		};
+		std::deque<Entry> Baking;
+		parallel::TaskScope Scope;
+	};
 }

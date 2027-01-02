@@ -11,6 +11,8 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/script/Instances.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -19,6 +21,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <string>
+#include <utility>
 
 TEST_SUITE_ID("engine.scripthost.characterservice")
 TEST_DEPENDS("engine.scene.intent")
@@ -123,6 +126,62 @@ if (!readOnly) throw new Error('MoveDirection is the step output');
 		engine::scene::CommandOf(store, store.Get<engine::scene::Character>(scout)->Humanoid);
 	CHECK(command.Move.Z == Catch::Approx(-1.0f));
 	CHECK(command.Jump);
+}
+
+TEST_CASE("two scripts never drive one character as bots in both languages", "[scripting][characters]") {
+	const Language language = GENERATE(Language::Luau, Language::JavaScript);
+	INFO(static_cast<int>(language));
+	engine::scene::RegisterSceneClasses();
+	Store store("characterservice.twobots");
+	engine::scene::InstallServices(store);
+	const auto runtime = engine::script::MakeRuntime(store, language);
+	REQUIRE(runtime != nullptr);
+
+	const bool luau = language == Language::Luau;
+	const std::string path = luau ? "bots.luau" : "bots.js";
+	store.SetResource(engine::script::SourceCache{});
+	store.ResourceMutable<engine::script::SourceCache>()->Set(
+		engine::core::Name(path),
+		luau ? R"(
+local characters = game:GetService('CharacterService')
+local guard = workspace:FindFirstChild('Guard') or characters:CreateCharacter({Name = 'Guard'})
+local token = characters:AcquireDriver(guard, 'Bot')
+workspace:SetAttribute(script.Name, token ~= nil)
+if token then
+	token = characters:AcquireDriver(guard, 'Bot')
+	assert(characters:SetIntent(guard, token, Vector3.new(1, 0, 0), false), 'one script may ask again')
+end
+)"
+			 : R"(
+const characters = game.GetService('CharacterService');
+const guard = workspace.FindFirstChild('Guard') ?? characters.CreateCharacter({Name: 'Guard'});
+let token = characters.AcquireDriver(guard, 'Bot');
+workspace.SetAttribute(script.Name, token != null);
+if (token != null) {
+	token = characters.AcquireDriver(guard, 'Bot');
+	if (!characters.SetIntent(guard, token, Vector3.new(1, 0, 0), false)) throw new Error('one script may ask again');
+}
+)"
+	);
+	const Entity workspace = engine::scene::WorkspaceOf(store);
+	const auto took = [&](const char *name) {
+		const Entity script = engine::script::MakeScript(store, path, name, false);
+		REQUIRE(store.SetParent(script, workspace));
+		const bool ran = runtime->RunInstance(script);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		engine::ecs::AttributeValue value;
+		REQUIRE(engine::ecs::GetAttribute(store, workspace, engine::core::Name(name), value));
+		return std::pair{script, value.Bool};
+	};
+	const auto [first, firstTook] = took("First");
+	CHECK(firstTook);
+	CHECK_FALSE(took("Second").second);
+	const Entity humanoid = store.Get<engine::scene::Character>(Named(store, "Guard"))->Humanoid;
+	CHECK(engine::scene::CommandOf(store, humanoid).Move.X == Catch::Approx(1.0f));
+	// A script that is gone gives the character up.
+	store.DestroyInstance(first);
+	CHECK(took("Third").second);
 }
 
 TEST_CASE(

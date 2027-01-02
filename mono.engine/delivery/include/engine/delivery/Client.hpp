@@ -78,6 +78,12 @@ namespace engine::delivery {
 		// no format in the engine yet for either. A delivery layer that parsed
 		// content would be a second place that decides what an asset is.
 		std::vector<std::byte> Bytes;
+
+		// The same content read from the cache in ranges, with `Bytes` empty.
+		// Set only for a video, under `DeliverySettings::StreamVideos`.
+		//
+		// @since v0.28
+		std::shared_ptr<CachedAsset> Stream;
 	};
 
 	// A request in flight.
@@ -122,12 +128,6 @@ namespace engine::delivery {
 		// switch on.
 		Failed,
 	};
-
-	// Returns a stable, human-readable name for a request state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(RequestState state);
 
 	// What a client has done, for a diagnostic and for a test.
 	//
@@ -226,7 +226,16 @@ namespace engine::delivery {
 		// @since v0.21
 		virtual const assets::SignatureBytes *CatalogueSignature() const = 0;
 
+		// Whether this client could answer a name now: a packaged file that is
+		// there, or an entry of the catalogue.
+		//
+		// @since v0.28
+		virtual bool Knows(std::string_view name) const = 0;
+
 		// Asks for an asset by the name a game author wrote.
+		//
+		// A name under `assets::PACKAGED_PREFIX` is read from
+		// `DeliverySettings::Packaged` and needs no manifest.
 		//
 		// @param name The content name.
 		// @return A handle. Always valid; ask `StateOf` what happened. A name
@@ -290,7 +299,8 @@ namespace engine::delivery {
 		// @since v0.13
 		virtual std::string_view NameOf(RequestId id) const = 0;
 
-		// Abandons a request.
+		// Abandons a request, or forgets one that failed. `Take` leaves a failed
+		// request where it is, so a caller that is done with it says so here.
 		//
 		// @param id The request to abandon.
 		// @return False for an unknown request or one already finished.
@@ -318,7 +328,10 @@ namespace engine::delivery {
 	// @param settings Where to fetch from and what to trust. Invalid settings
 	//        are refused rather than half-applied - a client with no publisher
 	//        key would verify nothing, and one with no source would fetch
-	//        nothing, and neither should look like a working client.
+	//        nothing, and neither should look like a working client. The one
+	//        exception names a `Packaged` folder and no source at all: that
+	//        client reads packaged files, fails every other name, and is
+	//        `Exhausted` from the start.
 	// @param relay Who carries a `SourceKind::Relay` source's routes, or null
 	//        when this caller owns no such link. A relay source with nothing to
 	//        carry it is skipped with one warning rather than refusing the whole

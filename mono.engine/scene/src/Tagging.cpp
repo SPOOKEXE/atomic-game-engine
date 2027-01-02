@@ -89,13 +89,16 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// Every bit a stored mask holds: the rows' tags and the surface
-		// cameras' filters. A bit outside this set means nothing anywhere.
+		// Every bit a stored mask holds: the rows' tags and the cameras' filters. A
+		// bit outside this set means nothing anywhere.
 		TagBits BitsInUse(ecs::Store &store) {
 			TagBits used = 0;
 			store.Each<const Tags>([&used](ecs::Entity, const Tags &tags) { used |= tags.Mask; });
 			store.Each<const SurfaceCamera>([&used](ecs::Entity, const SurfaceCamera &camera) {
 				used |= camera.TagFilter;
+			});
+			store.Each<const Camera>([&used](ecs::Entity, const Camera &camera) {
+				used |= camera.ShowTags | camera.HideTags;
 			});
 			return used;
 		}
@@ -129,9 +132,15 @@ namespace engine::scene {
 			// Named by the authority as well, or its names have grown into this
 			// bit. Either way the bit is no longer this replica's.
 			local.Names[bit] = core::Name();
-			store.Each<Tags>([&](ecs::Entity instance, Tags &tags) {
-				if ((tags.Mask & own) == 0 || !ecs::Store::IsPredicted(instance)) return;
-				tags.Mask = (tags.Mask & ~own) | adoptedBit;
+			const auto move = [own, adoptedBit](ecs::Entity instance, TagBits &mask) {
+				if ((mask & own) == 0 || !ecs::Store::IsPredicted(instance)) return;
+				mask = (mask & ~own) | adoptedBit;
+			};
+			store.Each<Tags>([&](ecs::Entity instance, Tags &tags) { move(instance, tags.Mask); });
+			// A mirror's filter is the authority's to write, so it holds no local bit.
+			store.Each<Camera>([&](ecs::Entity instance, Camera &camera) {
+				move(instance, camera.ShowTags);
+				move(instance, camera.HideTags);
 			});
 		}
 		store.SetResource(local);

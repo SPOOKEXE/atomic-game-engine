@@ -6,7 +6,8 @@
 // Every function follows the operation order a straightforward Luau loop over
 // the same numbers would, in doubles, so a script that keeps a Luau fallback
 // gets the same bytes from either. Each returns nullopt and writes nothing
-// when a buffer is too short for its counts or an index is out of range.
+// when a buffer is too short for its counts, an index is out of range, or a
+// `cell` is so small for the shapes that they touch millions of cubes.
 //
 // @tier L1 · shared
 

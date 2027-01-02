@@ -55,8 +55,30 @@ namespace engine::scene {
 		return found == Textures.end() ? -1 : static_cast<int>(found - Textures.begin());
 	}
 
+	float SurfaceShells::Height(const float *values, uint32_t mask) const {
+		float height = Factors == 0 ? 0.0f : 1.0f;
+		for (uint32_t index = 0; index < Factors; ++index)
+			height *= (mask >> Offset[index] & 1u) != 0 ? values[Offset[index]] : Default[index];
+		return std::isfinite(height) ? std::max(height, 0.0f) : 0.0f;
+	}
+
+	float SurfaceShells::PointSize(const float *values, uint32_t mask) const {
+		if (!Points) return 0.0f;
+		const float size = (mask >> Size & 1u) != 0 ? values[Size] : SizeDefault;
+		return std::isfinite(size) ? std::max(size, 0.0f) : 0.0f;
+	}
+
+	bool SurfaceShells::PointsOnWorld(const float *values, uint32_t mask) const {
+		return Points && ((mask >> World & 1u) != 0 ? values[World] : WorldDefault) > 0.5f;
+	}
+
 	MaterialLayout ParseMaterialLayout(std::string_view source) {
 		MaterialLayout layout;
+		// The parameters `#pragma shells` names may be declared after it.
+		std::vector<std::string> shellHeights;
+		size_t shellLine = 0;
+		std::array<std::string, 2> pointNames;
+		size_t pointLine = 0;
 		uint32_t next = 0;
 		size_t line = 0;
 		for (size_t at = 0; at < source.size();) {
@@ -69,12 +91,47 @@ namespace engine::scene {
 			text.remove_prefix(1);
 			if (Word(text) != "pragma") continue;
 			const std::string_view kind = Word(text);
-			if (kind != "parameter" && kind != "texture" && kind != "image") continue;
+			if (kind != "parameter" && kind != "texture" && kind != "image" && kind != "shells" &&
+				kind != "points")
+				continue;
 			const auto fail = [&](std::string_view reason) {
 				if (layout.Error.empty()) layout.Error = std::to_string(line) + ": " + std::string(reason);
 			};
 			const size_t comment = text.find("//");
 			if (comment != std::string_view::npos) text = text.substr(0, comment);
+			if (kind == "points") {
+				const std::string_view size = Word(text), world = Word(text);
+				if (pointLine != 0 || size.empty() || world.empty() || !Trim(text).empty()) {
+					fail("points are `#pragma points size world`, once, with two float parameters");
+					continue;
+				}
+				pointNames = {std::string(size), std::string(world)};
+				pointLine = line;
+				continue;
+			}
+			if (kind == "shells") {
+				const std::string_view count = Word(text);
+				uint32_t layers = 0;
+				const auto parsed = std::from_chars(count.data(), count.data() + count.size(), layers);
+				if (layout.Shells.Count != 0) {
+					fail("shells are declared twice");
+					continue;
+				}
+				for (std::string_view name = Word(text); !name.empty(); name = Word(text))
+					shellHeights.emplace_back(name);
+				if (count.empty() || parsed.ec != std::errc{} || parsed.ptr != count.data() + count.size() ||
+					layers < 2 || layers > MAX_SURFACE_SHELLS || shellHeights.empty() ||
+					shellHeights.size() > layout.Shells.Offset.size() || !Trim(text).empty()) {
+					fail(
+						"shells are `#pragma shells count height` with 2 to 64 layers and one or two "
+						"parameters"
+					);
+					continue;
+				}
+				layout.Shells.Count = layers;
+				shellLine = line;
+				continue;
+			}
 			if (kind == "image") {
 				const std::string_view name = Word(text);
 				if (!LayoutIdentifier(name) || !Trim(text).empty()) {
@@ -161,6 +218,37 @@ namespace engine::scene {
 			next += parameter.Components;
 			layout.Parameters.push_back(std::move(parameter));
 		}
+		if (layout.Shells.Count == 0) {
+			if (pointLine != 0 && layout.Error.empty())
+				layout.Error = std::to_string(pointLine) + ": points need `#pragma shells`";
+			return layout;
+		}
+		for (const std::string &name : shellHeights) {
+			const MaterialParameter *const parameter = layout.Find(name);
+			if (parameter == nullptr || parameter->Components != 1) {
+				if (layout.Error.empty())
+					layout.Error =
+						std::to_string(shellLine) + ": shells need '" + name + "' to be a float parameter";
+				layout.Shells = {};
+				return layout;
+			}
+			layout.Shells.Offset[layout.Shells.Factors] = parameter->Offset;
+			layout.Shells.Default[layout.Shells.Factors++] = parameter->Default[0];
+		}
+		if (pointLine == 0) return layout;
+		const MaterialParameter *const size = layout.Find(pointNames[0]);
+		const MaterialParameter *const world = layout.Find(pointNames[1]);
+		if (size == nullptr || world == nullptr || size->Components != 1 || world->Components != 1) {
+			if (layout.Error.empty())
+				layout.Error = std::to_string(pointLine) + ": points need '" + pointNames[0] + "' and '" +
+							   pointNames[1] + "' to be float parameters";
+			return layout;
+		}
+		layout.Shells.Points = true;
+		layout.Shells.Size = size->Offset;
+		layout.Shells.SizeDefault = size->Default[0];
+		layout.Shells.World = world->Offset;
+		layout.Shells.WorldDefault = world->Default[0];
 		return layout;
 	}
 

@@ -42,9 +42,11 @@ namespace {
 		if (enabled == nullptr || std::string_view(enabled) != "1") {
 			SKIP("Set MONO_RENDER_WINDOWED_QUEUE_TESTS=1 to create a real SDL window.");
 		}
-		const char *mode = std::getenv("MONO_GPU_QUEUES");
+		const char *mode = std::getenv("ATOMIC_RENDER_GPU_QUEUES");
 		if (mode == nullptr || (std::string_view(mode) != "serial" && std::string_view(mode) != "parallel")) {
-			SKIP("Set MONO_GPU_QUEUES=serial or parallel to opt in to the private GPU queue backend.");
+			SKIP(
+				"Set ATOMIC_RENDER_GPU_QUEUES=serial or parallel to opt in to the private GPU queue backend."
+			);
 		}
 	}
 
@@ -80,7 +82,7 @@ namespace {
 	class ScopedQueueOptOut {
 	  public:
 		ScopedQueueOptOut() {
-			if (const char *mode = std::getenv("MONO_GPU_QUEUES")) {
+			if (const char *mode = std::getenv("ATOMIC_RENDER_GPU_QUEUES")) {
 				HadValue = true;
 				SavedValue = mode;
 			}
@@ -91,13 +93,13 @@ namespace {
 		}
 
 		bool Clear() const {
-			return SDL_unsetenv_unsafe("MONO_GPU_QUEUES") == 0;
+			return SDL_unsetenv_unsafe("ATOMIC_RENDER_GPU_QUEUES") == 0;
 		}
 
 		bool Restore() {
 			if (!Active) return true;
-			int result = SDL_unsetenv_unsafe("MONO_GPU_QUEUES");
-			if (HadValue) result = SDL_setenv_unsafe("MONO_GPU_QUEUES", SavedValue.c_str(), 1);
+			int result = SDL_unsetenv_unsafe("ATOMIC_RENDER_GPU_QUEUES");
+			if (HadValue) result = SDL_setenv_unsafe("ATOMIC_RENDER_GPU_QUEUES", SavedValue.c_str(), 1);
 			if (result == 0) Active = false;
 			return result == 0;
 		}
@@ -235,7 +237,7 @@ void main(){ colour=vec4(0.25,0.0,0.0,0.5); })",
 			SDL_GetPointerProperty(properties, GpuQueueBatch::DEVICE_PROPERTY, nullptr)
 		);
 		if (batch == nullptr) SKIP("Renderer did not publish its private queue batch.");
-		const char *mode = std::getenv("MONO_GPU_QUEUES");
+		const char *mode = std::getenv("ATOMIC_RENDER_GPU_QUEUES");
 		return {batch, device, std::string_view(mode) == "parallel"};
 	}
 
@@ -362,7 +364,7 @@ TEST_CASE(
 		CaptureComposed(fixture.Render, views[0].Slot), CaptureComposed(fixture.Render, views[1].Slot)
 	};
 
-	// A separate device without MONO_GPU_QUEUES supplies the ordinary fallback image oracle.
+	// A separate device without ATOMIC_RENDER_GPU_QUEUES supplies the ordinary fallback image oracle.
 	ScopedQueueOptOut optOut;
 	REQUIRE(optOut.Clear());
 	WindowedFixture ordinary;

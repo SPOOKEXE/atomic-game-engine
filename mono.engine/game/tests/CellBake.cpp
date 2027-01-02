@@ -3,11 +3,13 @@
 
 #include "CellWorld.hpp"
 
+#include <engine/assets/CellBundle.hpp>
 #include <engine/assets/ContentHash.hpp>
 #include <engine/game/Game.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <set>
@@ -70,7 +72,7 @@ TEST_CASE("a bake writes one canonical bundle for each cell", "[game][streaming]
 	// Name order puts the negative cell first.
 	const assets::CellBundle west = bundle(0);
 	CHECK(west.Cell == "Town/cell/-1/0/0");
-	CHECK(baked.Cells[0].Content == "cells/Town/-1_0_0.acell");
+	CHECK(baked.Cells[0].Content == assets::BakedCellName("Town", {-1, 0, 0}, baked.Cells[0].Root));
 	REQUIRE(west.References.size() == 1);
 	CHECK(west.References[0].Property == "Value");
 	CHECK(west.References[0].Target == "Workspace/Near@0,0,0");
@@ -204,16 +206,52 @@ TEST_CASE("a partitioned world file leaves its cells in bundles", "[game][stream
 	const world::WorldId id = universe.Create({.Name = Name("Town")});
 	universe.Enter(id, [](ecs::Store &store) { CellWorld::Fill(store); });
 	std::string error;
-	// A bundle of an earlier bake that no cell has any more.
-	std::filesystem::create_directories(folder / "baked/cells/Town");
-	std::ofstream(folder / "baked/cells/Town/9_9_9.acell") << "old";
 	UniverseFileOptions options;
 	options.BakedCells = folder / "baked";
 	REQUIRE(SaveUniverse(universe, Name("Game"), {}, folder / "game.auniverse", options, error));
-	std::set<std::string> files;
-	for (const auto &entry : std::filesystem::directory_iterator(folder / "baked/cells/Town"))
-		files.insert(entry.path().filename().string());
-	CHECK(files == std::set<std::string>{"-1_0_0.acell", "0_0_0.acell", "2_0_0.acell"});
+	const auto files = [&] {
+		std::set<std::filesystem::path> found;
+		for (const auto &entry : std::filesystem::directory_iterator(folder / "baked/cells/Town"))
+			found.insert(entry.path());
+		return found;
+	};
+	const auto first = files();
+	CHECK(first.size() == 3);
+	// Saving again writes the same three names.
+	REQUIRE(SaveUniverse(universe, Name("Game"), {}, folder / "game.auniverse", options, error));
+	CHECK(files() == first);
+
+	// Another game in the same store has a world of the same name, with one cell
+	// changed. Its bundles stand beside the first game's.
+	world::Universe other;
+	const world::WorldId elsewhere = other.Create({.Name = Name("Town")});
+	other.Enter(elsewhere, [](ecs::Store &store) {
+		CellWorld::Fill(store);
+		const Entity rock = store.FindFirstChild(scene::WorkspaceOf(store), "Rock");
+		const float clear = 0.5f;
+		REQUIRE(store.SetProperty(rock, Name("Transparency"), &clear, sizeof(clear)));
+	});
+	REQUIRE(SaveUniverse(other, Name("Game"), {}, folder / "other/game.auniverse", options, error));
+	const auto both = files();
+	CHECK(both.size() == 4);
+	CHECK(std::ranges::includes(both, first));
+	// What each saved game names is there.
+	for (const char *saved : {"game.auniverse", "other/game.auniverse"}) {
+		world::Universe read;
+		GameInfo about;
+		REQUIRE(LoadUniverse(read, folder / saved, about, error));
+		read.Enter(read.Find(Name("Town")), [&](ecs::Store &store) {
+			size_t named = 0;
+			store.Each<const scene::StreamingCellDeclaration>(
+				[&](Entity, const scene::StreamingCellDeclaration &cell) {
+					if (!cell.Bundle.IsValid()) return;
+					++named;
+					CHECK(std::filesystem::exists(folder / "baked" / cell.Bundle.Text()));
+				}
+			);
+			CHECK(named == 3);
+		});
+	}
 
 	world::Universe loaded;
 	GameInfo info;

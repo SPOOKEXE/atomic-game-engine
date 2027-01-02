@@ -124,9 +124,9 @@ namespace engine::script {
 
 		JSValue Image(JSContext *context, const ic::Image &image, JSValue pixels) {
 			JSValue out = JS_NewObject(context);
-			JS_SetPropertyStr(context, out, "Pixels", pixels);
-			JS_SetPropertyStr(context, out, "Width", JS_NewUint32(context, image.Width));
-			JS_SetPropertyStr(context, out, "Height", JS_NewUint32(context, image.Height));
+			DefineJsField(context, out, "Pixels", pixels);
+			DefineJsField(context, out, "Width", JS_NewUint32(context, image.Width));
+			DefineJsField(context, out, "Height", JS_NewUint32(context, image.Height));
 			return out;
 		}
 
@@ -169,7 +169,7 @@ namespace engine::script {
 			if (!Decoded(context, Arg(argc, argv, 0), image)) return JS_EXCEPTION;
 			JSValue values = JS_NewArray(context);
 			for (size_t i = 0; i < image.Pixels.size(); ++i)
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context,
 					values,
 					uint32_t(i),
@@ -234,16 +234,16 @@ namespace engine::script {
 					JSValue pixel = JS_NewArray(context);
 					for (uint32_t k = 0; k < 4; ++k) {
 						const size_t at = (size_t(y) * image.Width + x) * 4 + k;
-						JS_SetPropertyUint32(
+						DefineJsItem(
 							context,
 							pixel,
 							k,
 							JS_NewUint32(context, std::to_integer<uint8_t>(image.Pixels[at]))
 						);
 					}
-					JS_SetPropertyUint32(context, row, x, pixel);
+					DefineJsItem(context, row, x, pixel);
 				}
-				JS_SetPropertyUint32(context, rows, y, row);
+				DefineJsItem(context, rows, y, row);
 			}
 			return rows;
 		}

@@ -75,9 +75,6 @@ namespace engine::world {
 		// Finds a mutable provider, or null when it is not registered.
 		DataStoreAdapter *Find(core::Name name);
 
-		// Finds a provider, or null when it is not registered.
-		const DataStoreAdapter *Find(core::Name name) const;
-
 	  private:
 		std::map<std::string, std::unique_ptr<DataStoreAdapter>, std::less<>> Entries;
 	};

@@ -10,7 +10,7 @@
 # reason the content origin can link it alone and remain a program with no
 # simulation in it.
 #
-# Both vendors are VENDOR rather than VENDOR_PUBLIC, so neither `blake3.h` nor
+# Every vendor is VENDOR rather than VENDOR_PUBLIC, so neither `blake3.h` nor
 # any Crypto++ header reaches a public header and no consumer of this module
 # inherits one. `ContentHash`, `PublicKey` and `SignatureBytes` are plain byte
 # arrays of our own and say nothing about what produced them.
@@ -22,12 +22,20 @@ mono_add_library(assets
 	TIER shared
 	DEPS
 		Engine::core
+		# The work log reads a thread's processor time and the process's memory.
+		Engine::parallel
 		# Cooked placement records share exact coordinates and stable domain names.
 		Engine::procedural
 	VENDOR
 		Vendor::blake3
 		Vendor::cryptopp
+		# The archives inside a program that ships as one file.
+		Vendor::miniz
 )
+if(TARGET test_assets)
+	# The suite writes such an archive.
+	target_link_libraries(test_assets PRIVATE Vendor::miniz)
+endif()
 
 option(MONO_FUZZ_SHADER "Build the cooked shader parser with libFuzzer and sanitizers" OFF)
 if(MONO_FUZZ_SHADER)
@@ -78,5 +86,26 @@ if(MONO_FUZZ_CELL_BUNDLE)
 		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
 	target_link_options(fuzz_cell_bundle PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_cell_bundle PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()
+
+option(MONO_FUZZ_ASSETS "Build the clip, pose, mesh and texture readers with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_ASSETS)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_ASSETS requires Clang with libFuzzer")
+	endif()
+	# Instrument the readers and the byte helpers under them.
+	set_target_properties(engine_assets engine_core PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_asset_formats
+		fuzz/AssetFormats.cpp src/Animation.cpp src/AnimationPose.cpp src/CompressedAnimation.cpp
+		src/Mesh.cpp src/MeshPacking.cpp src/PoseDatabase.cpp src/Texture.cpp src/TextureBlocks.cpp
+		../core/src/Bytes.cpp)
+	target_include_directories(fuzz_asset_formats PRIVATE include src)
+	target_link_libraries(fuzz_asset_formats PRIVATE Engine::assets)
+	target_compile_options(fuzz_asset_formats PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined
+		-fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_asset_formats PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_asset_formats PROPERTIES
 		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()

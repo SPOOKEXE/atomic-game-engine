@@ -8,6 +8,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Highlights.hpp>
 #include <engine/render/GroundGrid.hpp>
@@ -16,6 +17,8 @@
 #include <engine/render/SurfaceView.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/render/capture/DataCapture.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -33,18 +36,23 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 namespace engine::scene {
+	struct Viewer;
 	struct MeshDeformRow;
 	struct ContactBrickRow;
 }
 
 namespace engine::render {
 	class AdornmentGeometry;
+	struct LampGlow;
+	struct TerrainView;
+	struct WrittenRows;
 
 	// One emitter's worth of particles, and the state they share.
 	//
@@ -92,6 +100,11 @@ namespace engine::render {
 		// which is what survives a frame.
 		uint32_t Index = 0;
 
+		// A number that is greater each time the three rows above may have become others, unique
+		// in the process, or zero from a caller who does not know. The renderer then looks at
+		// the rows of all.
+		uint64_t Changed = 0;
+
 		// Which texture, by name. Invalid draws an untextured quad, which is a
 		// visible flat square rather than nothing.
 		core::Name Texture;
@@ -125,20 +138,42 @@ namespace engine::render {
 		// pipeline is bound twice per frame rather than once per emitter.
 		bool Additive = false;
 
-		// Whether the quad keeps world up rather than the camera's.
-		//
-		// From `effects::ParticleOrientation::FacingCameraWorldUp`, which is what
-		// stops a column of smoke rolling when the camera does.
-		bool WorldUp = false;
+		// How a quad or a mesh is turned.
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleOrientation Orientation = effects::ParticleOrientation::FacingCamera;
 
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
+
+		// Metres in front of a surface over which a quad fades away, or 0.
+		float DepthFade = 0.0f;
+
+		// How many widths of its particle the glow about it is, 1 or less for none, and how
+		// bright it is beside the particle.
+		//@{
+		float HaloSize = 0.0f;
+		float HaloStrength = 0.0f;
+		//@}
 
 		// The emitter's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 
 		// The emitter's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader;
+
+		// The emitter's mesh settings, and how brightly its colour glows, which is
+		// `LightEmission` times `Brightness`. Without a mesh both are left alone.
+		//@{
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleMesh Mesh;
+		float Glow = 0.0f;
+		//@}
+
+		// Whether the particles are meshes in the G-buffer rather than quads over
+		// the lit scene.
+		bool Solid() const {
+			return Mesh.Mesh.IsValid();
+		}
 	};
 
 	// Render-local binding from an authored world to its admitted content session.
@@ -155,6 +190,8 @@ namespace engine::render {
 		// Rate in mm/h the whole population stands for; heavier local rain shows no more particles.
 		// Zero leaves the packet to its spawn samples alone.
 		float BoundMillimetresPerHour = 0;
+		// How many of the population the bound is drawn with, or zero for as many as may be drawn.
+		uint32_t Particles = 0;
 		// Multiplies local rates before they are compared with the bound.
 		float Scale = 1;
 		// Wind the spawn samples were cleared of geometry along. Their own velocities exclude it.
@@ -165,6 +202,11 @@ namespace engine::render {
 		// Whether hail is drawn at its local size rather than its style's alone, which then stands
 		// for a 25 mm stone.
 		bool SizedStones = false;
+		// Whether `Rates` and `PathWindMetresPerSecond` hold everywhere round the packet, as they do
+		// under the clouds of a planet, so that no weather is sampled on the device.
+		bool Even = false;
+		// Liquid, snow and hail in mm/h.
+		core::Vector3 Rates{};
 		bool operator==(const LocalPrecipitation &) const = default;
 	};
 
@@ -301,6 +343,9 @@ namespace engine::render {
 		//@}
 		// Immutable packed cloud density copied from the source world.
 		std::optional<scene::CloudDensitySnapshot> CloudDensity;
+		// The light in fog of the lamps that `Lights` has no room for, or null. `LampGlowField`
+		// makes it.
+		std::shared_ptr<const LampGlow> Glow;
 		// Borrowed camera-packet precipitation preserves the authored particle field.
 		// The owning WorldCameraFrame outlives this render invocation.
 		std::span<const GpuParticleFieldView> WeatherParticles;
@@ -323,6 +368,10 @@ namespace engine::render {
 		std::optional<int64_t> EyePlayer;
 		// Sorted indices into Instances. Import selection has no local ECS handle.
 		std::span<const uint32_t> EyeHiddenRows;
+		// The lines an upscaling frame builds the picture up to before it is fitted to the
+		// view's own size, or 0 for that size. Only the views a player looks through set it.
+		uint32_t UpscaledLines = 0;
+
 		// Which retained parts of this view differ from the last completed
 		// presentation. The conservative default preserves callers that do not
 		// yet provide independent signatures.
@@ -354,7 +403,8 @@ namespace engine::render {
 		std::string SnapshotId;
 		// Identity and ordering supplied by the completed render-sample producer.
 		// Motion capture refuses history when this is empty, a sequence is skipped,
-		// or CameraCut marks a restore, rebinding, or projection discontinuity.
+		// or CameraCut marks a restore, a rebinding, another kind of projection or another
+		// size. The renderer adds a lens that jumps, and keeps the history of one that zooms.
 		std::string CameraTemporalId;
 		uint64_t CameraTemporalSequence = 0;
 		bool CameraCut = false;
@@ -364,6 +414,10 @@ namespace engine::render {
 		const core::CFrame &VisibilityCameraFrame() const {
 			return VisibilityFrame.has_value() ? *VisibilityFrame : CameraFrame;
 		}
+
+		// Where the picture is seen from: the frame above, or far behind it for a
+		// projection without a vanishing point.
+		scene::Viewer SeenFrom() const;
 
 		// Explicit clip-space projection for a fitted or portal capture. Uses
 		// right-handed, Y-up, 0..1 depth coordinates for both culling and drawing.
@@ -385,6 +439,8 @@ namespace engine::render {
 		// presentation signing hashes a list once and every camera sharing it
 		// reuses that value until the revision moves. Zero hashes every call.
 		uint64_t InstanceRevision = 0;
+		// What was written since an earlier `InstanceRevision`, or null. Borrowed as the rows are.
+		const WrittenRows *Written = nullptr;
 		std::span<const DataCaptureObjectLabel> ObjectLabels;
 		std::span<const DataCaptureSemanticLabel> SemanticLabels;
 		std::span<const DataCapturePartLabel> PartLabels;
@@ -418,10 +474,6 @@ namespace engine::render {
 		bool CaptureSpatialDepth = false;
 		// Whether the following requirements came from the exact staged GUI frame.
 		bool SnapshotLayersKnown = false;
-		// Whether that frame can consume screen-space GUI input.
-		bool SnapshotScreenExpected = false;
-		// Whether that frame contains a visible spatial GUI collector.
-		bool SnapshotSpatialExpected = false;
 		// Whether the frozen frame contains screen-space drawing commands.
 		bool SnapshotScreenCommands = false;
 		// Whether the frozen frame contains world-space drawing commands.
@@ -510,6 +562,9 @@ namespace engine::render {
 		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
 		world::WorldOrigin ParticleOrigin;
 
+		// Borrowed: the world's bursts that start somewhere else than their emitter.
+		std::span<const effects::ParticleBirths> ParticleBirths;
+
 		// How many blocks the world's pool has ever handed out, from
 		// `effects::ParticleSystem::Blocks`.
 		//
@@ -530,12 +585,32 @@ namespace engine::render {
 
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
+		// Borrowed: which of those are face images, from the `RibbonBuffer` both
+		// spans are of. Null when nobody knows, and then every one of them is
+		// signed, uploaded and looked at for every picture.
+		const effects::FaceImageStretch *RibbonFaces = nullptr;
+		// Borrowed: the world's projected decals, or none.
+		const effects::DecalFrame *Decals = nullptr;
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// Borrowed: the world's fields of device bodies, stepped by
 		// `ParticleDelta` on the same terms.
 		std::span<const GpuBodyFieldView> Bodies;
+		// Borrowed: the world's groups of points, from `CollectInstanceGroups`.
+		std::span<const InstanceGroupView> Groups;
 		// Borrowed: the colliders those fields meet, or none.
 		const GpuBodyObstacles *BodyObstacles = nullptr;
+		// Borrowed: the world's plants, from `CollectFoliage`.
+		std::span<const FoliageFieldView> Foliage;
+		// Borrowed: who walks through them, from `CollectFoliageBenders`.
+		std::span<const FoliageBender> FoliageBenders;
+		// Borrowed: the ways that were trodden through them, from `CollectTrampleTrail`, or none.
+		const scene::TrampleTrail *Trampled = nullptr;
+		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
+		const TerrainView *Terrain = nullptr;
+		// The weather's wind at the eye in metres a second, which bends plants and what an authored
+		// `Vertex` lets it. Without one it is `scene::BreezeOf` the lighting's clouds. Of either
+		// they feel what `scene::FeltWind` leaves.
+		std::optional<core::Vector3> Wind;
 		std::span<const SceneLight> Lights;
 		//@}
 
@@ -621,6 +696,12 @@ namespace engine::render {
 		// built, or null for none. Read during the `Render` call; its revision
 		// decides whether they upload again.
 		const AdornmentGeometry *Adornments = nullptr;
+
+		// Boxes of probes to show with the adornments: a ball where each probe stands, lit by what is
+		// baked for it, and a mirror ball for a reflection probe. One whose picture is not there is
+		// grey, so a box without one belongs here too. Read during the `Render` call.
+		std::span<const scene::LightProbeState> LightProbeOrbs;
+		std::span<const scene::ReflectionProbeState> ReflectionProbeOrbs;
 	};
 
 }

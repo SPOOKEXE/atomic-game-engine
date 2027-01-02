@@ -8,7 +8,7 @@
 #
 # Worth knowing: `expected_graph.json` does **not** carry this row. The graph
 # check tracks `mono_add_library` modules and `mono_add_program` programs, and a
-# bare `add_executable` tool is neither - `benchrunner` is invisible to it for
+# bare `add_executable` tool is neither - `sourcecheck` is invisible to it for
 # the same reason. So this link row is reviewed here and nowhere else, which is
 # an argument for keeping it short rather than for widening it quietly.
 add_executable(bindings app/main.cpp)
@@ -28,6 +28,8 @@ target_link_libraries(bindings PRIVATE
 	# unchanged: a manifest generated without them passes its own drift check
 	# while describing less than the tree has.
 	Engine::effects
+	Engine::inputactions
+	Engine::vegetation
 
 	# **Because `script` registers classes a script can name.** `Script`,
 	# `LocalScript` and `LuaSourceContainer` are as much of the scripting surface

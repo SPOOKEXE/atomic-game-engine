@@ -253,7 +253,6 @@ TEST_CASE("streaming properties refuse what is not a cell or a setting", "[scene
 	CHECK(read.LeaveRange >= read.StreamingRange);
 	CHECK(read.MaximumActiveCells == 1);
 	CHECK(read.GraceSeconds == StreamingSettings{}.GraceSeconds);
-
 	// A client's copy of the world has another name. The cells have the same one.
 	CHECK(StreamedPlaceOf(town.World) == "Town");
 	SetStreamedPlace(town.World, Name("Harbour"));
@@ -273,6 +272,24 @@ TEST_CASE("streaming properties refuse what is not a cell or a setting", "[scene
 	REQUIRE(receive(sent.Bytes()));
 	CHECK(StreamedPlaceOf(town.World) == "Harbour");
 	CHECK_FALSE(receive(std::span(sent.Bytes()).first(sent.Bytes().size() - 1)));
+	// Nothing looks at a number on the way in, so reading the settings does.
+	const StreamingSettings usual;
+	const float infinity = std::numeric_limits<float>::infinity();
+	const auto fades = [&](float value, float fade, float far) {
+		StreamingSettings wild;
+		wild.PlaceholderFade = wild.FarPlaceholderRange = value;
+		engine::core::ByteWriter wire;
+		settings.Write(wire, &wild, 1);
+		REQUIRE(receive(wire.Bytes()));
+		const StreamingSettings clamped = StreamingSettingsOf(town.World);
+		CHECK(clamped.PlaceholderFade == fade);
+		CHECK(clamped.FarPlaceholderRange == far);
+	};
+	for (const float bad : {nan, infinity, -infinity})
+		fades(bad, usual.PlaceholderFade, usual.FarPlaceholderRange);
+	fades(-3.0f, 0.0f, 0.0f);
+	fades(1.0e30f, 10.0f, engine::world::cell_limits::RANGE);
+	REQUIRE(receive(sent.Bytes()));
 	std::vector<std::byte> flipped(sent.Bytes().begin(), sent.Bytes().end());
 	flipped[offsetof(StreamingSettings, Enabled)] = std::byte{2};
 	CHECK_FALSE(receive(flipped));

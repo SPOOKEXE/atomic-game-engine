@@ -23,10 +23,12 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.services")
@@ -359,6 +361,48 @@ TEST_CASE("fixture identity is read-only and Lighting inputs are bounded", "[sce
 	const Name unknown("Quarter");
 	CHECK_FALSE(store.SetProperty(lighting, Name("AmbientOcclusionQuality"), &unknown, sizeof(unknown)));
 	CHECK(engine::scene::LightingOf(store).HalfResolutionAmbientOcclusion);
+
+	// How finely and how far the sun's shade is drawn: off until a world asks, and in range.
+	CHECK(engine::scene::LightingOf(store).SunShadows == engine::scene::SunShadowSettings{});
+	const auto shade = [&](const char *name, float value) {
+		return store.SetProperty(lighting, Name(name), &value, sizeof(value));
+	};
+	REQUIRE(shade("ContactShadowLength", 0.4f));
+	REQUIRE(shade("MicroShadows", 3.0f));
+	REQUIRE(shade("ShadowDistance", 1.0e9f));
+	REQUIRE(shade("FineShadowDistance", 0.5f));
+	CHECK_FALSE(shade("ShadowDistance", std::numeric_limits<float>::quiet_NaN()));
+	CHECK(
+		engine::scene::LightingOf(store).SunShadows ==
+		engine::scene::SunShadowSettings{
+			0.4f, 1.0f, engine::scene::MAXIMUM_SHADOW_DISTANCE, engine::scene::MINIMUM_FINE_SHADOW_DISTANCE
+		}
+	);
+	float metres = 0.0f;
+	REQUIRE(store.GetProperty(lighting, Name("ShadowDistance"), &metres, sizeof(metres)));
+	CHECK(metres == engine::scene::MAXIMUM_SHADOW_DISTANCE);
+	REQUIRE(shade("FineShadowDistance", -3.0f));
+	CHECK(engine::scene::LightingOf(store).SunShadows.FineDistance == 0.0f);
+
+	// The sun is white until it is given a colour, which multiplies its brightness.
+	const float bright = 2.0f, noon = 12.0f, equator = 0.0f;
+	REQUIRE(store.SetProperty(lighting, Name("Brightness"), &bright, sizeof(bright)));
+	REQUIRE(store.SetProperty(lighting, Name("ClockTime"), &noon, sizeof(noon)));
+	REQUIRE(store.SetProperty(lighting, Name("GeographicLatitude"), &equator, sizeof(equator)));
+	const auto sun = [&] { return engine::scene::LightingOf(store).Direct; };
+	CHECK(sun().R == Catch::Approx(2.0f));
+	CHECK(sun().B == Catch::Approx(2.0f));
+	const auto tint = [&](engine::core::Color3 color) {
+		return store.SetProperty(lighting, Name("SunColor"), &color, sizeof(color));
+	};
+	REQUIRE(tint({1.0f, 0.7f, -4.0f}));
+	CHECK(sun().R == Catch::Approx(2.0f));
+	CHECK(sun().G == Catch::Approx(1.4f));
+	CHECK(sun().B == 0.0f);
+	CHECK_FALSE(tint({std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f}));
+	engine::core::Color3 shown;
+	REQUIRE(store.GetProperty(lighting, Name("SunColor"), &shown, sizeof(shown)));
+	CHECK(shown == engine::core::Color3{1.0f, 0.7f, 0.0f});
 }
 
 TEST_CASE("a server-scoped service and everything under it is hidden from clients", "[scene][services]") {
@@ -1141,6 +1185,13 @@ TEST_CASE("a player has an identity and the world is bounded", "[scene][services
 	CHECK(engine::scene::PlayerByUserId(store, 1) == first);
 	CHECK(engine::scene::PlayerByUserId(store, 4242) == second);
 	CHECK(engine::scene::PlayerByUserId(store, 7) == NULL_ENTITY);
+
+	// Nobody gets a number somebody here has.
+	store.DestroyInstance(first);
+	const Entity again = engine::scene::AddPlayer(store, "Again", false, 4242);
+	REQUIRE(again != NULL_ENTITY);
+	CHECK(store.Get<engine::scene::PlayerIdentity>(again)->UserId == 2);
+	CHECK(engine::scene::PlayerByUserId(store, 4242) == second);
 }
 
 TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {
@@ -1393,12 +1444,13 @@ TEST_CASE(
 	const auto part = Classes::Find(Name("Part"));
 	Store store("services.lookup.roots");
 	const Entity world = InstallServices(store);
-	const Entity lit = engine::scene::ServiceOf(store, lighting);
+	Entity lit = engine::scene::ServiceOf(store, lighting);
 	REQUIRE(lit != NULL_ENTITY);
 	REQUIRE(WorkspaceOf(store) == world);
 
 	// A part made, parented deep and destroyed leaves no root of either class.
 	const uint64_t before = store.RootRevision(workspace);
+	const uint64_t lights = store.RootRevision(lighting);
 	REQUIRE(before != 0);
 	const Entity holder = store.CreateInstance(folder, "Holder");
 	REQUIRE(store.SetParent(holder, world));
@@ -1410,6 +1462,26 @@ TEST_CASE(
 	}
 	CHECK(store.RootRevision(workspace) == before);
 	CHECK(engine::scene::ServiceOf(store, lighting) == lit);
+
+	// Nor does one copied, with what is under it.
+	const Entity model = store.CreateInstance(folder, "Model");
+	REQUIRE(store.SetParent(store.CreateInstance(part, "Leaf"), model));
+	for (int repeat = 0; repeat < 3; repeat++) {
+		const Entity copy = store.CloneInstance(model);
+		REQUIRE(copy != NULL_ENTITY);
+		CHECK(store.RootRevision(workspace) == before);
+		REQUIRE(store.SetParent(copy, holder));
+	}
+	CHECK(store.RootRevision(workspace) == before);
+
+	// A copy of the service is a new root of its class.
+	const Entity twin = store.CloneInstance(lit);
+	REQUIRE(twin != NULL_ENTITY);
+	CHECK(store.RootRevision(lighting) != lights);
+	CHECK(engine::scene::ServiceOf(store, lighting) == lit);
+	store.DestroyInstance(lit);
+	CHECK(engine::scene::ServiceOf(store, lighting) == twin);
+	lit = twin;
 
 	// A new root of the class moves it, and so does one moved to the root.
 	const Entity spare = store.CreateInstance(workspace, "Spare");
@@ -1478,14 +1550,30 @@ TEST_CASE(
 		store.Set(part, moved);
 		CHECK_FALSE(engine::scene::RefreshClientVisibility(store, survey));
 	}
+	// Nor does a body that wakes or sleeps, which only moves it to another table.
+	for (int tick = 0; tick < 4; tick++) {
+		if (store.Has<engine::scene::Simulated>(part))
+			store.Remove<engine::scene::Simulated>(part);
+		else
+			store.Set(part, engine::scene::Simulated{});
+		CHECK_FALSE(engine::scene::RefreshClientVisibility(store, survey));
+	}
 	CHECK(survey.Collections == 1);
+
+	// A tag that keeps an instance on this machine is news.
+	store.Set(part, engine::ecs::ClientLocal{});
+	CHECK(engine::scene::RefreshClientVisibility(store, survey));
+	CHECK(services_test::VisibilityException(survey.Exceptions, part) != nullptr);
+	store.Remove<engine::ecs::ClientLocal>(part);
+	CHECK(engine::scene::RefreshClientVisibility(store, survey));
+	CHECK(services_test::VisibilityException(survey.Exceptions, part) == nullptr);
 
 	// A reparent out of the withheld subtree is seen on the next refresh.
 	REQUIRE(store.SetParent(held.front(), workspace));
 	CHECK(engine::scene::RefreshClientVisibility(store, survey));
 	CHECK(services_test::VisibilityException(survey.Exceptions, held.front()) == nullptr);
 	CHECK(services_test::VisibilityException(survey.Exceptions, held.back()) != nullptr);
-	CHECK(survey.Collections == 2);
+	CHECK(survey.Collections == 4);
 }
 
 TEST_CASE("a scene's count leaves out every transient subtree once", "[scene][services]") {

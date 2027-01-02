@@ -11,11 +11,16 @@ namespace studio {
 	}
 
 	void FrameGraphSampler::Restart(bool publish) {
-		const std::lock_guard lock(Guard);
-		Generation++;
-		PublishNext = publish;
-		Ready = false;
-		Fired.reset();
+		{
+			const std::lock_guard lock(Guard);
+			Generation++;
+			PublishNext = publish;
+			Ready = false;
+			Fired.reset();
+		}
+		// Frames from both sides of a pause are not the last ten of anything.
+		const std::lock_guard recent(RecentGuard);
+		Recent.Clear();
 	}
 
 	void FrameGraphSampler::Copy(const engine::core::AnalysedFrame &frame, FrameGraphDisplay &into) {
@@ -32,6 +37,7 @@ namespace studio {
 			row.Milliseconds = span.Milliseconds;
 			row.SelfMilliseconds = span.SelfMilliseconds;
 			row.IdleMilliseconds = span.IdleMilliseconds;
+			row.DroppedMilliseconds = span.DroppedMilliseconds;
 			row.Category = span.Category;
 			row.Owner = span.Owner;
 			row.Reported = span.Reported;
@@ -47,6 +53,8 @@ namespace studio {
 		into.IdleMilliseconds = frame.IdleMilliseconds;
 		into.UnmarkedMilliseconds = frame.UnmarkedMilliseconds;
 		into.Dropped = frame.Dropped;
+		into.OffThreadDropped = frame.OffThreadDropped;
+		into.Timeline = DiagnosticTimeline::Measured;
 		into.PublishedFrames = 1;
 	}
 
@@ -63,6 +71,10 @@ namespace studio {
 			}
 		}
 		if (!Used.Active || Stopped) return;
+		{
+			const std::lock_guard recent(RecentGuard);
+			Recent.Add(frame);
+		}
 
 		// The frame a rule fired on is the whole reading: a mean with one bad
 		// frame in it is what the rule exists to replace.
@@ -73,9 +85,14 @@ namespace studio {
 			return;
 		}
 
+		const engine::core::FrameStatistic statistic = RecentStatisticOf(Used.Mode);
+		const bool recent = statistic != engine::core::FrameStatistic::Raw;
 		const bool average = Used.Interval > 0.0 && Used.Mode == DiagnosticAggregation::Average;
-		const bool publish = Due || frame.Seconds - Started >= Used.Interval;
-		if (average) {
+		const double interval = recent ? std::max(Used.Interval, RECENT_INTERVAL) : Used.Interval;
+		const bool publish = Due || frame.Seconds - Started >= interval;
+		if (recent) {
+			if (publish) (void)ReadRecent(statistic, Building);
+		} else if (average) {
 			if (Frames == 0) {
 				Building.Spans.clear();
 				Building.Counts.clear();
@@ -83,6 +100,8 @@ namespace studio {
 				Building.IdleMilliseconds = 0.0f;
 				Building.UnmarkedMilliseconds = 0.0f;
 				Building.Dropped = 0;
+				Building.OffThreadDropped = 0;
+				Building.Timeline = DiagnosticTimeline::ByStart;
 			}
 			AccumulateDiagnosticSpans(frame.Spans, Building.Spans);
 			for (const engine::core::FrameCount &count : frame.Counts) {
@@ -101,6 +120,7 @@ namespace studio {
 			// A window with one lost span is partial even when its per-frame mean
 			// rounds to zero, so this stays the window's total.
 			Building.Dropped += frame.Dropped;
+			Building.OffThreadDropped += frame.OffThreadDropped;
 		} else if (Used.Mode == DiagnosticAggregation::Latest || Used.Interval <= 0.0
 					   ? publish
 					   : ShouldReplaceDiagnosticSnapshot(
@@ -127,6 +147,34 @@ namespace studio {
 		Started = frame.Seconds;
 	}
 
+	bool FrameGraphSampler::ReadRecent(engine::core::FrameStatistic statistic, FrameGraphDisplay &shown) {
+		engine::core::FrameReading reading;
+		{
+			const std::lock_guard recent(RecentGuard);
+			reading = Recent.Read(statistic);
+		}
+		if (reading.Frames == 0) return false;
+		Copy(
+			{.Spans = reading.Spans,
+			 .Counts = reading.Counts,
+			 .Milliseconds = reading.FrameMilliseconds,
+			 // The panel shows busy time as the frame less this.
+			 .IdleMilliseconds = std::max(reading.FrameMilliseconds - reading.BusyMilliseconds, 0.0f),
+			 .UnmarkedMilliseconds = reading.UnmarkedMilliseconds,
+			 .Dropped = reading.Dropped,
+			 .OffThreadDropped = reading.OffThreadDropped},
+			shown
+		);
+		if (statistic != engine::core::FrameStatistic::Raw) shown.Timeline = DiagnosticTimeline::ByPlace;
+		shown.PublishedFrames = reading.Frames;
+		return true;
+	}
+
+	engine::core::FrameWindow FrameGraphSampler::CopyRecent() {
+		const std::lock_guard recent(RecentGuard);
+		return Recent;
+	}
+
 	void FrameGraphSampler::Publish(std::optional<engine::core::FrameTriggerHit> fired) {
 		std::ranges::sort(Building.Counts, {}, [](const DiagnosticCount &count) {
 			return std::pair(count.Category, std::string_view(count.Name));
@@ -134,6 +182,7 @@ namespace studio {
 		Building.OwnerFilter = Used.OwnerFilter;
 		Building.DomainFilter = Used.DomainFilter;
 		Building.HiddenCategories = Used.HiddenCategories;
+		Building.Precise = Used.Precise;
 		BuildFrameGraphDisplay(Building);
 
 		const std::lock_guard lock(Guard);
@@ -158,10 +207,11 @@ namespace studio {
 		// The filters are the panel's, and so is the painted geometry, which is
 		// reused when nothing under it moved.
 		dirty = shown.OwnerFilter != Published.OwnerFilter || shown.DomainFilter != Published.DomainFilter ||
-				shown.HiddenCategories != Published.HiddenCategories;
+				shown.HiddenCategories != Published.HiddenCategories || shown.Precise != Published.Precise;
 		shown.OwnerFilter = Published.OwnerFilter;
 		shown.DomainFilter = Published.DomainFilter;
 		shown.HiddenCategories = Published.HiddenCategories;
+		shown.Precise = Published.Precise;
 		shown.Flame.Geometry = std::move(Published.Flame.Geometry);
 		shown.Flame.Revision = Published.Flame.Revision + 1;
 		return true;

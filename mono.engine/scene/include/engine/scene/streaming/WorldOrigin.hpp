@@ -3,7 +3,7 @@
 // The scene's side of a world origin: what follows it, and what moves with it.
 //
 // The origin itself, the shift and the conversions are `world/WorldOrigin.hpp`.
-// See X9 in `docs/system-plans/extreme-physics-streaming-spatial.md`.
+// See "The world's origin" in `docs/engine/PHYSICS.md`.
 //
 // @tier L7 · shared
 
@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -21,12 +22,24 @@ namespace engine::ecs {
 
 namespace engine::scene {
 
+	// Where the clients of a Play authority look from, told by the host that runs both.
+	// Resource: local, never saved or sent. `FollowWorldOrigin` reads these in place of the
+	// authority's own camera, which nobody looks through.
+	struct OriginOnlookers {
+		// Places in the world, so a shift leaves them as they are.
+		std::vector<world::WorldPoint> Eyes;
+	};
+
 	// Moves the origin to the step nearest the middle of everybody when that is
 	// farther from it than `StreamingSettings::OriginDistance`, or than
-	// `world::WorldOrigin::RebaseDistance` in a world whose settings name none.
+	// `world::WorldOrigin::RebaseDistance` in a world whose settings name none. A world
+	// with a `TerrainPlanet` that names neither moves it past 2,048 m.
 	//
 	// Everybody is the players' characters, or the streaming leases when there
-	// are no characters, or the active camera when there are neither. While they
+	// are no characters, or the active camera when there are neither. With one
+	// character and a planet it is the camera alone once that is more than
+	// `world::EXACT_REACH` from the character: an eye that flies free. Where a host
+	// tells `OriginOnlookers`, those stand for the camera. While they
 	// lie as far from their middle as the middle is from the origin, it stays:
 	// moving would take it away from one of them. Does nothing on a replica,
 	// which follows its authority.
@@ -36,7 +49,7 @@ namespace engine::scene {
 
 	// Why one origin does not serve everybody in this world, as a sentence for
 	// its author, or empty when it does. It does while everybody is within
-	// `world::EXACT_REACH` of it.
+	// `world::EXACT_REACH` of it. A player who falls without end is named as that.
 	std::string OriginAdviceOf(ecs::Store &store);
 
 	// The same for points an author placed: one origin serves those within

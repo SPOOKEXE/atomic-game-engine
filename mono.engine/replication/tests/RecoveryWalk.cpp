@@ -406,9 +406,9 @@ TEST_CASE("dirty transforms beyond one column chunk reach their replicas", "[rep
 			);
 		}
 		size_t changed = 0;
-		server.EachChangedRuns(
+		server.EachConstChangedRuns(
 			engine::ecs::Components::Of<engine::scene::Transform>(),
-			[&](const Entity *, void *, size_t rows) { changed += rows; }
+			[&](const Entity *, const void *, size_t rows) { changed += rows; }
 		);
 		REQUIRE(changed == made.size());
 		authority.Publish(server, ++now);
@@ -509,9 +509,9 @@ TEST_CASE("initial values arrive before higher-priority continuing changes", "[r
 	Store server("initial-priority-server");
 	Store client("initial-priority-client");
 	AuthoritySettings settings;
-	settings.ChunkBytes = 192;
+	settings.ChunkBytes = 204;
 	settings.MessagesPerTick = 1;
-	settings.BytesPerTick = 192;
+	settings.BytesPerTick = 204;
 	settings.RecoveryRowsPerTick = 8;
 	Authority authority(settings);
 	authority.Replicate(Name("recovery_walk_test.Tally"));

@@ -5,6 +5,8 @@
 // Keep, feels its part's motion only up to WorldSpeedLimit, and strands under
 // one part are one solve that resets together.
 
+#include "HeavyCloth.hpp"
+
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -14,6 +16,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -59,7 +62,7 @@ namespace {
 		// A strand of `count` points `step` apart down -Y from `start` in the
 		// holder's frame, held by its first point.
 		ecs::Entity Strand(int count, float step, const Vector3 &start = Vector3()) {
-			const ecs::Entity strand = Store.CreateInstance(scene::ClothStrandClass());
+			const ecs::Entity strand = engine::deform::test::MakeHeavy(Store, scene::ClothStrandClass());
 			Store.SetParent(strand, Holder);
 			std::vector<Vector3> points;
 			for (int k = 0; k < count; ++k)
@@ -147,12 +150,53 @@ TEST_CASE("a strand draws as a tube of its sides or a ribbon, only when presenti
 	CHECK(mesh->Indices.size() == 5 * 4 * 3);
 }
 
+TEST_CASE("a strand moved every tick looks as one drawn from the start does", "[deform]") {
+	for (const bool particles : {false, true})
+		for (const int sides : {0, 4}) {
+			CAPTURE(particles, sides);
+			Fringe moved, built;
+			const auto prepare = [&](Fringe &fringe) {
+				const ecs::Entity strand = fringe.Strand(6, 0.5f);
+				fringe.Row(strand).Sides = sides;
+				fringe.Row(strand).ShowParticles = particles;
+				return strand;
+			};
+			const ecs::Entity one = prepare(moved), other = prepare(built);
+			const uint32_t *triangles = nullptr;
+			for (int tick = 0; tick < 20; ++tick) {
+				const CFrame at(Vector3(std::sin(float(tick) * 0.4f), 10, 0));
+				moved.Place(at);
+				built.Place(at);
+				moved.Run(1, true);
+				built.Run(1, tick == 19);
+				const auto &held = moved.Store.Get<scene::EditableMesh>(one)->Indices.Read();
+				if (tick == 0) triangles = held.data();
+				// The triangles stay the ones first made.
+				CHECK(held.data() == triangles);
+			}
+			const auto &left = *moved.Store.Get<scene::EditableMesh>(one);
+			const auto &right = *built.Store.Get<scene::EditableMesh>(other);
+			CHECK(left.Positions == right.Positions);
+			CHECK(left.Normals == right.Normals);
+			CHECK(left.Indices == right.Indices);
+			CHECK(left.Colours == right.Colours);
+			CHECK(
+				moved.Store.Get<scene::Bounds>(one)->HalfExtent ==
+				built.Store.Get<scene::Bounds>(other)->HalfExtent
+			);
+			CHECK(
+				moved.Store.Get<scene::Transform>(one)->Frame.Position ==
+				built.Store.Get<scene::Transform>(other)->Frame.Position
+			);
+		}
+}
+
 TEST_CASE("a strand held over a DeformCollider capsule leaves no segment inside it", "[deform]") {
 	// Twelve points along +X from just above a horizontal capsule leg that
 	// swings back and forth under them.
 	auto deepest = [](bool collide) {
 		Fringe fringe;
-		const ecs::Entity strand = fringe.Store.CreateInstance(scene::ClothStrandClass());
+		const ecs::Entity strand = engine::deform::test::MakeHeavy(fringe.Store, scene::ClothStrandClass());
 		fringe.Store.SetParent(strand, fringe.Holder);
 		std::vector<Vector3> points;
 		for (int k = 0; k < 12; ++k)
@@ -254,4 +298,18 @@ TEST_CASE("strands under one part are one solve and reset together", "[deform]")
 	CHECK(Distance(fringe.Particles(a)[0], Vector3(-0.5f, 10, 0)) < 1e-5f);
 	deform::ForgetStrands(fringe.Store);
 	CHECK_FALSE(deform::StrandParticlesOf(fringe.Store, b));
+}
+
+TEST_CASE("a world with no strand in it costs the strand step nothing", "[deform][idle]") {
+	Fringe fringe;
+	const auto step = [&] { fringe.Run(1); };
+	CHECK(testing::CountWork(step)["deform.strands.step"].Hits == 0);
+	const ecs::Entity strand = fringe.Strand(6, 0.2f);
+	const auto first = testing::CountWork(step);
+	CHECK(first["deform.strands.step"].Changed == 1);
+	CHECK(first["deform.strands.build"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.strands.build"].Hits == 0);
+	fringe.Store.DestroyInstance(strand);
+	CHECK(testing::CountWork(step)["deform.strands.step"].Hits == 1);
+	CHECK(testing::CountWork(step)["deform.strands.step"].Hits == 0);
 }

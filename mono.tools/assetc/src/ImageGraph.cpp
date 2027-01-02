@@ -1,7 +1,10 @@
+#include "SourceReads.hpp"
+
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/bake/Image.hpp>
 #include <engine/bake/ImageGraph.hpp>
+#include <engine/bake/Importer.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/imagegraph/Reference.hpp>
 
@@ -14,8 +17,6 @@
 #include <vector>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #endif
 
@@ -64,6 +65,7 @@ namespace assetc {
 					failure = "image graph input changed during reading";
 					return false;
 				}
+				SourceReads::Note(path, Dependency::Way::Bytes, BytesState(bytes));
 				out = std::move(bytes);
 				return true;
 			} catch (const std::bad_alloc &) {
@@ -104,18 +106,6 @@ namespace assetc {
 			return false;
 		}
 		return true;
-	}
-	bool ReadImageGraphSourceFile(
-		const fs::path &allowedRoot,
-		const fs::path &project,
-		std::string_view reference,
-		const engine::assets::ContentPolicy &policy,
-		engine::imagegraph::Image &out,
-		std::string &failure
-	) {
-		return ReadImageGraphSourceFileTyped(
-			allowedRoot, project, engine::imagegraph::Source{std::string(reference)}, policy, out, failure
-		);
 	}
 	bool ReadImageGraphSourceFileTyped(
 		const fs::path &allowedRoot,
@@ -171,23 +161,8 @@ namespace assetc {
 		std::vector<std::byte> bytes;
 		if (!BoundedRead(source, engine::imagegraph::Limits::MaximumImageBytes, bytes, failure)) return false;
 		engine::assets::ContentForm decodedForm = engine::assets::ContentForm::Unknown;
-		switch (engine::bake::ImageFormatOfBytes(bytes)) {
-		case engine::bake::ImageFormat::Png:
-			decodedForm = engine::assets::ContentForm::Png;
-			break;
-		case engine::bake::ImageFormat::Jpeg:
-			decodedForm = engine::assets::ContentForm::Jpeg;
-			break;
-		case engine::bake::ImageFormat::Bmp:
-			decodedForm = engine::assets::ContentForm::Bmp;
-			break;
-		case engine::bake::ImageFormat::Gif:
-			decodedForm = engine::assets::ContentForm::Gif;
-			break;
-		case engine::bake::ImageFormat::Svg:
-		case engine::bake::ImageFormat::Unknown:
-			break;
-		}
+		const engine::bake::Importer *row = engine::bake::ImporterRegistry::BuiltIn().For({}, bytes);
+		if (row != nullptr && row->Image) decodedForm = row->Form;
 		if (decodedForm == engine::assets::ContentForm::Unknown) {
 			engine::core::ByteReader reader(bytes);
 			if (reader.ReadUInt32() == engine::assets::Texture::MAGIC)

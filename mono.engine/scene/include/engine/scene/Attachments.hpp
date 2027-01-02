@@ -6,17 +6,12 @@
 // standing rule is that every transform is world space and nothing propagates
 // it - `Components.hpp` opens with it - and an attachment is the one thing that
 // has to be relative to something. The resolution is kept to a single loop over
-// a single component type rather than becoming a transform hierarchy: an
-// attachment's parent is a part, a part's transform is already world space, and
-// therefore an attachment's world frame is one `CFrame` product with no chain to
-// walk.
+// a single component type rather than becoming a transform hierarchy.
 //
-// **Attachments do not nest, and that is enforced rather than assumed.** An
-// `Attachment` parented to another `Attachment` resolves against the *part* it
-// eventually sits under, not against its immediate parent's resolved frame -
-// because resolving against a resolved value is what makes a pass order-
-// dependent, and an order-dependent pass over an archetype walk is a pass whose
-// answer depends on which rows moved last. Roblox does not nest them either.
+// **An attachment under another resolves against the part both sit under.** The
+// parts of a `VisualEffect`, itself an attachment, are placed this way. The local
+// frames are composed up to the part and no resolved frame is read, so the answer
+// does not depend on which rows the pass visits first.
 //
 // @tier L7 · shared
 
@@ -44,20 +39,18 @@ namespace engine::scene {
 	//
 	//   - `mono.client`'s scripted and presented worlds run it in `PreSimulation`
 	//     - `effects::RefreshEmitters` wants a spawn point before the tick moves
-	//     anything - and again in `PreRender`, where `engine::render::CollectLights`
-	//     places a lamp parented to an attachment.
+	//     anything - and again in `PreRender`, for what a script reads then.
 	//   - `mono.client`'s *replica* runs it in `PreRender` alone. A replica ticks
-	//     no simulation, and its lamps were lighting the world origin without it.
+	//     no simulation, and its attachments stood at the world origin without it.
 	//   - `mono.server` runs it in `PostSimulation`, where the tick's transforms
 	//     are final. Nothing there draws; what the authority needs is the
 	//     *reported* write, which is what makes `WorldCFrame` and `WorldPosition`
 	//     fire their change signal for a server script.
 	//
-	// **Two production readers of the field, and beams are not among them.**
-	// `effects::ParticleSystem` places a spawn from it and `engine::render::CollectLights`
-	// places a lamp; `effects::BuildRibbons` calls `ResolveAttachment` below per
-	// beam instead, because a ribbon is built from two named attachments rather
-	// than from a walk over all of them. A caller that needs a world frame
+	// **What is made for one picture does not read the field.** A ribbon and a
+	// lamp hang on the part where it is drawn, so they call `DrawnAttachment`
+	// below; `effects::ParticleSystem` places a spawn from the field, and so does
+	// whoever wants a light at the tick. A caller that needs a world frame
 	// *during* the tick - a weld, a constraint - should call that one rather than
 	// move this pass.
 	//
@@ -84,6 +77,47 @@ namespace engine::scene {
 	// @param attachment The attachment instance.
 	// @return Its world frame, or its local frame when it has no part parent.
 	core::CFrame ResolveAttachment(const ecs::Store &store, ecs::Entity attachment);
+
+	// Where a part carries what hangs on it in this picture: `RenderFrameOf` for a
+	// part that is drawn, its row for a hidden one. A hidden part has no sure last
+	// tick, because `SyncRendered` seeds one only for a part that appears.
+	//
+	// @param store The world.
+	// @param part  The part.
+	// @param frame Written only when this returns true.
+	// @return Whether the part has a placement.
+	bool DrawnCarrier(const ecs::Store &store, ecs::Entity part, core::CFrame &frame);
+
+	// Where an attachment is drawn in this picture, on its part's `DrawnCarrier`.
+	// A beam from a drawn part to a hidden one has one end between the ticks and
+	// the other at the tick, each on its own part.
+	//
+	// **Only for what is built for one picture**, a ribbon or a face image. What
+	// steps, and what a script reads, is at the tick.
+	//
+	// @param store      The world.
+	// @param attachment The attachment instance.
+	// @return Its drawn frame, or its local frame when it has no part parent.
+	core::CFrame DrawnAttachment(const ecs::Store &store, ecs::Entity attachment);
+
+	// Where a part or an attachment carries a child in this picture, as a light is
+	// carried: `DrawnAttachment` for an attachment, `DrawnCarrier` for a part.
+	//
+	// @param store  The world.
+	// @param parent The part or attachment.
+	// @param frame  Written only when this returns true.
+	// @return Whether the parent has a placement.
+	bool DrawnParent(const ecs::Store &store, ecs::Entity parent, core::CFrame &frame);
+
+	// The part an attachment is placed by, past any attachments between them.
+	//
+	// @param store      The world.
+	// @param attachment The attachment instance.
+	// @param local      Receives its frame relative to that part, or its frame in
+	//                   the world when there is no part.
+	// @return The nearest ancestor with a `Transform`, or a null entity when
+	//         something that is neither a part nor an attachment comes first.
+	ecs::Entity AttachmentPart(const ecs::Store &store, ecs::Entity attachment, core::CFrame &local);
 
 	// The `Attachment` class id, registering the scene tree on first call.
 	//

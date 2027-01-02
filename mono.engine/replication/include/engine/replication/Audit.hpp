@@ -34,7 +34,10 @@
 #include <engine/ecs/TypeDescriptor.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <span>
+#include <unordered_map>
+#include <utility>
 
 namespace engine::replication {
 
@@ -92,7 +95,7 @@ namespace engine::replication {
 	// **The authority holds full precision and a replica holds what a decode
 	// produced**, so hashing the two as they sit would disagree for every
 	// component with a compact wire form. The authority puts its value through
-	// the same encode-and-decode `Authority::Capture` puts a join snapshot
+	// the same encode-and-decode `Authority::CopyImage` puts a join snapshot
 	// through, and both ends then hash the encoding of the value a replica
 	// holds - one expression over one input, so agreement is by construction
 	// rather than by the quantiser happening to be idempotent.
@@ -107,6 +110,52 @@ namespace engine::replication {
 		Replica,
 	};
 
+	// Leaves of values that say when they change, kept from one audit to the next.
+	//
+	// **A digest covers a value's bytes, and those of a picture are megabytes.** A
+	// server that audits one world for many clients would write and hash the same
+	// picture once for each of them in every sweep. Only a type with a
+	// `ecs::TypeDescriptor::ContentRevision` is kept, because nothing else says
+	// that the bytes are still the same.
+	//
+	// Bounded, and emptied when full. Not safe to share between threads.
+	//
+	// @since v0.28
+	class AuditLeaves {
+	  public:
+		// How many leaves one holds before it is emptied.
+		static constexpr size_t MAXIMUM_LEAVES = 1024;
+
+		// Which leaf, and the state of the value it was made from.
+		struct Key {
+			uint64_t Entity = 0;
+			uint64_t Store = 0;
+			uint64_t Revision = 0;
+			uint32_t Component = 0;
+			// The component's place in the digest's list, which the leaf covers.
+			uint32_t Ordinal = 0;
+
+			bool operator==(const Key &) const = default;
+		};
+
+		// The leaf made from this value, or null.
+		const assets::ContentHash *Find(const Key &key) const;
+
+		// Remembers a leaf, in the place of one made from an older value.
+		void Keep(const Key &key, const assets::ContentHash &leaf);
+
+		// How many leaves are held.
+		size_t Size() const {
+			return Leaves.size();
+		}
+
+	  private:
+		// Where a leaf is looked for: the same for every revision of one value.
+		static uint64_t SeatOf(const Key &key);
+
+		std::unordered_map<uint64_t, std::pair<Key, assets::ContentHash>> Leaves;
+	};
+
 	// The digest of one group's replicated state.
 	//
 	// One leaf per `(entity, component)` pair present, in the order the
@@ -117,12 +166,18 @@ namespace engine::replication {
 	// @param components The components to hash, in the order both ends agreed.
 	// @param entities   The entities to hash, in the order both ends agreed.
 	// @param side       Whether these values have crossed a wire yet.
+	// @param exact      Whether the authority sent this value by
+	//                   `ecs::WireFormat::WriteExact`. Empty for none, and never
+	//                   asked for a replica or a value with no wire form.
+	// @param known      Leaves kept from earlier digests, or null.
 	// @return The root of a `assets::HashTree` over the leaves.
 	// @since v0.15
 	assets::ContentHash AuditDigest(
 		const ecs::Store &store,
 		std::span<const ecs::ComponentId> components,
 		std::span<const ecs::Entity> entities,
-		AuditSide side
+		AuditSide side,
+		const std::function<bool(ecs::ComponentId, ecs::Entity)> &exact = {},
+		AuditLeaves *known = nullptr
 	);
 }

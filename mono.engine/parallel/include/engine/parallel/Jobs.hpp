@@ -35,9 +35,6 @@ namespace engine::parallel {
 		Processed,
 	};
 
-	// Returns the stable spelling used by scripts, settings and reports.
-	const char *Describe(JobContext context);
-
 	// What one dispatch of `Jobs::For` cost.
 	//
 	// **Busy time is not wall time and the difference is the point.** Eight

@@ -199,6 +199,8 @@ namespace priority_window_test {
 		delta.BaselineRevision = baselineRevision;
 		delta.Part = part;
 		delta.Final = final;
+		// The first view is settled, and the last part says so.
+		if (final) delta.Settled = baselineRevision;
 
 		engine::replication::ComponentDelta component;
 		component.Component = Name("priority_window_test.FixedWidth");
@@ -387,7 +389,7 @@ TEST_CASE(
 	"fixed width rows preserve priority packet bytes and retry current values",
 	"[replication][priority][recovery]"
 ) {
-	constexpr size_t CHUNK_BYTES = 192; // One fixed row per packet under Pack's reservation.
+	constexpr size_t CHUNK_BYTES = 204; // One fixed row per packet under Pack's reservation.
 	constexpr size_t ROWS = 24;
 	Pair pair(4096, 2, CHUNK_BYTES, std::numeric_limits<uint64_t>::max());
 	pair.ReplicateFixedWidth();

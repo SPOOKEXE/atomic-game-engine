@@ -4,6 +4,8 @@
 #include "EnumField.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/DeltaProfile.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -14,12 +16,14 @@
 #include <engine/scene/deform/MeshDeformKernels.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <map>
 
 namespace engine::scene {
 
@@ -49,12 +53,12 @@ namespace engine::scene {
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-				Component *component = store.GetMutable<Component>(instance);
-				if (component == nullptr) return false;
-				const auto parsed = ParseAttributeRef(static_cast<const core::Name *>(value)->Text());
-				if (!parsed) return false;
-				component->*Member = *parsed;
-				return true;
+				return ecs::EditComponent<Component>(store, instance, [&](Component &component) {
+					const auto parsed = ParseAttributeRef(static_cast<const core::Name *>(value)->Text());
+					if (!parsed) return false;
+					component.*Member = *parsed;
+					return true;
+				});
 			};
 			return property;
 		}
@@ -162,7 +166,7 @@ namespace engine::scene {
 					store.Remove<ContactField>(instance);
 					store.Remove<ContactFieldBrick>(instance);
 				} else
-					store.Set(instance, ContactField{std::clamp(resolution, 12, 64)});
+					ecs::WriteComponent(store, instance, ContactField{std::clamp(resolution, 12, 64)});
 				return true;
 			};
 			return property;
@@ -236,20 +240,8 @@ namespace engine::scene {
 			log.Records.erase(log.Records.begin(), log.Records.end() - SkinContactLog::CAPACITY);
 	}
 
-	ecs::ClassId TensionClass() {
-		return ecs::Classes::Find(core::Name("Tension"));
-	}
-
-	ecs::ClassId WrinkleMeshClass() {
-		return ecs::Classes::Find(core::Name("WrinkleMesh"));
-	}
-
 	ecs::ClassId SkinContactClass() {
 		return ecs::Classes::Find(core::Name("SkinContact"));
-	}
-
-	ecs::ClassId MeshDeformerClass() {
-		return ecs::Classes::Find(core::Name("MeshDeformer"));
 	}
 
 	void RegisterMeshDeformerComponents() {
@@ -586,18 +578,21 @@ namespace engine::scene {
 	}
 
 	void CollectMeshDeformers(ecs::Store &store, MeshDeformRows &out) {
+		ENGINE_PROFILE_CAT("collect mesh deformers", core::ProfileCategory::Render);
 		out.Rows.clear();
 		out.Bricks.clear();
 		const double now = store.Time().Elapsed;
-		std::vector<std::pair<uint64_t, MeshDeformRow>> rows;
+		// By part id, which is the order they are given out in.
+		std::map<uint64_t, MeshDeformRow> rows;
+		const auto rowFor = [&](uint64_t part) -> MeshDeformRow & {
+			MeshDeformRow &row = rows[part];
+			row.Part = part;
+			return row;
+		};
 		const auto rowOf = [&](ecs::Entity deformer) -> MeshDeformRow * {
 			const ecs::Entity part = store.ParentOf(deformer);
 			if (!store.Alive(part) || store.Get<Visual>(part) == nullptr) return nullptr;
-			for (auto &[id, row] : rows)
-				if (id == part.Id) return &row;
-			rows.emplace_back(part.Id, MeshDeformRow{});
-			rows.back().second.Part = part.Id;
-			return &rows.back().second;
+			return &rowFor(part.Id);
 		};
 		store.Query<const TensionDeformer>().Each([&](ecs::Entity entity, const TensionDeformer &tension) {
 			if (!tension.Enabled) return;
@@ -638,16 +633,22 @@ namespace engine::scene {
 		});
 		for (auto &[id, cloth] : DeviceClothOf(store)) {
 			if (!store.Alive(ecs::Entity(id)) || store.Get<Visual>(ecs::Entity(id)) == nullptr) continue;
-			auto found =
-				std::find_if(rows.begin(), rows.end(), [&](const auto &row) { return row.first == id; });
-			if (found == rows.end()) {
-				rows.emplace_back(id, MeshDeformRow{});
-				found = rows.end() - 1;
-				found->second.Part = id;
-			}
-			found->second.Cloth = cloth;
+			rowFor(id).Cloth = cloth;
 		}
-		std::sort(rows.begin(), rows.end(), [](const auto &l, const auto &r) { return l.first < r.first; });
+		const auto morph = [&](ecs::Entity part) {
+			if (!store.Alive(part) || store.Get<Visual>(part) == nullptr ||
+				MorphShapesOf(store, part).empty())
+				return;
+			const std::span<const MorphWeight> shown = ShownMorphWeights(store, part);
+			rowFor(part.Id).Morphs.assign(shown.begin(), shown.end());
+		};
+		store.Query<const MorphWeights>().Each([&](ecs::Entity part, const MorphWeights &row) {
+			if (!row.Targets.empty()) morph(part);
+		});
+		if (const MorphPoses *poses = store.Resource<MorphPoses>())
+			for (const auto &[part, weights] : poses->Parts)
+				morph(part);
+		if (!rows.empty()) ENGINE_DELTA("scene.meshes.deformers.collect");
 		for (auto &[id, row] : rows) {
 			std::sort(row.Steps.begin(), row.Steps.end(), [](const DeformStep &l, const DeformStep &r) {
 				return l.Order != r.Order ? l.Order < r.Order : l.Source < r.Source;

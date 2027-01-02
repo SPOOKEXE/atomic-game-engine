@@ -31,28 +31,6 @@ namespace engine::world {
 		return std::nullopt;
 	}
 
-	std::filesystem::path
-	SharedStorePath(const std::filesystem::path &root, SharedStoreEnvironment environment, BusKind store) {
-		const char *file = store == BusKind::MemoryStore ? "memorystore.bin" : "datastore.bin";
-		return root / Describe(environment) / file;
-	}
-
-	const char *Describe(SharedStoreFileStatus status) {
-		switch (status) {
-		case SharedStoreFileStatus::Ok:
-			return "ok";
-		case SharedStoreFileStatus::NotFound:
-			return "not found";
-		case SharedStoreFileStatus::IoError:
-			return "I/O error";
-		case SharedStoreFileStatus::Malformed:
-			return "malformed";
-		case SharedStoreFileStatus::WrongStore:
-			return "wrong store";
-		}
-		return "unknown";
-	}
-
 	SharedStoreFileStatus SaveSharedStoreFile(
 		const std::filesystem::path &path,
 		BusKind store,

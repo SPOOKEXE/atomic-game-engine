@@ -1,14 +1,22 @@
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Name.hpp>
 #include <engine/core/Profiling.hpp>
-#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -67,12 +75,22 @@ namespace engine::scene {
 			return (running ^ Scramble(term)) * GOLDEN;
 		}
 
+		// Whether a row's own state says it is drawn: authored so, or shown on this
+		// machine alone.
+		bool IsShown(const Store &store, Entity entity, const Visual &visual) {
+			if (visual.Visible) return true;
+			// A restored row reads 0 until its viewer shows it again.
+			const LocalReveal *reveal = store.Get<LocalReveal>(entity);
+			return reveal != nullptr && reveal->Share != 0.0f;
+		}
+
 		// Every input to the walk and to Workspace's class-based root lookup.
 		// The memo is world-owned, so no store address belongs in its key.
 		uint64_t Signature(Store &store) {
 			store.Observe<Hierarchy>();
 			store.Observe<Visual>();
 			store.Observe<ecs::InstanceClass>();
+			store.Observe<LocalReveal>();
 
 			// Epochs survive ClearChanges. Membership catches destruction and
 			// same-count replacement; class writes can change the chosen service
@@ -82,14 +100,16 @@ namespace engine::scene {
 			stamp = Fold(stamp, store.ComponentMembershipVersion<Hierarchy>());
 			stamp = Fold(stamp, store.ComponentChangeVersion<Visual>());
 			stamp = Fold(stamp, store.ComponentMembershipVersion<Visual>());
+			stamp = Fold(stamp, store.ComponentChangeVersion<LocalReveal>());
+			stamp = Fold(stamp, store.ComponentMembershipVersion<LocalReveal>());
 			stamp = Fold(stamp, store.ComponentChangeVersion<ecs::InstanceClass>());
 			stamp = Fold(stamp, store.ComponentMembershipVersion<ecs::InstanceClass>());
 			return stamp;
 		}
 
 		// The inputs that decide which entities are Workspace descendants
-		// carrying a `Visual`: everything in `Signature` but `Visual` writes.
-		// While this holds still, only a `Visible` flag can change the answer.
+		// carrying a `Visual`: everything in `Signature` but `Visual` writes and
+		// reveals. While this holds still, only `IsShown` can change the answer.
 		uint64_t Structure(Store &store) {
 			uint64_t stamp = 0;
 			stamp = Fold(stamp, store.ComponentChangeVersion<Hierarchy>());
@@ -109,161 +129,163 @@ namespace engine::scene {
 			return false;
 		}
 
-		// Tags an entity that was not drawn last frame, seeding its previous
-		// frame from where it is so it does not interpolate in from wherever it
-		// was created. The walk below explains why this is the one place that
-		// may. `Set` is structural, so nothing read before it survives it.
-		void Appear(Store &store, Entity entity, uint8_t mark) {
-			if (const Transform *placed = store.Get<Transform>(entity); placed != nullptr) {
+		// Rows that gain or lose the tag, applied together so that a table whose
+		// every row gains it moves whole. Scratch only, like the stack above.
+		struct Turned {
+			std::vector<Entity> Show;
+			std::vector<Entity> Hide;
+		};
+		Turned &Scratch() {
+			static thread_local Turned turned;
+			turned.Show.clear();
+			turned.Hide.clear();
+			return turned;
+		}
+
+		// Tags entities that were not drawn last frame, seeding the previous
+		// frame of each from where it is so it does not interpolate in from
+		// wherever it was created. The walk below explains why this is the one
+		// place that may. Structural, so nothing read before it survives it.
+		void Apply(Store &store, const Turned &turned) {
+			ENGINE_PROFILE_CAT("sync rendered.apply", engine::core::ProfileCategory::ECS);
+			for (const Entity entity : turned.Show) {
+				const Transform *placed = store.Get<Transform>(entity);
+				if (placed == nullptr) continue;
 				if (PreviousTransform *previous = store.GetUnobserved<PreviousTransform>(entity);
-					previous != nullptr) {
+					previous != nullptr)
 					previous->Frame = placed->Frame;
-				}
 			}
-			store.Set(entity, Rendered{mark, {}});
+			store.AddEach<Rendered>(turned.Show);
+			store.RemoveEach<Rendered>(turned.Hide);
 		}
 
-		// Gives one entity the tag its own `Visual` and ancestry call for.
-		void Reconcile(Store &store, Entity entity, bool underWorkspace) {
-			const Visual *visual = store.Get<Visual>(entity);
-			const bool wanted = underWorkspace && visual != nullptr && visual->Visible;
-			const bool tagged = store.Has<Rendered>(entity);
-			if (wanted && !tagged)
-				Appear(store, entity, 0);
-			else if (!wanted && tagged)
-				store.Remove<Rendered>(entity);
+		// Queues one entity to carry the tag its own `Visual` and ancestry call for.
+		void Settle(const Store &store, Entity entity, bool underWorkspace, Turned &turned) {
+			const Visual *visual = underWorkspace ? store.Get<Visual>(entity) : nullptr;
+			const bool wanted = visual != nullptr && IsShown(store, entity, *visual);
+			if (wanted == store.Has<Rendered>(entity)) return;
+			(wanted ? turned.Show : turned.Hide).push_back(entity);
 		}
 
-		// Brings every tag in line with its row's `Visible` flag, assuming the
-		// tree around it is already answered. A column pass over `Visual`.
-		// `workspace` may be null, and is then looked up only if needed.
-		void ReconcileFlags(Store &store, Entity workspace) {
-			ENGINE_PROFILE_CAT("sync rendered.flags", engine::core::ProfileCategory::ECS);
-			std::vector<Entity> &hide = Stack();
-			hide.clear();
-			static thread_local std::vector<Entity> show;
-			show.clear();
-			store.Each<const Visual>([&](Entity entity, const Visual &visual) {
-				const bool tagged = store.Has<Rendered>(entity);
-				if (tagged && !visual.Visible)
-					hide.push_back(entity);
-				else if (!tagged && visual.Visible)
-					show.push_back(entity);
-			});
-			for (const Entity entity : hide) {
-				store.Remove<Rendered>(entity);
-			}
-			if (!show.empty()) {
-				// Visible and untagged is ordinary outside Workspace, so only
-				// these pay for the lookup and the ancestry walk.
-				if (workspace == NULL_ENTITY) workspace = WorkspaceOf(store);
-				for (const Entity entity : show) {
-					if (UnderWorkspace(store, entity, workspace)) Appear(store, entity, 0);
-				}
-			}
-		}
-
-		// Past this many changed rows a full walk is the cheaper answer.
+		// Up to this many listed rows are always answered one by one. Past it,
+		// and past half of what can be drawn, a full walk is the cheaper answer.
 		constexpr size_t VISIBILITY_SYNC_LIMIT = 4096;
 
-		// Reconciles only what the changed `Hierarchy` rows can reach.
+		// Takes every row whose answer may have moved since the last sync, sorted
+		// by id and each named once. The journal keeps the writes a clear took
+		// away, which a presentation system may have made after this sync, and
+		// the change lists hold the ones since.
 		//
-		// `Visual` is not read from change records: presentation systems write
-		// it after this sync and before the next clear, so its records are
-		// rarely complete. The caller follows with the flag pass instead.
-		//
-		// A changed tree row is either a moved entity, whose whole subtree may
-		// have entered or left Workspace, or a parent or sibling whose links
-		// moved around it, which changes nothing below. The remembered parent
-		// tells the two apart. Returns false, having changed nothing, when the
-		// change is one only the full walk answers.
-		bool SyncLocally(Store &store, RenderedSignature &memo) {
-			static thread_local std::vector<Entity> moved;
-			static thread_local std::vector<Entity> touched;
-			moved.clear();
-			touched.clear();
-			store.EachChanged<const Hierarchy>([&](Entity entity, const Hierarchy &hierarchy) {
-				const auto known = memo.Parents.find(entity.Id);
-				if (known == memo.Parents.end() || known->second != hierarchy.Parent.Id)
-					moved.push_back(entity);
-				else
-					touched.push_back(entity);
-			});
-			if (moved.size() + touched.size() > VISIBILITY_SYNC_LIMIT) return false;
-
-			// Workspace is the lowest-id root of its class. The remembered one
-			// still answers while it is such a root and no changed row became
-			// another candidate.
-			const Entity workspace = memo.Workspace;
-			const ecs::ClassId service = ecs::Classes::Find(core::Name("Workspace"));
-			if (!store.Alive(workspace) || store.ParentOf(workspace) != NULL_ENTITY ||
-				!store.IsA(workspace, service)) {
-				return false;
-			}
-			bool rival = false;
-			store.EachChanged<const ecs::InstanceClass>([&](Entity entity, const ecs::InstanceClass &) {
-				rival = rival || (entity != workspace && store.IsA(entity, service));
-			});
-			if (rival) return false;
-			for (const Entity root : moved) {
-				// Moving Workspace or one of its ancestors re-roots everything.
-				if (root == workspace || store.IsA(root, service) || UnderWorkspace(store, workspace, root))
-					return false;
-			}
-			// Spawned and destroyed rows leave entries behind.
-			if (memo.Parents.size() > memo.ParentsKept * 2 + VISIBILITY_SYNC_LIMIT) {
-				std::erase_if(memo.Parents, [&store](const auto &entry) {
-					return !store.Alive(Entity(entry.first));
-				});
-				memo.ParentsKept = memo.Parents.size();
-			}
-
-			std::vector<Entity> &pending = Stack();
-			for (const Entity root : moved) {
-				const bool under = UnderWorkspace(store, root, workspace);
-				pending.clear();
-				pending.push_back(root);
-				while (!pending.empty()) {
-					const Entity current = pending.back();
-					pending.pop_back();
-					store.EachChild(current, [](Entity child) { Stack().push_back(child); });
-					Reconcile(store, current, under);
-				}
-				memo.Parents[root.Id] = store.ParentOf(root).Id;
-			}
-			for (const Entity entity : touched) {
-				memo.Parents[entity.Id] = store.ParentOf(entity).Id;
-				Reconcile(store, entity, UnderWorkspace(store, entity, workspace));
-			}
-
-			if (store.ComponentMembershipVersion<Visual>() != memo.VisualMembership ||
-				store.ComponentChangeVersion<Visual>() != memo.VisualWrites)
-				ReconcileFlags(store, workspace);
-			// A row that lost `Visual` or `Hierarchy` reports no change of its own.
-			if ((store.ComponentMembershipVersion<Hierarchy>() != memo.HierarchyMembership ||
-				 store.ComponentMembershipVersion<Visual>() != memo.VisualMembership) &&
-				store.CountMatching<Rendered>() != store.CountMatching<Rendered, Visual, Hierarchy>()) {
-				std::vector<Entity> &stale = Stack();
-				stale.clear();
-				store.Each<const Rendered>([&](Entity entity, const Rendered &) {
-					if (!store.Has<Visual>(entity) || !store.Has<Hierarchy>(entity)) stale.push_back(entity);
-				});
-				for (const Entity entity : stale) {
-					store.Remove<Rendered>(entity);
-				}
-			}
+		// @return False when the list is not whole, and every row has to be read.
+		bool TakeListed(Store &store, std::vector<Entity> &listed) {
+			static const core::Name READER("scene.Rendered");
+			const std::array<ecs::ComponentId, 3> subjects{
+				ecs::Components::Of<Hierarchy>(),
+				ecs::Components::Of<Visual>(),
+				ecs::Components::Of<LocalReveal>()
+			};
+			if (!ecs::TakeMembership(store, READER, subjects, listed, subjects)) return false;
+			for (const std::span<const Entity> written :
+				 {store.ChangedEntitiesOf<Hierarchy>(),
+				  store.ChangedEntitiesOf<Visual>(),
+				  store.ChangedEntitiesOf<LocalReveal>()})
+				listed.insert(listed.end(), written.begin(), written.end());
+			std::sort(listed.begin(), listed.end(), [](Entity a, Entity b) { return a.Id < b.Id; });
+			listed.erase(std::unique(listed.begin(), listed.end()), listed.end());
 			return true;
 		}
 
-		// Records the epochs a later local sync starts from.
-		void Consume(Store &store, RenderedSignature &memo) {
-			memo.HierarchyWrites = store.ComponentChangeVersion<Hierarchy>();
-			memo.VisualWrites = store.ComponentChangeVersion<Visual>();
-			memo.ClassWrites = store.ComponentChangeVersion<ecs::InstanceClass>();
-			memo.HierarchyMembership = store.ComponentMembershipVersion<Hierarchy>();
-			memo.VisualMembership = store.ComponentMembershipVersion<Visual>();
+		// The flag pass: the tree held still, so only a listed row whose own
+		// `Visual` disagrees with its tag can be wrong.
+		void SyncFlags(Store &store, Entity workspace, const std::vector<Entity> &listed) {
+			ENGINE_PROFILE_CAT("sync rendered.flags", engine::core::ProfileCategory::ECS);
+			Turned &turned = Scratch();
+			for (const Entity entity : listed) {
+				const Visual *visual = store.Get<Visual>(entity);
+				if (visual == nullptr) continue;
+				const bool shown = IsShown(store, entity, *visual);
+				if (shown == store.Has<Rendered>(entity)) continue;
+				// Visible and untagged is ordinary outside Workspace, so only
+				// these pay for the ancestry walk.
+				if (!shown)
+					turned.Hide.push_back(entity);
+				else if (UnderWorkspace(store, entity, workspace))
+					turned.Show.push_back(entity);
+			}
+			ENGINE_DELTA_ROWS(
+				"scene.rendered.flags.sync", listed.size(), turned.Show.size() + turned.Hide.size()
+			);
+			Apply(store, turned);
 		}
 
+		// Answers the listed rows and what moved with them.
+		//
+		// A listed tree row is either a moved entity, whose whole subtree may
+		// have entered or left Workspace, or a parent or sibling whose links
+		// moved around it, which changes nothing below. The remembered parent
+		// tells the two apart. Returns false, having changed nothing, when a
+		// full walk answers sooner.
+		bool SyncLocally(
+			Store &store, RenderedSignature &memo, Entity workspace, const std::vector<Entity> &listed
+		) {
+			ENGINE_PROFILE_CAT("sync rendered.local", engine::core::ProfileCategory::ECS);
+			if (listed.size() > VISIBILITY_SYNC_LIMIT &&
+				listed.size() > store.CountMatching<Visual, Hierarchy>() / 2)
+				return false;
+
+			static thread_local std::vector<Entity> moved;
+			moved.clear();
+			Turned &turned = Scratch();
+			for (const Entity entity : listed) {
+				if (!store.Alive(entity)) {
+					memo.Parents.erase(entity.Id);
+					continue;
+				}
+				const Hierarchy *node = store.Get<Hierarchy>(entity);
+				if (node == nullptr || node->FirstChild == NULL_ENTITY) {
+					// Nothing below it to remember a parent for.
+					memo.Parents.erase(entity.Id);
+				} else if (const auto known = memo.Parents.find(entity.Id);
+						   known == memo.Parents.end() || known->second != node->Parent.Id) {
+					moved.push_back(entity);
+					continue;
+				}
+				const bool under = node != nullptr && UnderWorkspace(store, entity, workspace);
+				Settle(store, entity, under, turned);
+			}
+
+			// Whether a row is walked by a moved row above it. `moved` is sorted
+			// because `listed` is.
+			const auto covered = [&store](Entity entity) {
+				for (Entity at = store.ParentOf(entity); at != NULL_ENTITY; at = store.ParentOf(at)) {
+					if (std::binary_search(moved.begin(), moved.end(), at, [](Entity a, Entity b) {
+							return a.Id < b.Id;
+						}))
+						return true;
+				}
+				return false;
+			};
+			static thread_local std::vector<std::pair<Entity, bool>> pending;
+			for (const Entity root : moved) {
+				if (covered(root)) continue;
+				pending.clear();
+				pending.emplace_back(root, UnderWorkspace(store, root, workspace));
+				while (!pending.empty()) {
+					const auto [current, under] = pending.back();
+					pending.pop_back();
+					const bool below = under || current == workspace;
+					const size_t before = pending.size();
+					store.EachChild(current, [below](Entity child) { pending.emplace_back(child, below); });
+					if (pending.size() != before) memo.Parents[current.Id] = store.ParentOf(current).Id;
+					Settle(store, current, under, turned);
+				}
+			}
+			ENGINE_DELTA_ROWS(
+				"scene.rendered.moved.sync", listed.size(), turned.Show.size() + turned.Hide.size()
+			);
+			Apply(store, turned);
+			return true;
+		}
 	}
 
 	size_t SyncRendered(Store &store) {
@@ -298,9 +320,8 @@ namespace engine::scene {
 			store.SetResource(RenderedSignature{});
 		}
 
-		RenderedSignature &memo = *store.ResourceMutable<RenderedSignature>();
-
-		if (memo.Fresh != 0 && memo.Stamp == stamp) {
+		if (const RenderedSignature &held = *store.Resource<RenderedSignature>();
+			held.Fresh != 0 && held.Stamp == stamp) {
 			// **Counted rather than remembered.** The sweep leaves every
 			// surviving row with `Mark` at zero, so the number of rows
 			// carrying the tag *is* the answer this returns, and
@@ -312,54 +333,44 @@ namespace engine::scene {
 			return store.CountMatching<Rendered>();
 		}
 
-		// --- the flag pass: the tree held still and only `Visual` was written --
-		//
-		// A walk reads exactly one field of `Visual`, `Visible`, and a hidden
-		// entity's children are still walked, so with the structure unchanged
-		// the tag is right for every entity whose `Visible` agrees with it.
-		// Scanning `Visual` rows for a disagreement is a column pass instead of
-		// a tree walk; a scene that animates colour or transparency every tick
-		// was re-walking thousands of parts to change nothing.
+		std::vector<Entity> listed;
+		const bool complete = TakeListed(store, listed);
+		// Fetched here, because the list may have added the journal's resource.
+		RenderedSignature &memo = *store.ResourceMutable<RenderedSignature>();
 		const uint64_t structure = Structure(store);
-		if (memo.Fresh != 0 && memo.Structure == structure) {
-			ReconcileFlags(store, NULL_ENTITY);
-			memo.Stamp = stamp;
-			Consume(store, memo);
-			const size_t rendered = store.CountMatching<Rendered>();
-			core::Metrics::SetGauge("scene.rendered", static_cast<double>(rendered));
-			return rendered;
-		}
+		const bool still = memo.Fresh != 0 && memo.Structure == structure;
+		const Entity workspace = still ? memo.Workspace : WorkspaceOf(store);
+		const bool same = complete && memo.Fresh != 0 && workspace == memo.Workspace;
 
-		// --- the local pass: a few rows moved or were relinked -----------------
+		memo.Stamp = stamp;
+		memo.Structure = structure;
+		memo.Workspace = workspace;
+		memo.Fresh = 1;
+
+		// --- the short answers: read the rows that moved ----------------------
 		//
-		// Change records are only complete while no clear has discarded a write
-		// this memo has not consumed.
-		if (memo.Fresh != 0 && store.ComponentClearedChangeVersion<Hierarchy>() <= memo.HierarchyWrites &&
-			store.ComponentClearedChangeVersion<ecs::InstanceClass>() <= memo.ClassWrites) {
-			bool local = false;
-			{
-				ENGINE_PROFILE_CAT("sync rendered.local", engine::core::ProfileCategory::ECS);
-				local = SyncLocally(store, memo);
-			}
-			if (local) {
-				memo.Stamp = stamp;
-				memo.Structure = structure;
-				Consume(store, memo);
+		// A walk reads exactly one thing of a row besides its place, whether it
+		// is shown, and a hidden entity's children are still walked. So with the
+		// structure unchanged only a listed row's own flag can be wrong, and with
+		// it changed only the listed rows and what hangs from a moved one.
+		if (same) {
+			bool answered = still;
+			if (still)
+				SyncFlags(store, workspace, listed);
+			else
+				answered = SyncLocally(store, memo, workspace, listed);
+			if (answered) {
 				const size_t rendered = store.CountMatching<Rendered>();
 				core::Metrics::SetGauge("scene.rendered", static_cast<double>(rendered));
 				return rendered;
 			}
 		}
 
-		const Entity workspace = WorkspaceOf(store);
-		memo.Stamp = stamp;
-		memo.Structure = structure;
-		memo.Workspace = workspace;
-		memo.Fresh = 1;
 		// A full walk consumed changes the memo never saw, so it is rebuilt from
 		// the walk. Workspace is a root by definition.
 		memo.Parents.clear();
 		if (workspace != NULL_ENTITY) memo.Parents[workspace.Id] = NULL_ENTITY.Id;
+		Turned &turned = Scratch();
 
 		// --- the walk: mark every visible descendant of Workspace ------------
 		//
@@ -381,10 +392,6 @@ namespace engine::scene {
 				const Entity current = pending.back();
 				pending.pop_back();
 
-				// Children collected before the row is touched. `Set` below is
-				// structural and may move `current`'s row; entity handles
-				// survive that and component pointers do not, so nothing read
-				// here may outlive it.
 				const size_t before = pending.size();
 				store.EachChild(current, [&pending](Entity child) { pending.push_back(child); });
 				// Only a parent's subtree is worth not walking later; a leaf
@@ -406,7 +413,7 @@ namespace engine::scene {
 				// `Visual`. They are walked *through* - their children may well
 				// be parts - and not marked.
 				const Visual *visual = store.Get<Visual>(current);
-				if (visual == nullptr || !visual->Visible) {
+				if (visual == nullptr || !IsShown(store, current, *visual)) {
 					continue;
 				}
 
@@ -462,16 +469,16 @@ namespace engine::scene {
 				// travelled from where they were last drawn, because they were
 				// not drawn.
 				//
-				// **Before the `Set`, because that is structural.** A row may
-				// move when a component is added, and a pointer read before it
-				// does not survive - the same rule the child walk above obeys.
+				// **Queued until the sweep is over, because adding the tag is
+				// structural.** A row may move when a component is added, and a
+				// first walk that tags a whole table moves it in one piece.
 				//
 				// `GetUnobserved` for the reason the `Rendered` write above
 				// gives: this is presentation state derived by this pass, and
 				// marking a dirty bit for it would falsify "an unchanged counter
 				// means nothing authored has happened" for every table holding a
 				// `Transform`.
-				Appear(store, current, 1);
+				turned.Show.push_back(current);
 			}
 		}
 
@@ -482,14 +489,14 @@ namespace engine::scene {
 		// moved is simply one the walk did not reach, and it loses the tag here
 		// whatever the reason was.
 		//
-		// `Remove` inside `Each` is deferred by the store until the loop ends,
-		// so the rows are not moved underneath the iteration that asked for it.
-		size_t rendered = 0;
+		// Collected and removed after the loop, so the rows are not moved
+		// underneath the iteration that asked for it.
+		size_t rendered = turned.Show.size();
 		{
 			ENGINE_PROFILE_CAT("sync rendered.sweep", engine::core::ProfileCategory::ECS);
-			store.Each<Rendered>([&store, &rendered](Entity entity, Rendered &tag) {
+			store.Each<Rendered>([&turned, &rendered](Entity entity, Rendered &tag) {
 				if (tag.Mark == 0) {
-					store.Remove<Rendered>(entity);
+					turned.Hide.push_back(entity);
 					return;
 				}
 
@@ -499,12 +506,15 @@ namespace engine::scene {
 				rendered++;
 			});
 		}
+		// Everything that is drawn, to find what came and what went.
+		ENGINE_DELTA_ROWS(
+			"scene.rendered.tree.walk", rendered + turned.Hide.size(), turned.Show.size() + turned.Hide.size()
+		);
+		Apply(store, turned);
 
 		// **A gauge and not a counter**: this is a level, and how many entities
 		// a world is drawing is the first number to ask for when the answer to
 		// "why is nothing on screen" is "everything left the walk".
-		memo.ParentsKept = memo.Parents.size();
-		Consume(store, memo);
 		core::Metrics::SetGauge("scene.rendered", static_cast<double>(rendered));
 		ENGINE_TRACE("{} entity/entities are rendered", rendered);
 		return rendered;

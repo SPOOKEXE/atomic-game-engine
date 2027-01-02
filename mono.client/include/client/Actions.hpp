@@ -20,7 +20,7 @@
 // **The key table moved with the enum, deliberately.** `input/AGENTS.md`'s rule
 // was "nothing outside this module names a key", and what that rule is actually
 // protecting is that a binding lives in *one* table rather than as branches
-// spread over a codebase. That property is kept: `BINDINGS` in `Actions.cpp` is
+// spread over a codebase. That property is kept: `src/ActionBindings.cpp` is
 // still the only place in this program where an `SDLK_` appears, and
 // `input::KeyOf` is still the only place a keycode becomes a `scene::KeyCode`.
 //
@@ -54,6 +54,8 @@ namespace client {
 		SettingsDown,
 		// Activates the selected settings menu row.
 		SettingsActivate,
+		// Puts the selected control back to the game's own.
+		SettingsClear,
 
 		// Toggles the statistics panel.
 		ToggleStatistics,
@@ -75,12 +77,20 @@ namespace client {
 		IncreaseProfilerDepth,
 		// Writes the retained profiler history to a snapshot.
 		WriteProfilerSnapshot,
+		// Shows the next of raw, q50, q90 and max over the last ten frames.
+		NextProfilerStatistic,
+		// Shows the one before.
+		PreviousProfilerStatistic,
+		// Saves all four as Markdown.
+		WriteProfilerReport,
 		// Toggles wireframe rendering.
 		ToggleWireframe,
-		// Toggles the interactive F9 debug panel.
+		// Toggles the interactive debug panel.
 		ToggleDebugPanel,
 		// Saves a 1920x1080 PNG of the shown camera. See `client/Screenshot.hpp`.
 		TakeScreenshot,
+		// Stops the input a script makes, or allows it again.
+		ToggleScriptInput,
 
 		// Counts actions and is not itself an action.
 		Count,
@@ -94,7 +104,7 @@ namespace client {
 	std::string_view GetActionName(client::Action action);
 
 	// Returns the current binding as display text, or an empty string when no
-	// binding exists. UI uses this text to make bindings discoverable.
+	// binding exists, as for Quit in a page. UI uses this text to make bindings discoverable.
 	//
 	// @param action The action whose binding to describe.
 	// @client
@@ -125,6 +135,21 @@ namespace client {
 		// @client
 		bool HandleSyntheticEvent(const SDL_Event &event);
 
+		// Lets Q, E and the report's key act on the frame graph. Off, they are the game's keys
+		// alone and no action sees them go down. Set before each event.
+		//
+		// @param enabled Whether the frame graph is open and nobody is typing.
+		// @client
+		void SetProfilerKeys(bool enabled);
+
+		// Says whether somebody is writing text, or choosing a new key for a control. A key that
+		// writes a character is then no action. Function keys and Escape still are. Set before each
+		// event.
+		//
+		// @param typing Whether the keyboard belongs to a text box.
+		// @client
+		void SetTyping(bool typing);
+
 		// Clears synthetic action holds and edges without changing physical input.
 		// @client
 		void CancelSyntheticInput();
@@ -154,6 +179,8 @@ namespace client {
 
 	  private:
 		bool HandleEventFrom(const SDL_Event &event, bool synthetic);
+		bool ProfilerKeys = false;
+		bool Typing = false;
 		bool PhysicalFired[static_cast<size_t>(Action::Count)] = {};
 		bool SyntheticFired[static_cast<size_t>(Action::Count)] = {};
 		bool PhysicalHeld[static_cast<size_t>(Action::Count)] = {};

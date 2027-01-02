@@ -1,4 +1,7 @@
+#include "AnimationTimeline.hpp"
+
 #include <engine/assets/Animation.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 
 #include <cmath>
 
@@ -42,14 +45,14 @@ namespace engine::assets {
 			return !name.empty() && name.size() <= Animation::MAXIMUM_NAME_BYTES;
 		}
 
-		bool ValidMarkers(const AnimationData &data) {
-			if (data.Markers.size() > Animation::MAXIMUM_MARKERS) {
+		bool ValidMarkers(float duration, const std::vector<AnimationMarker> &markers) {
+			if (markers.size() > Animation::MAXIMUM_MARKERS) {
 				return false;
 			}
 			float previousTime = 0.0f;
-			for (const AnimationMarker &marker : data.Markers) {
+			for (const AnimationMarker &marker : markers) {
 				if (!ValidName(marker.Name) || !std::isfinite(marker.Time) || marker.Time < 0.0f ||
-					marker.Time > data.Duration || marker.Time < previousTime) {
+					marker.Time > duration || marker.Time < previousTime) {
 					return false;
 				}
 				previousTime = marker.Time;
@@ -57,25 +60,25 @@ namespace engine::assets {
 			return true;
 		}
 
-		bool ValidCurves(const AnimationData &data) {
-			if (data.Curves.size() > Animation::MAXIMUM_CURVES) {
+		bool ValidCurves(float duration, const std::vector<AnimationCurve> &curves) {
+			if (curves.size() > Animation::MAXIMUM_CURVES) {
 				return false;
 			}
-			for (size_t index = 0; index < data.Curves.size(); index++) {
-				const AnimationCurve &curve = data.Curves[index];
+			for (size_t index = 0; index < curves.size(); index++) {
+				const AnimationCurve &curve = curves[index];
 				if (!ValidName(curve.Name) || curve.Keys.empty() ||
 					curve.Keys.size() > Animation::MAXIMUM_CURVE_KEYS) {
 					return false;
 				}
 				for (size_t other = 0; other < index; other++) {
-					if (data.Curves[other].Name == curve.Name) {
+					if (curves[other].Name == curve.Name) {
 						return false;
 					}
 				}
 				float previousTime = -1.0f;
 				for (const AnimationCurveKey &key : curve.Keys) {
 					if (!std::isfinite(key.Time) || !std::isfinite(key.Value) || key.Time < 0.0f ||
-						key.Time > data.Duration || key.Time <= previousTime) {
+						key.Time > duration || key.Time <= previousTime) {
 						return false;
 					}
 					previousTime = key.Time;
@@ -85,61 +88,87 @@ namespace engine::assets {
 		}
 	}
 
-	namespace {
-		// Version 2's markers and curves, appended after the channels.
-		AnimationReadError ReadTimeline(core::ByteReader &reader, AnimationData &parsed) {
-			const uint32_t markerCount = reader.ReadUInt32();
-			if (reader.Failed()) {
-				return AnimationReadError::Truncated;
-			}
-			if (markerCount > Animation::MAXIMUM_MARKERS) {
-				return AnimationReadError::MarkerCount;
-			}
-			parsed.Markers.resize(markerCount);
-			for (AnimationMarker &marker : parsed.Markers) {
-				const std::string_view name = reader.ReadString();
-				marker.Time = reader.ReadFloat();
-				if (reader.Failed()) {
-					return AnimationReadError::Truncated;
-				}
-				if (!ValidName(name)) {
-					return AnimationReadError::MarkerName;
-				}
-				marker.Name.assign(name);
-			}
-
-			const uint32_t curveCount = reader.ReadUInt32();
-			if (reader.Failed()) {
-				return AnimationReadError::Truncated;
-			}
-			if (curveCount > Animation::MAXIMUM_CURVES) {
-				return AnimationReadError::CurveCount;
-			}
-			parsed.Curves.resize(curveCount);
-			for (AnimationCurve &curve : parsed.Curves) {
-				const std::string_view name = reader.ReadString();
-				const uint32_t keyCount = reader.ReadUInt32();
-				if (reader.Failed()) {
-					return AnimationReadError::Truncated;
-				}
-				if (!ValidName(name)) {
-					return AnimationReadError::CurveName;
-				}
-				if (keyCount == 0 || keyCount > Animation::MAXIMUM_CURVE_KEYS) {
-					return AnimationReadError::KeyCount;
-				}
-				if (static_cast<uint64_t>(keyCount) * 2u * sizeof(float) > reader.Remaining()) {
-					return AnimationReadError::Truncated;
-				}
-				curve.Name.assign(name);
-				curve.Keys.resize(keyCount);
-				for (AnimationCurveKey &key : curve.Keys) {
-					key.Time = reader.ReadFloat();
-					key.Value = reader.ReadFloat();
-				}
-			}
-			return AnimationReadError::None;
+	AnimationReadError ReadTimeline(
+		core::ByteReader &reader, std::vector<AnimationMarker> &markers, std::vector<AnimationCurve> &curves
+	) {
+		const uint32_t markerCount = reader.ReadUInt32();
+		if (reader.Failed()) {
+			return AnimationReadError::Truncated;
 		}
+		if (markerCount > Animation::MAXIMUM_MARKERS) {
+			return AnimationReadError::MarkerCount;
+		}
+		markers.resize(markerCount);
+		for (AnimationMarker &marker : markers) {
+			const std::string_view name = reader.ReadString();
+			marker.Time = reader.ReadFloat();
+			if (reader.Failed()) {
+				return AnimationReadError::Truncated;
+			}
+			if (!ValidName(name)) {
+				return AnimationReadError::MarkerName;
+			}
+			marker.Name.assign(name);
+		}
+
+		const uint32_t curveCount = reader.ReadUInt32();
+		if (reader.Failed()) {
+			return AnimationReadError::Truncated;
+		}
+		if (curveCount > Animation::MAXIMUM_CURVES) {
+			return AnimationReadError::CurveCount;
+		}
+		curves.resize(curveCount);
+		for (AnimationCurve &curve : curves) {
+			const std::string_view name = reader.ReadString();
+			const uint32_t keyCount = reader.ReadUInt32();
+			if (reader.Failed()) {
+				return AnimationReadError::Truncated;
+			}
+			if (!ValidName(name)) {
+				return AnimationReadError::CurveName;
+			}
+			if (keyCount == 0 || keyCount > Animation::MAXIMUM_CURVE_KEYS) {
+				return AnimationReadError::KeyCount;
+			}
+			if (static_cast<uint64_t>(keyCount) * 2u * sizeof(float) > reader.Remaining()) {
+				return AnimationReadError::Truncated;
+			}
+			curve.Name.assign(name);
+			curve.Keys.resize(keyCount);
+			for (AnimationCurveKey &key : curve.Keys) {
+				key.Time = reader.ReadFloat();
+				key.Value = reader.ReadFloat();
+			}
+		}
+		return AnimationReadError::None;
+	}
+
+	void WriteTimeline(
+		core::ByteWriter &writer,
+		const std::vector<AnimationMarker> &markers,
+		const std::vector<AnimationCurve> &curves
+	) {
+		writer.WriteUInt32(static_cast<uint32_t>(markers.size()));
+		for (const AnimationMarker &marker : markers) {
+			writer.WriteString(marker.Name);
+			writer.WriteFloat(marker.Time);
+		}
+		writer.WriteUInt32(static_cast<uint32_t>(curves.size()));
+		for (const AnimationCurve &curve : curves) {
+			writer.WriteString(curve.Name);
+			writer.WriteUInt32(static_cast<uint32_t>(curve.Keys.size()));
+			for (const AnimationCurveKey &key : curve.Keys) {
+				writer.WriteFloat(key.Time);
+				writer.WriteFloat(key.Value);
+			}
+		}
+	}
+
+	bool ValidTimeline(
+		float duration, const std::vector<AnimationMarker> &markers, const std::vector<AnimationCurve> &curves
+	) {
+		return ValidMarkers(duration, markers) && ValidCurves(duration, curves);
 	}
 
 	const char *Describe(AnimationReadError error) {
@@ -201,7 +230,7 @@ namespace engine::assets {
 				previousTime = key.Time;
 			}
 		}
-		return ValidMarkers(*this) && ValidCurves(*this);
+		return ValidTimeline(Duration, Markers, Curves);
 	}
 
 	bool Animation::Write(core::ByteWriter &writer, const AnimationData &data) {
@@ -221,20 +250,7 @@ namespace engine::assets {
 				WriteFrame(writer, key.Transform);
 			}
 		}
-		writer.WriteUInt32(static_cast<uint32_t>(data.Markers.size()));
-		for (const AnimationMarker &marker : data.Markers) {
-			writer.WriteString(marker.Name);
-			writer.WriteFloat(marker.Time);
-		}
-		writer.WriteUInt32(static_cast<uint32_t>(data.Curves.size()));
-		for (const AnimationCurve &curve : data.Curves) {
-			writer.WriteString(curve.Name);
-			writer.WriteUInt32(static_cast<uint32_t>(curve.Keys.size()));
-			for (const AnimationCurveKey &key : curve.Keys) {
-				writer.WriteFloat(key.Time);
-				writer.WriteFloat(key.Value);
-			}
-		}
+		WriteTimeline(writer, data.Markers, data.Curves);
 		return true;
 	}
 
@@ -243,7 +259,20 @@ namespace engine::assets {
 	}
 
 	AnimationReadError Animation::ReadChecked(core::ByteReader &reader, AnimationData &out) {
-		if (reader.ReadUInt32() != MAGIC) {
+		const uint32_t magic = reader.ReadUInt32();
+		if (magic == CompressedAnimation::MAGIC) {
+			CompressedAnimation packed;
+			if (!CompressedAnimation::ReadBody(reader, packed)) {
+				return reader.Failed() ? AnimationReadError::Truncated : AnimationReadError::InvalidClip;
+			}
+			AnimationData expanded = packed.Expand();
+			if (!expanded.IsValid()) {
+				return AnimationReadError::InvalidClip;
+			}
+			out = std::move(expanded);
+			return AnimationReadError::None;
+		}
+		if (magic != MAGIC) {
 			return AnimationReadError::BadMagic;
 		}
 		const uint16_t version = reader.ReadUInt16();
@@ -287,7 +316,7 @@ namespace engine::assets {
 			parsed.Channels.push_back(std::move(channel));
 		}
 		if (version >= 2) {
-			if (const AnimationReadError error = ReadTimeline(reader, parsed);
+			if (const AnimationReadError error = ReadTimeline(reader, parsed.Markers, parsed.Curves);
 				error != AnimationReadError::None) {
 				return error;
 			}

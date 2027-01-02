@@ -11,9 +11,10 @@
 // and replication never sends them: each machine derives the same ground from
 // the replicated recipe instead.
 //
-// `Terrain::Generator` names a height function registered here. Three ship
-// built in (`Flat`, `Hills`, `Ridges`); a game may register more before its
-// worlds tick. An unregistered name generates nothing, like an invalid one.
+// `Terrain::Generator` names a height function registered here. Five ship
+// built in (`Flat`, `Hills`, `Ridges`, `Island` and `Isles`, which `TerrainIsland`
+// instances shape on smooth ground); a game may register more before
+// its worlds tick. An unregistered name generates nothing, like an invalid one.
 //
 // @tier L7 · shared
 
@@ -23,10 +24,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 namespace engine::ecs {
 	class Scheduler;
 	class Store;
+}
+
+namespace engine::world {
+	class CellSpill;
 }
 
 namespace engine::scene {
@@ -41,10 +47,17 @@ namespace engine::scene {
 	//
 	// @param name     What `Terrain::Generator` spells.
 	// @param function The height function; null removes the entry.
-	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function);
+	// @param island   Whether it is a land round the world's zero with sea, below zero,
+	//                 all about it inside `RIVER_LAND`. Only such a land has rivers. It
+	//                 must then give the same bits on every machine: no `sin`, `exp` or
+	//                 `pow`, and no product fused with a sum.
+	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function, bool island = false);
 
 	// The height function `name` selects, or null when none is registered.
 	TerrainHeightFunction FindTerrainGenerator(core::Name name);
+
+	// Whether `name` was registered as an island.
+	bool IsIslandGenerator(core::Name name);
 
 	// Most chunks one tick builds. Fixed rather than timed, so the set of chunks
 	// present after tick N is the same on every machine.
@@ -67,6 +80,11 @@ namespace engine::scene {
 
 		// `TerrainRecipeSignature` of the recipe it was built from; zero is stale.
 		uint64_t Signature = 0;
+
+		// Which of the cubes above each other it is, for round ground alone. Else zero.
+		int32_t Y = 0;
+		// Explicit padding.
+		uint32_t Reserved = 0;
 	};
 
 	// A non-zero process-local signature of everything that shapes a chunk:
@@ -95,15 +113,23 @@ namespace engine::scene {
 	// horizontal plane is wanted; a present chunk is kept until it is half a
 	// chunk further than that, so a viewer on a border does not rebuild it every
 	// tick. Missing chunks are built nearest first, at most `maxBuilds` per
-	// call. When the recipe does not `GeneratesGround`, or names no registered
-	// generator, every chunk is removed and nothing is built.
+	// call. Smooth ground costs two of them for a square and one more for each
+	// height of 32 voxels somebody edited there. When the recipe does not `GeneratesGround`, or names no
+	// registered generator, every chunk is removed and nothing is built.
+	//
+	// Round ground that was edited is meshed on other threads and replaced by the call after the
+	// one that finds it changed.
 	//
 	// @param store     The world.
 	// @param maxBuilds Most chunks built by this call.
-	// @return How many chunks were built or removed.
+	// @return How many chunks were built, begun for the next call or removed.
 	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds = TERRAIN_CHUNK_BUILDS_PER_TICK);
 
-	// Runs `StreamTerrain` in `PreSimulation`, before `physics.editable-mesh`
-	// when that is registered, so a chunk built this tick is baked this tick.
-	void RegisterTerrainSystem(ecs::Scheduler &scheduler);
+	// Runs `PageTerrainEdits` and `StreamTerrain` in `PreSimulation`, before
+	// `physics.editable-mesh` when that is registered, so a chunk built this tick is baked this
+	// tick.
+	//
+	// @param spill Where the edits of a planet that nobody is near are laid down, or null to
+	//              keep them in memory.
+	void RegisterTerrainSystem(ecs::Scheduler &scheduler, std::shared_ptr<world::CellSpill> spill = {});
 }

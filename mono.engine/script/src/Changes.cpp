@@ -1,10 +1,17 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Changes.hpp>
 #include <engine/script/DataModel.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <string_view>
 
 namespace engine::script {
 
@@ -64,11 +71,28 @@ namespace engine::script {
 	ChangeQueue::WatchedValue::Read(const Store &store) const {
 		alignas(std::max_align_t) std::array<std::byte, BYTES> value{};
 		if (!store.Alive(Instance) || !Get(store, Instance, value.data())) value = {};
+		if (Reference) {
+			Entity named;
+			std::memcpy(&named, value.data(), sizeof(named));
+			if (world::IsArriving(store, named)) value = {};
+		}
 		return value;
 	}
 
+	void ChangeQueue::Await(const Store &store, Entity instance, const PropertyDescriptor &property) {
+		if (property.Type != PropertyType::Reference || property.Size != sizeof(Entity) ||
+			property.Get == nullptr || Compared(instance, property.Name))
+			return;
+		Entity named;
+		if (!property.Get(store, instance, &named) || !world::IsArriving(store, named)) return;
+		const bool held = std::ranges::any_of(Awaited, [&](const AwaitedReference &each) {
+			return each.Instance == instance && each.Property == property.Name;
+		});
+		if (!held) Awaited.push_back({instance, property.Name, property.Get});
+	}
+
 	void ChangeQueue::Watch(Store &store, Entity instance, core::Name listened) {
-		Watched.insert(instance.Id);
+		WatchedInstance &watched = Watched[instance.Id];
 
 		if (listened.IsValid()) {
 			for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
@@ -82,7 +106,9 @@ namespace engine::script {
 					property.Size <= WatchedValue::BYTES) {
 					const auto reading = property.Settled != nullptr ? property.Settled : property.Get;
 					if (Compared(instance, listened)) break;
-					WatchedValue value{instance, property.Name, reading, {}};
+					WatchedValue value{
+						instance, property.Name, reading, property.Type == PropertyType::Reference, {}
+					};
 					value.Last = value.Read(store);
 					Values[instance.Id].push_back(value);
 				}
@@ -90,10 +116,36 @@ namespace engine::script {
 			}
 		}
 
-		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (property.Reads == nullptr) {
-				continue;
+		const auto listens = [&](const PropertyDescriptor &property) {
+			return property.Reads != nullptr && (!listened.IsValid() || property.Name == listened);
+		};
+		if (!watched.All) {
+			watched.All = !listened.IsValid();
+			// What a property shares a component with is read too: a write that moved
+			// only that one is no news of this one.
+			std::vector<ComponentId> heard;
+			for (const PropertyDescriptor &property : store.PropertiesOf(instance))
+				if (listens(property))
+					for (const ComponentId component : property.Reads->Ids())
+						if (std::ranges::find(heard, component) == heard.end()) heard.push_back(component);
+			for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+				const bool near = std::ranges::any_of(heard, [&](ComponentId component) {
+					return Touches(property, component);
+				});
+				if (!near) continue;
+				auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+				if (held == watched.Readings.end()) {
+					Reading reading{property.Name};
+					reading.Known = Read(store, instance, property, reading.Value);
+					held = watched.Readings.insert(held, reading);
+				}
+				held->Listened = held->Listened || listens(property);
 			}
+		}
+
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (!listens(property)) continue;
+			Await(store, instance, property);
 
 			for (const ComponentId component : property.Reads->Ids()) {
 				// Once per component for the whole world. The sets overlap
@@ -103,6 +155,7 @@ namespace engine::script {
 				if (!Subscribed.insert(component.Index).second) {
 					continue;
 				}
+				Subjects.push_back(component);
 
 				Subscriptions.push_back(store.OnChangedComponent(
 					component, [this, component](Store &world, Entity changed, const void *) {
@@ -110,9 +163,7 @@ namespace engine::script {
 						// watched or not. The filter is what makes a
 						// per-type signal a per-instance one, and it is a
 						// hash lookup rather than a walk of the listeners.
-						if (Watched.find(changed.Id) != Watched.end()) {
-							Fan(world, changed, component);
-						}
+						if (Watched.contains(changed.Id)) Fan(world, changed, component);
 					}
 				));
 			}
@@ -131,7 +182,46 @@ namespace engine::script {
 			   std::ranges::find(held->second, property, &WatchedValue::Property) != held->second.end();
 	}
 
-	void ChangeQueue::Poll(const Store &store) {
+	void ChangeQueue::CompareMembers(Store &store) {
+		if (Subjects.empty()) return;
+		if (!Membership.IsValid()) {
+			static std::atomic<uint64_t> queues{0};
+			Membership = core::Name("script.ChangeQueue." + std::to_string(++queues));
+		}
+		if (!ecs::TakeMembership(store, Membership, Subjects, Moved)) {
+			for (auto &[id, watched] : Watched)
+				Compare(store, Entity{id}, watched);
+			return;
+		}
+		for (const Entity instance : Moved)
+			if (const auto held = Watched.find(instance.Id); held != Watched.end())
+				Compare(store, instance, held->second);
+	}
+
+	void ChangeQueue::Compare(const Store &store, Entity instance, WatchedInstance &watched) {
+		if (!store.Alive(instance)) return;
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+			uint64_t now = 0;
+			if (held == watched.Readings.end() || !held->Known || !Read(store, instance, property, now) ||
+				now == held->Value)
+				continue;
+			held->Value = now;
+			held->Moved = Round + 1;
+			if (held->Listened) Tell(instance, property.Name);
+		}
+	}
+
+	void ChangeQueue::Poll(Store &store) {
+		CompareMembers(store);
+		std::erase_if(Awaited, [&](const AwaitedReference &each) {
+			Entity named;
+			if (!store.Alive(each.Instance) || !each.Get(store, each.Instance, &named)) return true;
+			if (world::IsArriving(store, named)) return false;
+			// One that went instead was reported when its reference was cleared.
+			if (store.Alive(named)) Record(each.Instance, each.Property);
+			return true;
+		});
 		for (auto &[instance, held] : Values) {
 			for (WatchedValue &watched : held) {
 				const auto now = watched.Read(store);
@@ -159,6 +249,7 @@ namespace engine::script {
 		Watched.erase(instance.Id);
 		Attributes.erase(instance.Id);
 		Values.erase(instance.Id);
+		std::erase_if(Awaited, [&](const AwaitedReference &each) { return each.Instance == instance; });
 
 		// Anything already queued for it is dropped too. A script that
 		// disconnected its last listener and then received the call it had just
@@ -172,22 +263,69 @@ namespace engine::script {
 		}
 	}
 
-	void ChangeQueue::Fan(const Store &store, Entity instance, ComponentId component) {
-		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (property.Reads == nullptr || !property.Reads->Contains(component)) {
-				continue;
-			}
+	bool ChangeQueue::Touches(const PropertyDescriptor &property, ComponentId component) {
+		return (property.Reads != nullptr && property.Reads->Contains(component)) ||
+			   (property.Writes != nullptr && property.Writes->Contains(component));
+	}
 
-			// **Any component in the set, not all of them**, and that is the
-			// correct direction to be imprecise in. `Position` and `Orientation`
-			// both read the whole `Transform`, so a pure rotation reports
-			// `Position` as well. A spurious call a script can ignore beats a
-			// missed one it can never recover from.
-			// One compared by value is reported by `Poll`, and only when it moved.
-			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name))) {
-				Pending.push_back(Change{instance, property.Name});
-			}
+	bool ChangeQueue::Read(
+		const Store &store, Entity instance, const PropertyDescriptor &property, uint64_t &value
+	) {
+		if (property.Get == nullptr) return false;
+		if (property.Type == PropertyType::String) {
+			// Text that is worked out may be a whole painting or graph.
+			if (property.Kind != ecs::PropertyKind::Field) return false;
+			std::string text;
+			value = property.Get(store, instance, &text) ? std::hash<std::string_view>{}(text) : 0;
+			return true;
 		}
+		// Wide enough for a `ColorSequence`.
+		alignas(std::max_align_t) std::array<std::byte, 1024> bytes;
+		if (property.Type == PropertyType::Opaque || property.Size > bytes.size()) return false;
+		std::memset(bytes.data(), 0, property.Size);
+		value =
+			property.Get(store, instance, bytes.data())
+				? std::hash<std::string_view>{}({reinterpret_cast<const char *>(bytes.data()), property.Size})
+				: 0;
+		return true;
+	}
+
+	void ChangeQueue::Fan(const Store &store, Entity instance, ComponentId component) {
+		WatchedInstance &watched = Watched.find(instance.Id)->second;
+		const auto reads = [&](const PropertyDescriptor &property) {
+			return property.Reads != nullptr && property.Reads->Contains(component);
+		};
+
+		bool moved = false;
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (!Touches(property, component)) continue;
+			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+			if (held == watched.Readings.end()) continue;
+			uint64_t now = 0;
+			const bool same = held->Known && Read(store, instance, property, now) && now == held->Value;
+			if (!same) {
+				held->Value = now;
+				if (held->Known) held->Moved = Round;
+				if (held->Listened && reads(property)) Tell(instance, property.Name);
+			}
+			// One that moved with another component of it explains this one as well.
+			moved = moved || held->Moved >= Round;
+			if (held->Listened && reads(property)) Await(store, instance, property);
+		}
+		if (moved) return;
+		// Somebody wrote it, and may have written back what it had, so its readers are told. Not one
+		// that asks whether the component is there and shows no value of it: `Kinematic` reads
+		// `Motion`, which each step of a moving body writes.
+		for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
+			if (!reads(property) || property.Kind == ecs::PropertyKind::Structural) continue;
+			const auto held = std::ranges::find(watched.Readings, property.Name, &Reading::Property);
+			if (held != watched.Readings.end() && held->Listened) Tell(instance, property.Name);
+		}
+	}
+
+	void ChangeQueue::Tell(Entity instance, core::Name property) {
+		// One compared by value is reported by `Poll`, and only when it moved.
+		if (!Compared(instance, property)) Record(instance, property);
 	}
 
 	void ChangeQueue::Record(Entity instance, core::Name name) {
@@ -199,6 +337,7 @@ namespace engine::script {
 	}
 
 	void ChangeQueue::Drain(const std::function<void(Entity, core::Name)> &body) {
+		Round++;
 		if (Pending.empty()) {
 			return;
 		}
@@ -228,9 +367,12 @@ namespace engine::script {
 
 		Subscriptions.clear();
 		Subscribed.clear();
+		Subjects.clear();
+		if (Membership.IsValid()) ecs::DropMembership(store, Membership);
 		Watched.clear();
 		Values.clear();
 		Attributes.clear();
+		Awaited.clear();
 		Queued.Clear();
 		Pending.clear();
 	}

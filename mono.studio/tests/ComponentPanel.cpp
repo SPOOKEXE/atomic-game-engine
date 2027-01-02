@@ -3,6 +3,8 @@
 // A context needs no window or GPU. This lets the test drive the same checkbox
 // a person clicks in Studio and then read the runtime component from its store.
 
+#include "ClippedRows.hpp"
+#include "EditorState.hpp"
 #include "PropertyWidgets.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -24,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
@@ -131,6 +134,9 @@ namespace studio {
 		}
 		static void Draw(Editor &editor) {
 			editor.DrawComponents();
+		}
+		static size_t RowsDrawn(const Editor &editor) {
+			return editor.State->ComponentRows.Drawn;
 		}
 		static void AddRenderingProfile(Editor &editor, Name name, engine::graph::PipelineDocument document) {
 			editor.RenderingProfiles.Set(name, std::move(document));
@@ -420,6 +426,141 @@ TEST_CASE("the Components panel shows metadata and edits exposed values", "[stud
 	}
 
 	CHECK(changed);
+}
+
+TEST_CASE("only the rows in view are drawn, and the one being edited", "[studio][components][rows]") {
+	Context context;
+	studio::detail::ClippedRows rows;
+	constexpr int COUNT = 200;
+	std::array<ImGuiID, COUNT> ids{};
+	std::array<char, 32> text{};
+	std::vector<int> drawn;
+	const auto frame = [&](float scroll = -1.0f) {
+		drawn.clear();
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f), ImGuiCond_Always);
+		ImGui::Begin("Rows");
+		if (scroll >= 0.0f) ImGui::SetScrollY(scroll);
+		rows.Begin(1);
+		if (ImGui::BeginTable("##rows", 2)) {
+			for (int index = 0; index < COUNT; index++) {
+				rows.Row(static_cast<uint64_t>(index) + 1, [&] {
+					drawn.push_back(index);
+					ImGui::TableSetColumnIndex(0);
+					ImGui::Dummy(ImVec2(0.0f, 20.0f + static_cast<float>(index % 5) * 9.0f));
+					ImGui::TableSetColumnIndex(1);
+					ImGui::PushID(index);
+					ImGui::InputText("##value", text.data(), text.size());
+					ids[static_cast<size_t>(index)] = ImGui::GetItemID();
+					ImGui::PopID();
+				});
+			}
+			ImGui::EndTable();
+		}
+		ImGui::End();
+		ImGui::Render();
+		CHECK(rows.Drawn == drawn.size());
+	};
+	const auto settle = [&](float scroll = -1.0f) {
+		frame(scroll);
+		for (int count = 0; count < 4; count++)
+			frame();
+	};
+	const auto unbroken = [&] {
+		return !drawn.empty() && drawn.back() - drawn.front() + 1 == static_cast<int>(drawn.size());
+	};
+
+	frame();
+	CHECK(drawn.size() == COUNT);
+	frame();
+	const ImGuiWindow *window = ImGui::FindWindowByName("Rows");
+	REQUIRE(window != nullptr);
+	const float whole = window->ContentSize.y;
+	REQUIRE(whole > 3000.0f);
+
+	settle();
+	CHECK(drawn.front() == 0);
+	CHECK(unbroken());
+	CHECK(drawn.size() < COUNT / 5);
+	CHECK(std::abs(window->ContentSize.y - whole) < 1.0f);
+
+	settle(2000.0f);
+	CHECK(window->Scroll.y == 2000.0f);
+	CHECK(unbroken());
+	CHECK(drawn.front() > 20);
+	CHECK(drawn.size() < COUNT / 5);
+	CHECK(std::abs(window->ContentSize.y - whole) < 1.0f);
+
+	// The edit goes on when the wheel takes its row out of view, and ends as it would.
+	const int held = drawn[drawn.size() / 2];
+	const ImGuiID item = ids[static_cast<size_t>(held)];
+	ImGui::ActivateItemByID(item);
+	frame();
+	frame();
+	REQUIRE(ImGui::GetActiveID() == item);
+	settle(0.0f);
+	CHECK(window->Scroll.y == 0.0f);
+	CHECK(ImGui::GetActiveID() == item);
+	CHECK(drawn.back() == held);
+	ImGui::ClearActiveID();
+	settle();
+	CHECK(unbroken());
+	CHECK(drawn.back() < held);
+}
+
+TEST_CASE("the Components panel draws the rows in view of a long selection", "[studio][components][rows]") {
+	Context context;
+	Jobs jobs;
+	studio::Editor editor;
+	editor.Universe = std::make_unique<Universe>();
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	const WorldId world = editor.Universe->Create(WorldSettings{.Name = Name("LongComponents")});
+	Entity mesh;
+	editor.Universe->Enter(world, [&](Store &store) {
+		mesh = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "Mesh");
+	});
+	REQUIRE(mesh != NULL_ENTITY);
+	editor.SelectionWorld = world;
+	editor.Selection = {mesh};
+	editor.ShowComponents = true;
+	const auto settle = [&] {
+		for (int count = 0; count < 5; count++)
+			Frame(editor);
+	};
+
+	settle();
+	const size_t seen = studio::ComponentPanelProbe::RowsDrawn(editor);
+	ImGuiWindow *window = ImGui::FindWindowByName("Components");
+	REQUIRE(window != nullptr);
+	const float clipped = window->ContentSize.y;
+
+	// A log takes every row, so its frame is the panel with nothing left out.
+	ImGui::NewFrame();
+	ImGui::LogToBuffer();
+	ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+	ImGui::SetNextWindowSize(ImVec2(600.0f, 500.0f), ImGuiCond_Always);
+	studio::ComponentPanelProbe::Draw(editor);
+	const size_t all = studio::ComponentPanelProbe::RowsDrawn(editor);
+	ImGui::LogFinish();
+	ImGui::Render();
+	Frame(editor);
+	CAPTURE(seen, all);
+	CHECK(seen > 0);
+	CHECK(seen * 2 < all);
+	CHECK(std::abs(window->ContentSize.y - clipped) < 1.0f);
+
+	ImGui::SetScrollY(window, window->ScrollMax.y);
+	settle();
+	CHECK(std::abs(window->Scroll.y - window->ScrollMax.y) < 1.0f);
+	CHECK(studio::ComponentPanelProbe::RowsDrawn(editor) * 2 < all);
+	CHECK(std::abs(window->ContentSize.y - clipped) < 1.0f);
+
+	// A component that joins is listed on the next frame.
+	editor.Universe->Enter(world, [&](Store &store) { store.Set(mesh, engine::scene::LODAuto{}); });
+	settle();
+	CHECK(window->ContentSize.y > clipped);
 }
 
 TEST_CASE("structural property edits survive component changes and support undo", "[studio][components]") {
@@ -2003,8 +2144,8 @@ TEST_CASE("a property drag is one undo step", "[studio][components][input][drag]
 		foreign.After.Float = 0.5f;
 		studio::Command secondForeign = foreign;
 		secondForeign.Subject = editor.Commands->Track(world, secondPart);
-		const std::array foreignCommands{foreign, secondForeign};
-		REQUIRE(editor.Commands->ApplyForeign(foreignCommands) == 2);
+		REQUIRE(editor.Commands->ApplyForeignCommand(foreign));
+		REQUIRE(editor.Commands->ApplyForeignCommand(secondForeign));
 		expectedUndo = 0.5f;
 	}
 	SECTION("an unrecorded write breaks the gesture") {

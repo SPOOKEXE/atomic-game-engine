@@ -45,7 +45,7 @@ namespace engine::physics {
 	//
 	// @since v0.27
 	std::optional<core::CFrame>
-	FindPlatformStandEnd(const ecs::Store &store, ecs::Entity root, const core::CFrame &from);
+	FindPlatformStandEnd(ecs::Store &store, ecs::Entity root, const core::CFrame &from);
 
 	// Moves a copy of the loose `root` through one tick of the replica's world, as
 	// the authority's step moves the body itself. The store is as it was after.

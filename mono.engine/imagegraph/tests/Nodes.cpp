@@ -1,4 +1,6 @@
+#include "NoiseImage.hpp"
 #include "Schema.hpp"
+#include "WaveNoise.hpp"
 
 #include <engine/core/Float16.hpp>
 #include <engine/core/math/Raster.hpp>
@@ -51,7 +53,8 @@ namespace {
 }
 
 TEST_CASE("generators are deterministic per seed and stay within their range", "[imagegraph][nodes]") {
-	const std::array<Operation, 5> generators{
+	const std::array<Operation, 6> generators{
+		Phasor{32, 32, 4, 2, 0.8, 4, 0, 90, 2, WaveProfile::Sine, 7},
 		Noise{32, 32, NoiseType::Gabor, 4, 1, 2, 0.5, 7, 30, 2, 1, 4},
 		Noise{32, 32, NoiseType::Gradient, 6, 5, 2, 0.5, 7},
 		Voronoi{32, 32, 5, 1, VoronoiFeature::F2MinusF1, 7},
@@ -127,6 +130,38 @@ TEST_CASE("voronoi features order and gradients reach their endpoints", "[imageg
 	const Image radial = Run(One(Gradient{9, 9, GradientType::Radial, 0.5, 0.5, 1, 0.5}));
 	CHECK(At(radial, 4, 4)[0] == 0);
 	CHECK(At(radial, 0, 4)[0] > 200);
+}
+
+namespace {
+	// A canvas that keeps what is stored in it unrounded.
+	struct Unrounded {
+		uint32_t Width, Height;
+		std::vector<double> Values;
+	};
+	void Store(Unrounded &image, size_t at, double value) {
+		image.Values[at] = value;
+	}
+}
+
+TEST_CASE("noise walked by rows is the noise of each pixel", "[imagegraph][nodes]") {
+	for (const NoiseType type : {NoiseType::Value, NoiseType::Gradient})
+		for (const bool seamless : {false, true})
+			// A few wide cells, and cells smaller than a pixel, which skip rows of the lattice.
+			for (const double scale : {3.3, 97.0}) {
+				Noise noise{53, 38, type, scale, 4, 2.1, 0.6, 77};
+				noise.Seamless = seamless;
+				Unrounded image{noise.Width, noise.Height, std::vector<double>(size_t(53) * 38 * 4)};
+				detail::NoiseImage(noise, image);
+				size_t wrong = 0;
+				for (uint32_t y = 0; y < noise.Height; ++y)
+					for (uint32_t x = 0; x < noise.Width; ++x) {
+						const double value =
+							detail::NoiseAt(noise, (x + 0.5) / noise.Width, (y + 0.5) / noise.Height);
+						wrong += image.Values[(size_t(y) * noise.Width + x) * 4] != value * 255.0;
+					}
+				CAPTURE(int(type), seamless, scale);
+				CHECK(wrong == 0);
+			}
 }
 
 TEST_CASE("a vector input drives generator positions", "[imagegraph][nodes]") {
@@ -675,6 +710,94 @@ namespace {
 	}
 }
 
+TEST_CASE("phasor ridges keep one height and width whichever way they turn", "[imagegraph][nodes]") {
+	// Ridges over X alone: 4 cells of 4 each cross the middle row 16 times, or once more or less at a fork.
+	const auto crossings = [](const Image &image, uint32_t y) {
+		size_t count = 0;
+		for (uint32_t x = 1; x < image.Width; ++x)
+			count += At(image, x - 1, y)[0] < 128 && At(image, x, y)[0] >= 128;
+		return count;
+	};
+	Phasor ploughed{256, 256, 4, 4, 0.8, 8, 0, 0};
+	const Image straight = Run(One(ploughed));
+	size_t least = 256, most = 0;
+	for (uint32_t y = 8; y < 256; y += 16) {
+		least = std::min(least, crossings(straight, y));
+		most = std::max(most, crossings(straight, y));
+	}
+	CHECK(least >= 13);
+	CHECK(most <= 19);
+	// Every ridge is white at its top and every furrow black, where gabor noise of the same waves
+	// has fainter places. A maze holds as much of each as a field does.
+	ploughed.Turn = 180;
+	for (const Image &image : {straight, Run(One(ploughed))}) {
+		size_t low = 0, high = 0;
+		for (uint32_t y = 0; y < 256; ++y)
+			for (uint32_t x = 0; x < 256; ++x) {
+				low += At(image, x, y)[0] < 13;
+				high += At(image, x, y)[0] > 242;
+			}
+		// A sine is within a twentieth of either end for 14 % of its way.
+		CHECK((low > 7000 && low < 11500));
+		CHECK((high > 7000 && high < 11500));
+	}
+	// The flat field has none along Y and the maze has them both ways.
+	const Image maze = Run(One(ploughed));
+	size_t down = 0, flat = 0;
+	for (uint32_t x = 8; x < 256; x += 16)
+		for (uint32_t y = 1; y < 256; ++y) {
+			flat += (At(straight, x, y - 1)[0] < 128) != (At(straight, x, y)[0] < 128);
+			down += (At(maze, x, y - 1)[0] < 128) != (At(maze, x, y)[0] < 128);
+		}
+	CHECK(down > flat * 2);
+}
+
+TEST_CASE("a wave field gives a place the same noise whatever it was asked before", "[imagegraph][nodes]") {
+	// Fields of few cells keep them all. In the largest every pixel is cells away from the last, and
+	// cells take each other's slots.
+	for (const double scale : {0.4, 7.3, 90.0, 5000.0})
+		for (const bool seamless : {false, true}) {
+			CAPTURE(scale, seamless);
+			Phasor ridges{32, 32, scale, 3, 0.8, 5, 20, 170, scale / 2, WaveProfile::Triangle, 9};
+			Noise gabor{32, 32, NoiseType::Gabor, scale, 2, 2, 0.5, 9, 30, 2, 1, 5};
+			ridges.Seamless = gabor.Seamless = seamless;
+			detail::PhasorField keptRidges(ridges);
+			detail::GaborField keptGabor(gabor);
+			size_t wrong = 0;
+			// Rows, then columns, so that a cell is come back to after others had its slot.
+			for (const bool turned : {false, true})
+				for (uint32_t y = 0; y < 33; ++y)
+					for (uint32_t x = 0; x < 33; ++x) {
+						const double u = (turned ? y : x) / 32.0, v = (turned ? x : y) / 32.0;
+						wrong += keptRidges.At(u, v) != detail::PhasorField(ridges).At(u, v);
+						wrong += keptGabor.At(u, v) != detail::GaborField(gabor).At(u, v);
+					}
+			CHECK(wrong == 0);
+		}
+}
+
+TEST_CASE("polar gives the share of a turn and the distance", "[imagegraph][nodes]") {
+	const Image round = Run(One(Polar{65, 65, 0.5, 0.5, 0, 0.5}));
+	CHECK(At(round, 32, 32)[1] == 0);
+	CHECK((At(round, 64, 32)[0] == 0 && At(round, 64, 32)[1] == 251));
+	CHECK(At(round, 32, 64)[0] == 64);
+	CHECK(At(round, 0, 32)[0] == 128);
+	CHECK(At(round, 32, 0)[0] == 191);
+	// A corner is further than the radius.
+	CHECK((At(round, 0, 0)[1] == 255 && At(round, 0, 0)[2] == 0 && At(round, 0, 0)[3] == 255));
+	const Image turned = Run(One(Polar{65, 65, 0.5, 0.5, 90, 0.5}));
+	CHECK(At(turned, 32, 64)[0] == 0);
+	// Cells laid on it close where the turn ends: the ray to the left has no seam.
+	Voronoi cells{64, 64, 6, 1, VoronoiFeature::F1, 3};
+	cells.Seamless = true;
+	const Image fan = Run(One(cells, {{"round", Polar{64, 64, 0.5, 0.5, 180, 0.7}, {}, {}}}, {"round"}));
+	for (uint32_t x = 4; x < 24; ++x)
+		CHECK(std::abs(int(At(fan, x, 31)[0]) - int(At(fan, x, 32)[0])) < 40);
+	Plan plan;
+	Diagnostic diagnostic;
+	CHECK_FALSE(Compile(One(Polar{8, 8, 0.5, 0.5, 0, 0}), plan, diagnostic));
+}
+
 TEST_CASE("seamless generators and filters tile across the image's edges", "[imagegraph][nodes]") {
 	Noise noise{64, 64, NoiseType::Gradient, 3.3, 4, 2.1, 0.5, 7};
 	CHECK_FALSE(Tiles(Run(One(noise))));
@@ -683,6 +806,26 @@ TEST_CASE("seamless generators and filters tile across the image's edges", "[ima
 	Noise gabor{64, 64, NoiseType::Gabor, 3, 2, 2, 0.5, 4, 30, 2, 1, 4};
 	gabor.Seamless = true;
 	CHECK(Tiles(Run(One(gabor))));
+
+	// The ridges along two facing edges of the unit square, read through a vector, are the same.
+	Phasor ridges{64, 64, 3.4, 2, 0.8, 6, 20, 90, 1.7};
+	for (const bool seamless : {false, true}) {
+		ridges.Seamless = seamless;
+		for (const bool across : {false, true}) {
+			std::array<Image, 2> edges;
+			for (const int8_t side : {0, 1}) {
+				const ChannelPick along{0, 0}, edge{int8_t(-1 - side), 0}, none{-1, 0};
+				const Channels place{{across ? edge : along, across ? along : edge, none, none}};
+				edges[side] = Run(One(
+					ridges, {{"ramp", Gradient{64, 64}, {}, {}}, {"place", place, {"ramp"}, {}}}, {"place"}
+				));
+			}
+			int worst = 0;
+			for (uint32_t x = 0; x < 64; ++x)
+				worst = std::max(worst, std::abs(int(At(edges[0], x, 9)[0]) - int(At(edges[1], x, 9)[0])));
+			CHECK((worst <= 1) == seamless);
+		}
+	}
 
 	Voronoi cells{64, 64, 5.4, 1, VoronoiFeature::F1, 3};
 	CHECK_FALSE(Tiles(Run(One(cells))));
@@ -728,6 +871,131 @@ TEST_CASE("seamless generators and filters tile across the image's edges", "[ima
 		CHECK(At(shifted, 62, 9) == At(height, seamless ? 1 : 63, 9));
 		CHECK(At(shifted, 10, 9) == At(height, 13, 9));
 	}
+}
+
+TEST_CASE("scattered copies cover what they say and the highest wins", "[imagegraph][nodes]") {
+	// One upright copy of 32 pixels: every pixel of it is the stamp's, and it goes on at the far side.
+	Scatter one{.Width = 64, .Height = 64, .Cells = 2, .Copies = 1, .SizeRandom = 0, .DegreesRandom = 0};
+	one.Depth = 0;
+	one.Seed = 5;
+	const auto covered = [](const Image &image) {
+		size_t count = 0;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x)
+				count += At(image, x, y)[3] == 255;
+		return count;
+	};
+	const Node stamp = SolidNode("stamp", {200, 90, 7, 255});
+	const Image laid = Run(One(one, {stamp}, {"stamp"}));
+	std::set<uint8_t> numbers;
+	std::array<size_t, 2> edges{};
+	for (uint32_t y = 0; y < 64; ++y)
+		for (uint32_t x = 0; x < 64; ++x) {
+			const Rgba pixel = At(laid, x, y);
+			if (pixel[3] == 0) {
+				CHECK(pixel == Rgba{});
+				continue;
+			}
+			CHECK((pixel[0] == 200 && pixel[1] == 90 && pixel[3] == 255));
+			numbers.insert(pixel[2]);
+			edges[0] += x == 0 && At(laid, 63, y)[2] == pixel[2];
+			edges[1] += y == 0 && At(laid, x, 63)[2] == pixel[2];
+		}
+	// Four copies, each with a number of its own, and some of them lie across an edge.
+	CHECK(numbers.size() == 4);
+	CHECK((edges[0] > 0 && edges[1] > 0));
+	CHECK(covered(laid) > 1024);
+	CHECK(covered(laid) <= 4 * 33 * 33);
+
+	// A black density lets none lie, a white one all of them, and a grey one some.
+	one.Cells = 8;
+	one.SizeX = one.SizeY = 0.5;
+	const size_t all = covered(Run(One(one, {stamp}, {"stamp"})));
+	const auto with = [&](uint8_t chance) {
+		return covered(Run(One(one, {stamp, SolidNode("chance", {chance, 0, 0, 255})}, {"stamp", "chance"})));
+	};
+	CHECK(with(0) == 0);
+	CHECK(with(255) == all);
+	CHECK((with(128) > all / 4 && with(128) < all * 3 / 4));
+
+	// Copies cut out by the stamp's alpha, turned and piled: the pile tiles and is never lower than
+	// one copy of it alone, because a copy's draws do not depend on how many follow it.
+	Scatter many{.Width = 64, .Height = 64, .Cells = 4, .Copies = 1, .SizeX = 1.6, .SizeY = 0.8};
+	many.Lean = 0.2;
+	many.Seed = 9;
+	const Node ball{"ball", Gradient{16, 16, GradientType::Radial, 0.5, 0.5, 1, 0.5}, {}, {}};
+	const Node shape{"shape", Channels{{{{0, 0}, {0, 0}, {-1, 0}, {0, 0}}}}, {"ball"}, {}};
+	const Image single = Run(One(many, {ball, shape}, {"shape"}));
+	many.Copies = 6;
+	const Image piled = Run(One(many, {ball, shape}, {"shape"}));
+	CHECK(Tiles(piled));
+	CHECK(covered(piled) > covered(single));
+	bool higher = true;
+	for (uint32_t y = 0; y < 64; ++y)
+		for (uint32_t x = 0; x < 64; ++x)
+			higher &= At(piled, x, y)[0] >= At(single, x, y)[0];
+	CHECK(higher);
+	many.Seed = 10;
+	CHECK(Run(One(many, {ball, shape}, {"shape"})).Pixels != piled.Pixels);
+
+	// What could cost without end is refused.
+	Plan plan;
+	Diagnostic diagnostic;
+	many.Copies = Limits::MaximumScatterCopies + 1;
+	CHECK_FALSE(Compile(One(many, {ball}, {"ball"}), plan, diagnostic));
+	many.Copies = 1;
+	many.SizeX = Limits::MaximumScatterSize * 1.01;
+	CHECK_FALSE(Compile(One(many, {ball}, {"ball"}), plan, diagnostic));
+}
+
+TEST_CASE("several outputs of one run are what each gives alone", "[imagegraph][nodes]") {
+	size_t reads = 0;
+	const TypedSourceResolver sources = [&](const Source &, Image &image, std::string &) {
+		++reads;
+		image = Run(One(Noise{32, 32, NoiseType::Gradient, 5, 3}));
+		return true;
+	};
+	Document document;
+	document.Storage = Precision::Wide;
+	document.Nodes = {
+		{"height", Source{"height.png", SourceInterpretation::Data}, {}, {}},
+		{"soft", Blur{3}, {"height"}, {}},
+		{"normal", NormalMap{4}, {"soft"}, {}},
+		{"paint",
+		 Ramp{Channel::Red, RampInterpolation::Linear, {{0, {9, 8, 7, 255}}, {1, {200, 150, 90, 255}}}},
+		 {"soft"},
+		 {}},
+		{"unread", Source{"absent.png", SourceInterpretation::Data}, {}, {}}
+	};
+	document.Outputs = {
+		{"colour", "paint", OutputSpace::SRGB},
+		{"normal", "normal", OutputSpace::Linear},
+		{"height", "soft", OutputSpace::Linear, OutputFormat::RGBA16F},
+		{"unread", "unread", OutputSpace::Linear}
+	};
+	Plan plan;
+	Diagnostic diagnostic;
+	REQUIRE(Compile(document, plan, diagnostic));
+	// One is asked for twice, and in another order than the document's.
+	const std::array<std::string_view, 4> wanted{"height", "colour", "normal", "colour"};
+	std::vector<Image> images;
+	const bool ran = EvaluateOutputs(document, plan, wanted, {sources, {}}, images, diagnostic);
+	INFO(diagnostic.Node << ": " << diagnostic.Message);
+	REQUIRE(ran);
+	CHECK(reads == 1);
+	REQUIRE(images.size() == wanted.size());
+	for (size_t index = 0; index < wanted.size(); ++index) {
+		Image alone;
+		REQUIRE(EvaluateWith(document, plan, wanted[index], {sources, {}}, alone, diagnostic));
+		CHECK(images[index].Pixels == alone.Pixels);
+		CHECK(images[index].Format == alone.Format);
+		CHECK(images[index].Space == alone.Space);
+	}
+	// A refusal leaves what was there.
+	const std::array<std::string_view, 2> wrong{"colour", "nothing"};
+	CHECK_FALSE(EvaluateOutputs(document, plan, wrong, {sources, {}}, images, diagnostic));
+	CHECK_FALSE(EvaluateOutputs(document, plan, {}, {sources, {}}, images, diagnostic));
+	CHECK(images.size() == wanted.size());
 }
 
 TEST_CASE("seamless is written only when set and read back", "[imagegraph][nodes]") {

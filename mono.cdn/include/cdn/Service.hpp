@@ -162,6 +162,15 @@ namespace cdn {
 		//
 		// @since v0.15
 		uint64_t CatalogueRefused = 0;
+
+		// Pages of `/work` served, and requests for one refused, on the same terms
+		// as the two above.
+		//
+		// @since v0.28
+		//@{
+		uint64_t WorkPages = 0;
+		uint64_t WorkRefused = 0;
+		//@}
 	};
 
 	// Whether this origin accepts uploads, and on what terms.
@@ -271,7 +280,13 @@ namespace cdn {
 		uint16_t Port = 0;
 
 		// How the listening socket is sized and bounded.
-		engine::net::http::ServerSettings Server;
+		//
+		// **The idle limit is on, unlike the transport's own default.** This
+		// socket faces anybody, and peers that connect and say nothing would
+		// otherwise hold every connection slot until the process ends. The
+		// count is pumps that moved no byte: about a minute at the 10 ms the
+		// `cdn` program sleeps, and 100 seconds inside a 60 Hz server.
+		engine::net::http::ServerSettings Server{.Limits = {}, .IdlePolls = 6000};
 
 		// Whether this origin takes uploads. Off by default.
 		//
@@ -298,6 +313,19 @@ namespace cdn {
 		//
 		// @since v0.15
 		bool Lists() const;
+
+		// Whether `/work` says what processing each asset cost this origin, for
+		// Studio's Content Processing panel. Off by default, because the pieces
+		// name assets and say which of them players ask for.
+		//
+		// @since v0.28
+		bool ShareWork = false;
+
+		// Whether `/work` answers at all: switched on, and an ingest key to admit
+		// the request, as `Lists` has it.
+		//
+		// @since v0.28
+		bool SharesWork() const;
 	};
 
 	// An origin on a port.

@@ -9,9 +9,16 @@
 //
 // @tier shared
 
+#include <engine/net/Conditions.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <vector>
+
+namespace engine::core {
+	class Arguments;
+}
 
 namespace loadtest {
 
@@ -62,6 +69,14 @@ namespace loadtest {
 		// How long a session may make no progress before it is written off.
 		double StallSeconds = 20.0;
 
+		// The networks the clients simulate, taken in turn: the first client has
+		// the first, and the list starts again when it runs out. Empty is the
+		// real network alone. Each client draws its own losses from the seed.
+		//@{
+		std::vector<engine::net::NetworkProfile> Networks;
+		uint32_t NetworkSeed = 1;
+		//@}
+
 		// Fold this run's own frame graph into a `.folded` file here.
 		//
 		// The harness's own cost, which is what proves the harness is not the
@@ -78,4 +93,13 @@ namespace loadtest {
 	//
 	// @return The options.
 	Options OptionsFromFlags();
+
+	// Reads `--net-profile`, which may be given several times, `--net-profiles`
+	// and `--net-seed`.
+	//
+	// @param arguments A parsed command line that declared them.
+	// @param into      `Networks` and `NetworkSeed` are filled in.
+	// @param error     What was wrong, ready to print.
+	// @return `false` on a bad value.
+	bool ReadNetworks(const engine::core::Arguments &arguments, Options &into, std::string &error);
 }

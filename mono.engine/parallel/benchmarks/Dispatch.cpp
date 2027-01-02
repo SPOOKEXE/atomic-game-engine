@@ -5,6 +5,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Bench.hpp>
 
@@ -187,8 +188,6 @@ namespace dispatch_bench {
 		double OwnerSelf = 0;
 		double Join = 0;
 		double Producer = 0;
-		double ProducerSelf = 0;
-		double Body = 0;
 		double Unmarked = 0;
 		double SignaledBefore = 0;
 		engine::core::HeapTotals Before;
@@ -228,7 +227,7 @@ namespace dispatch_bench {
 			}
 			FrameGraph::EndFrame();
 			if (FrameGraph::Dropped() != 0) throw std::runtime_error("pinned capture dropped spans");
-			size_t owners = 0, joins = 0, workers = 0, bodies = 0;
+			size_t owners = 0, joins = 0, workers = 0;
 			const auto &spans = FrameGraph::Spans();
 			for (size_t index = 0; index < spans.size(); ++index) {
 				const auto &span = spans[index];
@@ -246,25 +245,17 @@ namespace dispatch_bench {
 					++joins;
 					Join += span.Milliseconds;
 				}
-				if (span.Name == "jobs.assigned.worker") {
+				if (engine::core::IsWorkerLane(span.Name)) {
 					if (!span.Reported || span.Parent == FrameGraph::NO_PARENT ||
 						spans[span.Parent].Name != "jobs.assigned")
 						throw std::runtime_error("pinned producer parent or reported mark differs");
 					++workers;
 					Producer += span.Milliseconds;
-					ProducerSelf += span.SelfMilliseconds;
-				}
-				if (span.Name == "jobs.assigned.body") {
-					if (!span.Reported || span.Parent == FrameGraph::NO_PARENT ||
-						spans[span.Parent].Name != "jobs.assigned.worker")
-						throw std::runtime_error("pinned body parent or reported mark differs");
-					++bodies;
-					Body += span.Milliseconds;
 				}
 			}
-			if (owners != 1 || joins != 1 || workers != bodies ||
+			if (owners != 1 || joins != 1 ||
 				workers != std::min<size_t>(Jobs::PinnedWorkerCount(), assignment.size()) ||
-				spans.size() != 2 + 2 * workers)
+				spans.size() != 2 + workers)
 				throw std::runtime_error("pinned capture missing or extra phases");
 			++Frames;
 			Spans += spans.size();
@@ -298,9 +289,7 @@ namespace dispatch_bench {
 					  << " signaled_workers=" << (signaled ? signaled->Value - SignaledBefore : 0)
 					  << " frame_drops=0 heap_drop_delta=0 owner_inclusive_ms=" << Owner
 					  << " owner_self_ms=" << OwnerSelf << " join_idle_ms=" << Join
-					  << " producer_inclusive_ms=" << Producer
-					  << " producer_scan_retirement_timer_self_ms=" << ProducerSelf
-					  << " producer_body_ms=" << Body << " unmarked_ms=" << Unmarked
+					  << " producer_inclusive_ms=" << Producer << " unmarked_ms=" << Unmarked
 					  << " diagnostic_retained_cxx_bytes=" << retained
 					  << " diagnostic_retained_blocks=" << blocks
 					  << " process_cxx_allocated_bytes=" << after.TotalBytes - Before.TotalBytes

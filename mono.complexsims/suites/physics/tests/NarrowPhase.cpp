@@ -914,15 +914,22 @@ TEST_CASE(
 			store.GetMutable<Transform>(secondBodies[index])->Frame.Position.X =
 				static_cast<float>(index) * 4.0f + (index < touching ? 0.6f : 1.6f);
 		}
-		Step(store);
-		const auto &world = *store.Resource<PhysicsWorld>();
-		REQUIRE(world.Manifolds().size() == touching);
-		for (size_t index = 1; index < world.Manifolds().size(); index++) {
-			const auto &previous = world.Manifolds()[index - 1];
-			const auto &current = world.Manifolds()[index];
-			CHECK(
-				(previous.A.Id < current.A.Id || (previous.A == current.A && previous.B.Id < current.B.Id))
-			);
+		// A step without workers follows one with them: it has one range for all pairs, and
+		// must not bring back what the ranges of the step before it held.
+		for (const bool serial : {false, true}) {
+			CAPTURE(serial);
+			engine::parallel::SetForceSerialCompute(serial);
+			Step(store);
+			engine::parallel::SetForceSerialCompute(false);
+			const auto &world = *store.Resource<PhysicsWorld>();
+			REQUIRE(world.Manifolds().size() == touching);
+			for (size_t index = 1; index < world.Manifolds().size(); index++) {
+				const auto &previous = world.Manifolds()[index - 1];
+				const auto &current = world.Manifolds()[index];
+				CHECK((
+					previous.A.Id < current.A.Id || (previous.A == current.A && previous.B.Id < current.B.Id)
+				));
+			}
 		}
 	}
 }

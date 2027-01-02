@@ -14,8 +14,24 @@ TEST_CASE("the default pipeline reads as a legal node graph", "[graph][pipelineg
 	ang::Graph graph;
 	std::string error;
 	graph::PipelineSet set;
-	CHECK(graph::PipelineGraphNames(set) == std::vector<std::string>{"Default PBR"});
-	const bool opened = graph::OpenPipelineGraph(set, "Default PBR", types, graph, error);
+	const std::vector<std::string> engines{
+		"Default2D",
+		"DefaultOrthographic",
+		"DefaultPBR",
+		"DefaultPseudo3D",
+		"PathTraced",
+		"RasterUpscaled",
+		"RayTracedPerformance",
+		"RayTracedQuality"
+	};
+	CHECK(graph::PipelineGraphNames(set) == engines);
+	for (const std::string &name : engines) {
+		ang::Registry kinds;
+		ang::Graph frame;
+		CHECK(graph::OpenPipelineGraph(set, name, kinds, frame, error));
+		CHECK(frame.Nodes().size() > 10);
+	}
+	const bool opened = graph::OpenPipelineGraph(set, "DefaultPBR", types, graph, error);
 	INFO(error);
 	REQUIRE(opened);
 	CHECK(graph.Nodes().size() > 10);

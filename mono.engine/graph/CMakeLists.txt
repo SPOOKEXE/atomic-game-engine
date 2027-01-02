@@ -36,3 +36,11 @@ mono_add_library(graph
 		# another.
 		Engine::scene
 )
+
+if(MONO_FUZZ_SCENE)
+	mono_add_fuzzer(fuzz_pipeline_document
+		SOURCES fuzz/Pipeline.cpp
+		INSTRUMENT engine_core engine_graphcore engine_ang engine_graph
+	)
+	target_compile_definitions(fuzz_pipeline_document PRIVATE MONO_SOURCE_DIRECTORY="${CMAKE_SOURCE_DIR}")
+endif()

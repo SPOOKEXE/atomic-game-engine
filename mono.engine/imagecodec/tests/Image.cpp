@@ -598,3 +598,42 @@ TEST_CASE("an encoded PNG decodes back to the same pixels", "[imagecodec][png]")
 	CHECK(untouched.size() == 1);
 	CHECK_FALSE(EncodePng(0, height, pixels, untouched, failure));
 }
+
+TEST_CASE("a small file that claims a huge image is refused before it is allocated", "[imagecodec]") {
+	const Limits large{16384, 16384, size_t(1) << 20, size_t(8192) * 8192 * 4};
+	const Image original = Decoded(PNG_RGB);
+	Image out = original;
+	std::string failure;
+
+	// A scan needs two bits a block at least. The frame header is all that differs
+	// from a valid eight-pixel file.
+	auto jpeg = fixtures::GreyJpeg(8, 8);
+	for (size_t offset = 0; offset + 8 < jpeg.size(); offset++)
+		if (jpeg[offset] == std::byte{0xff} && jpeg[offset + 1] == std::byte{0xc0}) {
+			jpeg[offset + 5] = jpeg[offset + 7] = std::byte{0x20};
+			jpeg[offset + 6] = jpeg[offset + 8] = std::byte{0};
+			break;
+		}
+	CHECK_FALSE(Decode(jpeg, Format::Jpeg, out, failure, large));
+	CHECK(failure == "jpeg: scan is too short for the frame size");
+
+	// Deflate expands by about a thousand at most, so 57 bytes are not 192 MiB.
+	const auto rows = std::vector<std::byte>(8 * 9, std::byte{0});
+	std::vector<std::byte> png = fixtures::StoredPng(8, 8, 0, rows);
+	png[18] = png[22] = std::byte{0x20};
+	png[19] = png[23] = std::byte{0};
+	const uint32_t crc = fixtures::Crc(std::span(png).subspan(12, 17));
+	for (int index = 0; index < 4; index++)
+		png[29 + index] = static_cast<std::byte>(crc >> (24 - index * 8));
+	CHECK_FALSE(Decode(png, Format::Png, out, failure, large));
+	CHECK(failure == "png: inflated size disagrees with the header");
+	CHECK(out.Pixels == original.Pixels);
+
+	// The pixel limit is the area, whatever the sides allow.
+	png[18] = png[22] = std::byte{0x40};
+	const uint32_t wider = fixtures::Crc(std::span(png).subspan(12, 17));
+	for (int index = 0; index < 4; index++)
+		png[29 + index] = static_cast<std::byte>(wider >> (24 - index * 8));
+	CHECK_FALSE(Decode(png, Format::Png, out, failure, large));
+	CHECK(failure == "image: dimensions or pixel bytes exceed the limit");
+}

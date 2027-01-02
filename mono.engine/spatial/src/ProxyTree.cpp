@@ -108,19 +108,23 @@ namespace engine::spatial {
 		// less surface than carrying the box further down would.
 		const core::AABB bounds = Nodes[node].Bounds;
 		uint32_t sibling = Root;
+		float joined = SurfaceArea(Nodes[Root].Bounds.Union(bounds));
 		while (Nodes[sibling].ProxyIndex == INVALID_NODE) {
 			const Node &at = Nodes[sibling];
-			const float joined = SurfaceArea(at.Bounds.Union(bounds));
+			const Node &left = Nodes[at.Left];
+			const Node &right = Nodes[at.Right];
 			const float carried = joined - SurfaceArea(at.Bounds);
-			const auto cost = [&](uint32_t child) {
-				const Node &below = Nodes[child];
-				const float grown = SurfaceArea(below.Bounds.Union(bounds));
+			const float leftJoined = SurfaceArea(left.Bounds.Union(bounds));
+			const float rightJoined = SurfaceArea(right.Bounds.Union(bounds));
+			const auto cost = [](const Node &below, float grown) {
 				return below.ProxyIndex == INVALID_NODE ? grown - SurfaceArea(below.Bounds) : grown;
 			};
-			const float left = cost(at.Left);
-			const float right = cost(at.Right);
-			if (joined < carried + std::min(left, right)) break;
-			sibling = right < left ? at.Right : at.Left;
+			const float leftCost = cost(left, leftJoined);
+			const float rightCost = cost(right, rightJoined);
+			if (joined < carried + std::min(leftCost, rightCost)) break;
+			const bool goesRight = rightCost < leftCost;
+			sibling = goesRight ? at.Right : at.Left;
+			joined = goesRight ? rightJoined : leftJoined;
 		}
 
 		const uint32_t pair = TakeNode();
@@ -205,33 +209,35 @@ namespace engine::spatial {
 	void ProxyTree::Tighten(uint32_t node) {
 		const uint32_t left = Nodes[node].Left;
 		const uint32_t right = Nodes[node].Right;
-		const auto inner = [&](uint32_t at) { return Nodes[at].ProxyIndex == INVALID_NODE; };
-		const auto joined = [&](uint32_t one, uint32_t other) {
-			return SurfaceArea(Nodes[one].Bounds.Union(Nodes[other].Bounds));
+		const Node &one = Nodes[left];
+		const Node &other = Nodes[right];
+		const bool oneInner = one.ProxyIndex == INVALID_NODE;
+		const bool otherInner = other.ProxyIndex == INVALID_NODE;
+		const float oneSurface = SurfaceArea(one.Bounds);
+		const float otherSurface = SurfaceArea(other.Bounds);
+		const auto joined = [this](uint32_t a, uint32_t b) {
+			return SurfaceArea(Nodes[a].Bounds.Union(Nodes[b].Bounds));
 		};
 
 		float best = 0.0f;
 		uint32_t first = INVALID_NODE;
 		uint32_t second = INVALID_NODE;
-		const auto offer = [&](float saved, uint32_t one, uint32_t other) {
+		const auto offer = [&](float saved, uint32_t from, uint32_t to) {
 			if (saved <= best) return;
 			best = saved;
-			first = one;
-			second = other;
+			first = from;
+			second = to;
 		};
-		const auto childForGrandchild = [&](uint32_t child, uint32_t side) {
-			if (!inner(side)) return;
-			const Node &at = Nodes[side];
-			const float now = SurfaceArea(at.Bounds);
-			offer(now - joined(child, at.Right), child, at.Left);
-			offer(now - joined(child, at.Left), child, at.Right);
+		// Joined with the child, a side has at least the child's surface, so only the
+		// larger of the two sides can save any.
+		const auto childForGrandchild = [&](uint32_t child, const Node &side, float now) {
+			offer(now - joined(child, side.Right), child, side.Left);
+			offer(now - joined(child, side.Left), child, side.Right);
 		};
-		childForGrandchild(left, right);
-		childForGrandchild(right, left);
-		if (inner(left) && inner(right)) {
-			const Node &one = Nodes[left];
-			const Node &other = Nodes[right];
-			const float now = SurfaceArea(one.Bounds) + SurfaceArea(other.Bounds);
+		if (otherInner && !(otherSurface <= oneSurface)) childForGrandchild(left, other, otherSurface);
+		if (oneInner && !(oneSurface <= otherSurface)) childForGrandchild(right, one, oneSurface);
+		if (oneInner && otherInner) {
+			const float now = oneSurface + otherSurface;
 			offer(now - joined(one.Left, other.Left) - joined(one.Right, other.Right), one.Right, other.Left);
 			offer(
 				now - joined(one.Left, other.Right) - joined(one.Right, other.Left), one.Right, other.Right

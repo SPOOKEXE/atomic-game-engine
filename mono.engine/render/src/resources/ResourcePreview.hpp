@@ -68,13 +68,18 @@ namespace engine::render {
 	struct ImageUniformMode {
 		float SingleChannel = 0.0f;
 		float ReverseSpectrum = 0.0f;
-		float Reserved[2]{};
+		// How `DepthGrey` shows a depth of the scene, or nought for any other image.
+		float DepthShare = 0.0f;
+		float Reserved = 0.0f;
 	};
 
-	inline ImageUniformMode ImageMode(bool singleChannel, bool reverseSpectrum) {
+	// @param depthShare For a depth of the scene, the near plane's distance over the far one's, or
+	//                   less than nought when the rays are parallel.
+	inline ImageUniformMode ImageMode(bool singleChannel, bool reverseSpectrum, float depthShare = 0.0f) {
 		return ImageUniformMode{
 			.SingleChannel = singleChannel ? 1.0f : 0.0f,
 			.ReverseSpectrum = reverseSpectrum ? 1.0f : 0.0f,
+			.DepthShare = depthShare,
 		};
 	}
 }

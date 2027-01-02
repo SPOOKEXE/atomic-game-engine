@@ -6,6 +6,7 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/weather/Simulation.hpp>
@@ -165,7 +166,6 @@ namespace engine::render {
 			const uint32_t workItems = uniforms.Grid[3] == 7 ? (state.CellCount + 63) / 64 : state.CellCount;
 			const uint32_t groups = (workItems + 63) / 64;
 			SDL_DispatchGPUCompute(pass, groups, 1, 1);
-			++state.RecordedDispatches;
 			SDL_EndGPUComputePass(pass);
 			Count(RenderCounter::WeatherStatefulDispatches, 1);
 			Count(RenderCounter::WeatherStatefulWorkgroups, groups);
@@ -201,9 +201,177 @@ namespace engine::render {
 				if (!state.Timings->Collect(slot, times, count) || count < 2) continue;
 				const float milliseconds =
 					static_cast<float>(VulkanTimestamps::Between(times, 0, 1) / 1000000.0);
-				core::GpuFrameGraph::Report("gpu weather stateful transaction", milliseconds);
+				core::GpuFrameGraph::Report("gpu weather stateful submission", milliseconds);
 				core::Metrics::SetGauge("render.weather.stateful.gpu_milliseconds", milliseconds);
 			}
+		}
+
+		const weather::SimulationForcing &
+		ForcingAt(const std::vector<weather::SimulationForcing> &history, uint64_t tick) {
+			const auto found = std::upper_bound(
+				history.begin(), history.end(), tick, [](uint64_t wanted, const auto &forcing) {
+					return wanted < forcing.Tick;
+				}
+			);
+			return *std::prev(found);
+		}
+
+		// What one dispatch adds to a submission.
+		uint64_t DispatchWork(uint64_t cells) {
+			return SIMULATION_DISPATCH_WORK + cells;
+		}
+
+		// Records the next dispatch of the run and moves it on. A run is one fixed row of dispatches, so
+		// where submissions cut it changes nothing in what it computes.
+		bool RecordStep(
+			SDL_GPUCommandBuffer *command, SDL_GPUComputePipeline *pipeline, WeatherSimulationGpu &state
+		) {
+			WeatherSimulationRun &run = *state.Run;
+			const uint32_t iterations = run.Definition.ProjectionIterations;
+			const bool ticking = run.Opened && run.Tick < run.TargetTick;
+			const uint64_t index = run.Tick - run.FirstTick;
+			const uint32_t next = run.Current == 0 ? 1 : 0;
+			const bool published = run.Current == WeatherSimulationRun::PUBLISHED;
+			SDL_GPUBuffer *current = published ? state.PublishedCells : state.WorkingCells[run.Current];
+			// Forces, divergence, the projection, its gradient, then transport and phase change.
+			uint32_t phase = 0;
+			SDL_GPUBuffer *cells = current, *projected = state.PublishedCells, *output = state.ForcedCells;
+			uint32_t scratch = 0;
+			float seconds = 1;
+			if (ticking) {
+				seconds = 1.0f / (static_cast<float>(run.Definition.TickRate) * run.Substeps[index]);
+				if (run.Step == 1) {
+					phase = 1;
+					scratch = 1;
+				} else if (run.Step >= 2 && run.Step < 2 + iterations) {
+					phase = 2;
+					scratch = run.Step & 1;
+				} else if (run.Step >= 2 + iterations) {
+					phase = run.Step == 2 + iterations ? 3 : 4;
+					scratch = iterations & 1;
+				}
+				if (phase >= 1 && phase <= 3) cells = state.ForcedCells;
+				if (phase == 1 || phase == 2 || phase == 4) output = state.WorkingCells[next];
+				if (phase == 3) output = state.ProjectedCells;
+				if (phase == 4) projected = state.ProjectedCells;
+			} else {
+				// Diagnostics start empty. At the end the cells are packed and the diagnostics gathered.
+				phase = !run.Opened ? 6 : run.Step == 0 ? 5 : 7;
+			}
+			if (!Dispatch(
+					command,
+					pipeline,
+					state,
+					SimulationUniforms(
+						run.Definition,
+						ForcingAt(run.ForcingHistory, run.Tick),
+						phase,
+						seconds,
+						run.Profile,
+						run.StormFrames[index]
+					),
+					cells,
+					projected,
+					state.Scratch[scratch],
+					output,
+					state.Scratch[scratch ^ 1],
+					run.FromCheckpoint ? state.StagingTerrain : state.PublishedTerrain,
+					published ? state.PublishedRain : state.WorkingRain[run.Current],
+					state.WorkingRain[next],
+					published ? state.PublishedHail : state.WorkingHail[run.Current],
+					state.WorkingHail[next]
+				))
+				return false;
+			if (!run.Opened) {
+				run.Opened = true;
+				return true;
+			}
+			++run.Step;
+			if (!ticking) {
+				run.Finished = run.Step == 2;
+				return true;
+			}
+			if (phase != 4) return true;
+			run.Step = 0;
+			run.Current = next;
+			if (++run.Substep < run.Substeps[index]) return true;
+			run.Substep = 0;
+			++run.Tick;
+			return true;
+		}
+
+		// Submits as much of the run as one submission may hold. `upload` records what the first one brings.
+		// Without a submission the run is dropped, and what is published stays.
+		template <class Upload>
+		bool SubmitRun(
+			SDL_GPUDevice *device,
+			SDL_GPUComputePipeline *pipeline,
+			WeatherSimulationGpu &state,
+			const Upload &upload
+		) {
+			state.LastSubmittedDispatches = 0;
+			auto *command = pipeline ? SDL_AcquireGPUCommandBuffer(device) : nullptr;
+			if (!command) {
+				state.Run.reset();
+				return false;
+			}
+			const auto cancel = [&] {
+				if (state.Timings) state.Timings->Abandon(state.TimingSlot);
+				SDL_CancelGPUCommandBuffer(command);
+				state.Run.reset();
+				return false;
+			};
+			state.TimingSlot = state.Timings ? state.Timings->Begin(command) : VulkanTimestamps::NO_SLOT;
+			if (state.TimingSlot != VulkanTimestamps::NO_SLOT) (void)state.Timings->Mark(command);
+			if (!upload(command)) return cancel();
+			const uint64_t work = DispatchWork(state.CellCount);
+			uint32_t dispatches = 0;
+			while (!state.Run->Finished &&
+				   (!dispatches || (dispatches + 1) * work <= SIMULATION_SUBMISSION_WORK)) {
+				if (!RecordStep(command, pipeline, state)) return cancel();
+				++dispatches;
+			}
+			const uint32_t diagnosticBytes = ((state.CellCount + 63) / 64) * 32;
+			if (state.Run->Finished) {
+				auto *pass = SDL_BeginGPUCopyPass(command);
+				if (!pass) return cancel();
+				const SDL_GPUBufferRegion source{state.Scratch[1], 0, diagnosticBytes};
+				const SDL_GPUTransferBufferLocation destination{state.Readback, 0};
+				gpu::DownloadBuffer(pass, &source, &destination, "weather diagnostics readback");
+				SDL_EndGPUCopyPass(pass);
+				Count(RenderCounter::WeatherStatefulReadbackBytes, diagnosticBytes);
+			}
+			if (state.TimingSlot != VulkanTimestamps::NO_SLOT) (void)state.Timings->Mark(command);
+			state.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+			if (!state.Fence) {
+				if (state.Timings) state.Timings->Abandon(state.TimingSlot);
+				state.Run.reset();
+				return false;
+			}
+			if (state.Timings) state.Timings->Submitted(state.TimingSlot);
+			state.LastSubmittedDispatches = dispatches;
+			++state.Submissions;
+			Count(RenderCounter::WeatherStatefulQueueSubmissions, 1);
+			return true;
+		}
+
+		// Whether a client's transitions take longer than the time they step. Checkpoints then carry it on,
+		// and one line says so.
+		void ReportPace(WeatherSimulationGpu &state, uint64_t clock) {
+			const uint64_t behind = clock > state.Tick ? clock - state.Tick : 0;
+			core::Metrics::SetGauge("render.weather.stateful.behind_ticks", static_cast<double>(behind));
+			const bool slow = state.StagedTicks > 0 && clock > state.StagedClock + state.StagedTicks &&
+							  behind > state.Definition.TickRate;
+			state.SlowTransitions = slow ? state.SlowTransitions + 1 : 0;
+			if (state.SlowTransitions < 3 || state.SlowReported) return;
+			state.SlowReported = true;
+			ENGINE_WARN(
+				"weather '{}': this device steps it slower than its clock and is {} ticks behind; it follows "
+				"the "
+				"checkpoints",
+				state.Definition.LayerName,
+				behind
+			);
 		}
 	}
 
@@ -215,13 +383,11 @@ namespace engine::render {
 		const weather::EncodingProfile &profile,
 		std::span<const std::byte> checkpoint,
 		uint32_t maximumReplayTicks,
-		const WeatherSimulationRecordHook &recordHook,
 		const weather::SimulationDefinition *expectedDefinition,
 		bool boundReplayTarget
 	) {
 		ENGINE_PROFILE_CAT("weather resident evolution", core::ProfileCategory::Weather);
 		state.LastSubmittedDispatches = 0;
-		state.RecordedDispatches = 0;
 		if (!device || !pipeline || state.Fence || !ValidProfile(profile)) return false;
 		if (checkpoint.empty() && expectedDefinition && state.Definition != *expectedDefinition) return false;
 		CollectTimings(state);
@@ -241,6 +407,7 @@ namespace engine::render {
 		if (state.Published && checkpoint.empty() && targetTick == state.Tick &&
 			encoding == state.PublishedEncoding)
 			return true;
+		const uint64_t clock = targetTick;
 		weather::SimulationState decoded;
 		uint64_t tick = state.Tick;
 		uint64_t terrainSignature = state.TerrainSignature;
@@ -260,31 +427,43 @@ namespace engine::render {
 			return false;
 		if (expectedDefinition && definition != *expectedDefinition) return false;
 		if (boundReplayTarget)
-			targetTick =
-				std::min(targetTick, tick + std::min<uint64_t>(maximumReplayTicks, UINT64_MAX - tick));
+			targetTick = std::min(
+				targetTick,
+				state.Published ? tick + std::min<uint64_t>(maximumReplayTicks, UINT64_MAX - tick) : tick
+			);
 		if (targetTick < tick || targetTick - tick > maximumReplayTicks || maximumReplayTicks > 128)
 			return false;
-		const auto forcingAt = [&](uint64_t at) -> const weather::SimulationForcing & {
-			const auto found = std::upper_bound(
-				history.begin(), history.end(), at, [](uint64_t wanted, const auto &forcing) {
-					return wanted < forcing.Tick;
-				}
-			);
-			return *std::prev(found);
-		};
 		const auto &groundHeights = checkpoint.empty() ? state.GroundHeights : decoded.GroundHeightMetres;
-		const uint64_t firstTick = tick;
+		const uint64_t cellCount = state.CellCount ? state.CellCount : decoded.Cells.size();
 		// One frame per tick to run and one for the packed result.
 		std::vector<std::array<float, 4>> stormRows;
 		std::vector<int32_t> stormFrames;
+		std::vector<uint32_t> substeps;
+		uint64_t work = 0;
 		for (uint64_t at = tick;; ++at) {
+			const auto &forcing = ForcingAt(history, at);
 			stormFrames.push_back(
-				AppendStormFrame(stormRows, definition, forcingAt(at), at, groundHeights, profile)
+				AppendStormFrame(stormRows, definition, forcing, at, groundHeights, profile)
 			);
 			if (at == targetTick) break;
+			const auto count = weather::SimulationSubsteps(definition, forcing);
+			if (!count) return false;
+			work += uint64_t(*count) * (definition.ProjectionIterations + 4) * DispatchWork(cellCount);
+			if (boundReplayTarget && at > tick &&
+				work > SIMULATION_SUBMISSION_WORK * SIMULATION_TRANSITION_SUBMISSIONS) {
+				targetTick = at;
+				break;
+			}
+			substeps.push_back(*count);
 		}
+		// An old checkpoint that this transition cannot bring past the published tick would step the sky
+		// back. The published cells are ahead of it, so they go on.
+		if (targetTick < std::min(clock, state.Tick) && !checkpoint.empty() && state.Published &&
+			definition == state.Definition)
+			return StageWeatherSimulationGpu(
+				device, pipeline, state, clock, profile, {}, maximumReplayTicks, expectedDefinition, true
+			);
 		const std::span stormBytes = std::as_bytes(std::span(stormRows));
-		const uint64_t cellCount = state.CellCount ? state.CellCount : decoded.Cells.size();
 		const uint64_t cellBytes = definition.Storm.HailIntensity > 0 ? 284 : 260;
 		if (definition.MaximumStateBytes <
 			cellCount * cellBytes + ((cellCount + 63) / 64) * 32 + stormBytes.size())
@@ -303,23 +482,26 @@ namespace engine::render {
 				"render.weather.stateful.gpu_timing_available", state.Timings->Ready() ? 1 : 0
 			);
 		}
-		auto *command = SDL_AcquireGPUCommandBuffer(device);
-		if (!command) return false;
-		const auto cancel = [&] {
-			if (state.Timings) state.Timings->Abandon(state.TimingSlot);
-			if (recordHook) recordHook(command, WeatherSimulationRecordEvent::Cancel);
-			SDL_CancelGPUCommandBuffer(command);
-			return false;
-		};
-		state.TimingSlot = state.Timings ? state.Timings->Begin(command) : VulkanTimestamps::NO_SLOT;
-		if (state.TimingSlot != VulkanTimestamps::NO_SLOT) (void)state.Timings->Mark(command);
-		if (recordHook) recordHook(command, WeatherSimulationRecordEvent::Begin);
-		uint32_t currentIndex = 0;
-		SDL_GPUBuffer *currentCells = state.PublishedCells;
-		SDL_GPUBuffer *currentRain = state.PublishedRain;
-		SDL_GPUBuffer *currentHail = state.PublishedHail;
-		SDL_GPUBuffer *terrain = checkpoint.empty() ? state.PublishedTerrain : state.StagingTerrain;
-		if (!checkpoint.empty()) {
+		if (boundReplayTarget && state.Published) ReportPace(state, clock);
+		state.StagedClock = clock;
+		state.StagedTicks = targetTick - tick;
+		WeatherSimulationRun run;
+		run.Definition = std::move(definition);
+		run.ForcingHistory = std::move(history);
+		run.GroundHeights = groundHeights;
+		run.Profile = profile;
+		run.Encoding = encoding;
+		run.TerrainSignature = terrainSignature;
+		run.FromCheckpoint = !checkpoint.empty();
+		run.FirstTick = run.Tick = tick;
+		run.TargetTick = targetTick;
+		run.Substeps = std::move(substeps);
+		run.StormFrames = std::move(stormFrames);
+		if (run.FromCheckpoint) run.Current = 0;
+		state.Run = std::move(run);
+		return SubmitRun(device, pipeline, state, [&](SDL_GPUCommandBuffer *command) {
+			if (!stormBytes.empty() && !Upload(device, command, state.StormFrames, stormBytes)) return false;
+			if (!state.Run->FromCheckpoint) return true;
 			std::vector<uint32_t> flags(state.CellCount);
 			for (uint32_t index = 0; index < state.CellCount; ++index)
 				flags[index] = weather::SimulationCellFlags(decoded, index);
@@ -330,177 +512,31 @@ namespace engine::render {
 					state.WorkingRain[0],
 					std::as_bytes(std::span(decoded.FallingCondensateKilogramsPerCubicMetre))
 				) ||
-				!Upload(device, command, terrain, std::as_bytes(std::span(flags))))
-				return cancel();
-			currentCells = state.WorkingCells[0];
-			currentRain = state.WorkingRain[0];
-			currentHail = state.WorkingHail[0];
-			if (definition.Storm.HailIntensity > 0) {
-				std::vector<std::array<float, 2>> hail(state.CellCount);
-				for (uint32_t index = 0; index < state.CellCount; ++index)
-					hail[index] = {
-						decoded.HailKilogramsPerCubicMetre[index], decoded.HailStonesPerCubicMetre[index]
-					};
-				if (!Upload(device, command, currentHail, std::as_bytes(std::span(hail)))) return cancel();
-			}
-		}
-		if (!stormBytes.empty() && !Upload(device, command, state.StormFrames, stormBytes)) return cancel();
-		const auto dispatch = [&](const SimulationGpuUniforms &uniforms,
-								  SDL_GPUBuffer *cells,
-								  SDL_GPUBuffer *projected,
-								  SDL_GPUBuffer *scratch,
-								  SDL_GPUBuffer *nextCells,
-								  SDL_GPUBuffer *nextScratch) {
-			return Dispatch(
-				command,
-				pipeline,
-				state,
-				uniforms,
-				cells,
-				projected,
-				scratch,
-				nextCells,
-				nextScratch,
-				terrain,
-				currentRain,
-				state.WorkingRain[currentRain == state.WorkingRain[0] ? 1 : 0],
-				currentHail,
-				state.WorkingHail[currentHail == state.WorkingHail[0] ? 1 : 0]
-			);
-		};
-		const auto uniformsAt =
-			[&](const weather::SimulationForcing &forcing, uint32_t phase, float seconds) {
-				return SimulationUniforms(
-					definition, forcing, phase, seconds, profile, stormFrames[tick - firstTick]
-				);
-			};
-		if (!dispatch(
-				uniformsAt(forcingAt(tick), 6, 1),
-				currentCells,
-				state.PublishedCells,
-				state.Scratch[0],
-				state.ForcedCells,
-				state.Scratch[1]
-			))
-			return cancel();
-		while (tick < targetTick) {
-			const auto &forcing = forcingAt(tick);
-			const auto substeps = weather::SimulationSubsteps(definition, forcing);
-			if (!substeps) return cancel();
-			const float seconds = 1.0f / (static_cast<float>(definition.TickRate) * *substeps);
-			for (uint32_t substep = 0; substep < *substeps; ++substep) {
-				const auto uniforms = [&](uint32_t phase) { return uniformsAt(forcing, phase, seconds); };
-				if (!dispatch(
-						uniforms(0),
-						currentCells,
-						state.PublishedCells,
-						state.Scratch[0],
-						state.ForcedCells,
-						state.Scratch[1]
-					))
-					return cancel();
-				if (!dispatch(
-						uniforms(1),
-						state.ForcedCells,
-						state.PublishedCells,
-						state.Scratch[1],
-						state.WorkingCells[currentIndex ^ 1],
-						state.Scratch[0]
-					))
-					return cancel();
-				uint32_t scratchIndex = 0;
-				for (uint32_t iteration = 0; iteration < definition.ProjectionIterations; ++iteration) {
-					if (!dispatch(
-							uniforms(2),
-							state.ForcedCells,
-							state.PublishedCells,
-							state.Scratch[scratchIndex],
-							state.WorkingCells[currentIndex ^ 1],
-							state.Scratch[scratchIndex ^ 1]
-						))
-						return cancel();
-					scratchIndex ^= 1;
-				}
-				if (!dispatch(
-						uniforms(3),
-						state.ForcedCells,
-						state.PublishedCells,
-						state.Scratch[scratchIndex],
-						state.ProjectedCells,
-						state.Scratch[scratchIndex ^ 1]
-					))
-					return cancel();
-				const uint32_t nextIndex = currentCells == state.WorkingCells[0] ? 1 : 0;
-				if (!dispatch(
-						uniforms(4),
-						currentCells,
-						state.ProjectedCells,
-						state.Scratch[scratchIndex],
-						state.WorkingCells[nextIndex],
-						state.Scratch[scratchIndex ^ 1]
-					))
-					return cancel();
-				currentIndex = nextIndex;
-				currentCells = state.WorkingCells[currentIndex];
-				currentRain = state.WorkingRain[currentIndex];
-				currentHail = state.WorkingHail[currentIndex];
-			}
-			++tick;
-		}
-		if (!dispatch(
-				uniformsAt(forcingAt(tick), 5, 1),
-				currentCells,
-				state.PublishedCells,
-				state.Scratch[0],
-				state.ForcedCells,
-				state.Scratch[1]
-			))
-			return cancel();
-		if (!dispatch(
-				uniformsAt(forcingAt(tick), 7, 1),
-				currentCells,
-				state.PublishedCells,
-				state.Scratch[0],
-				state.ForcedCells,
-				state.Scratch[1]
-			))
-			return cancel();
-		auto *pass = SDL_BeginGPUCopyPass(command);
-		if (!pass) return cancel();
-		const uint32_t diagnosticBytes = ((state.CellCount + 63) / 64) * 32;
-		const SDL_GPUBufferRegion source{state.Scratch[1], 0, diagnosticBytes};
-		const SDL_GPUTransferBufferLocation destination{state.Readback, 0};
-		gpu::DownloadBuffer(pass, &source, &destination, "weather diagnostics readback");
-		SDL_EndGPUCopyPass(pass);
-		if (recordHook) recordHook(command, WeatherSimulationRecordEvent::End);
-		if (state.TimingSlot != VulkanTimestamps::NO_SLOT) (void)state.Timings->Mark(command);
-		state.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
-		if (!state.Fence) {
-			if (state.Timings) state.Timings->Abandon(state.TimingSlot);
-			if (recordHook) recordHook(command, WeatherSimulationRecordEvent::Cancel);
-			return false;
-		}
-		if (state.Timings) state.Timings->Submitted(state.TimingSlot);
-		state.PendingTick = targetTick;
-		state.PendingCellIndex = currentCells == state.PublishedCells ? 2 : currentIndex;
-		state.PendingRainIndex = currentRain == state.PublishedRain ? 2 : currentIndex;
-		state.PendingTerrain = !checkpoint.empty();
-		state.PendingTerrainSignature = terrainSignature;
-		state.PendingGroundHeights = groundHeights;
-		state.PendingDefinition = std::move(definition);
-		state.PendingForcingHistory = std::move(history);
-		state.PendingEncoding = encoding;
-		state.LastSubmittedDispatches = state.RecordedDispatches;
-		Count(RenderCounter::WeatherStatefulReadbackBytes, diagnosticBytes);
-		Count(RenderCounter::WeatherStatefulQueueSubmissions, 1);
-		return true;
+				!Upload(device, command, state.StagingTerrain, std::as_bytes(std::span(flags))))
+				return false;
+			if (state.Run->Definition.Storm.HailIntensity <= 0) return true;
+			std::vector<std::array<float, 2>> hail(state.CellCount);
+			for (uint32_t index = 0; index < state.CellCount; ++index)
+				hail[index] = {
+					decoded.HailKilogramsPerCubicMetre[index], decoded.HailStonesPerCubicMetre[index]
+				};
+			return Upload(device, command, state.WorkingHail[0], std::as_bytes(std::span(hail)));
+		});
 	}
 
-	bool PollWeatherSimulationGpu(SDL_GPUDevice *device, WeatherSimulationGpu &state) {
+	bool PollWeatherSimulationGpu(
+		SDL_GPUDevice *device, SDL_GPUComputePipeline *pipeline, WeatherSimulationGpu &state
+	) {
 		CollectTimings(state);
 		if (!device || !state.Fence || !SDL_QueryGPUFence(device, state.Fence)) return false;
 		SDL_ReleaseGPUFence(device, state.Fence);
 		state.Fence = nullptr;
+		if (!state.Run->Finished) {
+			(void)SubmitRun(device, pipeline, state, [](SDL_GPUCommandBuffer *) { return true; });
+			return false;
+		}
+		WeatherSimulationRun run = std::move(*state.Run);
+		state.Run.reset();
 		const auto *diagnostics =
 			static_cast<const float *>(SDL_MapGPUTransferBuffer(device, state.Readback, false));
 		if (!diagnostics) return false;
@@ -516,21 +552,20 @@ namespace engine::render {
 			Count(RenderCounter::WeatherStatefulRefused, 1);
 			return false;
 		}
-		if (state.PendingCellIndex < 2)
-			std::swap(state.PublishedCells, state.WorkingCells[state.PendingCellIndex]);
-		if (state.PendingRainIndex < 2) {
-			std::swap(state.PublishedRain, state.WorkingRain[state.PendingRainIndex]);
-			std::swap(state.PublishedHail, state.WorkingHail[state.PendingRainIndex]);
+		if (run.Current != WeatherSimulationRun::PUBLISHED) {
+			std::swap(state.PublishedCells, state.WorkingCells[run.Current]);
+			std::swap(state.PublishedRain, state.WorkingRain[run.Current]);
+			std::swap(state.PublishedHail, state.WorkingHail[run.Current]);
 		}
-		if (state.PendingTerrain) std::swap(state.PublishedTerrain, state.StagingTerrain);
-		state.TerrainSignature = state.PendingTerrainSignature;
+		if (run.FromCheckpoint) std::swap(state.PublishedTerrain, state.StagingTerrain);
+		state.TerrainSignature = run.TerrainSignature;
 		std::swap(state.PublishedPacked, state.StagingPacked);
-		state.Definition = std::move(state.PendingDefinition);
-		state.ForcingHistory = std::move(state.PendingForcingHistory);
-		state.GroundHeights = std::move(state.PendingGroundHeights);
-		state.Tick = state.PendingTick;
+		state.Definition = std::move(run.Definition);
+		state.ForcingHistory = std::move(run.ForcingHistory);
+		state.GroundHeights = std::move(run.GroundHeights);
+		state.Tick = run.TargetTick;
 		state.Published = true;
-		state.PublishedEncoding = state.PendingEncoding;
+		state.PublishedEncoding = run.Encoding;
 		Count(RenderCounter::WeatherStatefulPublished, 1);
 		return true;
 	}

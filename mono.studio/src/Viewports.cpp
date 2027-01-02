@@ -5,9 +5,11 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <studio/Viewports.hpp>
 
 namespace studio {
@@ -28,6 +30,16 @@ namespace studio {
 		return x >= WireframeLeft && x <= WireframeRight && y >= WireframeTop && y <= WireframeBottom;
 	}
 
+	bool ViewportDirectionControls::FlatContains(float x, float y) const {
+		return x >= WireframeLeft && x <= WireframeRight && y >= FlatTop &&
+			   y <= FlatTop + WireframeBottom - WireframeTop;
+	}
+
+	bool ViewportDirectionControls::GimbalContains(float x, float y) const {
+		const float reach = Radius + GimbalPadding;
+		return std::abs(x - CentreX) <= reach && std::abs(y - CentreY) <= reach;
+	}
+
 	ViewportDirectionControls
 	ResolveViewportDirectionControls(float panelX, float panelY, float panelWidth, float interfaceScale) {
 		const float scale = std::max(interfaceScale, 0.01f);
@@ -43,6 +55,7 @@ namespace studio {
 		controls.WireframeTop = controls.CentreY + controls.Radius + controls.GimbalPadding + 6.0f * scale;
 		controls.WireframeRight = controls.WireframeLeft + buttonWidth;
 		controls.WireframeBottom = controls.WireframeTop + buttonHeight;
+		controls.FlatTop = controls.WireframeBottom + 4.0f * scale;
 		return controls;
 	}
 
@@ -70,6 +83,77 @@ namespace studio {
 			std::max(static_cast<uint32_t>(std::llround(static_cast<double>(sourceWidth) * scale)), 1u),
 			std::max(static_cast<uint32_t>(std::llround(static_cast<double>(sourceHeight) * scale)), 1u),
 		};
+	}
+
+	CFrame ViewportFlatness::Eye(const CFrame &pose, float reach) const {
+		if (!Flat) return pose;
+		return CFrame(pose.Position - pose.LookVector() * reach, pose.Rotation());
+	}
+
+	void ViewportFlatness::Apply(engine::scene::Camera &lens, float reach) const {
+		if (!Flat) return;
+		lens.Projection = engine::scene::CameraProjection::Orthographic;
+		lens.OrthographicSize = Height;
+		lens.NearPlane = std::min(lens.NearPlane, reach);
+		lens.FarPlane = reach * 2.0f;
+	}
+
+	void ViewportFlatness::ClearFog(engine::scene::WorldLighting &lighting, float reach) const {
+		if (!Flat) return;
+		const float near = Height * 0.5f / std::tan(engine::scene::Camera{}.FieldOfViewRadians * 0.5f);
+		const float past = std::max(reach - near, 0.0f);
+		lighting.FogStart += past;
+		lighting.FogEnd += past;
+	}
+
+	void ViewportFlatness::Enter(CFrame &pose, float distance, float fieldOfViewRadians) {
+		if (Flat) return;
+		Flat = true;
+		Height = 2.0f * distance * std::tan(fieldOfViewRadians * 0.5f);
+		Zoom(0.0f);
+		pose = CFrame(pose.Position + pose.LookVector() * distance, pose.Rotation());
+	}
+
+	void ViewportFlatness::Leave(CFrame &pose, float fieldOfViewRadians) {
+		if (!Flat) return;
+		Flat = false;
+		const float distance = Height * 0.5f / std::tan(fieldOfViewRadians * 0.5f);
+		pose = CFrame(pose.Position - pose.LookVector() * distance, pose.Rotation());
+	}
+
+	void ViewportFlatness::Zoom(float notches) {
+		Height = std::clamp(Height * std::pow(0.88f, notches), 0.01f, 100000.0f);
+	}
+
+	ViewportCameraPose FaceSide(const Vector3 &centre, ViewportSide side) {
+		constexpr float QUARTER = std::numbers::pi_v<float> * 0.5f;
+		ViewportCameraPose pose;
+		switch (side) {
+		case ViewportSide::Top:
+			pose.Pitch = -QUARTER;
+			break;
+		case ViewportSide::Bottom:
+			pose.Pitch = QUARTER;
+			break;
+		case ViewportSide::Front:
+			pose.Yaw = QUARTER * 2.0f;
+			break;
+		case ViewportSide::Back:
+			break;
+		case ViewportSide::Left:
+			pose.Yaw = -QUARTER;
+			break;
+		case ViewportSide::Right:
+			pose.Yaw = QUARTER;
+			break;
+		case ViewportSide::Isometric:
+			// Down the long diagonal of a cube, where all three axes look the same length.
+			pose.Yaw = QUARTER * 0.5f;
+			pose.Pitch = -std::atan(std::sqrt(0.5f));
+			break;
+		}
+		pose.Frame = CFrame(centre, CFrame::Angles(pose.Pitch, pose.Yaw, 0.0f).Rotation());
+		return pose;
 	}
 
 	ViewportCameraPose DefaultViewportCamera() {

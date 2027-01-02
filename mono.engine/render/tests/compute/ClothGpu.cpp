@@ -51,7 +51,10 @@ namespace {
 			row->Columns = row->Rows = side;
 			row->Width = row->Height = size;
 			row->Origin = at;
-			Store.GetMutable<scene::ClothGroup>(group)->Iterations = 3;
+			auto *cloth = Store.GetMutable<scene::ClothGroup>(group);
+			cloth->Iterations = 3;
+			// The fall every number here was measured under, not a new group's.
+			cloth->Gravity = Vector3(0, -196.2f, 0);
 			Groups.push_back(group);
 			Lattices.push_back(lattice);
 			return lattice;
@@ -159,6 +162,8 @@ namespace {
 	// A sheet hung by its top edge, one held by its corners over a ball, one
 	// dropped on a tilted box, and one hung from a part that swings.
 	constexpr int32_t SIDE = 16;
+	// Three seconds: every sheet has met what it hangs from or falls on.
+	constexpr int STEPS = 180;
 	constexpr float SIZE = 4.0f;
 	const core::CFrame FLAT(Vector3(), glm::quat(glm::vec3(-1.5707963f, 0.0f, 0.0f)));
 
@@ -197,7 +202,6 @@ TEST_CASE("cloth solved on the device settles where the CPU solves it", "[render
 	Screen screen;
 	if (!screen.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
 	auto device = Stations(), host = Stations();
-	constexpr int STEPS = 420;
 	for (int i = 0; i < STEPS; ++i) {
 		screen.Frame(*device);
 		deform::StepCloth(host->Store, TICK, true);
@@ -227,12 +231,14 @@ TEST_CASE("cloth solved on the device settles where the CPU solves it", "[render
 }
 
 namespace {
-	// A sheet of soft springs hung by its top edge and drawn with its
-	// particles; two held by their corners over bars, a round one about as
+	// A sheet of soft, strongly damped springs hung by its top edge and drawn
+	// with its particles; two held by their corners over bars, a round one about as
 	// thick as a cell and a square one so thin it passes between their
 	// particles, which only their links meet; and undamped springs beside.
 	constexpr float BAR = 0.04f;
 	constexpr float BAR_HEIGHT = 6.85f;
+	// One second: damped springs hang still, undamped ones still ring.
+	constexpr int RINGING_STEPS = 60;
 
 	std::unique_ptr<World> Options() {
 		scene::EnsureClassTree();
@@ -262,7 +268,7 @@ namespace {
 					scene::ClothCollisionMode::Edge;
 				world->Part(shape, extent, core::CFrame(Vector3(x, BAR_HEIGHT, 0), turn));
 			};
-		springs(Vector3(0, 10, 0), 6.0f);
+		springs(Vector3(0, 10, 0), 300.0f);
 		world->Store.GetMutable<scene::ClothGroup>(world->Groups[0])->ShowParticles = true;
 		draped(
 			20.0f,
@@ -283,11 +289,13 @@ TEST_CASE(
 	if (!screen.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
 	auto device = Options(), host = Options();
 	screen.Drawn = device->Lattices[0];
-	constexpr int STEPS = 420;
-	for (int i = 0; i < STEPS; ++i) {
-		screen.Frame(*device);
-		deform::StepCloth(host->Store, TICK, true);
-	}
+	const auto step = [&](int steps) {
+		for (int i = 0; i < steps; ++i) {
+			screen.Frame(*device);
+			deform::StepCloth(host->Store, TICK, true);
+		}
+	};
+	step(RINGING_STEPS);
 	REQUIRE(LastMeshDeformFrame(screen.Fixture.Render).ClothParticles == 4 * SIDE * SIDE);
 
 	// The spheres are drawn round where the device has each particle: the
@@ -327,6 +335,17 @@ TEST_CASE(
 		}
 	}
 	CHECK(off < 1e-4f);
+
+	// The damped sheet has come to rest where the CPU's has, while the CPU's
+	// undamped one, the same but for that and sixty studs aside, has not.
+	const std::vector<Vector3> damped = host->Positions(0);
+	std::vector<Vector3> ringing = host->Positions(3);
+	for (Vector3 &p : ringing)
+		p = p - Vector3(60, 0, 0);
+	const std::vector<Vector3> shown(drawn->Positions.begin(), drawn->Positions.begin() + COUNT);
+	CHECK(Largest(shown, damped) < 0.05f);
+	CHECK(Largest(ringing, damped) > 0.15f);
+	step(STEPS - RINGING_STEPS);
 
 	screen.Settle(*device);
 	// Takes in the last particles, then asks: these sheets are the CPU's from here.
@@ -428,7 +447,8 @@ TEST_CASE("cloth is drawn where the device has it, and faces the way it lies", "
 	world.Store.GetMutable<scene::ClothGroup>(world.Groups[0])->Wind = Vector3(4, 0, 14);
 	world.Store.GetMutable<scene::ClothGroup>(world.Groups[0])->Iterations = 2;
 	screen.Drawn = lattice;
-	for (int i = 0; i < 300; ++i)
+	// It has swung down and hangs after a second and a half.
+	for (int i = 0; i < 150; ++i)
 		screen.Frame(world);
 	REQUIRE(LastMeshDeformFrame(renderer).ClothParticles == 32 * 32);
 	REQUIRE(LastMeshDeformFrame(renderer).Parts == 1);

@@ -551,15 +551,19 @@ return setmetatable({
 		// table wrapping it. Leaves the raw function in place if the factory
 		// cannot be built, so the member still works as a plain call.
 		void WrapSignal(lua_State *state) {
-			lua_CompileOptions options = {};
-			size_t bytecodeSize = 0;
-			char *bytecode =
-				luau_compile(SIGNAL_FACTORY.data(), SIGNAL_FACTORY.size(), &options, &bytecodeSize);
-			if (bytecode == nullptr) {
+			static const std::string BYTECODE = [] {
+				lua_CompileOptions options = {};
+				size_t size = 0;
+				char *compiled = luau_compile(SIGNAL_FACTORY.data(), SIGNAL_FACTORY.size(), &options, &size);
+				std::string code;
+				if (compiled != nullptr) code.assign(compiled, size);
+				std::free(compiled);
+				return code;
+			}();
+			if (BYTECODE.empty()) {
 				return;
 			}
-			const int loaded = luau_load(state, "=signal", bytecode, bytecodeSize, 0);
-			std::free(bytecode);
+			const int loaded = luau_load(state, "=signal", BYTECODE.data(), BYTECODE.size(), 0);
 			if (loaded != 0) {
 				ENGINE_ERROR("host signal factory did not load: {}", lua_tostring(state, -1));
 				lua_pop(state, 1);

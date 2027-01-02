@@ -19,21 +19,30 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/materials/Fur.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -44,6 +53,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <new>
@@ -51,10 +61,31 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.roundtrip")
 TEST_TIER("fast")
+
+namespace {
+	// Parses a forest and builds it under one parent, as a cell arrival does.
+	bool ReadForest(
+		engine::ecs::Store &store,
+		std::string_view document,
+		engine::ecs::Entity parent,
+		std::string &error,
+		std::vector<engine::ecs::Entity> &roots,
+		std::vector<engine::game::InstanceDocumentIdentity> &identities
+	) {
+		roots.clear();
+		identities.clear();
+		engine::game::PreparedInstanceForest forest;
+		return engine::game::PrepareInstanceForest(document, forest, error) &&
+			   engine::game::RestoreInstanceForest(
+				   store, forest, {&parent, 1}, false, error, roots, &identities
+			   );
+	}
+}
 
 using engine::core::CFrame;
 using engine::core::Color3;
@@ -273,8 +304,76 @@ TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][c
 	CHECK(store.Get<engine::scene::CloudCompute>(cloud)->Steps == engine::scene::CloudCompute{}.Steps);
 }
 
+TEST_CASE("a CloudShadows child of an old world becomes its cloud's shadows", "[game][roundtrip][clouds]") {
+	engine::game::RegisterGameClasses();
+	const std::string shadowItem = "<Item class=\"CloudShadows\" name=\"Weather Cloud Shadows\" id=\"3\">"
+								   "<Property name=\"Strength\" type=\"float\">0.72</Property>"
+								   "<Property name=\"DistanceMetres\" type=\"float\">2048</Property>"
+								   "<Property name=\"Cascades\" type=\"int\">2</Property>";
+	Universe worlds;
+	std::string error;
+	const std::string document = "<World format=\"3\" name=\"OldWeather\">"
+								 "<Item class=\"WeatherCompute\" name=\"Weather\" id=\"1\">"
+								 "<Item class=\"CloudShadows\" name=\"Own\" id=\"5\">"
+								 "<Property name=\"Enabled\" type=\"bool\">false</Property></Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Layer\" id=\"2\">"
+								 "<Property name=\"Source\" type=\"ref\">1</Property>" +
+								 shadowItem +
+								 "</Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Plain\" id=\"4\"/>"
+								 "<Item class=\"CloudCompute\" name=\"Kept\" id=\"6\">"
+								 "<Item class=\"CloudShadows\" name=\"Holder\" id=\"7\">"
+								 "<Item class=\"Folder\" name=\"Inside\" id=\"8\"/></Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Untouched\" id=\"9\">"
+								 "<Property name=\"Source\" type=\"ref\">1</Property>"
+								 "<Item class=\"CloudShadows\" name=\"Defaults\" id=\"10\"/></Item>"
+								 "</World>";
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	const auto named = [](Store &store, std::string_view name) {
+		Entity found = NULL_ENTITY;
+		store.EachRoot([&](Entity root) {
+			if (store.InstanceNameOf(root) == Name(name)) found = root;
+		});
+		REQUIRE(found != NULL_ENTITY);
+		return found;
+	};
+	const auto check = [&](Store &store) {
+		const Entity layer = named(store, "Layer"), weather = named(store, "Weather");
+		const auto *shadows = store.Get<engine::scene::CloudShadows>(layer);
+		REQUIRE(shadows != nullptr);
+		CHECK(shadows->Strength == Catch::Approx(0.72f));
+		CHECK(shadows->DistanceMetres == 2048.0f);
+		CHECK(shadows->Cascades == 2);
+		CHECK(shadows->Enabled);
+		CHECK(store.Get<engine::scene::CloudSource>(layer)->Source == weather);
+		CHECK_FALSE(store.Get<engine::scene::WeatherCompute>(weather)->ShadowsEnabled);
+		CHECK(store.FindFirstChild(layer, "Weather Cloud Shadows") == NULL_ENTITY);
+		CHECK(store.FindFirstChild(weather, "Own") == NULL_ENTITY);
+		CHECK_FALSE(store.Has<engine::scene::CloudShadows>(named(store, "Plain")));
+		// Settings left at their defaults still count, over a weather that casts none.
+		const auto *untouched = store.Get<engine::scene::CloudShadows>(named(store, "Untouched"));
+		REQUIRE(untouched != nullptr);
+		CHECK(*untouched == engine::scene::CloudShadows{});
+		// One that holds something stays, and its cloud has its settings.
+		const Entity kept = named(store, "Kept");
+		CHECK(store.Has<engine::scene::CloudShadows>(kept));
+		CHECK(store.FindFirstChild(store.FindFirstChild(kept, "Holder"), "Inside") != NULL_ENTITY);
+	};
+	worlds.Enter(loaded, check);
+	// It is saved the new way, and reads back the same.
+	const std::string saved = engine::game::WriteWorldDocument(worlds, loaded, error);
+	CHECK(saved.find("ShadowStrength") != std::string::npos);
+	CHECK(saved.find("Weather Cloud Shadows") == std::string::npos);
+	Universe others;
+	const WorldId again = engine::game::ReadWorldDocument(others, saved, {}, error);
+	REQUIRE(again.IsValid());
+	others.Enter(again, check);
+}
+
 TEST_CASE("a ClothGroup saved before Bounciness loads it unset", "[game][roundtrip]") {
-	// cloth-remake.md U14: worlds hold properties by name, so a group written
+	// Worlds hold properties by name, so a group written
 	// before the row had Bounciness takes the unset -1 and keeps the Damping
 	// it was saved with; a set one is written and read back.
 	engine::game::RegisterGameClasses();
@@ -375,6 +474,128 @@ TEST_CASE("instance document preflight preserves reader exceptions", "[game][rou
 	REQUIRE(engine::game::ValidateInstanceDocument(document, error));
 	Store store("preflight acceptance");
 	CHECK(engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error) != NULL_ENTITY);
+}
+
+TEST_CASE("a saved world holds the recipe of its ground and none of the chunks", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Ground");
+	const WorldId source = worlds.Create(settings);
+	const auto stream = [](Store &store) {
+		const Entity eye = store.Create();
+		store.Set(eye, engine::scene::Transform{});
+		store.SetResource(engine::scene::ActiveCamera{eye});
+		(void)engine::scene::StreamTerrain(store, 1000);
+	};
+	const auto count = [](Store &store) { return store.Query<const engine::scene::TerrainChunk>().Count(); };
+	size_t streamed = 0;
+	worlds.Enter(source, [&](Store &store) {
+		engine::scene::Terrain &recipe = engine::scene::TerrainOf(store);
+		recipe.Generator = Name("Hills");
+		recipe.ViewDistance = 100.0f;
+		recipe.Enabled = true;
+		stream(store);
+		streamed = count(store);
+	});
+	REQUIRE(streamed > 0);
+
+	std::string error;
+	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document.find("TerrainChunk") == std::string::npos);
+	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		CHECK(count(store) == 0);
+		stream(store);
+		CHECK(count(store) == streamed);
+		// Physics on an authority takes in only chunks that carry the mark.
+		size_t marked = 0;
+		store.Each<const engine::scene::TerrainChunk, const engine::scene::HostDerived>(
+			[&](Entity, const engine::scene::TerrainChunk &, const engine::scene::HostDerived &) { marked++; }
+		);
+		CHECK(marked == streamed);
+	});
+}
+
+TEST_CASE(
+	"a saved world holds the recipe of its plants, what was taken and none of the plants", "[game][roundtrip]"
+) {
+	using namespace engine::vegetation;
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Garden");
+	const WorldId source = worlds.Create(settings);
+	const auto rows = [](Store &store) { return store.Query<const VegetationRow>().Count(); };
+	// As an editor grows it: the trunks, and the fields that are drawn.
+	const auto grow = [](Store &store, Entity layer) {
+		const Entity eye = store.Create();
+		store.Set(eye, engine::scene::Transform{});
+		store.SetResource(engine::scene::ActiveCamera{eye});
+		for (int tick = 0; tick < 4000; tick++) {
+			store.AdvanceTick(1.0f / 60.0f);
+			(void)engine::scene::StreamTerrain(store, 1000);
+			StreamVegetation(store, VegetationRole::Presented);
+			if (tick > 12 && StatsOf(store, layer).Waiting == 0) break;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+		return StatsOf(store, layer);
+	};
+	const Vector3 taken{4.0f, 0.0f, -3.0f};
+	VegetationStats grown;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	worlds.Enter(source, [&](Store &store) {
+		engine::scene::Terrain &ground = engine::scene::TerrainOf(store);
+		ground.Generator = Name("Hills");
+		ground.ViewDistance = 100.0f;
+		ground.Enabled = true;
+		REQUIRE(StoreSpecies(store, birch) != NULL_ENTITY);
+		const Entity layer = store.CreateInstance(VegetationLayerClass(), "Copse");
+		REQUIRE(store.SetParent(layer, engine::scene::WorkspaceOf(store)));
+		VegetationLayer &recipe = *store.GetMutable<VegetationLayer>(layer);
+		recipe.Species = "Garden Birch";
+		recipe.Seed = 9;
+		recipe.Density = 3.0f;
+		recipe.ViewDistance = 48.0f;
+		REQUIRE(ClearVegetation(store, layer, taken, 5.0f));
+		grown = grow(store, layer);
+		CHECK(store.Query<const engine::scene::FoliageField>().Count() == grown.Fields);
+	});
+	REQUIRE(grown.Trunks > 0);
+	REQUIRE(grown.Fields > 0);
+
+	std::string error;
+	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
+	REQUIRE_FALSE(document.empty());
+	for (const char *grew :
+		 {"VegetationTrunk", "VegetationField", "VegetationKind", "VegetationMesh", "FoliageField", "Plants"})
+		CHECK(document.find(grew) == std::string::npos);
+	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		CHECK(rows(store) == 0);
+		const Entity layer = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Copse");
+		REQUIRE(layer != NULL_ENTITY);
+		CHECK(store.Get<VegetationLayer>(layer)->Seed == 9);
+		CHECK(store.Get<VegetationLayer>(layer)->Density == 3.0f);
+		REQUIRE(store.Get<VegetationClearings>(layer) != nullptr);
+		CHECK(IsCleared(*store.Get<VegetationClearings>(layer), taken));
+		SpeciesRecipe held;
+		REQUIRE(FindSpecies(store, "Garden Birch", held));
+		CHECK(held.Height == 7.5f);
+		const VegetationStats again = grow(store, layer);
+		CHECK(again.Trunks == grown.Trunks);
+		CHECK(again.Trees == grown.Trees);
+		CHECK(again.Fields == grown.Fields);
+	});
 }
 
 TEST_CASE("instance document identities follow emitted items across a rebuild", "[game][roundtrip]") {
@@ -549,6 +770,43 @@ TEST_CASE("single-node documents expose references to surviving children", "[gam
 	CHECK(identities.empty());
 }
 
+TEST_CASE("a Fur is saved as the text of its style and comes back a Fur", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Store source("fur-source"), target("fur-target");
+	const auto put = [&](Entity fur, const char *name, const auto &value) {
+		REQUIRE(source.SetProperty(fur, Name(name), &value, sizeof(value)));
+	};
+	const Entity model = source.CreateInstance(engine::scene::ModelClass(), "Fox");
+	const Entity fur = source.CreateInstance(engine::scene::FurClass(), "Coat");
+	REQUIRE(source.SetParent(fur, model));
+	put(fur, "Drawn", Name("Curves"));
+	put(fur, "Layers", int32_t(14));
+	put(fur, "Height", 0.05f);
+	put(fur, "CoatMap", Name("fox-coat.atex"));
+	const std::string document = engine::game::WriteInstanceDocument(source, model);
+	CHECK(document.find("strand:drawn=Curves;layers=14") != std::string::npos);
+	CHECK(document.find("\"Layers\"") == std::string::npos);
+
+	const Entity parent = target.CreateInstance(engine::scene::ModelClass(), "Parent");
+	std::vector<Entity> roots;
+	std::vector<engine::game::InstanceDocumentIdentity> identities;
+	std::string error;
+	REQUIRE(ReadForest(target, document, parent, error, roots, identities));
+	const Entity back = target.FindFirstChild(roots.at(0), "Coat");
+	REQUIRE(target.IsA(back, engine::scene::FurClass()));
+	for (const char *const name : {"Height", "RootWidth"}) {
+		float was = 0.0f, is = 1.0f;
+		REQUIRE(source.GetProperty(fur, Name(name), &was, sizeof(was)));
+		REQUIRE(target.GetProperty(back, Name(name), &is, sizeof(is)));
+		CHECK(was == is);
+	}
+	const auto &left = *source.Get<engine::scene::MaterialRef>(fur);
+	const auto &right = *target.Get<engine::scene::MaterialRef>(back);
+	CHECK(left.MaterialTexture0 == right.MaterialTexture0);
+	CHECK(left.MaterialTexture1 == right.MaterialTexture1);
+	CHECK(right.Shader == Name("engine.Fur"));
+}
+
 TEST_CASE("instance forests retain references and sources across roots", "[game][roundtrip]") {
 	using namespace engine;
 	game::RegisterGameClasses();
@@ -578,7 +836,7 @@ TEST_CASE("instance forests retain references and sources across roots", "[game]
 	std::vector<Entity> restoredRoots;
 	std::vector<game::InstanceDocumentIdentity> after;
 	std::string error;
-	REQUIRE(game::ReadInstanceForestDocument(target, document, parent, error, restoredRoots, &after));
+	REQUIRE(ReadForest(target, document, parent, error, restoredRoots, after));
 	REQUIRE(restoredRoots.size() == roots.size());
 	REQUIRE(before.size() == after.size());
 	const auto restored = [&](Entity original) {
@@ -609,37 +867,31 @@ TEST_CASE("instance forests retain references and sources across roots", "[game]
 	CHECK(before.empty());
 	CHECK(game::WriteInstanceForestDocument(source, std::array{model, part}).empty());
 	CHECK(game::WriteInstanceForestDocument(source, {}).empty());
-	CHECK_FALSE(
-		game::ReadInstanceForestDocument(
-			target,
-			"<Instance format=\"1\"><Item id=\"1\"/><Item id=\"1\"/></Instance>",
-			parent,
-			error,
-			restoredRoots,
-			&after
-		)
-	);
+	CHECK_FALSE(ReadForest(
+		target,
+		"<Instance format=\"1\"><Item id=\"1\"/><Item id=\"1\"/></Instance>",
+		parent,
+		error,
+		restoredRoots,
+		after
+	));
 	CHECK(restoredRoots.empty());
 	CHECK(after.empty());
 	const Entity invalidParent = target.Create();
-	CHECK_FALSE(
-		game::ReadInstanceForestDocument(target, document, invalidParent, error, restoredRoots, &after)
-	);
+	CHECK_FALSE(ReadForest(target, document, invalidParent, error, restoredRoots, after));
 	CHECK_FALSE(error.empty());
 	CHECK(restoredRoots.empty());
 	CHECK(after.empty());
-	CHECK_FALSE(
-		game::ReadInstanceForestDocument(
-			target,
-			"<Instance format=\"1\"><Sources><Source path=\"Scripts/forest.luau\">changed</Source>"
-			"</Sources><Item class=\"Part\" name=\"Partial\" id=\"1\" />"
-			"<Item class=\"MissingClass\" name=\"Bad\" id=\"2\" /></Instance>",
-			parent,
-			error,
-			restoredRoots,
-			&after
-		)
-	);
+	CHECK_FALSE(ReadForest(
+		target,
+		"<Instance format=\"1\"><Sources><Source path=\"Scripts/forest.luau\">changed</Source>"
+		"</Sources><Item class=\"Part\" name=\"Partial\" id=\"1\" />"
+		"<Item class=\"MissingClass\" name=\"Bad\" id=\"2\" /></Instance>",
+		parent,
+		error,
+		restoredRoots,
+		after
+	));
 	CHECK(restoredRoots.empty());
 	CHECK(after.empty());
 	CHECK(target.FindFirstChild(parent, "Partial") == NULL_ENTITY);
@@ -669,7 +921,20 @@ TEST_CASE(
 		});
 	add("GodRaysEffect",
 		scene::GodRaysEffect{.Intensity = 0.6f, .Threshold = 1.2f, .Radius = 64.0f, .Enabled = false});
-	add("FogEffect", scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f});
+	add(
+		"FogEffect",
+		scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f, .HazeDistance = 4'000.0f}
+	);
+	const scene::RaytraceOptions traced{
+		.SunSize = 2.5f,
+		.ReflectionRays = 3,
+		.HistoryFrames = 64,
+		.Mode = scene::RaytraceMode::PathTraced,
+		.Upscaler = scene::RaytraceUpscaler::Temporal,
+		.GlobalIllumination = scene::RaytraceResolution::Quarter,
+		.Enabled = true
+	};
+	add("RaytraceOptions", traced);
 	const std::string document = game::WriteInstanceDocument(source, lighting);
 	REQUIRE_FALSE(document.empty());
 	Store restored("game.lighting-effects.restored");
@@ -707,6 +972,11 @@ TEST_CASE(
 	CHECK(fog->Color == Color3{0.1f, 0.2f, 0.3f});
 	CHECK(fog->Start == 16.0f);
 	CHECK(fog->End == 96.0f);
+	CHECK(fog->HazeDistance == 4'000.0f);
+	const auto *options = restored.Get<scene::RaytraceOptions>(childNamed("RaytraceOptions"));
+	REQUIRE(options != nullptr);
+	CHECK(*options == traced);
+	CHECK(scene::RaytraceOptionsOf(restored) == traced);
 	const auto resolved = scene::LightingOf(restored);
 	CHECK(resolved.BloomIntensity == 0.7f);
 	CHECK(resolved.DepthOfFieldIntensity == 0.4f);
@@ -1098,6 +1368,24 @@ TEST_CASE(
 		std::filesystem::remove_all(directory);
 	}
 
+	// A NUL hides the name the file system would open from the extension check.
+	{
+		const std::filesystem::path directory = ScratchDirectory("atomic-multifile-nul");
+		const std::filesystem::path manifest = directory / "unsafe.auniverse";
+		std::ofstream(directory / "private.txt", std::ios::binary) << "private";
+		std::ofstream(manifest, std::ios::binary) << R"(<?xml version="1.0"?>
+<UniverseManifest format="1" name="Unsafe" recursive="false">
+	<WorldFile path="private.txt&#0;.aworld" />
+</UniverseManifest>
+)";
+		Universe loaded;
+		GameInfo info;
+		std::string error;
+		CHECK_FALSE(LoadGame(loaded, manifest, info, error));
+		CHECK(error.find("invalid universe-relative path") != std::string::npos);
+		std::filesystem::remove_all(directory);
+	}
+
 	// A universe DataStore path cannot escape its directory.
 	{
 		RegisterEverything();
@@ -1211,7 +1499,7 @@ TEST_CASE("a world's settings are an element and survive the trip", "[game][roun
 	CHECK(properties->Attribute("replicationTickRate") == "10");
 	CHECK(properties->Attribute("globalSimulatedNetworkLatency") == "42.5");
 	CHECK(properties->Attribute("faultLimit") == "3");
-	CHECK(properties->Attribute("renderingProfile") == "Default PBR");
+	CHECK(properties->Attribute("renderingProfile") == "DefaultPBR");
 
 	// **The exported world document has the same section**, spelled out as
 	// text rather than re-parsed. `scripts/Lobby.aworld` is checked in as the
@@ -1242,7 +1530,7 @@ TEST_CASE("a world's settings are an element and survive the trip", "[game][roun
 			"physicsTickRate=\"0\" scriptTickRate=\"0\" replicationTickRate=\"0\" "
 			"globalSimulatedNetworkLatency=\"0\" faultLimit=\"3\" "
 			"isolation=\"Shared\" "
-			"renderingProfile=\"Default PBR\" />"
+			"renderingProfile=\"DefaultPBR\" />"
 		) != std::string::npos
 	);
 
@@ -1770,6 +2058,31 @@ TEST_CASE("property values survive exactly", "[game][roundtrip]") {
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("a lake keeps the waves it was given and else has the default", "[game][roundtrip][water]") {
+	RegisterEverything();
+	Universe source;
+	source.Enter(AddWorld(source, "Start"), [&](Store &store) {
+		store.CreateInstance(engine::scene::WaterBodyClass(), "Plain");
+		const Entity few = store.CreateInstance(engine::scene::WaterBodyClass(), "Few");
+		const int32_t count = 8;
+		REQUIRE(store.SetProperty(few, Name("WaveCount"), &count, sizeof(count)));
+	});
+	const auto path = ScratchFile("engine-game-water.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Water"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const auto count = [&](const char *name) {
+			return store.Get<engine::scene::WaterWaves>(store.FindFirstRoot(name))->Count;
+		};
+		CHECK(count("Few") == 8);
+		CHECK(count("Plain") == engine::scene::WaterWaves{}.Count);
+	});
+	std::filesystem::remove(path);
+}
+
 TEST_CASE("container LOD policy survives a save even at its defaults", "[game][roundtrip][lod]") {
 	RegisterEverything();
 	Universe source;
@@ -1783,6 +2096,7 @@ TEST_CASE("container LOD policy survives a save even at its defaults", "[game][r
 		REQUIRE(store.SetProperty(model, Name("AutoLodEnabled"), &enabled, sizeof(enabled)));
 		const float distance = 250.0f;
 		REQUIRE(store.SetProperty(folder, Name("LODHideDistance"), &distance, sizeof(distance)));
+		REQUIRE(store.SetProperty(model, Name("AutoLodImpostorDistance"), &distance, sizeof(distance)));
 		const float ratio = 0.3f;
 		REQUIRE(store.SetProperty(part, Name("AutoLod1Ratio"), &ratio, sizeof(ratio)));
 	});
@@ -1802,6 +2116,9 @@ TEST_CASE("container LOD policy survives a save even at its defaults", "[game][r
 		const auto *hider = store.Get<engine::scene::LODHider>(folder);
 		REQUIRE(hider != nullptr);
 		CHECK(hider->Distance == 250.0f);
+		const auto *impostor = store.Get<engine::scene::LODImpostor>(model);
+		REQUIRE(impostor != nullptr);
+		CHECK(impostor->Distance == 250.0f);
 		const Entity part = store.FindFirstChild(folder, "Rock");
 		REQUIRE(part != NULL_ENTITY);
 		const auto *policy = store.Get<engine::scene::LODAuto>(part);
@@ -2831,6 +3148,24 @@ TEST_CASE(
 	});
 }
 
+TEST_CASE("an instance that repeats a superseded property is refused", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	const auto refusal = [](size_t copies) {
+		std::string document = R"(<Instance format="3"><Item class="Script" name="Main" id="1">)";
+		for (size_t copy = 0; copy < copies; copy++) {
+			document += R"(<Property name="Source" type="name">main.luau</Property>)";
+		}
+		document += "</Item></Instance>";
+		Store store("repeated alias");
+		std::string error;
+		const Entity read = engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error);
+		return read == NULL_ENTITY ? error : std::string();
+	};
+	CHECK(refusal(1).empty());
+	CHECK(refusal(64).empty());
+	CHECK(refusal(65).find("repeats property 'Source' too many times") != std::string::npos);
+}
+
 TEST_CASE("a loaded SoftBody starts hidden for its viewer", "[game][roundtrip][deform]") {
 	engine::game::RegisterGameClasses();
 	Store store("loaded soft body");
@@ -2864,4 +3199,64 @@ TEST_CASE("a game as large as a world may be opens again", "[game][roundtrip]") 
 	INFO(error);
 	REQUIRE(opened);
 	CHECK(loaded.Find(Name("Start")).IsValid());
+}
+
+TEST_CASE("Lighting's ray tracing settings are saved with it", "[game][roundtrip][raytrace]") {
+	using namespace engine;
+	game::RegisterGameClasses();
+	const auto lightingOf = [](const Store &store) {
+		return scene::ServiceOf(store, ecs::Classes::Find(Name("Lighting")));
+	};
+	const auto write = [](Store &store, Entity instance, const char *name, auto value) {
+		REQUIRE(store.SetProperty(instance, Name(name), &value, sizeof(value)));
+	};
+	const auto reload = [](Store &source, Store &restored, Entity instance) {
+		const std::string document = game::WriteInstanceDocument(source, instance);
+		REQUIRE_FALSE(document.empty());
+		std::string error;
+		const Entity copy = game::ReadInstanceDocument(restored, document, NULL_ENTITY, error);
+		INFO(error);
+		REQUIRE(copy != NULL_ENTITY);
+		return document;
+	};
+	Store source("game.raytrace.source");
+	scene::InstallServices(source);
+	const Entity lighting = lightingOf(source);
+
+	SECTION("a profile with one setting changed") {
+		write(source, lighting, "RaytraceProfile", Name("Performance"));
+		write(source, lighting, "RaytraceBounces", int32_t(5));
+		Store restored("game.raytrace.restored");
+		const std::string document = reload(source, restored, lighting);
+		// The settings are written, not the name of the profile.
+		CHECK(document.find("RaytraceBounces") != std::string::npos);
+		CHECK(document.find("RaytraceProfile") == std::string::npos);
+		CHECK(scene::RaytraceOptionsOf(source));
+		CHECK(scene::RaytraceOptionsOf(restored) == scene::RaytraceOptionsOf(source));
+	}
+	SECTION("settings that are switched off") {
+		write(source, lighting, "RaytraceProfile", Name("PathTraced"));
+		write(source, lighting, "RaytraceEnabled", false);
+		Store restored("game.raytrace.off");
+		(void)reload(source, restored, lighting);
+		CHECK_FALSE(scene::RaytraceOptionsOf(restored));
+		REQUIRE(restored.Get<scene::RaytraceOptions>(lightingOf(restored)) != nullptr);
+		CHECK(
+			*restored.Get<scene::RaytraceOptions>(lightingOf(restored)) ==
+			*source.Get<scene::RaytraceOptions>(lighting)
+		);
+	}
+	SECTION("an old child stays the only one that has them") {
+		const Entity rays = source.CreateInstance(ecs::Classes::Find(Name("RaytraceOptions")), "Rays");
+		REQUIRE(source.SetParent(rays, lighting));
+		write(source, lighting, "RaytraceProfile", Name("Balanced"));
+		REQUIRE(scene::RaytraceOptionsOf(source));
+		Store restored("game.raytrace.child");
+		(void)reload(source, restored, lighting);
+		const Entity copy = lightingOf(restored);
+		CHECK(scene::RaytraceOptionsOf(restored) == scene::RaytraceOptionsOf(source));
+		CHECK_FALSE(restored.Has<scene::RaytraceOptions>(copy));
+		restored.DestroyInstance(restored.FindFirstChild(copy, "Rays"));
+		CHECK_FALSE(scene::RaytraceOptionsOf(restored));
+	}
 }

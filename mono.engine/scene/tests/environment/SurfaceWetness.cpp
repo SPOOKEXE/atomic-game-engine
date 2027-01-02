@@ -1,4 +1,6 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
@@ -9,7 +11,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 TEST_SUITE_ID("engine.scene.surfacewetness")
@@ -191,6 +195,79 @@ TEST_CASE("ApplyWetness leaves metal unchanged and a porosity 0 surface undarken
 	sheer.Alpha = 0.5f;
 	CHECK(scene::ApplyWetness(sheer, 0.0f, 1.0f, 1.0f, up).Alpha == Approx(0.375f));
 	CHECK(scene::ApplyWetness(cloth, 0.0f, 1.0f, 1.0f, up).Alpha == Approx(1.0f));
+}
+
+TEST_CASE("oil is glossy while it is fresh, and dark and dull once it is old", "[scene][rain]") {
+	const core::Vector3 up{0, 1, 0};
+	scene::WetSurface steel;
+	steel.Albedo = {0.6f, 0.5f, 0.4f};
+	steel.Roughness = 0.5f;
+	const auto same = [](const scene::WetSurface &a, const scene::WetSurface &b) {
+		return a.Albedo == b.Albedo && a.Roughness == b.Roughness;
+	};
+	// A row nobody touched is water of any age, to the bit.
+	const scene::SurfaceWetness water;
+	for (const float film : {0.0f, 0.3f, 0.7f, 1.0f})
+		CHECK(same(
+			scene::ApplyWetness(steel, film, 0.2f, 0.5f, up),
+			scene::ApplyWetness(steel, film, 0.2f, 0.5f, up, scene::WetnessFluidAt(water, 4096.0f))
+		));
+
+	scene::SurfaceWetness oil;
+	oil.Color = {0.5f, 0.4f, 0.2f};
+	oil.AgedColor = {0.1f, 0.08f, 0.05f};
+	oil.AgedGloss = 0.2f;
+	oil.AgeTime = 60.0f;
+	const auto after = [&](float seconds, float film) {
+		return scene::ApplyWetness(steel, film, 0.0f, 0.0f, up, scene::WetnessFluidAt(oil, seconds));
+	};
+	const auto fresh = after(0.0f, 1.0f), half = after(30.0f, 1.0f), old = after(60.0f, 1.0f);
+	CHECK(fresh.Albedo.R == Approx(0.3f));
+	CHECK(fresh.Roughness == Approx(0.05f));
+	CHECK(half.Albedo.R == Approx(0.18f));
+	CHECK(half.Roughness > fresh.Roughness);
+	CHECK(old.Albedo.R == Approx(0.06f));
+	CHECK(old.Roughness > half.Roughness);
+	// Older than old is no older, and where there is none the steel is bare.
+	CHECK(same(after(4096.0f, 1.0f), old));
+	CHECK(same(after(60.0f, 0.0f), steel));
+}
+
+TEST_CASE("a wetness from before it had a fluid loads as water", "[scene][rain]") {
+	scene::RegisterSceneClasses();
+	const ecs::TypeDescriptor &type = ecs::Components::Describe(ecs::Components::Of<scene::SurfaceWetness>());
+	std::array<scene::SurfaceWetness, 2> rows;
+	rows[0].Resolution = 128;
+	rows[1].DryTime = 7.0f;
+	rows[1].Enabled = false;
+	rows[1].Color = {0.1f, 0.2f, 0.3f};
+	rows[1].AgedGloss = 0.4f;
+	rows[1].AgeTime = 12.0f;
+	const auto read = [&](const core::ByteWriter &writer) {
+		std::array<scene::SurfaceWetness, 2> kept;
+		kept[0].Gloss = kept[1].Gloss = 0.0f;
+		core::ByteReader reader(writer.Bytes());
+		type.Read(reader, kept.data(), kept.size());
+		REQUIRE_FALSE(reader.Failed());
+		CHECK(reader.AtEnd());
+		CHECK(kept[0].Resolution == 128);
+		CHECK(kept[1].DryTime == 7.0f);
+		CHECK_FALSE(kept[1].Enabled);
+		CHECK(kept[1].Gloss == 1.0f);
+		return kept[1];
+	};
+	core::ByteWriter older, newer;
+	for (const scene::SurfaceWetness &row : rows)
+		older.WriteRaw(&row, offsetof(scene::SurfaceWetness, Color));
+	const scene::SurfaceWetness water = read(older);
+	CHECK(water.Color == core::Color3{1.0f, 1.0f, 1.0f});
+	CHECK(water.AgedGloss == 1.0f);
+	CHECK(water.AgeTime == 0.0f);
+	type.Write(newer, rows.data(), rows.size());
+	const scene::SurfaceWetness oil = read(newer);
+	CHECK(oil.Color == rows[1].Color);
+	CHECK(oil.AgedGloss == 0.4f);
+	CHECK(oil.AgeTime == 12.0f);
 }
 
 TEST_CASE("splashes add water and wipes take the film off but leave the soak", "[scene][rain]") {

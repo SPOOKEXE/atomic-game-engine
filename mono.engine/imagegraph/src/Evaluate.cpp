@@ -1,8 +1,14 @@
 #include "Execution.hpp"
+#include "NoiseImage.hpp"
 #include "Patterns.hpp"
 #include "Pixels.hpp"
+#include "Reduce.hpp"
+#include "Scatter.hpp"
+#include "Surface.hpp"
+#include "WaveNoise.hpp"
 
 #include <engine/ang/Runner.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
@@ -30,7 +36,7 @@ namespace engine::imagegraph {
 			const Document &document,
 			const Plan &plan,
 			const std::vector<uint8_t> &needed,
-			size_t target,
+			std::span<const size_t> targets,
 			Diagnostic &diagnostic
 		) {
 			const size_t bytesPerPixel = detail::StorageBytes(document.Storage);
@@ -52,9 +58,11 @@ namespace engine::imagegraph {
 					);
 				work += pixels;
 			}
-			if (detail::LiveBytes(plan, detail::LiveOrder(plan, target, extents), extents) >
+			if (detail::LiveBytes(plan, detail::LiveOrder(plan, targets, extents), extents) >
 				Limits::MaximumLiveBytes)
-				return EvaluationFailure(diagnostic, document.Nodes[target].Id, "live image budget exceeded");
+				return EvaluationFailure(
+					diagnostic, document.Nodes[targets.front()].Id, "live image budget exceeded"
+				);
 			return true;
 		}
 
@@ -81,6 +89,14 @@ namespace engine::imagegraph {
 		Pixel Grey(double value) {
 			const double scaled = std::clamp(value, 0.0, 1.0) * 255.0;
 			return {scaled, scaled, scaled, 255.0};
+		}
+		// Fills the canvas from a field that keeps its cells from one pixel to the next.
+		template <class Field> void WavesInto(Field field, const Buffer *vector, Buffer &output) {
+			for (uint32_t y = 0; y < output.Height; ++y)
+				for (uint32_t x = 0; x < output.Width; ++x) {
+					const auto [u, v] = Position(output, vector, x, y);
+					detail::Put(output, x, y, Grey(field.At(u, v)));
+				}
 		}
 		double BlendChannel(BlendMode mode, double back, double front) {
 			switch (mode) {
@@ -195,17 +211,19 @@ namespace engine::imagegraph {
 					target[3] = static_cast<float>(pixel[3]);
 				}
 			const auto pass = [&](const std::vector<float> &from, std::vector<float> &to, bool horizontal) {
+				// Where each tap reads, for every place from `reach` before the first pixel on.
+				const int64_t size = horizontal ? width : height;
+				std::vector<size_t> edge(size_t(size + 2 * reach));
+				for (int64_t at = -reach; at < size + reach; ++at)
+					edge[size_t(at + reach)] =
+						size_t(seamless ? ((at % size) + size) % size : std::clamp<int64_t>(at, 0, size - 1));
 				for (uint32_t y = 0; y < height; ++y)
 					for (uint32_t x = 0; x < width; ++x) {
 						std::array<double, 4> sum{};
 						for (int64_t offset = -reach; offset <= reach; ++offset) {
-							const auto edge = [&](int64_t at, int64_t size) {
-								return seamless ? ((at % size) + size) % size
-												: std::clamp<int64_t>(at, 0, size - 1);
-							};
-							const int64_t sx = horizontal ? edge(int64_t(x) + offset, width) : x;
-							const int64_t sy = horizontal ? y : edge(int64_t(y) + offset, height);
-							const float *source = &from[(size_t(sy) * width + size_t(sx)) * 4];
+							const size_t sx = horizontal ? edge[size_t(x + offset + reach)] : x;
+							const size_t sy = horizontal ? y : edge[size_t(y + offset + reach)];
+							const float *source = &from[(sy * width + sx) * 4];
 							const double weight = weights[size_t(offset + reach)];
 							for (size_t channel = 0; channel < 4; ++channel)
 								sum[channel] += source[channel] * weight;
@@ -255,6 +273,32 @@ namespace engine::imagegraph {
 						BlurInto(*input, value.Radius, value.Seamless, output);
 						return;
 					}
+					if constexpr (std::is_same_v<T, Reduce>) {
+						detail::ReduceImage(*input, inputs[1], value, output);
+						return;
+					}
+					if constexpr (std::is_same_v<T, Scatter>) {
+						detail::ScatterImage(*input, inputs[1], value, output);
+						return;
+					}
+					if constexpr (std::is_same_v<T, Noise>) {
+						if (value.Type == NoiseType::Gabor) {
+							WavesInto(detail::GaborField(value), input, output);
+							return;
+						}
+						if (input == nullptr) {
+							detail::NoiseImage(value, output);
+							return;
+						}
+					}
+					if constexpr (std::is_same_v<T, Phasor>) {
+						WavesInto(detail::PhasorField(value), input, output);
+						return;
+					}
+					Projector projector;
+					if constexpr (std::is_same_v<T, Project>) projector = ProjectorOf(value);
+					std::vector<std::array<double, 3>> knots;
+					if constexpr (std::is_same_v<T, Curves>) knots = CurveKnots(value);
 					double cosine = 1, sine = 0;
 					if constexpr (std::is_same_v<T, Transform>) {
 						const double radians =
@@ -347,6 +391,17 @@ namespace engine::imagegraph {
 							} else if constexpr (std::is_same_v<T, Wave>) {
 								const auto [u, v] = Position(output, input, x, y);
 								pixel = Grey(detail::WaveAt(value, u, v));
+							} else if constexpr (std::is_same_v<T, Polar>) {
+								const double dx = (x + 0.5) / output.Width - value.CentreX;
+								const double dy = (y + 0.5) / output.Height - value.CentreY;
+								const double turn = std::atan2(dy, dx) / (2 * std::numbers::pi) -
+													std::remainder(value.Degrees, 360.0) / 360.0;
+								pixel = {
+									(turn - std::floor(turn)) * 255.0,
+									std::min(std::hypot(dx, dy) / value.Radius, 1.0) * 255.0,
+									0.0,
+									255.0
+								};
 							} else if constexpr (std::is_same_v<T, Ramp>) {
 								pixel = RampAt(value, Factor(detail::At(*input, x, y), value.Factor));
 							} else if constexpr (std::is_same_v<T, Levels>) {
@@ -356,7 +411,7 @@ namespace engine::imagegraph {
 									double t = (Unit255(pixel[channel]) - value.InputMinimum) /
 											   (value.InputMaximum - value.InputMinimum);
 									if (value.Clamp) t = std::clamp(t, 0.0, 1.0);
-									if (t > 0) t = std::pow(t, 1 / value.Gamma);
+									if (t > 0 && value.Gamma != 1) t = std::pow(t, 1 / value.Gamma);
 									pixel[channel] = (value.OutputMinimum +
 													  t * (value.OutputMaximum - value.OutputMinimum)) *
 													 255.0;
@@ -439,6 +494,26 @@ namespace engine::imagegraph {
 										Unit255(vector[1]) * value.ScaleY + value.OffsetY,
 										value
 									);
+							} else if constexpr (std::is_same_v<T, Project>) {
+								const Pixel normal = inputs[2] ? detail::At(*inputs[2], x, y) : Pixel{};
+								pixel = detail::ProjectAt(
+									*input,
+									value,
+									projector,
+									detail::At(*inputs[1], x, y),
+									inputs[2] ? &normal : nullptr
+								);
+							} else if constexpr (std::is_same_v<T, Curves>) {
+								pixel = detail::At(*input, x, y);
+								for (size_t channel = 0; channel < 4; ++channel)
+									if (value.Channels & (1u << channel))
+										pixel[channel] =
+											detail::CurveAt(knots, Unit255(pixel[channel])) * 255.0;
+							} else if constexpr (std::is_same_v<T, NormalBlend>) {
+								const Pixel over = inputs[1] ? detail::At(*inputs[1], x, y) : Pixel{};
+								pixel = detail::BlendNormals(
+									detail::At(*input, x, y), inputs[1] ? &over : nullptr, value.Strength
+								);
 							}
 							detail::Put(output, x, y, pixel);
 						}
@@ -477,15 +552,16 @@ namespace engine::imagegraph {
 		}
 	}
 
-	bool EvaluateWith(
+	bool EvaluateOutputs(
 		const Document &authored,
 		const Plan &plan,
-		std::string_view output,
+		std::span<const std::string_view> outputs,
 		const Resolvers &resolvers,
-		Image &out,
+		std::vector<Image> &out,
 		Diagnostic &diagnostic
 	) {
 		ENGINE_PROFILE_CAT("imagegraph 2d evaluation", core::ProfileCategory::Images);
+		ENGINE_DELTA("imagegraph.documents.evaluate");
 		Document resolved;
 		const Document *document = &authored;
 		if (!authored.Parameters.empty() || !authored.Bindings.empty()) {
@@ -496,30 +572,37 @@ namespace engine::imagegraph {
 		if (!Compile(*document, checked, diagnostic)) return false;
 		if (checked != plan)
 			return EvaluationFailure(diagnostic, {}, "compile plan does not match the document");
-		size_t selected = 0;
-		if (output.empty()) {
-			if (document->Outputs.size() != 1)
-				return EvaluationFailure(diagnostic, {}, "select one named output explicitly");
-		} else {
+		if (outputs.empty()) return EvaluationFailure(diagnostic, {}, "no output is selected");
+		std::vector<size_t> selected;
+		for (const std::string_view output : outputs) {
+			if (output.empty()) {
+				if (document->Outputs.size() != 1)
+					return EvaluationFailure(diagnostic, {}, "select one named output explicitly");
+				selected.push_back(0);
+				continue;
+			}
 			const auto found =
 				std::find_if(document->Outputs.begin(), document->Outputs.end(), [&](const Output &binding) {
 					return binding.Name == output;
 				});
 			if (found == document->Outputs.end())
 				return EvaluationFailure(diagnostic, {}, "selected output does not exist");
-			selected = static_cast<size_t>(found - document->Outputs.begin());
+			selected.push_back(static_cast<size_t>(found - document->Outputs.begin()));
 		}
 		const bool wide = document->Storage == Precision::Wide;
 		std::string_view activeNode;
 		try {
-			const size_t target = plan.Outputs[selected];
 			std::vector<uint8_t> needed(document->Nodes.size());
-			needed[target] = 1;
+			std::vector<size_t> targets;
+			for (const size_t output : selected) {
+				targets.push_back(plan.Outputs[output]);
+				needed[targets.back()] = 1;
+			}
 			for (auto node = plan.Order.rbegin(); node != plan.Order.rend(); ++node)
 				if (needed[*node])
 					for (size_t input : plan.Inputs[*node])
 						needed[input] = 1;
-			if (!Preflight(*document, plan, needed, target, diagnostic)) return false;
+			if (!Preflight(*document, plan, needed, targets, diagnostic)) return false;
 			std::vector<std::optional<Buffer>> results(document->Nodes.size());
 			std::vector<SourceExtent> extents;
 			size_t retainedSources = 0;
@@ -563,7 +646,8 @@ namespace engine::imagegraph {
 				results[index] = std::move(buffer);
 			}
 			ExecutionPlan execution;
-			if (!Prepare(*document, plan, output, extents, execution, diagnostic)) return false;
+			if (!detail::PrepareOutputs(*document, plan, outputs, extents, execution, diagnostic))
+				return false;
 			// The needed nodes run as an ang graph: one definition per document
 			// node whose Evaluate is that node's kernel, image buffers as blobs and
 			// the plan's peak as the runner budget, so consumed intermediates are
@@ -574,6 +658,7 @@ namespace engine::imagegraph {
 								  return blob == nullptr ? size_t{0} : blob->Bytes;
 							  }});
 			ang::Graph graph;
+			std::vector<Image> images(selected.size());
 			Diagnostic kernelFailure;
 			const std::vector<size_t> &members = execution.Order;
 			for (const size_t index : members) {
@@ -599,6 +684,12 @@ namespace engine::imagegraph {
 								"image", {.Data = buffer, .Bytes = bytes, .Identity = identity}
 							)
 						);
+						// Kept here, since the runner may let go of an image once its readers have run.
+						for (size_t output = 0; output < selected.size(); ++output) {
+							if (targets[output] != index) continue;
+							const auto &selection = document->Outputs[selected[output]];
+							images[output] = Publish(*buffer, selection.Format, selection.Space);
+						}
 						return ang::NodeResult::Success();
 					};
 					if (results[index]) {
@@ -680,18 +771,27 @@ namespace engine::imagegraph {
 					diagnostic, id, entry.Note.empty() ? ang::Describe(entry.Status) : entry.Note
 				);
 			}
-			const ang::Value *final = runner.Output(document->Nodes[target].Id, "image");
-			if (final == nullptr)
-				return EvaluationFailure(diagnostic, document->Nodes[target].Id, "output image is missing");
-			results[target] = *static_cast<const Buffer *>(final->Get<ang::Blob>()->Data.get());
-			const auto &selection = document->Outputs[selected];
-			out = Publish(*results[target], selection.Format, selection.Space);
+			out = std::move(images);
 			diagnostic = {};
 			return true;
 		} catch (const std::exception &error) {
 			return EvaluationFailure(diagnostic, activeNode, error.what());
 		}
 	}
+	bool EvaluateWith(
+		const Document &authored,
+		const Plan &plan,
+		std::string_view output,
+		const Resolvers &resolvers,
+		Image &out,
+		Diagnostic &diagnostic
+	) {
+		std::vector<Image> images;
+		if (!EvaluateOutputs(authored, plan, {&output, 1}, resolvers, images, diagnostic)) return false;
+		out = std::move(images.front());
+		return true;
+	}
+
 	struct Stepper::State {
 		// Resolved document, with a private output added when the target is a node.
 		Document Graph;
@@ -760,7 +860,7 @@ namespace engine::imagegraph {
 			if (needed[*index])
 				for (size_t input : plan.Inputs[*index])
 					needed[input] = 1;
-		if (!Preflight(document, plan, needed, targetIndex, diagnostic)) return false;
+		if (!Preflight(document, plan, needed, {&targetIndex, 1}, diagnostic)) return false;
 		const bool wide = document.Storage == Precision::Wide;
 		state->Results.resize(document.Nodes.size());
 		std::vector<SourceExtent> extents;

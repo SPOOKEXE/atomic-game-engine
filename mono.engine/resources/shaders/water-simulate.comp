@@ -1,0 +1,190 @@
+#version 450
+
+// Shallow water on a device: the sums of `StepShallow` in ShallowWater.cpp, cell
+// for cell. `engine.render.water-cells-gpu` compares the two.
+//
+// The authority's grid decides; this one moves between the tiles it sends, and is
+// drawn toward them a little each step. A step runs three kinds of pass over two
+// copies of the state, reading one and writing the other: `PREPARE` once, then
+// `SPEEDS` and `WATER` for each piece the step is cut into.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const uint PREPARE = 0u;
+const uint SPEEDS = 1u;
+const uint WATER = 2u;
+
+// As ShallowWater.hpp and ShallowWater.cpp have them.
+const float FILM = 1e-4;
+const float FREE = -1e9;
+const float WALL = 1e6;
+const float HOLD_METRES = 0.05;
+
+// x the bed, y the surface another body holds the cell at.
+layout(std430, set = 0, binding = 0) readonly buffer Ground {
+	vec2 rows[];
+} ground;
+// Metres of water the authority last sent for each cell.
+layout(std430, set = 0, binding = 1) readonly buffer Targets {
+	float rows[];
+} targets;
+// x metres of water, yz the speed across the sides toward +X and +Z, w metres
+// the bodies in the cell raise it by.
+layout(std430, set = 0, binding = 2) readonly buffer Before {
+	vec4 rows[];
+} before;
+layout(std430, set = 1, binding = 0) writeonly buffer After {
+	vec4 rows[];
+} after;
+// What `water-surface.vert` draws: x the bed, y metres of water, below zero
+// where another body draws it, zw the water's motion.
+layout(std430, set = 1, binding = 1) writeonly buffer Drawn {
+	vec4 rows[];
+} drawn;
+
+layout(set = 2, binding = 0) uniform Piece {
+	// xy cells, z the pass, w 1 on the last piece of a step.
+	uvec4 Size;
+	// x seconds, y seconds over the size of a cell, z gravity, w bed drag.
+	vec4 Step;
+	// x what calming leaves of a speed, y what a body holds back, z the fastest
+	// a side may run, w how far toward the target this step goes.
+	vec4 Limits;
+	// x metres a cell, y bodies, z sources.
+	vec4 Cell;
+	// xy the middle, z the radius, w metres: a mound's height, a source's rate.
+	vec4 Bodies[64];
+	vec4 Pours[16];
+} piece;
+
+int IndexOf(ivec2 at) {
+	return at.y * int(piece.Size.x) + at.x;
+}
+
+bool Inside(ivec2 at) {
+	return at.x >= 0 && at.y >= 0 && at.x < int(piece.Size.x) && at.y < int(piece.Size.y);
+}
+
+bool IsHeld(int cell) {
+	return ground.rows[cell].y > FREE;
+}
+
+// x how far the high side stands over the low, y metres the bodies raise it by, z
+// and w metres of water that would run toward the high side and toward the low.
+vec4 SideOf(int low, int high) {
+	vec4 a = before.rows[low], b = before.rows[high];
+	float bedA = ground.rows[low].x, bedB = ground.rows[high].x;
+	float sill = max(bedA, bedB);
+	float surfaceA = max(bedA + a.x + a.w, sill), surfaceB = max(bedB + b.x + b.w, sill);
+	return vec4(surfaceB - surfaceA, (a.w + b.w) * 0.5, min(surfaceA - sill, a.x), min(surfaceB - sill, b.x));
+}
+
+float Carries(vec4 side, float speed) {
+	return speed > 0.0 ? side.z : side.w;
+}
+
+// The speed across the side of `at` toward +X when `axis` is 0, else toward +Z.
+float SpeedOf(ivec2 at, int axis) {
+	return Inside(at) ? before.rows[IndexOf(at)][1 + axis] : 0.0;
+}
+
+float FlowOf(ivec2 at, int axis) {
+	float speed = SpeedOf(at, axis);
+	ivec2 beside = at + (axis == 0 ? ivec2(1, 0) : ivec2(0, 1));
+	if (speed == 0.0 || !Inside(beside)) return 0.0;
+	return speed * Carries(SideOf(IndexOf(at), IndexOf(beside)), speed);
+}
+
+float Carry(float mean, float from, float onto, float here) {
+	return mean * ((mean >= 0.0 ? from : onto) - here);
+}
+
+float NextSpeed(ivec2 at, int axis) {
+	ivec2 along = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
+	ivec2 across = ivec2(1, 1) - along;
+	ivec2 beside = at + along;
+	if (!Inside(beside)) return 0.0;
+	int low = IndexOf(at), high = IndexOf(beside);
+	vec4 side = SideOf(low, high);
+	if (max(side.z, side.w) <= FILM || (IsHeld(low) && IsHeld(high))) return 0.0;
+	int other = 1 - axis;
+	float speed = SpeedOf(at, axis);
+	float mean = max((before.rows[low].x + before.rows[high].x) * 0.5, FILM);
+	float flow = FlowOf(at, axis);
+	float momentum = Carry((flow + FlowOf(beside, axis)) * 0.5, speed, SpeedOf(beside, axis), speed) -
+					 Carry((FlowOf(at - along, axis) + flow) * 0.5, SpeedOf(at - along, axis), speed, speed) +
+					 Carry((FlowOf(at, other) + FlowOf(beside, other)) * 0.5, speed,
+						 SpeedOf(at + across, axis), speed) -
+					 Carry((FlowOf(at - across, other) + FlowOf(beside - across, other)) * 0.5,
+						 SpeedOf(at - across, axis), speed, speed);
+	float hold = piece.Limits.y * min(side.y / HOLD_METRES, 1.0);
+	float next = speed * piece.Limits.x / (1.0 + hold) - piece.Step.x * momentum / (mean * piece.Cell.x) -
+				 piece.Step.y * piece.Step.z * side.x;
+	float carried = Carries(side, next);
+	if (carried <= FILM) return 0.0;
+	next /= 1.0 + piece.Step.x * piece.Step.w * abs(next) / pow(carried, 4.0 / 3.0);
+	return clamp(next, -piece.Limits.z, piece.Limits.z);
+}
+
+vec2 PlaceOf(ivec2 at) {
+	return (vec2(at) + 0.5) * piece.Cell.x;
+}
+
+void Prepare(ivec2 at) {
+	int cell = IndexOf(at);
+	vec4 state = before.rows[cell];
+	vec2 bed = ground.rows[cell];
+	if (IsHeld(cell)) state.x = max(bed.y - bed.x, 0.0);
+	state.w = 0.0;
+	for (int index = 0; index < int(piece.Cell.y); index++) {
+		vec4 body = piece.Bodies[index];
+		vec2 offset = PlaceOf(at) - body.xy;
+		state.w += body.w * max(1.0 - dot(offset, offset) / (body.z * body.z), 0.0);
+	}
+	after.rows[cell] = state;
+}
+
+void MoveWater(ivec2 at) {
+	int cell = IndexOf(at);
+	vec4 state = before.rows[cell];
+	vec2 bed = ground.rows[cell];
+	float left = FlowOf(at, 0) - FlowOf(at - ivec2(1, 0), 0) + FlowOf(at, 1) - FlowOf(at - ivec2(0, 1), 1);
+	float water = max(state.x - piece.Step.y * left, 0.0);
+	bool last = piece.Size.w == 1u;
+	if (IsHeld(cell)) {
+		water = max(bed.y - bed.x, 0.0);
+	} else {
+		if (bed.x < WALL) {
+			float comes = 0.0, goes = 0.0;
+			for (int index = 0; index < int(piece.Cell.z); index++) {
+				vec4 pour = piece.Pours[index];
+				vec2 offset = PlaceOf(at) - pour.xy;
+				if (dot(offset, offset) > pour.z * pour.z) continue;
+				comes += max(pour.w, 0.0) * piece.Step.x;
+				goes += max(-pour.w, 0.0) * piece.Step.x;
+			}
+			water = max(water + comes - goes, 0.0);
+		}
+		if (last) water += (targets.rows[cell] - water) * piece.Limits.w;
+	}
+	state.x = water;
+	after.rows[cell] = state;
+	if (!last) return;
+	vec2 motion = (state.yz + vec2(SpeedOf(at - ivec2(1, 0), 0), SpeedOf(at - ivec2(0, 1), 1))) * 0.5;
+	drawn.rows[cell] = vec4(bed.x, IsHeld(cell) ? -water : water + (water > 0.0 ? state.w : 0.0), motion);
+}
+
+void main() {
+	ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+	if (!Inside(at)) return;
+	if (piece.Size.z == PREPARE) {
+		Prepare(at);
+	} else if (piece.Size.z == SPEEDS) {
+		vec4 state = before.rows[IndexOf(at)];
+		state.y = NextSpeed(at, 0);
+		state.z = NextSpeed(at, 1);
+		after.rows[IndexOf(at)] = state;
+	} else {
+		MoveWater(at);
+	}
+}

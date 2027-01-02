@@ -18,6 +18,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -275,6 +277,35 @@ TEST_CASE("an unchanged GUI does no derived work and a still world compiles once
 
 		CHECK(world.List.Rebuilds() == 1);
 		CHECK(world.List.Requests() == 11);
+	}
+
+	SECTION("a name tag is not built again when its model gains a part") {
+		World world("gui_compile.siblings");
+		const auto thing = [&](const char *name, Entity parent) {
+			const Entity made = world.Data.CreateInstance(Classes::Find(Name("Instance")), name);
+			if (parent != engine::ecs::NULL_ENTITY) world.Data.SetParent(made, parent);
+			return made;
+		};
+		const Entity model = thing("Model", thing("Workspace", Entity{}));
+		const Entity tag = world.Make("BillboardGui", model);
+		const Entity label = world.Make("TextLabel", tag);
+		world.Data.Set(tag, engine::gui::LocalizationScope{});
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.RebuiltBy() == "gui built first");
+
+		const Entity part = thing("Tool", model);
+		CHECK_FALSE(world.Rebuild());
+		world.Data.DestroyInstance(part);
+		CHECK_FALSE(world.Rebuild());
+
+		Label words = *world.Data.Get<Label>(label);
+		words.Text = "Somebody";
+		world.Data.Set(label, words);
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.RebuiltBy() == "gui rebuilt by gui.Label");
+		world.Request.Display.Width += 10.0f;
+		REQUIRE(world.Rebuild());
+		CHECK(world.List.RebuiltBy() == "gui rebuilt by the view");
 	}
 
 	SECTION("Invalidate forces one rebuild and no more") {
@@ -852,6 +883,91 @@ TEST_CASE(
 	}));
 }
 
+// Layout is run anew after each write that it was not run for, and has to find every rectangle where it
+// was. A field that layout starts to read and `FoldLayout` leaves out fails here.
+TEST_CASE(
+	"a property that layout does not run for moves no rectangle", "[gui][compile][layout][properties]"
+) {
+	static constexpr std::string_view SUBJECTS[] = {
+		"Frame",
+		"CanvasGroup",
+		"ScrollingFrame",
+		"TextButton",
+		"ImageButton",
+		"TextLabel",
+		"ImageLabel",
+		"TextBox",
+		"ViewportFrame",
+		"UIListLayout",
+		"UIGridLayout",
+		"UITableLayout",
+		"UIAspectRatioConstraint",
+		"UISizeConstraint",
+		"UITextSizeConstraint",
+		"UIPadding",
+		"UICorner",
+		"UIStroke",
+		"UIScale",
+		"UIFlexItem",
+	};
+	std::set<std::string> silent;
+	const bool named = GENERATE(false, true);
+	for (const std::string_view klass : SUBJECTS) {
+		World world("gui_compile.layout-fields");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity host = world.Make("Frame", screen);
+		if (named) {
+			ListLayout list;
+			list.Order = SortOrder::Name;
+			world.Data.Set(world.Make("UIListLayout", host), list);
+		}
+		const Entity first = world.Make("TextLabel", host);
+		world.Data.SetInstanceName(first, "b");
+		const Entity subject = world.Make(klass, host);
+		world.Data.SetInstanceName(subject, "c");
+		if (world.Data.Has<Element>(subject)) world.Make("Frame", subject);
+
+		REQUIRE(world.Rebuild());
+		for (const PropertyDescriptor &property : Classes::Describe(GuiClass(klass)).Properties) {
+			if (property.Name == Name("Parent")) continue;
+			const size_t layouts = world.List.Work().Layouts;
+			if (!Perturb(world.Data, subject, property)) continue;
+			world.Rebuild();
+			if (world.List.Work().Layouts != layouts) continue;
+			if (!named && world.Data.Has<Element>(subject)) silent.emplace(property.Name.Text());
+
+			std::vector<std::pair<Entity, Resolved>> kept;
+			world.Data.Each<const Resolved>([&](Entity entity, const Resolved &row) {
+				kept.emplace_back(entity, row);
+			});
+			world.List.Invalidate();
+			world.Rebuild();
+			REQUIRE(world.List.Work().Layouts > layouts);
+			INFO(klass << "." << property.Name.Text() << (named ? ", sorted by name" : ""));
+			for (const auto &[entity, row] : kept) {
+				const Resolved &now = *world.Data.Get<Resolved>(entity);
+				CHECK(std::memcmp(&now, &row, sizeof(row)) == 0);
+			}
+		}
+	}
+	if (named) return;
+	for (const char *look :
+		 {"Name",
+		  "Active",
+		  "Selectable",
+		  "Interactable",
+		  "ZIndex",
+		  "OutlineColor3",
+		  "OutlineThickness",
+		  "CornerSize",
+		  "TextXAlignment",
+		  "TextColor3",
+		  "BackgroundColor3"}) {
+		INFO(look);
+		CHECK(silent.contains(look));
+	}
+}
+
 TEST_CASE("every input that changes the picture moves the signature", "[gui][compile]") {
 	SECTION("every declared property moves the signature") {
 		// **This is the check that makes `Compile.hpp`'s table a contract.** A
@@ -1030,6 +1146,68 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 		other.Make("TextLabel", other.Make("ScreenGui"));
 		CHECK(world.List.Rebuild(other.Data, other.Request));
 		CHECK_FALSE(world.List.Rebuild(other.Data, other.Request));
+	}
+
+	SECTION("a frame in which no row was written walks only what can be written unseen") {
+		World world("gui_compile.sums");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		const Entity label = world.Make("TextLabel", frame);
+		REQUIRE(world.Rebuild());
+		world.Rebuild();
+		const auto passes = [&] { return world.List.Work().SignaturePasses; };
+		const auto write = [&](const engine::gui::Label &value) { world.Data.Set(label, value); };
+
+		size_t before = passes();
+		CHECK_FALSE(world.Rebuild());
+		const size_t still = passes() - before;
+
+		// A write is seen, and the list it gives is the one a fresh compile gives.
+		engine::gui::Label text = *world.Data.Get<engine::gui::Label>(label);
+		text.Text = "other";
+		before = passes();
+		write(text);
+		CHECK(world.Rebuild());
+		CHECK(passes() > before + still);
+		const auto fresh = [&] {
+			engine::gui::Compiled other;
+			other.Rebuild(world.Data, world.Request);
+			return other.Signature();
+		};
+		CHECK(world.List.Signature() == fresh());
+		CHECK_FALSE(world.Rebuild());
+
+		// A row that moves is seen, and one that leaves takes what it added with it.
+		world.Data.SetParent(label, screen);
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+		world.Data.DestroyInstance(label);
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+		CHECK_FALSE(world.Rebuild());
+
+		// An enum and a styled field are written as a script writes them, and the frames
+		// after it walk no more than before.
+		const Entity other = world.Make("TextLabel", screen);
+		const Name left("Left");
+		REQUIRE(world.Data.SetProperty(other, Name("TextXAlignment"), &left, sizeof(left)));
+		const Color3 red{1.0f, 0.0f, 0.0f};
+		REQUIRE(world.Data.SetProperty(other, Name("TextColor3"), &red, sizeof(red)));
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
+		world.Rebuild();
+		before = passes();
+		CHECK_FALSE(world.Rebuild());
+		CHECK(passes() - before == still);
+
+		// A pointer somebody kept can write at any time, so its rows are read each frame.
+		engine::gui::Background *kept = world.Data.GetMutable<engine::gui::Background>(frame);
+		CHECK_FALSE(world.Rebuild());
+		kept->Transparency = 0.5f;
+		CHECK(world.Rebuild());
+		kept->Transparency = 0.75f;
+		CHECK(world.Rebuild());
+		CHECK(world.List.Signature() == fresh());
 	}
 
 	SECTION("the hovered element is an input to the compile") {
@@ -1847,6 +2025,16 @@ TEST_CASE("a scrolling frame emits bars and an automatic canvas grows to its con
 		CHECK(state->WindowSize.Y == Approx(90.0f));
 		CHECK(state->CanvasSize.X == Approx(180.0f));
 		CHECK(state->VerticalThumb.Height() == Approx(90.0f * 90.0f / 270.0f));
+
+		// A frame shorter than a bar is thick, as one is while a window is laid out for the
+		// first time, has a thumb of the whole track.
+		scrolling.HorizontalInset = ScrollBarInset::None;
+		scrolling.VerticalInset = ScrollBarInset::None;
+		world.Data.Set(frame, scrolling);
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 4.0f};
+		world.Data.Set(frame, element);
+		REQUIRE(world.Rebuild());
+		CHECK(world.Data.Get<ScrollState>(frame)->VerticalThumb.Height() == Approx(4.0f));
 	}
 
 	SECTION("an automatic canvas grows to what the frame holds") {
@@ -2708,4 +2896,94 @@ TEST_CASE("text sits inside its padding, runs past its edge and drops lines with
 	CHECK(scaled.Shaping.Lines.back().SourceEnd == text.Text.size());
 	CHECK(placed.TextFits);
 	CHECK(placed.TextSize > 5);
+}
+
+TEST_CASE("an emitter's particles have a place in the list and nothing else", "[gui][compile][particles]") {
+	World world("gui_compile.particles");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity panel = world.Make("Frame", screen);
+	auto &element = *world.Data.GetMutable<Element>(panel);
+	element.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
+	element.Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+	element.Rotation = 30.0f;
+	const auto emitter = [&](Entity parent, int32_t order) {
+		const Entity made = world.Make("UIComponent", parent);
+		world.Data.Set(made, ParticleLayer{.ZIndex = order});
+		return made;
+	};
+	const auto button = [&](Entity parent, int32_t order) {
+		const Entity made = world.Make("TextButton", parent);
+		world.Data.GetMutable<Element>(made)->ZIndex = order;
+		world.Data.GetMutable<Element>(made)->Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+		return made;
+	};
+	const auto at = [&](Entity source) {
+		const auto &commands = world.List.Commands().Commands;
+		return std::find_if(
+				   commands.begin(),
+				   commands.end(),
+				   [&](const DrawCommand &command) { return command.Source == source; }
+			   ) -
+			   commands.begin();
+	};
+	const auto command = [&](Entity source) -> const DrawCommand & {
+		REQUIRE(static_cast<size_t>(at(source)) < world.List.Commands().Commands.size());
+		return world.List.Commands().Commands[static_cast<size_t>(at(source))];
+	};
+
+	const Entity below = button(panel, 1), above = button(panel, 3);
+	const Entity between = emitter(panel, 2);
+	const Entity corner = world.Make("UICorner", panel);
+	world.Data.GetMutable<Corner>(corner)->Radius = {0.1f, 5.0f};
+	world.Rebuild();
+	CHECK(at(panel) < at(below));
+	CHECK(at(below) < at(between));
+	CHECK(at(between) < at(above));
+	const DrawCommand placed = command(between);
+	CHECK(placed.Kind == DrawKind::Particles);
+	CHECK(placed.Collector == screen);
+	CHECK(placed.Bounds.Min.X == Approx(100.0f));
+	CHECK(placed.Bounds.Max.Y == Approx(150.0f));
+	CHECK(placed.Rotation == Approx(30.0f));
+	CHECK(placed.CornerRadius == Approx(15.0f));
+	CHECK(placed.Clip.Max.X == Approx(800.0f));
+
+	// Only a change of its place compiles anything.
+	const uint64_t signature = world.List.Signature();
+	CHECK_FALSE(world.Rebuild());
+	world.Data.GetMutable<ParticleLayer>(between)->ZIndex = 4;
+	CHECK(world.Rebuild());
+	CHECK(world.List.Signature() != signature);
+	CHECK(at(between) > at(above));
+
+	// An element that clips its descendants clips them.
+	world.Data.GetMutable<Element>(panel)->Rotation = 0.0f;
+	world.Data.GetMutable<Element>(panel)->ClipsDescendants = true;
+	world.Rebuild();
+	CHECK(command(between).Clip.Min.X == Approx(100.0f));
+	CHECK(command(between).Clip.Max.Y == Approx(150.0f));
+
+	// The pointer goes through to the button behind.
+	Router router;
+	Pointer pointer;
+	pointer.Position = {150.0f, 100.0f};
+	pointer.Inside = true;
+	router.Update(world.Data, world.List.Commands(), pointer);
+	CHECK(router.Hovered() == above);
+
+	// `Global` sorts them with everything else, and a collector may hold one itself.
+	const Entity wide = emitter(screen, 2);
+	world.Rebuild();
+	CHECK(command(wide).Bounds.Max.X == Approx(800.0f));
+	world.Data.GetMutable<Layer>(screen)->Behavior = ZIndexBehavior::Global;
+	world.Rebuild();
+	CHECK(at(below) < at(wide));
+	CHECK(at(wide) < at(above));
+	CHECK(at(above) < at(between));
+
+	// A hidden element shows none.
+	world.Data.GetMutable<Element>(panel)->Visible = false;
+	world.Rebuild();
+	CHECK(static_cast<size_t>(at(between)) == world.List.Commands().Commands.size());
+	CHECK(static_cast<size_t>(at(wide)) < world.List.Commands().Commands.size());
 }

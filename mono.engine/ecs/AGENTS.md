@@ -17,6 +17,12 @@ The headers are layered, and nothing checks it:
   `PropertyDescriptor`, so a consumer that walks a column does not compile the
   class tree. Include `Classes.hpp` to read a property and `Property.hpp` to
   declare one.
+- **A property setter writes with `WriteField` or `EditComponent`**, never with
+  `GetMutable`, whose pointer makes replication compare every row of the component
+  from then on. The value it holds marks nothing. `AuditProperties` fails otherwise.
+- **What a property wakes is a table per module**: `PropertyWakes.cpp` (physics),
+  `PropertyDamage.cpp` (render) and `Changes.cpp` (script). A new property that
+  reaches further than its table says fails there.
 - **A header that names a `core/types` value declares it. One that stores it
   includes it.** `Classes.hpp` only names them. `Attributes.hpp` stores them.
 - `Store.hpp` is in hundreds of translation units. Weigh any include you add to
@@ -58,6 +64,8 @@ then and only the stack is worth having.
   recording made through a lossy codec replays into an identical recording, so
   `just replay-check` would stay green and mean nothing. Do not install a codec
   over `Write`. `engine.replication.quantisation` covers it.
+- A form may leave out a field that each machine works out. `Wire::Read` then leaves the
+  field as it found it, because the receiver hands it the value it holds.
 - **Register the wire form with the type**, so that a server and a client agree
   without a second table.
 - **A component holding a process-local index needs a written pair.** The generated
@@ -113,8 +121,6 @@ and registrations. Use `CountMatching<Ts...>()`, which caches its query.
   and a snapshot would not load. Do not add a "keep my order" option.
 - **Serialise field by field, never raw**, because a `Name` field holds a
   process-local id.
-- **Never run `Schemas::Clear` while a world holds rows.** A column reaches its
-  schema to destroy its values.
 - **Keep the hook bodies out of line** (`SCHEMA_OUT_OF_LINE`). Inlined, each of the
   thousands of slots gets a copy of every `PropertyType` switch. No test fails; the
   binary and the build grow enormously. `Schema.cpp` explains the slot cap.

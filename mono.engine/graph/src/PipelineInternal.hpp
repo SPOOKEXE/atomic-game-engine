@@ -34,6 +34,14 @@ namespace engine::graph {
 	// @return Nothing when the kind is unknown or has no such output.
 	std::optional<Edit> DeclaredByPort(core::Name kind, const Edit &write, size_t position);
 
+	// What a port or parameter of version `from` is called now, or an invalid name when
+	// it is gone. Each version renames a name once at most, so two ports may swap.
+	//
+	// @param steps The subgraph's `migrate` lines, oldest version first.
+	// @param side  `input`, `output` or `parameter`.
+	core::Name
+	MigratedName(std::span<const Edit> steps, std::string_view side, core::Name name, uint32_t from);
+
 	// Adds the nodes a document of version 3 or older leaves out because their
 	// passes ran inside the nodes it does name: the shadows of local lights, the
 	// half-resolution step of `ssao`, the reflections, the highlights and the

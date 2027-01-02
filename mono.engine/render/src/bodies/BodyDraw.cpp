@@ -7,9 +7,11 @@
 
 #include "BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
@@ -21,6 +23,7 @@
 #include <bit>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -227,7 +230,7 @@ namespace engine::render {
 			carrier.CastShadow = Definition.CastShadow;
 			carrier.Source = source.Id;
 			// Keeps the rows apart from each other and from the field's own.
-			carrier.Variant = 0xB0D1E5ull << 8 | (shape + 1);
+			carrier.Variant = BodyDevice::CARRIER << 8 | (shape + 1);
 			rows.push_back(carrier);
 		}
 	}
@@ -239,8 +242,13 @@ namespace engine::render {
 			return true;
 		if (Buffers[InstanceRows] == nullptr && !CreateBuffers(state, InstanceRows, DRAW_BUFFERS_END))
 			return false;
+		if (KeepsBefore && Buffers[InstanceRowsBefore] == nullptr &&
+			!CreateBuffers(state, InstanceRowsBefore, InstanceRowsBefore + 1))
+			return false;
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		SubmissionRange timing(state.Device, command, "gpu body poses");
+		if (KeepsBefore) std::swap(Buffers[InstanceRows], Buffers[InstanceRowsBefore]);
 		Recording recording{command, kernels, {}};
 		BodyUniforms &uniforms = recording.Uniforms;
 		uniforms.Limits = {Capacity, MostActive, MostContacts, MostPairs};
@@ -252,16 +260,34 @@ namespace engine::render {
 		uniforms.Extra[0] = {
 			share, std::bit_cast<float>(PackAppearance(scene::AlphaMode::Opaque, 0.5f)), 0.0f, 0.0f
 		};
+		for (size_t at = 0; at < Arrivals.size(); ++at) {
+			glm::vec4 &ranges = uniforms.Extra[1 + at / 2];
+			ranges[at % 2 * 2] = std::bit_cast<float>(Arrivals[at].first);
+			ranges[at % 2 * 2 + 1] = std::bit_cast<float>(Arrivals[at].second);
+		}
 		Run(recording,
 			BodyKernel::Pose,
 			{Shapes, States, Now(ActiveOf), Bodies},
 			{InstanceRows},
 			(Capacity + 63) / 64);
-		if (!SDL_SubmitGPUCommandBuffer(command)) return false;
+		timing.End();
+		if (!SDL_SubmitGPUCommandBuffer(command)) {
+			PosedAt = PosedBefore = 0;
+			return false;
+		}
 		PosedSteps = Steps;
 		PosedShare = share;
 		PosedFrame = Frame;
+		PosedBefore = KeepsBefore ? PosedAt : 0;
+		PosedAt = state.FrameCounter;
+		Arrivals.clear();
 		return true;
+	}
+
+	SDL_GPUBuffer *BodyField::DrawRowsAt(uint64_t frame) {
+		KeepsBefore = true;
+		if (frame == 0 || PosedAt <= frame || PosedBefore == 0 || PosedBefore > frame) return nullptr;
+		return Buffers[InstanceRowsBefore];
 	}
 
 	void BodyField::Cull(
@@ -269,7 +295,7 @@ namespace engine::render {
 		std::span<SDL_GPUComputePipeline *const> kernels,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	) {
 		if (Buffers[InstanceRows] == nullptr || MeshesDirty) return;
 		BodyDrawUniforms uniforms;
@@ -284,7 +310,10 @@ namespace engine::render {
 		};
 		for (glm::vec4 &plane : uniforms.Planes)
 			plane /= std::max(glm::length(glm::vec3(plane)), 1e-12f);
-		uniforms.Eye = {eye.X, eye.Y, eye.Z, BODY_DETAIL_RADII};
+		const scene::Viewer afar = viewer.Afar();
+		uniforms.Eye = {
+			afar.Position.X, afar.Position.Y, afar.Position.Z, BODY_DETAIL_RADII / afar.DistanceScale()
+		};
 		uniforms.Counts = {Capacity, 0, 0, 0};
 		for (uint32_t shape = 0; shape < Rows.size(); ++shape) {
 			if (Rows[shape].Kind == 0) continue;
@@ -324,7 +353,9 @@ namespace engine::render {
 		const View &view,
 		std::span<const scene::DrawInstance> rows,
 		size_t targetSlot,
-		bool &changed
+		bool &changed,
+		uint64_t &revision,
+		WrittenRows &written
 	) {
 		changed = false;
 		if (state.Bodies == nullptr && view.Bodies.empty()) return rows;
@@ -348,11 +379,14 @@ namespace engine::render {
 				device.Carriers.push_back({held.Field.get(), uint32_t(device.Rows[row].Variant & 0xFF) - 1});
 		}
 		const uint64_t signature = CarrierSignature(device.Rows);
-		if (device.TargetCarriers.size() <= targetSlot) device.TargetCarriers.resize(targetSlot + 1, 0);
-		changed = std::exchange(device.TargetCarriers[targetSlot], signature) != signature;
-		if (device.Rows.empty()) return rows;
-		device.Rows.insert(device.Rows.begin(), rows.begin(), rows.end());
-		return device.Rows;
+		if (device.Targets.size() <= targetSlot) device.Targets.resize(targetSlot + 1);
+		BodyDevice::Target &target = device.Targets[targetSlot];
+		changed = std::exchange(target.Carriers, signature) != signature;
+		if (device.Rows.empty()) {
+			target.Rows.Clear();
+			return rows;
+		}
+		return target.Rows.Join(rows, device.Rows, revision, written);
 	}
 
 	void PlaceBodySlots(RendererAccess::Impl &state, uint32_t sceneCount, uint32_t slotCount) {
@@ -362,28 +396,38 @@ namespace engine::render {
 		if (device.Carriers.empty() || device.Carriers.size() > sceneCount) return;
 		device.SlotCarriers.resize(slotCount, 0);
 		const uint32_t first = sceneCount - uint32_t(device.Carriers.size());
-		for (uint32_t slot = 0; slot < slotCount; ++slot) {
-			const uint32_t row =
-				slot < sceneCount ? state.SceneOrder[slot] : state.DrawOrder[slot - sceneCount];
-			if (row < first) continue;
+		ENGINE_DELTA_ROWS(
+			"render.bodies.slots.place",
+			device.Carriers.size() + slotCount - sceneCount,
+			device.Carriers.size()
+		);
+		const auto place = [&](uint32_t slot, uint32_t row) {
 			const BodyDevice::Carrier &carrier = device.Carriers[row - first];
 			device.SlotCarriers[slot] = uint8_t(row - first + 1);
-			state.SlotMesh[slot] = &carrier.Field->DrawMesh(state, carrier.Shape, 0);
-		}
+			const MeshEntry *const mesh = &carrier.Field->DrawMesh(state, carrier.Shape, 0);
+			if (std::exchange(state.SlotMesh[slot], mesh) != mesh && slot < state.SlotJoins.size())
+				state.ForgetSlotJoins(slot);
+		};
+		for (uint32_t row = first; row < sceneCount; ++row)
+			if (const uint32_t slot = state.SceneSlotOfSource[row];
+				slot < sceneCount && state.SceneOrder[slot] == row)
+				place(slot, row);
+		for (uint32_t slot = sceneCount; slot < slotCount; ++slot)
+			if (const uint32_t row = state.DrawOrder[slot - sceneCount]; row >= first) place(slot, row);
 	}
 
 	void CullBodies(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	) {
 		if (state.Bodies == nullptr) return;
 		const BodyField *last = nullptr;
 		for (const BodyDevice::Carrier &carrier : state.Bodies->Carriers) {
 			if (carrier.Field == last) continue;
 			last = carrier.Field;
-			carrier.Field->Cull(state, state.Bodies->Kernels, command, viewProjection, eye);
+			carrier.Field->Cull(state, state.Bodies->Kernels, command, viewProjection, viewer);
 		}
 	}
 

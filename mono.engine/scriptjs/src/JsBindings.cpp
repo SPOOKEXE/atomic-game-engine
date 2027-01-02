@@ -12,6 +12,7 @@
 #include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
@@ -516,6 +517,8 @@ namespace engine::script {
 			}
 
 			const char *name = JS_ToCString(context, data[0]);
+			// Null at the memory cap.
+			if (name == nullptr) return JS_EXCEPTION;
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);
 			JS_FreeCString(context, name);
 			const auto &execution = JsExecutionRole(context);
@@ -573,6 +576,8 @@ namespace engine::script {
 				if (!parent || JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) return JS_UNDEFINED;
 				return JS_ThrowTypeError(context, "a destroyed instance cannot be given a Parent");
 			}
+			// Null at the memory cap.
+			if (name == nullptr) return JS_EXCEPTION;
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);
 			JS_FreeCString(context, name);
 
@@ -583,6 +588,8 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "'%s' is read-only", property->Name.Text().data());
 			}
 			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
+			if (const std::string refusal = ShardCopyRefusal(*bound.World, instance); !refusal.empty())
+				return JS_ThrowTypeError(context, "%s", refusal.c_str());
 
 			// The write half of the same exception - see the getter above.
 			if (property->Type == PropertyType::String) {
@@ -695,6 +702,7 @@ namespace engine::script {
 				InstallJsVideoFrameMembers(context, proto);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("Sound"))))
 				InstallJsSoundMembers(context, proto);
+			InstallJsWebSocketMembers(context, proto, sample);
 
 			const auto properties = sample == ecs::NULL_ENTITY && id.IsValid()
 										? ecs::Classes::Describe(id).Properties
@@ -917,7 +925,10 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "could not create the instance");
 			}
 			if (created.Failure == InstanceCreateFailure::ParentRefused) {
-				return JS_ThrowTypeError(context, "could not parent the new instance");
+				const std::string refusal = ShardCopyRefusal(*bound.World, parent);
+				return JS_ThrowTypeError(
+					context, "%s", refusal.empty() ? "could not parent the new instance" : refusal.c_str()
+				);
 			}
 
 			// **The second argument, which Roblox has and v0.5 did not.**
@@ -1153,10 +1164,11 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "lookAlong needs an at and a direction");
 			}
 			const core::Vector3 *up = argc > 2 ? AsVector3(context, argv[2]) : nullptr;
-			return MakeCFrame(
-				context,
-				core::CFrame::LookAt(*at, *at + *direction, up != nullptr ? *up : core::Vector3::YAxis)
-			);
+			// Turned at zero, since far out `at + direction` is `at`.
+			core::CFrame frame =
+				core::CFrame::LookAt({}, *direction, up != nullptr ? *up : core::Vector3::YAxis);
+			frame.Position = *at;
+			return MakeCFrame(context, frame);
 		}
 
 		// `CFrame.lookAt(from, to, up)` - see the Luau side for why a camera
@@ -1358,7 +1370,7 @@ namespace engine::script {
 			const std::array<float, 12> parts = frame->GetComponents();
 			JSValue array = JS_NewArray(context);
 			for (uint32_t index = 0; index < parts.size(); index++) {
-				JS_SetPropertyUint32(context, array, index, JS_NewFloat64(context, parts[index]));
+				DefineJsItem(context, array, index, JS_NewFloat64(context, parts[index]));
 			}
 			return array;
 		}
@@ -1377,9 +1389,9 @@ namespace engine::script {
 											 ? frame->ToEulerAnglesXYZ()
 											 : frame->ToAngles();
 			JSValue array = JS_NewArray(context);
-			JS_SetPropertyUint32(context, array, 0, JS_NewFloat64(context, angles.X));
-			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, angles.Y));
-			JS_SetPropertyUint32(context, array, 2, JS_NewFloat64(context, angles.Z));
+			DefineJsItem(context, array, 0, JS_NewFloat64(context, angles.X));
+			DefineJsItem(context, array, 1, JS_NewFloat64(context, angles.Y));
+			DefineJsItem(context, array, 2, JS_NewFloat64(context, angles.Z));
 			return array;
 		}
 
@@ -1395,8 +1407,8 @@ namespace engine::script {
 			frame->ToAxisAngle(axis, angle);
 
 			JSValue array = JS_NewArray(context);
-			JS_SetPropertyUint32(context, array, 0, MakeVector3(context, axis));
-			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, angle));
+			DefineJsItem(context, array, 0, MakeVector3(context, axis));
+			DefineJsItem(context, array, 1, JS_NewFloat64(context, angle));
 			return array;
 		}
 
@@ -1845,9 +1857,9 @@ namespace engine::script {
 			float hue = 0.0f, saturation = 0.0f, value = 0.0f;
 			colour->ToHSV(hue, saturation, value);
 			JSValue array = JS_NewArray(context);
-			JS_SetPropertyUint32(context, array, 0, JS_NewFloat64(context, hue));
-			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, saturation));
-			JS_SetPropertyUint32(context, array, 2, JS_NewFloat64(context, value));
+			DefineJsItem(context, array, 0, JS_NewFloat64(context, hue));
+			DefineJsItem(context, array, 1, JS_NewFloat64(context, saturation));
+			DefineJsItem(context, array, 2, JS_NewFloat64(context, value));
 			return array;
 		}
 
@@ -1932,7 +1944,18 @@ namespace engine::script {
 		// was.** A `.ts` scene is transpiled before it ever reaches this VM, so
 		// every line number QuickJS knows is a line in generated JavaScript.
 		// `MapStackFrames` rewrites the ones it can and leaves the rest alone.
-		return MapStackFrames(text);
+		//
+		// Only a file this VM is running is looked for: one the host ran by name,
+		// or one an instance may be read from.
+		return MapStackFrames(text, [context](std::string_view file) -> std::filesystem::path {
+			const JsContext &bound = JsOf(context);
+			for (const auto &[atom, origin] : bound.SourceOrigins) {
+				if (origin.OriginalName != file) continue;
+				if (origin.Source == ecs::NULL_ENTITY) return file;
+				return bound.World != nullptr ? ProgramFile(*bound.World, file) : std::filesystem::path{};
+			}
+			return {};
+		});
 	}
 
 	namespace {
@@ -1957,6 +1980,11 @@ namespace engine::script {
 		return bound.HasClientSource ? bound.ClientFallback : bound.Role;
 	}
 
+	ecs::Entity JsExecutionSource(JSContext *context) {
+		const auto *origin = ExecutingJsSource(context);
+		return origin != nullptr ? origin->Source : JsOf(context).RetainingSource;
+	}
+
 	JSValue MakeJsInstanceConstructor(JSContext *context, bool clientExecution) {
 		JSValue table = JS_NewObject(context);
 		JSValue side = JS_NewBool(context, clientExecution);
@@ -1973,8 +2001,7 @@ namespace engine::script {
 
 	CallbackRef Retain(JSContext *context, JSValueConst value) {
 		JsContext &bound = JsOf(context);
-		const auto *origin = ExecutingJsSource(context);
-		const auto source = origin != nullptr ? origin->Source : bound.RetainingSource;
+		const ecs::Entity source = JsExecutionSource(context);
 
 		// A recycled slot when there is one. Without this a game that connects
 		// and disconnects every frame grows `Callables` by one index per frame
@@ -2053,6 +2080,11 @@ namespace engine::script {
 			return;
 		bound.ReapedIdentity = identity;
 		bound.ReapedLayout = layout;
+		const auto gone = [&](ecs::Entity source) {
+			return source != ecs::NULL_ENTITY && (source == stopped || !bound.World->Alive(source));
+		};
+		bound.Sockets.CloseOwned(*bound.World, gone);
+		bound.Requests.CancelOwned(gone);
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
 			const auto callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
@@ -2066,9 +2098,13 @@ namespace engine::script {
 				ForgetRemoteQuestion(*bound.World, entry.first);
 				return true;
 			});
+			std::erase_if(bound.AwaitedRequests, [reference](const auto &entry) {
+				return entry.second.Resolve == reference || entry.second.Reject == reference;
+			});
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
+			bound.Devices.DropCallback(reference);
 			bound.Subscriptions.DropCallback(reference);
 			bound.Scopes.DropCallback(static_cast<uint64_t>(reference));
 			bound.WaitTicks.erase(reference);
@@ -2168,7 +2204,7 @@ namespace engine::script {
 		// `JS_PreventExtensions` before it reaches a script, so
 		// `workspace.CurrentCamera = view` did not add a property, did not throw
 		// outside strict mode, and did not aim the camera.
-		// `mono.engine/examples/assets/scripts/Mirrors-1-world.ts` has been writing it since it
+		// `Mirrors-1-world.ts` has been writing it since it
 		// was ported from the Luau file.
 		//
 		// Installed on the world object rather than on a prototype, for the

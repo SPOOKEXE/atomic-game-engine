@@ -2,6 +2,7 @@
 #include "capture/SpatialDepthFrames.hpp"
 #include "compute/MeshDeformStage.hpp"
 #include "compute/ScriptComputeBridge.hpp"
+#include "pipeline/AheadPipelines.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/FramePreparation.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -17,29 +18,47 @@
 // `include/`, and `render/AGENTS.md`'s rule that no SDL header appears in a
 // public header is what confines it to `src/`.
 
+#include "ContentHash.hpp"
 #include "RenderTypes.hpp"
+#include "capture/RowChangeSight.hpp"
+#include "capture/SceneRowWatch.hpp"
+#include "capture/ScratchTrim.hpp"
+#include "capture/SlotTable.hpp"
 #include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/RenderStageProbe.hpp"
+#include "diagnostics/SubmissionTimings.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "pipeline/PipelineRecorder.hpp"
+#include "pipeline/ShaderBuild.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "portal/CaptureAtlas.hpp"
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
+#include "presentation/FramePace.hpp"
 #include "presentation/GpuQueueBatch.hpp"
+#include "presentation/LampGlowGpu.hpp"
 #include "presentation/ParticleWork.hpp"
+#include "resources/FacePictures.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/IndexResidency.hpp"
 #include "resources/InstanceResidency.hpp"
 #include "resources/LodSelection.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/RibbonUploads.hpp"
+#include "resources/RowStream.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
 #include "resources/TextureDraw.hpp"
+#include "scatter/CoatDraws.hpp"
+#include "scatter/ScatterPoints.hpp"
+#include "scatter/ScatterShapes.hpp"
+#include "sky/AirModel.hpp"
+#include "sky/PlanetClouds.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
@@ -52,6 +71,7 @@
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/RenderGraph.hpp>
+#include <engine/graph/RowBounds.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
@@ -61,7 +81,13 @@
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/scene/RowFacts.hpp>
+#include <engine/scene/RowRanks.hpp>
 #include <engine/scene/content/TileSets.hpp>
+#include <engine/scene/lod/NearRows.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
+#include <engine/scene/materials/StrandStyle.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_video.h>
@@ -90,16 +116,50 @@
 
 namespace engine::render {
 	struct BodyDevice;
+	struct GroupDevice;
+	class FoliageDevice;
+	class InterfaceKit;
+	class TerrainDevice;
+	// `TerrainDevice::Settle`, for a renderer that may have none.
+	void SettleTerrain(TerrainDevice *terrain, bool submitted);
+	class ImpostorLibrary;
+	class PartImpostors;
+	struct ShaderModule;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
+	struct WaterBuild;
+	struct WaterResources;
+	struct WaterSet;
 	struct RainWorld;
 	struct ReflectionResources;
+	struct BounceResources;
 	struct HighlightResources;
+	struct InstanceMask;
+	class SunCasters;
+	class SunTint;
+	class EyeTint;
+	// Some of the draw slots, as a closed-up stream of their resident rows.
+	struct SlotPicks {
+		SDL_GPUBuffer *Indices = nullptr;
+		// The slots in their order, each with one row, and where the row of the first is.
+		std::span<const uint32_t> Slots;
+		uint32_t First = 0;
+		// How many slots they were picked from. Of those behind them nothing is known.
+		uint32_t End = 0;
+		// The `GroupEye` whose lists the points of instance groups are drawn by.
+		uint8_t Eye = 0;
+	};
+	struct DecalResources;
+	struct TemporalResources;
+	struct ParticleMeshResources;
 	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
+	// Which picture mesh particles are drawn into: the surface images, the sun's
+	// map, or one the forward shaders light.
+	enum class ParticleMeshLook : uint8_t { Surface, Shadow, Picture };
 
 	struct DataCaptureSource {
 		std::string SnapshotId;
@@ -491,6 +551,25 @@ namespace engine::render {
 		bool BatchFirst = false;
 		bool BatchFinal = false;
 		bool BatchShared = false;
+		// Whether a view of this batch asked for its world to be drawn.
+		bool BatchDrawsWorld = false;
+		// What the sun's maps hold by now in this batch: which world, seen how. A further
+		// view reads them if it would have drawn the same, and draws its own if not.
+		struct SunMapsDrawn {
+			const void *Pipeline = nullptr;
+			uint64_t World = 0;
+			glm::mat4 Near{1.0f}, Middle{1.0f}, Far{1.0f}, Fine{1.0f};
+			bool HasMiddle = false, HasFar = false, HasFine = false;
+			// Whether the wide ones leave to rays what rays shadow.
+			bool Traced = false;
+			// The view whose own body casts nothing in them, counted from one, or none.
+			uint64_t Bodiless = 0;
+
+			bool operator==(const SunMapsDrawn &) const = default;
+		};
+		std::optional<SunMapsDrawn> BatchSun;
+		// What lit passes are told of the wide ones among them.
+		BeamUniforms BatchSunBeams;
 		// All worlds share mesh buffers, so the residency node records at most
 		// one delta for one submitted frame.
 		bool MeshResidencyRecorded = false;
@@ -517,6 +596,7 @@ namespace engine::render {
 		// structural boundary `graph::PlanCommandBuffers` plans, in place for a
 		// backend with an independent transfer queue.
 		SDL_GPUCommandBuffer *DownloadCommand = nullptr;
+		std::optional<SubmissionRange> DownloadTiming;
 
 		SDL_GPUCommandBuffer *DownloadBuffer() {
 			if (DownloadCommand == nullptr) {
@@ -524,8 +604,17 @@ namespace engine::render {
 				if (DownloadCommand == nullptr) {
 					ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (downloads): {}", SDL_GetError());
 				}
+				DownloadTiming.emplace(Device, DownloadCommand, "gpu downloads");
 			}
 			return DownloadCommand;
+		}
+
+		// Whether a pass that replaces all of a target asks SDL for another copy of it, its `cycle`.
+		// The queue runs buffers in the order they are submitted, so only downloads recorded before
+		// the pass and submitted after it would see the new pixels. A copy more for every frame in
+		// flight costs the memory of the target each time.
+		bool CyclesTargets() const {
+			return DownloadCommand != nullptr;
 		}
 
 		// A frame that failed after downloads were recorded: the buffer is
@@ -533,6 +622,7 @@ namespace engine::render {
 		// for pixels that will never arrive.
 		void DropDownloads() {
 			if (DownloadCommand != nullptr) {
+				DownloadTiming.reset();
 				SDL_CancelGPUCommandBuffer(DownloadCommand);
 				DownloadCommand = nullptr;
 			}
@@ -591,6 +681,9 @@ namespace engine::render {
 
 		ProfilingTier ProfileTier = ProfilingTier::Full;
 		uint32_t ProfileSampleRate = 4;
+		TimingTurns ProfileTurns;
+		// Whether this frame is timed. A batch asks once, for its first view.
+		bool FrameTimed = false;
 
 		// Whether passes get their own timestamp range. Off while the GPU frame
 		// graph is open without its precise breakdown: the frame then carries one
@@ -602,6 +695,22 @@ namespace engine::render {
 		bool FrameMarkWanted() const {
 			return ProfileTier == ProfilingTier::Full && !PassMarksWanted();
 		}
+		// Records between two timestamps, for device work that belongs to no graph
+		// node and would show as a gap between passes. `record` must not time a
+		// range of its own.
+		template <typename RecordWork>
+		void TimeDeviceWork(
+			std::string_view name, SDL_GPUCommandBuffer *command, uint32_t slot, RecordWork &&record
+		) {
+			const bool timed = slot < VulkanTimestamps::SLOTS && PassMarksWanted();
+			const uint32_t opened = timed ? Timestamps.Mark(command) : VulkanTimestamps::MARKS;
+			record();
+			if (!timed) return;
+			const uint32_t closed = Timestamps.Mark(command);
+			if (opened < VulkanTimestamps::MARKS && closed < VulkanTimestamps::MARKS)
+				PendingMarks[slot].push_back({core::Name(name), opened, closed, Recorder.Source()});
+		}
+
 		uint32_t FrameOpenedMark = VulkanTimestamps::MARKS;
 		size_t DroppedProfileMarks = 0;
 
@@ -649,6 +758,11 @@ namespace engine::render {
 		}
 
 		static constexpr uint32_t SURFACE_FRAGMENT_SAMPLERS = 16;
+		// What a surface fragment is given: its images, the crowns, then the lighting, the
+		// lights and the beams.
+		static constexpr ShaderSlots SURFACE_FRAGMENT_SLOTS{
+			.Samplers = SURFACE_FRAGMENT_SAMPLERS, .StorageBuffers = 1, .Uniforms = 3
+		};
 		// Owns every pipeline drawn into a graph's targets, and the twins that
 		// other target formats need.
 		TargetPipelines Graphics;
@@ -720,6 +834,12 @@ namespace engine::render {
 		// where the substitution happens.
 		bool UntexturedMode = false;
 
+		// Set by `Renderer::SetImpostorView`.
+		//@{
+		bool ImpostorsTinted = false;
+		bool ImpostorsEverywhere = false;
+		//@}
+
 		// The default graph's opaque path. Geometry writes material properties,
 		// then screen-sized passes consume those textures. Portal panes and the
 		// blended tail stay on the forward family below because their projected
@@ -748,6 +868,9 @@ namespace engine::render {
 		TargetPipeline InterfaceLayerPipeline;
 		TargetPipeline InterfaceLayerColourPipeline;
 		bool EnsureInterfaceLayer(SDL_GPUTextureFormat colour, SDL_GPUTextureFormat depth);
+		// Fills a depth of one size from one of another (`depth-fit.frag`).
+		TargetPipeline DepthFitPipeline;
+		bool EnsureDepthFit(SDL_GPUTextureFormat depth);
 		TargetPipeline SsaoPipeline;
 		TargetPipeline SsaoUpsamplePipeline;
 		TargetPipeline PackChannelsPipeline;
@@ -758,6 +881,8 @@ namespace engine::render {
 		// volume-composite.frag laying it over the lit image.
 		TargetPipeline VolumePipeline;
 		TargetPipeline VolumeCompositePipeline;
+		// glass-near.frag, made when coloured glass first stands in fog.
+		TargetPipeline GlassNearPipeline;
 		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
 		// mouth. Built with the PBR fullscreen set.
 		TargetPipeline WormholePipeline;
@@ -766,6 +891,8 @@ namespace engine::render {
 		// wormhole-doorway.frag: a doorway too flat to bend a ray.
 		TargetPipeline WormholeDoorwayPipeline;
 		TargetPipeline BloomPipeline;
+		// author-depth.frag, made when a graph first needs it.
+		TargetPipeline AuthorDepthPipeline;
 		TargetPipeline DepthOfFieldPipeline;
 		TargetPipeline GodRaysPipeline;
 		// Builds a full-screen pipeline the first time a pass draws with it, for the
@@ -783,6 +910,20 @@ namespace engine::render {
 		TargetPipeline TonemapPipeline;
 		SDL_GPUComputePipeline *EnvironmentSkyCompute = nullptr;
 		SDL_GPUComputePipeline *EnvironmentCloudCompute = nullptr;
+		// Of worlds with round bodies, each made on first use.
+		//@{
+		SDL_GPUComputePipeline *PlanetEnvironmentCompute = nullptr;
+		TargetPipeline PlanetSkyPipeline;
+		TargetPipeline CapturePlanetSkyPipeline;
+		PlanetClouds PlanetWeather;
+		// The weather round the planet that `eye` sees, where it has any.
+		PlanetClouds::Bound PlanetWeatherAt(
+			SDL_GPUCommandBuffer *command,
+			const scene::Environment &environment,
+			const core::Vector3 &eye,
+			const scene::RoundGround *ground
+		);
+		//@}
 		SDL_GPUComputePipeline *WeatherClockCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherFieldCompute = nullptr;
 		SDL_GPUComputePipeline *WeatherShadowCompute = nullptr;
@@ -846,6 +987,7 @@ namespace engine::render {
 		// page, field and shadow resources, so one left behind would hand a
 		// reinstalled pipeline of the same name freed buffers and textures.
 		void ForgetWeatherPipeline(core::Name pipeline);
+		void ForgetWeatherTemporalPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
@@ -858,6 +1000,9 @@ namespace engine::render {
 		// over the lit image by alpha.
 		struct PassVariant {
 			assets::ContentHash CodeHash;
+			// As `ShaderVariant::Programs` and `ShaderVariant::Users`.
+			assets::ContentHash Programs;
+			std::shared_ptr<const int> Users;
 			TargetPipeline Scratch{};
 			TargetPipeline Composite{};
 			// Set instead of the two above for a compute pass.
@@ -867,10 +1012,22 @@ namespace engine::render {
 		};
 		std::unordered_map<uint64_t, PassVariant> PassPipelines;
 		void ReleasePass(PassVariant &variant);
+		// As `DescribeVariant` and `InstallVariant`, for an authored pass.
+		std::optional<ShaderBuild> DescribePass(
+			PassVariant &variant, const core::Name &name, std::span<const uint32_t> spirv, bool compute
+		);
+		bool InstallPass(Renderer &renderer, uint64_t key, PassVariant &variant, ShaderBuild &build);
+		// Puts a built variant in place of the one the key has.
+		void PutPass(Renderer &renderer, uint64_t key, PassVariant variant);
 		std::unordered_map<uint64_t, assets::ContentHash> PassRefusals;
 		std::array<scene::ResolvedPass, scene::MAX_RENDER_PASSES> Passes{};
 		size_t PassCount = 0;
 		std::unordered_map<uint32_t, PostProcessVariant> PostProcessPipelines;
+		std::optional<ShaderBuild>
+		DescribeGrade(PostProcessVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallGrade(
+			Renderer &renderer, core::Name owner, const PostProcessVariant &variant, ShaderBuild &build
+		);
 
 		struct NamedTexture {
 			SDL_GPUTexture *Texture = nullptr;
@@ -960,6 +1117,13 @@ namespace engine::render {
 			uint32_t RefractionGuardHeight = 0;
 			// Fog's half-size media image, made on the first frame fog draws.
 			NamedTexture FogMedium;
+			// The same before coloured glass: how near that is, the weather and its depths, and
+			// all media. Made on the first frame that has both.
+			std::array<NamedTexture, 4> HazeImages;
+			// The two half-size images bloom works in, made on the first frame it draws.
+			std::array<NamedTexture, 2> BloomImages;
+			// `ViewRecording::AuthorDepth`: one for each depth a node of a game's own reads.
+			std::vector<NamedTexture> AuthorDepths;
 			PbrDimensions Dimensions;
 
 			// Every image a graph resource may name, and the half-size occlusion.
@@ -1044,11 +1208,25 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
-		bool EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height);
+		// Makes an image a node keeps for itself, such as `PbrSlot::FogMedium`, exactly this
+		// large. It is drawn into and sampled, and what `also` says.
+		bool EnsureNodeImage(
+			NamedTexture &image,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+			SDL_GPUTextureUsageFlags also = 0
+		);
 		// An image in the window's format for an interface hook that draws in no
 		// other, made when a graph first asks for another. One serves every view.
 		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);
 		NamedTexture InterfaceImage;
+		// What interface passes borrow, one for each window format and glyph size in use.
+		struct LentInterface {
+			float PixelSize = 0.0f;
+			std::shared_ptr<InterfaceKit> Kit;
+		};
+		std::vector<LentInterface> InterfaceKits;
 		void ReleasePbr(PbrSlot &slot);
 
 		// Graph-owned history images hold each world's sky and cloud layers. This
@@ -1057,6 +1235,8 @@ namespace engine::render {
 		struct EnvironmentTarget {
 			SDL_GPUTexture *SkyTarget = nullptr;
 			SDL_GPUTexture *CloudTarget = nullptr;
+			// What lies past the air in a cloud target that has the sky of a planet.
+			SDL_GPUTexture *Space = nullptr;
 			GraphHistoryGeneration Sky;
 			GraphHistoryGeneration Cloud;
 		};
@@ -1083,9 +1263,25 @@ namespace engine::render {
 			const std::function<void()> &beginWork,
 			bool weatherIntegrationEnabled = false
 		);
+		// The sky of a planet around the eye of `place`, in the place of the clouds. `space` is what
+		// lies past its air.
+		bool RecordPlanetEnvironment(
+			const PlaceRows &place,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUTexture *space,
+			SDL_GPUTexture *destination,
+			uint32_t width,
+			uint32_t height,
+			uint32_t &dispatches,
+			const std::function<void()> &beginWork
+		);
+		// The `space` of an image made by that, or null.
+		SDL_GPUTexture *SpaceOf(SDL_GPUTexture *environment) const;
 		bool IsBlackEnvironment(
 			const scene::Environment &environment, const void *command, SDL_GPUTexture *texture
 		) const;
+		// Changes when what an environment image holds does. Zero for one nothing wrote.
+		uint64_t EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const;
 		void ReleaseEnvironments();
 		// Drops the signatures recorded for a graph image about to be released,
 		// so a closed world's sky does not stay listed and a later image at the
@@ -1245,6 +1441,15 @@ namespace engine::render {
 		// Bound unchecked width, height and stride before resource allocation.
 		static constexpr uint64_t MAX_GRAPH_BUFFER_BYTES = 64u * 1024u * 1024u;
 		static constexpr uint64_t MAX_GRAPH_BUFFER_TOTAL_BYTES = 256u * 1024u * 1024u;
+		// The images whose size a render graph decides, over every view.
+		uint64_t GraphImageBytes() const;
+		// Whether a graph may have an image of this size beside `held` bytes of others.
+		// Says why not in the log.
+		static bool AdmitsGraphImage(
+			core::Name name, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held
+		);
+		static constexpr uint64_t MAX_GRAPH_IMAGE_BYTES = 1024u * 1024u * 1024u;
+		static constexpr uint64_t MAX_GRAPH_IMAGE_TOTAL_BYTES = 4 * MAX_GRAPH_IMAGE_BYTES;
 		struct TessellationState {
 			SDL_GPUBuffer *Plans = nullptr;
 			SDL_GPUTransferBuffer *Transfer = nullptr;
@@ -1301,6 +1506,18 @@ namespace engine::render {
 		bool RetainFrameTargetExtent(
 			GraphTarget &current, SDL_GPUTextureFormat format, uint32_t width, uint32_t height
 		);
+		// Makes `texture` the image of a key that holds several, so that every lookup finds
+		// it. One that is null or not there leaves the key without an image, with the
+		// others kept as later rows.
+		void ShowGraphTarget(
+			const InstalledPipeline &pipeline,
+			core::Name resource,
+			graph::NodeScope scope,
+			uint64_t owner,
+			SDL_GPUTexture *texture
+		);
+		// Frees one image of a graph and the row that held it.
+		void ReleaseGraphTarget(SDL_GPUTexture *texture);
 		// The device format a graph image is held in.
 		SDL_GPUTextureFormat
 		StoredFormat(const InstalledPipeline &pipeline, graph::ResourceId resource) const;
@@ -1311,6 +1528,9 @@ namespace engine::render {
 			core::Name Node;
 			TargetFormats Kept = 0;
 			TargetFormats Stored = 0;
+			// Whether only the shaders of a world's materials are drawn so. The engine's own
+			// pipelines have these formats from the start.
+			bool Materials = false;
 		};
 
 		// Every pair of formats a document's passes need that differ. Empty for a
@@ -1325,6 +1545,10 @@ namespace engine::render {
 
 		// `WarmPipeline` for every installed document, after a shader was added.
 		void WarmInstalled();
+
+		// Has `build` make the twins every installed document needs of its pipelines, so
+		// that `WarmInstalled` finds them there.
+		void AddTwins(ShaderBuild &build) const;
 
 		NamedTexture EnsureGraphTarget(
 			const InstalledPipeline &pipeline,
@@ -1383,7 +1607,6 @@ namespace engine::render {
 			ShaderStage Stage = ShaderStage::Fragment;
 			std::string EntryPoint;
 			std::vector<uint8_t> SpirV;
-			std::vector<uint8_t> Msl;
 		};
 		std::unordered_map<std::string, std::vector<GraphShaderModule>> GraphShaders;
 
@@ -1391,8 +1614,14 @@ namespace engine::render {
 		// rebuild against changed graph shaders. Targets and buffers stay.
 		void ReleaseGraphPipelines();
 
+		// The words or text a node's stage runs. False, with a warning, when there is
+		// none or it reads past `slots`.
 		bool GraphShaderCode(
-			const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+			const graph::Node &node,
+			ShaderStage stage,
+			const ShaderSlots &slots,
+			std::vector<uint8_t> &bytes,
+			std::string &entryPoint
 		) const;
 		SDL_GPUGraphicsPipeline *GraphRasterFor(
 			const InstalledPipeline &pipeline,
@@ -1411,7 +1640,25 @@ namespace engine::render {
 			uint32_t localY,
 			uint32_t localZ
 		);
-		void ReleaseGraphState(core::Name pipeline);
+		// What a replaced frame hands on to the next one. Everything else it retained is
+		// released, so history restarts wherever what feeds it changed.
+		struct KeptGraphState {
+			// Resources whose history still means the same thing.
+			std::vector<core::Name> History;
+			// The baked weather volume and its buffers, and the clouds' own temporal
+			// history.
+			bool WeatherField = false;
+			bool WeatherHistory = false;
+
+			bool Keeps(core::Name resource) const {
+				return std::find(History.begin(), History.end(), resource) != History.end();
+			}
+		};
+		static KeptGraphState KeptAcross(const InstalledPipeline &before, const InstalledPipeline &after);
+		void ReleaseGraphState(core::Name pipeline) {
+			ReleaseGraphState(pipeline, KeptGraphState());
+		}
+		void ReleaseGraphState(core::Name pipeline, const KeptGraphState &kept);
 		void ReleaseAllGraphState();
 
 		// The same geometry and the same shaders as the opaque pipeline, with
@@ -1425,6 +1672,14 @@ namespace engine::render {
 		// is blending into, which avoids a read/write feedback loop.
 		SDL_GPUTexture *RefractionTexture = nullptr;
 		SDL_GPUTexture *RefractionGuardTexture = nullptr;
+		// Whether that is what rays found at the glass, and not a wider picture to bend.
+		bool RefractionGuardTraced = false;
+		// What clear things take of what is seen through them, while a pass draws with it. See
+		// `nodes/EyeTint.hpp`. Null leaves each pane to colour what is behind it alone.
+		SDL_GPUTexture *ClearTakes = nullptr;
+		// With that, the media before the nearest clear thing that has a colour, or null. See
+		// `ViewRecording::RecordHazeBefore`.
+		SDL_GPUTexture *HazeBefore = nullptr;
 		SDL_GPUSampler *RefractionSampler = nullptr;
 
 		// The ground grid, drawn in the transparent pass. See `grid.frag`: a
@@ -1458,7 +1713,13 @@ namespace engine::render {
 		// not grow a second way to describe a frame here in the meantime.
 		struct ShaderVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUShader *Fragment = nullptr;
+			// Every word its pipelines were made of, for owners that share them. Zero when they
+			// are the variant's alone.
+			assets::ContentHash Programs;
+			// Counts the owners that share the pipelines, the last of which releases them.
+			std::shared_ptr<const int> Users;
+			// For a device without half float targets. Others keep the four for light, and a
+			// document that draws materials straight to display colour gets their twins.
 			TargetPipeline Opaque;
 			TargetPipeline Transparent;
 			TargetPipeline HdrOpaque;
@@ -1469,25 +1730,44 @@ namespace engine::render {
 			TargetPipeline PackedHdrTransparent;
 			// A surface's own G-buffer draw; null for a whole program, which is
 			// drawn lit ahead of the pass.
-			SDL_GPUShader *GBufferFragment = nullptr;
 			TargetPipeline GBuffer;
 			TargetPipeline PackedGBuffer;
-			// A surface with a `Vertex` hook: its own vertex stages, in
-			// `VertexStage` order, and shadow pipelines that move with it.
-			std::array<SDL_GPUShader *, 4> Vertex{};
+			// Whether a surface has a `Vertex` hook.
+			bool Moves = false;
+			// Whether that hook may put vertices elsewhere, and not only hand values on.
+			bool Places = false;
+			// Whether it may cast another outline than its mesh and its picture say. Then it has
+			// shadow pipelines of its own.
+			bool Outlines = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
+			// The motion image's, of a hook that puts vertices elsewhere; see
+			// `VertexStage`.
+			TargetPipeline Velocity;
+			TargetPipeline PackedVelocity;
+			// Whether the box and the row of an instance do not say where it is drawn.
 			bool Deformed() const {
-				return Vertex[0] != nullptr;
+				return Places;
+			}
+			// Whether that goes for its shadow as well: a coat stands off its skin and casts none.
+			bool BendsShadow() const {
+				return Places && Outlines;
 			}
 			// Which authored texture slots are arrays; see `MaterialArraySlots`.
 			uint8_t ArraySlots = 0;
+			// How it is drawn in layers, and the pipelines that stand its edges up at the
+			// silhouette: into one colour and into the G-buffer. See `fin-corner.glsl`.
+			scene::SurfaceShells Shells;
+			TargetPipeline Fin;
+			TargetPipeline PackedFin;
+			TargetPipeline FinGBuffer;
+			TargetPipeline PackedFinGBuffer;
 			// Drawn ahead of the G-buffer rather than in it.
 			bool DrawnAhead() const {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
 			}
 			// Every pipeline the variant may hold, some of them null.
-			std::array<TargetPipeline *, 12> Pipelines() {
+			std::array<TargetPipeline *, 18> Pipelines() {
 				return {
 					&Opaque,
 					&Transparent,
@@ -1500,7 +1780,13 @@ namespace engine::render {
 					&GBuffer,
 					&PackedGBuffer,
 					&Shadow,
-					&PackedShadow
+					&PackedShadow,
+					&Velocity,
+					&PackedVelocity,
+					&Fin,
+					&PackedFin,
+					&FinGBuffer,
+					&PackedFinGBuffer
 				};
 			}
 		};
@@ -1534,6 +1820,17 @@ namespace engine::render {
 		// Captured programs have independent residency from authored world namespaces.
 		std::array<PortalLensProgramGroup, 256> PortalLensPrograms;
 		TargetPipeline CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv);
+		std::optional<ShaderBuild>
+		DescribeLens(LensVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallLens(Renderer &renderer, uint64_t key, const LensVariant &variant, ShaderBuild &build);
+		// A pass over the whole target with `overlay.vert`, as a lens and a grade are.
+		std::optional<ShaderBuild> DescribeScreen(
+			TargetPipeline &slot,
+			std::string subject,
+			std::span<const uint32_t> spirv,
+			const ShaderSlots &slots,
+			SDL_GPUTextureFormat format
+		);
 
 		// Failed material, lens and grade attempts are bounded by current owner demand.
 		std::array<std::unordered_map<uint64_t, assets::ContentHash>, 3> ShaderRefusals;
@@ -1587,6 +1884,13 @@ namespace engine::render {
 		// The shader namespace of the view being recorded, for content hooks.
 		core::Name ActiveShaderOwner;
 		void ReleaseContentVariant(ContentVariant &variant);
+		// @param programs In `ContentProgram` order.
+		std::optional<ShaderBuild> DescribeContent(
+			ContentVariant &variant,
+			const core::Name &name,
+			std::span<const std::span<const uint32_t>> programs
+		);
+		bool InstallContent(Renderer &renderer, uint64_t key, ContentVariant &variant, ShaderBuild &build);
 		std::array<TargetPipeline, 3> ParticleLayerPipelines(
 			SDL_GPUShader *vertex,
 			SDL_GPUShader *fragment,
@@ -1624,7 +1928,8 @@ namespace engine::render {
 			// Anything with no variants: the shadow, overlay, particle and
 			// ribbon passes. A slot's shader is ignored while one is bound.
 			Other,
-			// The shadow map: the engine's pipeline, or a deforming surface's own.
+			// The maps of the sun, of the rain and of lamps: the engine's pipeline, or a
+			// deforming surface's own.
 			Shadow,
 			GBuffer,
 			DepthPeel,
@@ -1632,6 +1937,8 @@ namespace engine::render {
 			Transparent,
 			HdrOpaque,
 			HdrTransparent,
+			// The motion image: the engine's pipeline, or a deforming surface's own.
+			Velocity,
 		};
 
 		PipelineFamily ActiveFamily = PipelineFamily::Other;
@@ -1683,6 +1990,8 @@ namespace engine::render {
 		// rider moved to its apparent place): at 100,000 rows the copy cost 3 ms.
 		std::span<const scene::DrawInstance> SceneInstances;
 		std::vector<scene::DrawInstance> SceneInstanceRows;
+		// Watches the row and slot arrays that are filled anew each view. See `TrimViewRows`.
+		ScratchTrim ViewRowTrim;
 		std::vector<core::CFrame> SceneJointFrames;
 
 		// The instances whose geometry has arrived, which is what every pass
@@ -1693,16 +2002,56 @@ namespace engine::render {
 		// allocating after its first one - the rule every buffer here follows.
 		std::vector<scene::DrawInstance> Drawable;
 		std::vector<uint32_t> DrawableHidden;
-		// The rows left after `scene::HideByDistance`, and the eye-hidden indices
+		// What a list held when it was last looked through for absent meshes and hide
+		// distances. It holds while the list's caller promises the same rows and the meshes
+		// held are the same, and then no row is read again. See `ViewPreparation::SelectRows`.
+		struct RowFilter {
+			const scene::DrawInstance *Rows = nullptr;
+			size_t Count = 0;
+			// The rows' revision with everything else the answer comes from, or zero.
+			uint64_t Key = 0;
+			// Whether every row stays. When not, `Drawable` is what is left, and `Hidden` the
+			// eye-hidden rows of `HiddenOf` as indices into it.
+			bool Complete = true;
+			bool Hiders = false;
+			std::vector<uint32_t> HiddenOf;
+			std::vector<uint32_t> Hidden;
+		} FilteredRows;
+		// The rows that are not past their hide distance, and the eye-hidden indices
 		// remapped into them. Filled only when a row carries a hide distance.
-		std::vector<scene::DrawInstance> DrawableNear;
+		scene::NearRows DrawableNear;
 		std::vector<uint32_t> DrawableNearHidden;
 		// The twins of the parts standing in doorways (`AppendDoorwayTwins`), and
 		// the view's rows with them appended. Filled only when there are any.
 		std::vector<scene::DrawInstance> DoorwayTwins;
 		std::vector<scene::DrawInstance> DrawableTwinned;
 
+		// The rows whose entities have a visibility row, ascending, and what list and world they
+		// were looked up for. See `ViewPreparation::RowsObserved`.
+		struct ObservedRowList {
+			const scene::DrawInstance *Rows = nullptr;
+			size_t Count = 0;
+			uint64_t Revision = 0;
+			core::Name World;
+			std::vector<uint32_t> Observed;
+			std::vector<std::vector<uint32_t>> Ranges;
+			// `VisibilityObservations::PlaceOf` of every row, which is a walk through a table that
+			// is half full. While the rows stay, a camera that moves only reads these.
+			std::vector<int16_t> Places;
+
+			// Where an outcome of this row is written down, or -1.
+			int32_t PlaceOf(uint32_t row) const {
+				return row < Places.size() ? Places[row] : -1;
+			}
+		} ObservedRows;
+
 		std::vector<uint32_t> SceneOrder;
+		// The target whose `SceneSlot::InstanceSourceOrder` it is the same as, when that is known.
+		size_t SceneOrderTarget = std::numeric_limits<size_t>::max();
+		// What is known of the rows of `SceneInstances`, or null.
+		const scene::RowFacts *SceneLooks = nullptr;
+		// The scene slot that first had each look, for `SlotRunOf`.
+		std::unordered_map<uint32_t, uint32_t> FirstOfLook;
 
 		// Inverse of `SceneOrder`, from an own-world source row to its packed
 		// scene slot. The camera range contains a subset of those exact rows, so
@@ -1711,9 +2060,57 @@ namespace engine::render {
 		std::vector<uint32_t> SceneSlotOfSource;
 		// Per copy range `PreparedView::SceneRowFlags`, folded after the parallel copy.
 		std::vector<uint8_t> SceneRangeFlags;
+		// What `InspectSceneRows` said of a list that its caller promised, and for how many
+		// joint frames.
+		struct RowInspection {
+			const scene::DrawInstance *Rows = nullptr;
+			size_t Count = 0;
+			size_t Joints = 0;
+			uint64_t Revision = 0;
+			uint8_t Flags = 0;
+		} InspectedRows;
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();
+		// The camera order whose rows still occupy the tail of those arrays, and whether
+		// it does. `CameraSlots` is the scene slot each of them came from.
+		bool PackedCameraReady = false;
+		std::vector<uint32_t> PackedCameraOrder;
+		std::vector<uint32_t> CameraSlots;
+		// Per scene slot, whether it looks like the slot before it. See `SlotsShareRun`.
+		enum class SlotJoin : uint8_t { Unknown, Joins, Breaks };
+		std::vector<SlotJoin> SlotJoins;
+		// Per scene slot, the number of joins that break before it, for the first
+		// `SlotRunsKnown` slots. Two slots with one number look alike.
+		std::vector<uint32_t> SlotRuns;
+		size_t SlotRunsKnown = 0;
+		// Per scene slot, a number that is another one whenever its row is written again, for
+		// who keeps something it made of the row. Never zero.
+		std::vector<uint32_t> SlotStamps;
+		uint32_t LastSlotStamp = 0;
+		// The newest of them in each stretch of this many slots, so that who keeps something of
+		// a stretch asks one number and not two thousand.
+		static constexpr size_t SLOT_STRETCH = 2048;
+		std::vector<uint32_t> StretchStamps;
+		// Gives every scene slot a new stamp.
+		void StampSlots(size_t sceneSlots) {
+			SlotStamps.assign(sceneSlots, ++LastSlotStamp);
+			StretchStamps.assign((sceneSlots + SLOT_STRETCH - 1) / SLOT_STRETCH, LastSlotStamp);
+		}
+		// Has room for a scene of another length, with all that is kept of the slots that stay.
+		void ResizeSlots(size_t sceneSlots) {
+			SlotJoins.resize(sceneSlots, SlotJoin::Unknown);
+			SlotRunsKnown = std::min(SlotRunsKnown, sceneSlots);
+			const uint32_t stamp = ++LastSlotStamp;
+			SlotStamps.resize(sceneSlots, stamp);
+			StretchStamps.resize((sceneSlots + SLOT_STRETCH - 1) / SLOT_STRETCH, stamp);
+			if (!StretchStamps.empty()) StretchStamps.back() = stamp;
+		}
+		// The scene slots that hold another row than in this target's last view.
+		std::vector<uint32_t> MovedSlots;
+		// The resident slots that no row of this target names since its last view.
+		std::vector<uint32_t> SlotsLeft;
+		std::vector<uint32_t> BlendedOrder;
 		TargetPipeline ImagePipeline;
 		TargetPipeline OverlayPipeline;
 
@@ -1750,7 +2147,7 @@ namespace engine::render {
 			core::Name name, core::Name owner, core::Name world, core::Name authoredWorld
 		) const {
 			const core::Name local = TextureContentOwner(name, owner, world);
-			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Find(name, local) != nullptr)
+			if (!authoredWorld.IsValid() || authoredWorld == world || Textures.Peek(name, local) != nullptr)
 				return local;
 			return TextureContentOwner(name, owner, authoredWorld);
 		}
@@ -1759,6 +2156,14 @@ namespace engine::render {
 		) const;
 
 		uint64_t ResourceEpoch = 0;
+		// How many of those were new pictures in textures that a `RenderCamera` already had.
+		// And by the marks of the pictures, see `CameraPictureMark`.
+		//@{
+		uint64_t CameraPictureEpoch = 0;
+		std::array<uint64_t, 64> CameraPictureEpochs{};
+		//@}
+		// The authored surfaces and passes that draw the same at any time, by `ShaderVariantKey`.
+		std::unordered_set<uint64_t> StillShaders;
 
 		// How long animation has been running, as the caller measures it.
 		//
@@ -1767,6 +2172,10 @@ namespace engine::render {
 		// same reason: a module with a notion of "now" of its own has one to
 		// drift, and a recorded run could not replay.
 		double AnimationSeconds = 0.0;
+
+		// The wind of the view being drawn, in metres a second along the ground. The plants
+		// and every authored `Vertex` bend to it.
+		core::Vector3 Wind;
 
 		// How many levels of mirror-in-mirror to capture, or zero for the
 		// renderer's own depth. See `Renderer::SetSurfaceBounces`.
@@ -1794,6 +2203,7 @@ namespace engine::render {
 		glm::vec4 FogColour{0.05f, 0.06f, 0.09f, 1.0f};
 		float FogStart = 100000.0f;
 		float FogEnd = 100001.0f;
+		float HazeDistance = 0.0f;
 		float BloomThreshold = 1.0f;
 		float BloomIntensity = 0.0f;
 		float BloomRadius = 6.0f;
@@ -1805,6 +2215,7 @@ namespace engine::render {
 		float GodRayThreshold = 1.0f;
 		float GodRayRadius = 48.0f;
 		scene::StarsEffect Stars{.Enabled = false};
+		scene::AuroraEffect Aurora{.Enabled = false};
 		scene::Environment EnvironmentState;
 		std::array<scene::VolumeState, scene::MAX_SCENE_VOLUMES> Volumes{};
 		size_t VolumeCount = 0;
@@ -1812,6 +2223,7 @@ namespace engine::render {
 		SDL_GPUTransferBuffer *CloudDensityTransfer = nullptr;
 		uint32_t CloudDensityCapacity = 0;
 		std::vector<scene::CloudDensityGpuNode> CloudDensityUploadedNodes;
+		LampGlowGpu Glow;
 		std::array<scene::ShaderLensState, scene::MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		size_t ShaderLensCount = 0;
 		std::array<scene::WormholeState, scene::MAX_SCENE_WORMHOLES> Wormholes{};
@@ -1835,17 +2247,49 @@ namespace engine::render {
 		// The rain of the world being drawn, set by the `rain-exposure` node;
 		// `DrawSlots` hands its map and uniforms to every draw.
 		RainWorld *ActiveRain = nullptr;
+		// The crowns that shade the view being drawn, or null; see `CrownRowsBound`.
+		SDL_GPUBuffer *ActiveCrowns = nullptr;
+		// Each world's water and the pipelines that draw it, owned by
+		// `water/WaterGpu.hpp`.
+		std::shared_ptr<WaterResources> Water;
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
-		// The highlight mask, its pipelines and the composite, owned by
-		// `nodes/HighlightNodes.cpp`.
+		// Bounced light's trace, blur and composite, owned by `nodes/BounceNodes.cpp`.
+		std::shared_ptr<BounceResources> Bounces;
+		// The highlights' composite, owned by `nodes/HighlightNodes.cpp`.
 		std::shared_ptr<HighlightResources> Highlights;
-		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
-		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
-		// by `Highlights`; null until the first highlight draws.
-		std::array<TargetPipeline, 2> HighlightMaskPipelines{};
-		std::array<TargetPipeline, 2> PackedHighlightMaskPipelines{};
+		// The projected decals' pipeline and per-view rows, owned by
+		// `nodes/DecalNodes.cpp`.
+		std::shared_ptr<DecalResources> Decals;
+		// The mesh particles' pipelines, owned by `nodes/ParticleMeshNodes.cpp`.
+		std::shared_ptr<ParticleMeshResources> ParticleMeshes;
+		// Which rows cover a pixel, for highlights and decals. See
+		// `nodes/InstanceMask.hpp`.
+		std::shared_ptr<InstanceMask> RowMask;
+		// Which casters each map of the sun draws. See `nodes/SunCasters.hpp`.
+		std::shared_ptr<SunCasters> SunPicks;
+		// Those of the fine map close round the eye. See `Lighting.FineShadowDistance`.
+		std::shared_ptr<SunCasters> FineSunPicks;
+		// The colour clear things give the sun. See `nodes/SunTint.hpp`.
+		std::shared_ptr<SunTint> ClearCasters;
+		// The colour they give what the eye sees through them.
+		std::shared_ptr<EyeTint> ClearSeen;
+		// Its pipelines without and with the depth test, and their packed-mesh
+		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
+		// mask is drawn.
+		std::array<TargetPipeline, 2> InstanceMaskPipelines{};
+		std::array<TargetPipeline, 2> PackedInstanceMaskPipelines{};
+		// What views remember between frames, and the passes that read it, in
+		// `upscale/TemporalViews.hpp`; made by the first pipeline that asks.
+		std::shared_ptr<TemporalResources> Temporal;
+		// The pipelines the `velocity` node draws moved rows with, held here so
+		// `DrawSlots` finds the packed one.
+		TargetPipeline VelocityPipeline;
+		TargetPipeline PackedVelocityPipeline;
+		// How far below their own level materials are read in the view being drawn,
+		// zero or less; see `TextureTable::Sampler`.
+		float MaterialMipBias = 0.0f;
 		// The `adornments` node's pipelines and per-view rows, owned by
 		// `nodes/AdornmentNodes.cpp`.
 		std::shared_ptr<AdornmentResources> Adornments;
@@ -1856,6 +2300,17 @@ namespace engine::render {
 		bool HalfResolutionAmbientOcclusion = false;
 		scene::ScreenSpaceReflectionsQuality ScreenSpaceReflections =
 			scene::ScreenSpaceReflectionsQuality::Off;
+		// arch-waiver ecs-copy: handed over by `SetLighting` like the rest here. The renderer has no store to
+		// ask.
+		scene::BouncedLightQuality BouncedLight = scene::BouncedLightQuality::Off;
+		std::array<scene::LightProbeState, scene::MAX_SCENE_LIGHT_PROBES> LightProbes{};
+		size_t LightProbeCount = 0;
+		// arch-waiver ecs-copy: as the light probes.
+		std::array<scene::ReflectionProbeState, scene::MAX_SCENE_REFLECTION_PROBES> ReflectionProbes{};
+		size_t ReflectionProbeCount = 0;
+		// arch-waiver ecs-copy: the clamped snapshot `SetLighting` hands over with the rest of a frame's
+		// lighting. The renderer has no store to read it from, and never writes it back.
+		scene::SunShadowSettings SunShade;
 
 		// What is in each slot of the instance buffer, filled in the same loop
 		// that fills the buffer itself.
@@ -1863,39 +2318,58 @@ namespace engine::render {
 		// **Parallel arrays rather than a struct**, because the draw loop
 		// compares consecutive entries to find its runs and does it far more
 		// often than it reads them.
-		std::vector<const MeshEntry *> SlotMesh;
-		std::vector<core::Name> SlotTexture;
-		std::vector<core::Name> SlotContentOwner;
+		//
+		// A `SlotTable` keeps the scene's slots and answers for the camera's too.
+		SlotTable<const MeshEntry *> SlotMesh{CameraSlots};
+		SlotTable<core::Name> SlotTexture{CameraSlots};
+		SlotTable<core::Name> SlotContentOwner{CameraSlots};
 		// Each slot's shader namespace; see `ShaderOwnerOf`.
-		std::vector<core::Name> SlotShaderOwner;
-		std::vector<core::Name> SlotImageGraphWorld;
-		std::vector<core::Name> SlotImageGraphFallbackWorld;
-		std::vector<core::Name> SlotNormalMap;
-		std::vector<core::Name> SlotRoughnessMap;
-		std::vector<core::Name> SlotOcclusionMap;
-		std::vector<core::Name> SlotHeightMap;
-		std::vector<core::Name> SlotMetalnessMap;
-		std::vector<core::Name> SlotEmissiveMap;
-		std::vector<core::Name> SlotPackedPbrMap;
-		std::vector<glm::vec4> SlotPackedPbrChannels;
-		std::vector<float> SlotSpecularFactor;
-		std::vector<float> SlotTransmissionFactor;
-		std::vector<float> SlotIndexOfRefraction;
-		std::vector<float> SlotThickness;
+		SlotTable<core::Name> SlotShaderOwner{CameraSlots};
+		SlotTable<core::Name> SlotImageGraphWorld{CameraSlots};
+		SlotTable<core::Name> SlotImageGraphFallbackWorld{CameraSlots};
+		SlotTable<core::Name> SlotNormalMap{CameraSlots};
+		SlotTable<core::Name> SlotRoughnessMap{CameraSlots};
+		SlotTable<core::Name> SlotOcclusionMap{CameraSlots};
+		SlotTable<core::Name> SlotHeightMap{CameraSlots};
+		SlotTable<core::Name> SlotMetalnessMap{CameraSlots};
+		SlotTable<core::Name> SlotEmissiveMap{CameraSlots};
+		SlotTable<core::Name> SlotPackedPbrMap{CameraSlots};
+		SlotTable<glm::vec4> SlotPackedPbrChannels{CameraSlots};
+		SlotTable<float> SlotSpecularFactor{CameraSlots};
+		SlotTable<float> SlotTransmissionFactor{CameraSlots};
+		SlotTable<float> SlotIndexOfRefraction{CameraSlots};
+		SlotTable<float> SlotThickness{CameraSlots};
+		SlotTable<core::Name> SlotScatterMap{CameraSlots};
+		// `LightingUniforms::Scatter`, without its last lane.
+		SlotTable<glm::vec3> SlotScatter{CameraSlots};
 		// An authored material's values per slot.
 		struct MaterialValues {
 			float Values[16] = {};
 			uint16_t Mask = 0;
 			bool operator==(const MaterialValues &) const = default;
 		};
-		std::vector<core::Name> SlotMaterialTexture0;
-		std::vector<core::Name> SlotMaterialTexture1;
-		std::vector<MaterialValues> SlotMaterialValues;
-		std::vector<scene::SurfaceResampleMode> SlotResample;
+		SlotTable<core::Name> SlotMaterialTexture0{CameraSlots};
+		SlotTable<core::Name> SlotMaterialTexture1{CameraSlots};
+		SlotTable<MaterialValues> SlotMaterialValues{CameraSlots};
+		// What the `Vertex` of a slot's surface reads this frame.
+		VertexValues VertexValuesOf(uint32_t slot) const;
+		SlotTable<scene::SurfaceResampleMode> SlotResample{CameraSlots};
 		// Whether a shadow run needs per-material alpha state.
-		std::vector<uint8_t> SlotShadowDetail;
+		SlotTable<uint8_t> SlotShadowDetail{CameraSlots};
+		// The box of each scene slot's thing, so that a pass can choose among the slots
+		// without reading their rows, which are large and lie scattered.
+		struct Box {
+			core::CFrame Frame;
+			core::Vector3 HalfExtent;
+			// From the middle to a corner.
+			float Radius = 0.0f;
+		};
+		std::vector<Box> SlotBox;
 		// Whether the slot is a surface's part and draws both faces.
-		std::vector<uint8_t> SlotTwoSided;
+		SlotTable<uint8_t> SlotTwoSided{CameraSlots};
+		// Whether the slot stands for a group's points or a field's bodies. Its row is a box
+		// around them all, so it never joins a run, not even with a part of the same look.
+		SlotTable<uint8_t> SlotCarries{CameraSlots};
 
 		// Which shader each slot asks for, or an invalid name for the engine's.
 		//
@@ -1903,7 +2377,7 @@ namespace engine::render {
 		// loop compares consecutive entries far more often than it uses one -
 		// the same reason every array here is parallel rather than a struct. The
 		// lookup happens once per run, where the pipeline is bound.
-		std::vector<core::Name> SlotShader;
+		SlotTable<core::Name> SlotShader{CameraSlots};
 
 		// The part each slot draws when it has a `SurfaceWetness` state image,
 		// else zero; empty while no part has one. Refreshed every pack while
@@ -1919,11 +2393,13 @@ namespace engine::render {
 		}
 
 		// Each slot's tag mask, for the surface passes that filter by one.
-		std::vector<uint64_t> SlotTags;
+		SlotTable<uint64_t> SlotTags{CameraSlots};
 
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
 		std::vector<uint32_t> SlotLod;
+		// Whether every `SlotLod` is `NO_LOD_DRAW`, so that packing has none to put back.
+		bool SlotLodPlain = true;
 
 		SDL_GPUBuffer *InstanceBuffer = nullptr;
 		SDL_GPUTransferBuffer *InstanceTransfer = nullptr;
@@ -1943,6 +2419,8 @@ namespace engine::render {
 		// another view's buffers, and it draws no instanced geometry, so this is
 		// never read; it exists so a scene pass always binds valid buffers.
 		SDL_GPUBuffer *EmptyStorageBuffer = nullptr;
+		// Makes `EmptyStorageBuffer` when it is first asked for; null when refused.
+		SDL_GPUBuffer *EnsureEmptyStorage();
 
 		// Packed rows are world-owned. Several cameras looking at one world share
 		// this pool and upload changed rows once; each target keeps only its own
@@ -1993,13 +2471,23 @@ namespace engine::render {
 			bool CullOffscreen = true;
 		};
 		LodState Lod;
-		LodPlan LodFrame;
+		// This view's, and the last one that was built, which it takes when nothing in it has changed.
+		LodPlan LodFrame, LodKept;
+		std::vector<LodAsk> LodAsks;
+
+		// The levels a slot is drawn from once this view has chosen among them, or
+		// null for one drawn from its resident row.
+		const LodDraw *LevelsAt(uint32_t slot) const {
+			const uint32_t draw = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
+			const bool drawn = Lod.Ready && draw < LodFrame.Draws.size() && LodFrame.Draws[draw].Slot == slot;
+			return drawn ? &LodFrame.Draws[draw] : nullptr;
+		}
 
 		bool EnsureLodResources(uint32_t selections, uint32_t instances, uint32_t arguments);
 		bool DispatchLodSelection(
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
-			core::Vector3 eye,
+			const scene::Viewer &viewer,
 			uint32_t width,
 			uint32_t height
 		);
@@ -2109,7 +2597,7 @@ namespace engine::render {
 		// Whether a set's tile draws. An explicit set's tiles always do, with the slot's
 		// default until their texture arrives; a prefix set only probes for its tiles.
 		bool TileDraws(core::Name set, const core::Name &texture, core::Name owner) const {
-			return !set.Text().starts_with("udim://") || Textures.Find(texture, owner) != nullptr ||
+			return !set.Text().starts_with("udim://") || Textures.Peek(texture, owner) != nullptr ||
 				   AwaitingTexture(texture, owner);
 		}
 		const std::vector<scene::UdimTile> &TileSetOf(core::Name name) {
@@ -2122,8 +2610,154 @@ namespace engine::render {
 		// binds per draw has to agree, so this is the run-break rule - the one
 		// `DrawSlots` walks with and the occlusion plan must walk with, or the
 		// plan's argument order names the wrong runs.
-		bool SlotsShareRun(uint32_t slot, uint32_t next) const {
-			return SlotLod[next] == SlotLod[slot] && SlotMesh[next] == SlotMesh[slot] &&
+		//
+		// The answer for neighbours of the scene order is kept while their rows stand, and
+		// camera slots ask it for the scene slots they came from. Culling takes rows out
+		// between them, so the kept answer is a run number and not one per pair. The level of
+		// detail and the wetness are compared each time, since they are written to slots whose
+		// rows did not change.
+		//
+		// Parts with levels of detail are drawn one by one. `finest` says that the pass has no levels to
+		// choose from, so that they are like all others.
+		bool SlotsShareRun(uint32_t slot, uint32_t next, bool finest = false) {
+			if ((!finest && SlotLod[next] != SlotLod[slot]) || SlotMesh[next] != SlotMesh[slot] ||
+				(next < SlotWetness.size() && SlotWetness[next] != SlotWetness[slot]))
+				return false;
+			const size_t scene = SlotJoins.size();
+			const auto sceneSlot = [&](uint32_t at) -> size_t {
+				if (at < scene) return at;
+				return at - scene < CameraSlots.size() ? CameraSlots[at - scene] : scene;
+			};
+			const size_t from = sceneSlot(slot), to = sceneSlot(next);
+			if (from >= scene || to >= scene) return SlotsLookAlike(slot, next);
+			if (SlotRunOf(from) == SlotRunOf(to)) return true;
+			// Two runs that are not neighbours may still look alike under two numbers.
+			return from + 1 != to && SlotsLookAlike(slot, next);
+		}
+
+		// How many slots from one on share its run by their run numbers alone, at the most
+		// `count`. The one behind them may share it too, which `SlotsShareRun` says.
+		//
+		// @param shadow Whether to look at `SlotShadowDetail` too.
+		// @param simple Set to false when one of them has any.
+		uint32_t SlotsAlikeFrom(uint32_t slot, uint32_t count, bool shadow, bool &simple) {
+			const size_t scene = SlotJoins.size();
+			if (!SlotWetness.empty() || !LodFrame.Draws.empty() || slot >= SlotMesh.size()) return 1;
+			count = std::min<uint32_t>(count, uint32_t(SlotMesh.size() - slot));
+			// A run that starts among the scene's slots is counted to their end at most.
+			const uint32_t *const named = slot < scene ? nullptr : CameraSlots.data() + (slot - scene);
+			if (named == nullptr) count = std::min<uint32_t>(count, uint32_t(scene - slot));
+			const size_t lead = named != nullptr ? named[0] : slot;
+			if (lead >= scene) return 1;
+			// This runs for every row in sight of every pass. The numbers lie scattered for the
+			// camera, so it reads nothing else of a row that joins.
+			const uint32_t number = SlotRunOf(lead);
+			const uint32_t *const numbers = SlotRuns.data();
+			const size_t known = SlotRunsKnown;
+			uint32_t run = 1;
+			for (; run < count; ++run) {
+				const size_t at = named != nullptr ? named[run] : slot + run;
+				if (at < known ? numbers[at] != number : at >= scene || SlotRunOf(at) != number) break;
+				if (shadow && simple) simple = SlotShadowDetail.Kept()[at] == 0;
+			}
+			return run;
+		}
+
+		// The same among picked slots, where those between them draw nothing and end no run.
+		//
+		// @param picked From the slot on that starts the run, in their order.
+		// @param end    The first slot that is not to be drawn.
+		// @return The last one that shares its run by its run number.
+		uint32_t LastPickAlike(std::span<const uint32_t> picked, uint32_t end, bool shadow, bool &simple) {
+			const uint32_t slot = picked.front();
+			end = std::min(end, uint32_t(std::min(SlotJoins.size(), SlotMesh.size())));
+			if (!SlotWetness.empty() || !LodFrame.Draws.empty() || slot >= end) return slot;
+			const uint32_t number = SlotRunOf(slot);
+			uint32_t last = slot;
+			for (const uint32_t next : picked.subspan(1)) {
+				if (next >= end || SlotRunOf(next) != number) break;
+				if (shadow && simple) simple = SlotShadowDetail[next] == 0;
+				last = next;
+			}
+			return last;
+		}
+
+		// The run number of a scene slot, which is the first slot of its run, or that of an
+		// earlier run found to look the same. Counted on from the last one known.
+		uint32_t SlotRunOf(size_t sceneSlot) {
+			if (sceneSlot < SlotRunsKnown) return SlotRuns[sceneSlot];
+			SlotRuns.resize(SlotJoins.size());
+			for (size_t at = SlotRunsKnown; at <= sceneSlot; at++) {
+				if (at == 0) {
+					SlotRuns[0] = 0;
+					continue;
+				}
+				SlotJoin &join = SlotJoins[at];
+				if (join == SlotJoin::Unknown)
+					join = SlotsLookAlike(static_cast<uint32_t>(at - 1), static_cast<uint32_t>(at))
+							   ? SlotJoin::Joins
+							   : SlotJoin::Breaks;
+				if (join == SlotJoin::Joins) {
+					SlotRuns[at] = SlotRuns[at - 1];
+					continue;
+				}
+				SlotRuns[at] = static_cast<uint32_t>(at);
+				const uint32_t row = at < SceneOrder.size() ? SceneOrder[at] : 0;
+				if (SceneLooks == nullptr || row >= SceneLooks->Count()) continue;
+				// Rows of one look are a hint and no proof, and what was found under other rows
+				// or for a slot that is numbered again is not even that.
+				const auto [first, added] =
+					FirstOfLook.try_emplace(SceneLooks->LookOf(row), static_cast<uint32_t>(at));
+				if (added) continue;
+				if (first->second < at && SlotsLookAlike(first->second, static_cast<uint32_t>(at)))
+					SlotRuns[at] = SlotRuns[first->second];
+				else
+					first->second = static_cast<uint32_t>(at);
+			}
+			SlotRunsKnown = sceneSlot + 1;
+			return SlotRuns[sceneSlot];
+		}
+
+		// Drops what is kept of a scene slot whose row is written again.
+		void ForgetSlotJoins(size_t sceneSlot) {
+			SlotJoins[sceneSlot] = SlotJoin::Unknown;
+			if (sceneSlot + 1 < SlotJoins.size()) SlotJoins[sceneSlot + 1] = SlotJoin::Unknown;
+			SlotRunsKnown = std::min(SlotRunsKnown, sceneSlot);
+			if (sceneSlot < SlotStamps.size())
+				StretchStamps[sceneSlot / SLOT_STRETCH] = SlotStamps[sceneSlot] = ++LastSlotStamp;
+		}
+
+		// Finds the scene slots of the things that may touch some place by the boxes the view
+		// was culled with, and so without a look at every slot.
+		//
+		// @param touches See `graph::RowBounds::Gather`.
+		// @param slots   Filled in with scene slots in their order, those of things that may be
+		//                drawn outside their box always among them.
+		// @return `false` when the boxes of this view are not at hand, and nothing is known.
+		template <class Touches> bool SlotsTouching(Touches touches, std::vector<uint32_t> &slots) {
+			const graph::RowBounds *const kept = RowsKept();
+			if (kept == nullptr || SceneSlotOfSource.size() < SceneInstances.size()) return false;
+			kept->Gather(touches, slots);
+			size_t found = 0;
+			for (const uint32_t row : slots) {
+				const uint32_t slot = SceneSlotOfSource[row];
+				if (slot < SceneOrder.size() && SceneOrder[slot] == row) slots[found++] = slot;
+			}
+			slots.resize(found);
+			AddBodySlots(slots);
+			std::sort(slots.begin(), slots.end());
+			slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
+			return true;
+		}
+		// The boxes of this view's rows, or null when they were not made in this frame or say
+		// too little about where the rows are drawn.
+		const graph::RowBounds *RowsKept();
+		// Adds the scene slots that stand for bodies on the device.
+		void AddBodySlots(std::vector<uint32_t> &slots) const;
+
+		// Whether everything a run binds that is written with a slot's row agrees.
+		bool SlotsLookAlike(uint32_t slot, uint32_t next) const {
+			return SlotCarries[next] == 0 && SlotCarries[slot] == 0 && SlotMesh[next] == SlotMesh[slot] &&
 				   SlotTexture[next] == SlotTexture[slot] &&
 				   SlotContentOwner[next] == SlotContentOwner[slot] &&
 				   SlotShaderOwner[next] == SlotShaderOwner[slot] &&
@@ -2141,12 +2775,12 @@ namespace engine::render {
 				   SlotTransmissionFactor[next] == SlotTransmissionFactor[slot] &&
 				   SlotIndexOfRefraction[next] == SlotIndexOfRefraction[slot] &&
 				   SlotThickness[next] == SlotThickness[slot] &&
+				   SlotScatterMap[next] == SlotScatterMap[slot] && SlotScatter[next] == SlotScatter[slot] &&
 				   SlotMaterialTexture0[next] == SlotMaterialTexture0[slot] &&
 				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
 				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&
 				   SlotResample[next] == SlotResample[slot] && SlotShader[next] == SlotShader[slot] &&
-				   SlotTwoSided[next] == SlotTwoSided[slot] &&
-				   (SlotWetness.size() <= next || SlotWetness[next] == SlotWetness[slot]);
+				   SlotTwoSided[next] == SlotTwoSided[slot];
 		}
 
 		// One phase of the occlusion-culled pass for `DrawSlots`: where its
@@ -2262,20 +2896,39 @@ namespace engine::render {
 			uint32_t Dispatches = 0;
 			uint32_t Count = 0;
 		};
-		GpuParticleFieldPreparation
-		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
-		// Refreshes a weather population's precipitation map and describes it. False while the
-		// weather's field is not on the device.
-		bool PrepareLocalPrecipitation(
+		// `lighting` is what this view is drawn in, which `View::Lighting` holds only for a view that
+		// overrides it: the client gives its own to `SetLighting`.
+		GpuParticleFieldPreparation PrepareGpuParticleFields(
 			const View &view,
+			const scene::WorldLighting &lighting,
+			SDL_GPUCommandBuffer *command,
+			uint32_t timingSlot
+		);
+		// Describes what falls round a weather population, and refreshes the map of it. False while
+		// the weather's field is not on the device.
+		//@{
+		bool PreparePrecipitationMap(
+			const View &view,
+			const scene::Environment &environment,
 			const GpuParticleFieldView &source,
 			SDL_GPUCommandBuffer *command,
 			GpuParticleFieldWorld &state,
 			LocalPrecipitationUniforms &uniforms,
 			GpuParticleFieldPreparation &prepared
 		);
+		bool PrepareLocalPrecipitation(
+			const View &view,
+			const scene::Environment &environment,
+			const GpuParticleFieldView &source,
+			SDL_GPUCommandBuffer *command,
+			GpuParticleFieldWorld &state,
+			LocalPrecipitationUniforms &uniforms,
+			GpuParticleFieldPreparation &prepared
+		);
+		//@}
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
+			const scene::WorldLighting &lighting,
 			const GpuParticleFieldView &source,
 			bool weather,
 			SDL_GPUCommandBuffer *command,
@@ -2286,6 +2939,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
@@ -2297,11 +2951,13 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
 			WorldColourTarget target,
-			float captureCorner
+			float captureCorner,
+			bool underWater
 		);
 		void ReleaseGpuParticleField();
 		// The splashes rain left where it landed, over the weather's falling
@@ -2318,7 +2974,7 @@ namespace engine::render {
 		// **What makes the target count drawable at all.** One draw call per
 		// emitter is a hundred thousand of them at the roadmap's scale; grouping
 		// by state takes a grid of identical emitters to a single call.
-		struct ParticleGroup {
+		struct ParticleGroup : ParticlePlace {
 			// Which batch's state this group draws with. Every batch folded into
 			// it compares equal under `SameParticleState`, so any of them would
 			// do and the first is the one kept.
@@ -2330,32 +2986,67 @@ namespace engine::render {
 			// How many there are.
 			uint32_t Count = 0;
 
-			// A coarse conservative bound shared by every emitter in this material
-			// run. Invalid authored motion leaves `Cullable` false and draws it.
-			core::AABB Bounds;
+			// Whether the place, a coarse conservative one shared by every emitter in this
+			// material run, was told. Invalid authored motion leaves `Cullable` false and draws it.
 			bool HasBounds = false;
-			bool Cullable = false;
-			double CullableAfter = 0.0;
+
+			// The areas and the densities of the clouds, summed over its particles. See
+			// `CoverView::MostOf`.
+			//@{
+			float Area = 0.0f;
+			float Density = 0.0f;
+			//@}
 
 			// The emitter-sized spans folded into this material run. They let a
 			// camera reject particles behind it even when the aggregate box surrounds
 			// the eye, while adjacent visible spans still collapse into one draw.
 			uint32_t FirstSpan = 0;
 			uint32_t SpanCount = 0;
+
+			// Its spans, `ParticleStretch::SPANS` at a time.
+			//@{
+			uint32_t FirstStretch = 0;
+			uint32_t StretchCount = 0;
+			//@}
 		};
 
-		struct ParticleCullSpan {
+		struct ParticleCullSpan : ParticlePlace {
 			uint32_t Batch = 0;
 			uint32_t First = 0;
 			uint32_t Count = 0;
-			core::AABB Bounds;
-			bool Cullable = false;
-			double CullableAfter = 0.0;
+			// Those of its cloud, times its particles.
+			//@{
+			float Area = 0.0f;
+			float Density = 0.0f;
+			//@}
+			// Where its cloud is, if it has one.
+			core::AABB Cloud;
+			uint32_t Stretch = 0;
+		};
+
+		// Spans of one group that lie one after another, folded. A picture asks these first, and
+		// only the spans of one at its edge for themselves.
+		struct ParticleStretch : ParticlePlace {
+			static constexpr uint32_t SPANS = 16;
+			uint32_t FirstSpan = 0;
+			uint32_t SpanCount = 0;
+			// How many particles there are.
+			uint32_t Count = 0;
+			// For `CoverView::MostOf`.
+			//@{
+			float Area = 0.0f;
+			float Density = 0.0f;
+			core::AABB Clouds;
+			//@}
+			// Whether one of its spans was settled anew.
+			bool Touched = false;
 		};
 
 		struct ParticleDrawRun {
 			uint32_t First = 0;
 			uint32_t Count = 0;
+			// The share of them that is thinned out.
+			float Gone = 0.0f;
 		};
 
 		struct ParticleDrawGroup {
@@ -2382,43 +3073,63 @@ namespace engine::render {
 		SDL_GPUBuffer *RibbonBuffer = nullptr;
 		SDL_GPUTransferBuffer *RibbonTransfer = nullptr;
 		uint32_t RibbonCapacity = 0;
+		// Strings the strips of images on faces together. Null where it could not be made.
+		SDL_GPUBuffer *RibbonIndices = nullptr;
+		bool RibbonIndicesSent = false;
+		RibbonUploads RibbonsHeld;
+		// By the world whose streams they are of.
+		std::unordered_map<uint32_t, FacePictures> PicturedFaces;
 
 		// Grows the ribbon buffer, on `ReserveParticles`'s terms.
 		bool ReserveRibbons(uint32_t count);
 
-		// Uploads this frame's ribbon vertices, outside every render pass.
+		// Packs what the device lacks of a ribbon stream.
 		//
-		// @return How many vertices were packed.
-		uint32_t PrepareRibbons(std::span<const effects::RibbonVertex> vertices);
+		// @param vertices The stream.
+		// @param faces    Which of it is face images, or null when nobody knows.
+		// @return How many vertices the stream has, or zero when it cannot be drawn.
+		uint32_t PrepareRibbons(
+			std::span<const effects::RibbonVertex> vertices, const effects::FaceImageStretch *faces = nullptr
+		);
+
+		// Uploads what `PrepareRibbons` packed, outside every render pass.
+		//
+		// @return How many bytes crossed.
+		uint64_t UploadRibbons(SDL_GPUCopyPass *copy, std::string_view label);
+		// Makes and sends `RibbonIndices`, unless they are on their way.
+		uint64_t MakeRibbonIndices(SDL_GPUCopyPass *copy);
 
 		// Draws the runs `effects::BuildRibbons` produced.
 		//
-		// **One draw call per run and no grouping**, which is the opposite of the
-		// particle path and is right for the opposite reason: a run is already a
-		// whole beam or a whole trail, so a scene has tens of them where it has
-		// tens of thousands of emitters. Grouping would save a bind on a count
-		// that does not need saving, and it cannot merge two runs anyway - they
-		// are separate strips, and a strip drawn as one primitive would connect
-		// the end of one to the start of the next.
+		// **One draw call for each beam and trail.** A scene has tens of them, and two strips
+		// cannot be one primitive as they are. Images on faces come by the hundred thousand,
+		// so neighbours that look alike are one draw, strung together by `RibbonIndices`.
 		//
+		// @param faces Which runs are face images, so that whole chunks of them
+		//        out of sight are left out, or null when nobody knows.
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
 		//        frame's running total the same way.
 		// @param firstVertex Where the runs' vertices start in `RibbonBuffer`,
 		//        for captures that share one upload of several faced copies.
 		// @param captureCorner A capture atlas cell's corner, as `DrawParticles`
 		//        takes it.
+		// @param shownHeight How many pixels high the picture is shown, to leave out face
+		//        images too small to see in it. Zero draws every one.
 		// @return How many draw calls were issued.
 		uint32_t DrawRibbons(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			std::span<const effects::RibbonRun> runs,
+			const effects::FaceImageStretch *faces,
 			uint64_t &triangles,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
 			uint32_t firstVertex = 0,
-			float captureCorner = 0.0f
+			float captureCorner = 0.0f,
+			uint32_t shownHeight = 0
 		);
 
 		// --- the device-resident pool -----------------------------------------
@@ -2456,6 +3167,11 @@ namespace engine::render {
 			SDL_GPUBuffer *EmitWork = nullptr;
 			SDL_GPUTransferBuffer *EmitWorkStaging = nullptr;
 			uint32_t EmitWorkCapacity = 0;
+
+			// Bursts that start somewhere else than their emitter, made for the first.
+			SDL_GPUBuffer *Births = nullptr;
+			SDL_GPUTransferBuffer *BirthStaging = nullptr;
+			uint32_t BirthCapacity = 0;
 
 			// The two tables the step reads by block index, and the one staging
 			// staging records that feed them.
@@ -2506,6 +3222,15 @@ namespace engine::render {
 			std::vector<uint32_t> CurveRevision;
 			//@}
 
+			// The first row, the rows and the tenancy it was last told a block has. One that
+			// has to wait for its update is drawn as it was as long as these still hold.
+			std::vector<std::array<uint32_t, 3>> SentRows;
+			// Where in the draw order the updates of the next frame begin, so that all
+			// blocks get their turn when more change in every frame than one can send.
+			uint32_t UpdateFrom = 0;
+			// Whether any emitter lays its particles along those of another.
+			bool Trails = false;
+
 			// One bounded table of distinct variable timelines for this world.
 			// Offset zero is the fixed-rate sentinel.
 			SDL_GPUBuffer *Timeline = nullptr;
@@ -2521,6 +3246,7 @@ namespace engine::render {
 			uint32_t WorkUpdates = 0;
 			uint32_t EmitWorkItems = 0;
 			uint32_t EmitWorkUpdates = 0;
+			uint32_t BirthRows = 0;
 			uint32_t ParamUpdates = 0;
 			uint32_t CurveUpdates = 0;
 			float Delta = 0.0f;
@@ -2551,8 +3277,18 @@ namespace engine::render {
 			std::vector<ParticleBatch> PreparedBatches;
 			std::vector<ParticleGroup> PreparedGroups;
 			std::vector<ParticleCullSpan> PreparedSpans;
+			std::vector<ParticleStretch> PreparedStretches;
 			std::vector<uint32_t> PreparedOrder;
 			std::vector<ParticleWorkBlock> PreparedWorkBlocks;
+			// The span of each batch, or `NO_SPAN` for one that is not drawn.
+			static constexpr uint32_t NO_SPAN = std::numeric_limits<uint32_t>::max();
+			std::vector<uint32_t> PreparedSpanOf;
+			// The list the rows were read from and the last `ParticleBatch::Changed` in it. From
+			// the same list only the rows with a greater one are read again.
+			//@{
+			const ParticleBatch *PreparedSource = nullptr;
+			uint64_t PreparedChange = 0;
+			//@}
 			bool VariableTimeline = false;
 
 			// Emitter bounds and their folded runs are host facts. Keep the last
@@ -2560,7 +3296,16 @@ namespace engine::render {
 			// lifetime expires.
 			ParticleDrawPlanStamp DrawPlanStamp;
 			std::vector<ParticleDrawGroup> DrawGroups;
+			ParticleDrawOrder DrawOrder;
 			std::vector<ParticleDrawRun> DrawRuns;
+			// The screens each run covers while a picture may have too many of them, and
+			// scratch. `Thinned` is what the plan leaves out.
+			//@{
+			std::vector<float> DrawScreens;
+			std::vector<float> DrawScratch;
+			uint32_t Thinned = 0;
+			bool ToldOfThinning = false;
+			//@}
 
 			// Time recorded into the command currently owned by the host. A submit
 			// failure carries it into the next device step instead of losing time.
@@ -2613,7 +3358,11 @@ namespace engine::render {
 		bool ReserveParticlePool(uint32_t slots, SDL_GPUCommandBuffer *command);
 		bool PrepareParticleTimeline(const View &view, SDL_GPUCommandBuffer *command);
 		bool ReserveParticleTables(uint32_t blocks, SDL_GPUCommandBuffer *command);
-		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters);
+		bool ReserveParticleStaging(uint32_t workItems, uint32_t emitters, uint32_t births);
+		// Writes the bursts that start somewhere else for `particle-emission.comp`.
+		//
+		// @return How many rows it wrote.
+		uint32_t StageParticleBirths(std::span<const effects::ParticleBirths> births);
 		//@}
 
 		// Runs changed-state uploads, emission and integration in the frame's
@@ -2671,6 +3420,22 @@ namespace engine::render {
 		ParticlePreparation
 		PrepareParticles(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
 
+		// The solid scene and its water behind what is blended over them, for particles with a
+		// `DepthFade`. Null where there is no such image, and then none fades.
+		struct SceneBehind {
+			// Metres along the lens.
+			SDL_GPUTexture *LinearDepth;
+			// How many texels of it one pixel is wide and high.
+			glm::vec2 TexelsPerPixel;
+			// The plane that gives a point's depth along the lens.
+			glm::vec4 Ahead;
+		};
+
+		// Shares out what a plan has too much of. See `presentation/ParticleCover.hpp`.
+		static void ThinParticles(ParticleWorld &world);
+		// Says once for each world that a picture of it was thinned.
+		static void TellOfThinning(ParticleWorld &world);
+
 		// Draws what the step wrote.
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
@@ -2679,24 +3444,57 @@ namespace engine::render {
 		//        in its page, packed as `CapturePixel` reads it, so content
 		//        grades land where they would in a texture of the capture's
 		//        own. Zero for every other target.
+		// @param underWater Whether the eye is in water, which no rain reaches.
+		// @param pixelRows How many the picture has, so that what is smaller than one still
+		//        shows its light, or zero to leave it out.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
 			const glm::mat4 &viewProjection,
 			const core::CFrame &eye,
+			const scene::Viewer &viewer,
 			uint64_t &triangles,
 			uint32_t &particlesDrawn,
 			uint32_t &culled,
 			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
-			float captureCorner = 0.0f
+			float captureCorner = 0.0f,
+			bool underWater = false,
+			const SceneBehind *behind = nullptr,
+			uint32_t pixelRows = 0
+		);
+
+		// Whether `DrawParticles` or `DrawMeshParticles` may draw one of the prepared particles
+		// in any of these pictures. Those of a field on the device have no bounds to ask.
+		bool ParticlesInSight(std::span<const graph::Frustum> sights) const;
+
+		// Whether the prepared particles hold any mesh, or any that casts a shadow.
+		bool HasMeshParticles(bool casting) const;
+
+		// Draws the emitters whose particles are meshes. The picture look needs its
+		// light bound first; see `ViewRecording::DrawPictureMeshParticles`.
+		//
+		// @param viewer Where the far mesh and the furthest distance are measured from,
+		//        which for a shadow is the camera's and not the sun.
+		void DrawMeshParticles(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			ParticleMeshLook look,
+			const glm::mat4 &viewProjection,
+			const scene::Viewer &viewer,
+			TargetFormats formats,
+			FrameResult &result
 		);
 
 		// Chosen once by `ChooseDepthFormat` so pipelines and depth textures,
 		// including the graph's `D24S8` resources, use one supported format.
 		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+
+		// What scene targets are rounded up to. 1 on WebGPU, which refuses a pass whose depth image is
+		// bigger than the image it draws to, as the view-sized ones are here.
+		uint32_t TargetBlock = SCENE_TARGET_BLOCK;
 
 		// The window's scene depth.
 		NamedTexture WindowDepth;
@@ -2716,6 +3514,10 @@ namespace engine::render {
 			std::unique_ptr<SpatialDepthFrames> SpatialDepth;
 			static constexpr size_t RETAINED_FRAMES = 3;
 			uint64_t ContentSignature = 0;
+			// `WaterSet::Revision` of the water this slot shows, zero for none.
+			uint64_t WaterRevision = 0;
+			// The projection its scene was last drawn with, unjittered.
+			std::optional<glm::mat4> Lens;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;
@@ -2780,10 +3582,55 @@ namespace engine::render {
 			std::vector<uint32_t> InstanceIndices;
 			std::vector<InstanceSourceRow> InstanceSources;
 			std::vector<uint32_t> InstanceSourceOrder;
+			// Another number whenever the scene range of `InstanceIndices` was written.
+			uint64_t SceneIndexStamp = 0;
 			bool InstanceSourcesReady = false;
 			// `InstanceResidency::Generation` when `InstanceSources` was recorded.
 			uint64_t InstanceSourcesGeneration = 0;
+			// What `InstanceSources` came from besides the rows: the meshes, the world
+			// and who owns its content.
+			uint64_t InstanceSourceSignature = 0;
+			// Whether two of `InstanceSources` may have one resident slot.
+			bool InstanceSourcesShared = false;
+			// See `InstanceResidency::TouchAll`.
+			uint64_t InstanceCoverage = 0;
+			// The rows `InstanceSources` was recorded from, and the boxes of the view's.
+			SceneRowWatch Rows;
+			RowChangeSight RowChanges;
+			// Whether its frame has shadows of the sun, and how those fell the last time. Unset
+			// while nothing casts one.
+			//@{
+			bool SunShadows = false;
+			std::optional<RowChangeSight::SunFall> SunFall;
+			//@}
+			graph::RowBounds Bounds;
+			// The list `Bounds` holds the boxes of, and `FrameCounter` when they were made.
+			std::span<const scene::DrawInstance> BoundsOf;
+			uint64_t BoundsFrame = 0;
+			scene::RowFacts Facts;
+			scene::RowRanks Ranks;
+			ScratchTrim RowTrim;
+			// For each resident slot the row whose `InstanceSources` names it, and one more.
+			// Zero for none. Made with the first row that is followed after a rebuild.
+			std::vector<uint32_t> InstanceOwners;
+			bool InstanceOwnersReady = false;
+			// What `InstanceSourceOrder` was ordered as. Kept only for a scene without blended
+			// surfaces, which are drawn behind the other blended things and sorted with none.
+			struct SourcePlan {
+				bool Ready = false;
+				core::Vector3 Eye;
+				scene::ScenePlan Plan;
+				// How many rows were moved from run to run since all were put in order, and how
+				// many frames ago that began.
+				size_t Taken = 0;
+				uint32_t Age = 0;
+				// The blended rows in source order, and whether another one is among them now.
+				std::vector<uint32_t> Blended;
+				bool BlendedOld = false;
+			} SourceOrdering;
 			std::vector<uint32_t> SkinOffsets;
+			// Whether every one of `SkinOffsets` says that there is no skin.
+			bool SkinOffsetsPlain = true;
 			std::vector<uint32_t> JointWords;
 			uint64_t SkinOffsetSignature = 0;
 			uint64_t JointWordSignature = 0;
@@ -2945,6 +3792,9 @@ namespace engine::render {
 		}
 
 		void CompleteResidentUploads(bool submitted) {
+			Meshes.Settle(submitted);
+			SettleTerrain(Terrain.get(), submitted);
+			SettleTerrain(PaintedWater.get(), submitted);
 			if (!submitted) {
 				for (const PendingInstanceUpload &pending : PendingInstanceUploads) {
 					InstanceWorldFor(pending.Id, pending.Name).Instances.MarkAllDirty();
@@ -2999,9 +3849,10 @@ namespace engine::render {
 		// one of them.
 		void DrainRetiredScenes() {
 			for (SDL_GPUTexture *texture : GraphResources.RetiredTextures) {
-				gpu::ReleaseTexture(Device, texture);
+				gpu::ParkTarget(Device, texture);
 			}
 			GraphResources.RetiredTextures.clear();
+			gpu::AgeTargets(Device);
 			ReleaseIdleFrameTargets();
 		}
 
@@ -3082,6 +3933,22 @@ namespace engine::render {
 			}
 		}
 
+		// Why this device can never draw again, or empty. A lost device refuses every later
+		// call, and so does one whose textures were left without a layout.
+		std::string DeviceLoss;
+
+		// The last reason no image could be acquired, so a repeated one is logged once.
+		std::string AcquireRefusal;
+
+		// Keeps SDL's reason when it is one no later frame can get past. Any other refusal,
+		// such as a driver out of memory or files, may be gone by the next frame.
+		void NoteRefusal(std::string_view reason) {
+			if (!DeviceLoss.empty()) return;
+			if (reason.find("VK_ERROR_DEVICE_LOST") != std::string_view::npos ||
+				reason.find("; recreate ") != std::string_view::npos)
+				DeviceLoss = reason;
+		}
+
 		// Claims this frame: drains what the last one retired, takes a command
 		// buffer, and waits for a swapchain image unless there is no window.
 		//
@@ -3092,12 +3959,13 @@ namespace engine::render {
 		// frame rate halving for no reason a profile can show.
 		//
 		// @return `false` when there was nothing to acquire - minimised or
-		//         mid-resize, which is not an error.
+		//         mid-resize, which is not an error - or when the device refused
+		//         or is lost, which is.
 		bool BeginFrame() {
 			if (FrameClaimed) {
 				return true;
 			}
-			if (Device == nullptr) {
+			if (Device == nullptr || !DeviceLoss.empty()) {
 				PendingPresentationPrepared = false;
 				return false;
 			}
@@ -3123,6 +3991,7 @@ namespace engine::render {
 			}
 			if (command == nullptr) {
 				PendingPresentationPrepared = false;
+				NoteRefusal(SDL_GetError());
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer: {}", SDL_GetError());
 				return false;
 			}
@@ -3171,6 +4040,17 @@ namespace engine::render {
 								 });
 			}
 
+			// Asked before the cancel below, which would replace SDL's reason. The next
+			// frame asks again, and SDL then builds the window's images anew.
+			if (!acquired) {
+				const std::string reason = SDL_GetError();
+				NoteRefusal(reason);
+				if (reason != AcquireRefusal)
+					ENGINE_ERROR("no image to draw into, this frame is skipped: {}", reason.c_str());
+				AcquireRefusal = reason;
+			} else {
+				AcquireRefusal.clear();
+			}
 			if (!acquired || swapchain == nullptr) {
 				PendingPresentationPrepared = false;
 				// Minimised, mid-resize, or a poll that found no free image. Not
@@ -3294,9 +4174,11 @@ namespace engine::render {
 		// buffer** the colour pass binds, which is what makes a shadow map one
 		// more draw over data that is already on the device.
 		TargetPipeline ShadowPipeline;
-		// The shadow pipeline with neither face culled, for the rain map.
-		TargetPipeline RainCasterPipeline;
 		TargetPipeline PackedMeshShadowPipeline;
+		// The same for what has no holes. A shader that may discard keeps the device from
+		// writing depth before it has run, so solid things are drawn without one.
+		TargetPipeline SolidShadowPipeline;
+		TargetPipeline PackedMeshSolidShadowPipeline;
 		// One shadow map in each depth format the installed documents ask for, so two
 		// views of different documents do not make it again every frame.
 		struct ShadowMaps {
@@ -3336,13 +4218,28 @@ namespace engine::render {
 		SDL_GPUTextureSamplerBinding LocalShadowAtlasBinding() const;
 		SDL_GPUSampler *ShadowSampler = nullptr;
 
-		// The shadow atlas the far sun cascade is drawn into, bound at the
-		// authored `beamMap` slot. Its upper 2x3 tile block is unused.
+		// The shadow atlas the sun's wide maps are drawn into, bound at the authored
+		// `beamMap` slot, and how many it has room for. It grows and stays so.
 		SDL_GPUTexture *BeamTexture = nullptr;
+		uint32_t BeamMaps = 0;
+		// What the far and the middle map in it were drawn from (`ContentHash`), or zero for
+		// one that has to be drawn again whatever comes. They stay from frame to frame, for
+		// every view and world whose own come to the same.
+		std::array<uint64_t, 3> BeamContent{};
+		// Has them drawn from scratch: for a new texture, and after a command buffer that
+		// never ran.
+		void ForgetSunMaps();
 
 		// What every pass pushes. Only the sun cascade fields are written; the
-		// portal fields stay zero so the authored `Beams` layout keeps its shape.
+		// portal fields hold the round body under the eye and its air.
 		BeamUniforms Beams;
+		// The same rows by themselves, for passes that do not bind that block. They are those of the
+		// picture being drawn: the view's, or a mirror's.
+		PlaceRows Place;
+		void UsePlace(const PlaceRows &rows) {
+			Place = rows;
+			PutPlace(Beams, rows);
+		}
 
 		// --- the surface target ----------------------------------------------
 		//
@@ -3404,6 +4301,19 @@ namespace engine::render {
 			// rendered refreshes on the signature it happens to hold, which is
 			// why the two are always tested together.
 			uint64_t Signature = 0;
+
+			// What the sky image held when the slot was drawn, as `EnvironmentSignature`
+			// tells it. Apart from the other, which is known before the sky is made.
+			uint64_t Sky = 0;
+
+			// What the particles, ribbons and world-space signs in the picture were, as
+			// `AcceptedView::Streams` tells it.
+			uint64_t Streams = 0;
+
+			// Whether a part that shows in the picture, or casts a shadow in it, changed since
+			// it was drawn, and which `SceneRowWatch::Changes::Sequence` was the last one asked.
+			bool RowsStale = true;
+			uint64_t RowsSeen = 0;
 		};
 
 		// The images doorways show, written by the capture node of the view whose
@@ -3517,6 +4427,10 @@ namespace engine::render {
 			std::vector<CaptureBlendSlot> CaptureBlendOrder;
 			SurfaceSlotState Surfaces[scene::MAX_SURFACES];
 
+			// The environment image these captures were last drawn with. A capture is
+			// drawn again when what it holds changed.
+			SDL_GPUTexture *Sky = nullptr;
+
 			// **Grown to the depth actually reached**, so a world with no
 			// recursive mirrors costs one empty vector per viewport.
 			std::vector<MirrorLevel> Mirrors;
@@ -3563,13 +4477,24 @@ namespace engine::render {
 		// viewport and a scene with no mirrors has no banks at all; the studio's
 		// four allocate as their panels first draw a surface, and each costs a
 		// texture per live surface index and nothing per unused one.
-		std::vector<SurfaceBank> SurfaceBanks;
+		//
+		// **Behind a pointer, null until its viewport draws.** A bank is hundreds of
+		// kilobytes of slots, and a render camera's viewport is number 128 and up, so
+		// a plain row of them made more than a hundred banks for the first one.
+		std::vector<std::unique_ptr<SurfaceBank>> SurfaceBanks;
 
 		SurfaceBank &SurfacesAt(size_t viewport) {
-			if (SurfaceBanks.size() <= viewport) {
-				SurfaceBanks.resize(viewport + 1);
+			if (SurfaceBanks.size() <= viewport) SurfaceBanks.resize(viewport + 1);
+			if (SurfaceBanks[viewport] == nullptr) {
+				ENGINE_PROFILE_CAT("make surface bank", core::ProfileCategory::Portals);
+				SurfaceBanks[viewport] = std::make_unique<SurfaceBank>();
 			}
-			return SurfaceBanks[viewport];
+			return *SurfaceBanks[viewport];
+		}
+
+		// A viewport's bank, or null when it never drew.
+		const SurfaceBank *FindSurfaces(size_t viewport) const {
+			return viewport < SurfaceBanks.size() ? SurfaceBanks[viewport].get() : nullptr;
 		}
 
 		// One viewport's bank, holding images of `format`.
@@ -3594,6 +4519,8 @@ namespace engine::render {
 		TargetPipeline AmbientResponsePipeline;
 		TargetPipeline DeferredLightingBaselinePipeline;
 		TargetPipeline DeferredLightingDirectionalPipeline;
+		// The lighting pass that mixes in what the `ray-trace` node found.
+		TargetPipeline DeferredLightingRaysPipeline;
 		TargetPipeline DeferredLocalLightPipeline;
 		TargetPipeline DeferredLocalLightAccumulationPipeline;
 		TargetPipeline AmbientMergePipeline;
@@ -3605,7 +4532,8 @@ namespace engine::render {
 		// **Shares `ShadowSampler`**, because it is the same kind of map read the
 		// same way - a depth texture clamped at the edge, with the fragment
 		// shader range-checking anyway.
-		bool EnsureBeams();
+		// @param maps How many wide maps of the sun it has to hold.
+		bool EnsureBeams(uint32_t maps);
 
 		// The one sampler every offscreen scene texture is read through.
 		//
@@ -3651,11 +4579,26 @@ namespace engine::render {
 		// The bank's atlas depth, made on first use.
 		bool EnsureAtlasDepth(SurfaceBank &bank);
 
+		// A pipeline that draws one triangle over a capture, inside its pass. `behind`
+		// tests depth, so it fills only what nothing covered.
+		bool EnsureCaptureTriangle(
+			TargetPipeline &pipeline,
+			const char *vertexName,
+			const char *fragmentName,
+			uint32_t samplers,
+			bool behind,
+			uint32_t uniforms = 1
+		);
+
 		// Fills the viewport with one colour and leaves depth alone: how an
 		// atlas page pass clears a cell without clearing the page. Made on
 		// first use.
 		TargetPipeline CaptureClearPipeline;
 		bool EnsureCaptureClearPipeline();
+
+		// Draws the sky where a capture has nothing yet. Made on first use.
+		TargetPipeline CaptureSkyPipeline;
+		bool EnsureCaptureSkyPipeline();
 
 		// Surface slots built or resized during frame `FrameCounter`.
 		uint32_t SurfaceAllocationsThisFrame();
@@ -3689,6 +4632,12 @@ namespace engine::render {
 		// drew anyway. Owning a texture for the job costs four bytes of device
 		// memory and removes the case rather than making it rarer.
 		SDL_GPUTexture *FallbackTexture = nullptr;
+		// The rows of `crown-sky.glsl` for a view no crown shades.
+		SDL_GPUBuffer *NoCrowns = nullptr;
+		// What every shader that declares CROWN_ROWS_BINDING is given.
+		SDL_GPUBuffer *CrownRowsBound() const {
+			return ActiveCrowns != nullptr ? ActiveCrowns : NoCrowns;
+		}
 
 		// GPU texture arrays built from a `layers:` set, keyed by the set's name
 		// and owner, rebuilt when a layer's content changes.
@@ -3697,6 +4646,55 @@ namespace engine::render {
 			std::vector<uint64_t> Revisions;
 		};
 		std::unordered_map<uint64_t, LayeredTextureEntry> LayeredTextures;
+		// What a `strand:` or `scatter:` text says, and the texture that hands it to a shader; see
+		// `scene/materials/StyleFields.hpp`. Keyed by the text's name, as any world may use it.
+		struct StrandEntry {
+			// Of a `scatter:` text only its layers and fins.
+			scene::StrandStyle Style;
+			// Null for a text that is no style.
+			SDL_GPUTexture *Texture = nullptr;
+			// The last frame that asked for it.
+			uint64_t Used = 0;
+			// Of a `scatter:` text, what finding its pieces needs to know.
+			ScatterStack Stack;
+		};
+		std::unordered_map<uint32_t, StrandEntry> Strands;
+		// The pieces of scattered parts, made with the first of them.
+		std::shared_ptr<ScatterPoints> Pieces;
+		// What `PiecesOf` last looked for in this frame and what it got. Neighbouring slots
+		// mostly are parts of one size in one coat.
+		struct PiecesAsked {
+			uint64_t Frame = 0;
+			const MeshEntry *Mesh = nullptr;
+			glm::vec3 Scale{0.0f};
+			float Size = 0.0f;
+			core::Name Texts[2];
+			const ScatterPoints::Set *Found = nullptr;
+		} LastPieces;
+		std::shared_ptr<ScatterShapes> PieceShapes;
+		// Those of the part in a slot, or null while the slices have to look for them.
+		const ScatterPoints::Set *PiecesOf(const scene::SurfaceShells &shells, uint32_t slot);
+		// What each kind of them looks like, or null for one that is not asked for.
+		using PieceSheets = std::array<const ScatterShapes::Sheets *, scene::MAXIMUM_SCATTER_PIECES>;
+		// @param height   How tall the coat is, where a length of 1 is a metre.
+		// @param sight    How far off a piece is told apart, for each metre of what is told apart of it.
+		// @param nearest  How far off the nearest piece is. Kinds nobody tells apart from there are not
+		//                 asked for.
+		// @param pictures The other texture of the coat.
+		// @return Whether all that are needed are baked.
+		bool PieceSheetsOf(
+			uint32_t slot,
+			const ScatterPoints::Set &pieces,
+			float height,
+			float sight,
+			float nearest,
+			SDL_GPUTexture *pictures,
+			PieceSheets &sheets
+		);
+		// The style of that name, read and uploaded the first time it is asked for.
+		const StrandEntry &StrandsOf(core::Name name);
+		// The style a slot wears, or null.
+		const StrandEntry *StrandEntryOf(uint32_t slot);
 		// One white layer, bound where an array slot has nothing to read.
 		SDL_GPUTexture *FallbackArrayTexture = nullptr;
 
@@ -3704,24 +4702,89 @@ namespace engine::render {
 		// last baked from.
 		struct BakeVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 			uint8_t ArraySlots = 0;
 		};
 		std::unordered_map<uint64_t, BakeVariant> BakePipelines;
-		std::unordered_map<uint64_t, uint64_t> BakedRevisions;
+		// The program counts as well as the revision, as a shader's newer text may be there
+		// some frames after the revision that came with it.
+		struct BakedFrom {
+			uint64_t Revision = 0;
+			assets::ContentHash CodeHash;
+			bool operator==(const BakedFrom &) const = default;
+		};
+		std::unordered_map<uint64_t, BakedFrom> BakedRevisions;
 		SDL_GPUShader *BakeVertexShader = nullptr;
 		// Builds or replaces a bake pipeline; false when it cannot be built.
 		bool AddBakeVariant(const core::Name &name, core::Name owner, std::span<const uint32_t> spirv);
+		std::optional<ShaderBuild>
+		DescribeBake(BakeVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallBake(uint64_t key, const BakeVariant &variant, ShaderBuild &build);
 		// What geometry rays trace against and the pictures traced with them, made on
 		// first use; see raytrace/RayScene.hpp.
 		std::shared_ptr<RayTraceState> Rays;
 		// The device bodies of every world drawn; see bodies/BodyField.hpp.
 		std::shared_ptr<BodyDevice> Bodies;
+		// The points of `InstanceGroup`s. See `groups/InstanceGroups.hpp`.
+		std::shared_ptr<GroupDevice> Groups;
+		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
+		std::shared_ptr<FoliageDevice> Foliage;
+		// The smooth ground of every world drawn; see terrain/TerrainDevice.hpp.
+		std::shared_ptr<TerrainDevice> Terrain;
+		// The same of the water that was painted beside it.
+		std::shared_ptr<TerrainDevice> PaintedWater;
+		// The pictures far meshes end in; see impostor/ImpostorLibrary.hpp. Made
+		// with the first thing that may want one.
+		std::shared_ptr<ImpostorLibrary> Impostors;
+		// The parts the view being drawn shows as impostors.
+		std::shared_ptr<PartImpostors> PartImpostorDraws;
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 
-		// Asks the texture table for the detail `view`'s drawn textures need.
-		void RequestTextureDetail(const View &view);
+		// Asks the texture table for the detail these views' drawn textures need, and
+		// will need where their cameras are heading.
+		void RequestTextureDetail(std::span<const View> views);
+		// What one draw asks of one texture, as `TextureTable::RequestDetail` takes it.
+		struct DetailAsk {
+			TextureTable::StreamHandle Texture;
+			float Texels, Worth, Soon;
+		};
+		// Where each camera was when it was last drawn, and how far it had come.
+		struct EyeTrack {
+			core::Vector3 Position;
+			float Speed = 0;
+			uint64_t Frame = 0;
+			// The world it looked at, whose end is the end of this too.
+			uint64_t World = 0;
+			core::Name WorldName;
+			// What a view that stands still asked, one for each texture, and all that it was
+			// worked out from. A host may hand the same rows over from a ring of buffers, so a
+			// few are kept, the oldest replaced first.
+			struct Answer {
+				std::vector<uint64_t> Basis;
+				std::vector<DetailAsk> Asks;
+			};
+			std::array<Answer, 4> Answers;
+			size_t Oldest = 0;
+		};
+		std::unordered_map<uint64_t, EyeTrack> EyeTracks;
+		uint64_t DemandFrame = 0;
+		// A texture that streams on one row of a draw list, and how much of it one world unit
+		// covers there.
+		struct DetailSheet {
+			uint32_t Row;
+			float PerUnit;
+			TextureTable::StreamHandle Texture;
+		};
+		// The sheets of all rows in their order, and what they were worked out from. No camera is
+		// in that, so one that moves over the same rows only weighs them again. A few lists are
+		// kept, for several worlds in one frame.
+		struct WornList {
+			std::vector<uint64_t> Basis;
+			std::vector<DetailSheet> Sheets;
+			uint64_t Frame = 0;
+		};
+		std::array<WornList, 4> WornLists;
 		// Draws the bakes `views` ask for that have not run at their revision.
 		void RunSurfaceBakes(std::span<const View> views);
 		// The array a `layers:` set names, each layer resolved within its own
@@ -3778,6 +4841,33 @@ namespace engine::render {
 			uint32_t threadsY,
 			uint32_t uniformBuffers = 1
 		) const;
+		SDL_GPUComputePipeline *LoadComputePipeline(const ComputeShape &shape) const;
+		// As above, without a look at what was made ahead.
+		SDL_GPUComputePipeline *MakeComputePipeline(const ComputeShape &shape) const;
+		// Whether slow pipelines are made behind the frames that ask for them, on the tasks of `Ahead`.
+		// They are for a host that has edited shaders behind too, see `ShaderEdits`. For any other
+		// a frame waits, so that it is whole.
+		bool MakesBehind() const;
+		// Whether `LoadComputePipeline` answers a frame without a long wait. It does not for a slow
+		// one that is on its way behind the frames.
+		bool ComputeReady(const ComputeShape &shape) const {
+			return !MakesBehind() || Ahead->Ready(shape);
+		}
+
+		// The slow pipelines that no start needs. For programs whose picture goes on, as an
+		// unseen one has nobody who waits. `ReadyAhead` makes them ready to be made, once, and
+		// `LookAhead` starts on them when no frame has waited for shaders for a while, which
+		// `HoldAhead` tells it.
+		void ReadyAhead();
+		void LookAhead();
+		void HoldAhead();
+		void StartAhead();
+		void EndAhead();
+		std::unique_ptr<AheadPipelines> Ahead;
+		// Null once a world with water has them. Its tasks are among those of `Ahead`.
+		std::shared_ptr<WaterBuild> WaterAhead;
+		bool AheadTried = false, AheadGoes = false, WaterTried = false;
+		double AheadHeldAt = 0.0;
 
 		// Non-owning, valid only within the joined startup compilation scope.
 		StartupCompilation *Compilation = nullptr;
@@ -3802,24 +4892,34 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
-		// Builds the display and HDR pipelines a named fragment shader draws through.
-		//
-		// Replaces whatever was registered under the name, releasing it first.
-		//
-		// @param name  What a material names it.
-		// @param spirv The module. Must declare the sampler and uniform slots
-		//              `opaque.frag` does - see `Renderer::AddShader`.
-		// @return `false` when the shader or either pipeline could not be built.
-		// Frees a variant's own vertex stages and shadow pipelines.
+		// Frees a variant's pipelines.
 		void ReleaseVariant(ShaderVariant &variant);
 
-		bool AddShaderVariant(
+		// Describes the display and HDR pipelines a named fragment shader draws
+		// through, for `ShaderBuild::RunAll` to build.
+		//
+		// @param variant  Where the pipelines go. Has to stay put until it is installed,
+		//                 and so do the words.
+		// @param name     What a material names it.
+		// @param spirv    The module. Must declare the sampler and uniform slots
+		//                 `opaque.frag` does - see `Renderer::AddShader`.
+		// @param material Whether to admit its samplers by name too.
+		// @return Nothing when the shader cannot be built at all.
+		std::optional<ShaderBuild> DescribeVariant(
+			ShaderVariant &variant,
 			const core::Name &name,
 			std::span<const uint32_t> spirv,
-			core::Name owner,
-			std::span<const uint32_t> gbuffer = {},
-			std::span<const std::vector<uint32_t>> vertex = {}
+			std::span<const uint32_t> gbuffer,
+			std::span<const std::vector<uint32_t>> vertex,
+			bool material
 		);
+
+		// Replaces whatever is registered under the key with a build that has run.
+		//
+		// @return `false` when any of it was refused, and what was held stays.
+		bool InstallVariant(Renderer &renderer, uint64_t key, ShaderVariant &variant, ShaderBuild &build);
+		// Puts a built variant in place of the one the key has.
+		void PutVariant(Renderer &renderer, uint64_t key, ShaderVariant variant);
 
 		// Releases one variant's shader and pipelines.
 		void DropShaderVariant(const core::Name &name, core::Name owner);
@@ -3834,10 +4934,77 @@ namespace engine::render {
 		TargetPipeline VariantFor(const core::Name &shader, core::Name owner) const;
 		TargetPipeline PackedVariantFor(const core::Name &shader, core::Name owner) const;
 
+		// `Direct` draws what the occlusion plan's phases step over: levels of detail and
+		// surfaces of layers, whose draws their arguments do not describe.
 		enum class SlotSelection : uint8_t {
 			All,
-			LodOnly,
+			Direct,
 		};
+
+		// How many pixels a metre covers a metre from the eye in the view being recorded.
+		float FocalPixels = 1024.0f;
+
+		// The shells of the surface a slot wears, or null when it is drawn once.
+		const scene::SurfaceShells *ShellsOf(uint32_t slot) const;
+
+		// What parts that share a run share of their coat.
+		struct CoatLook {
+			const scene::SurfaceShells *Shells = nullptr;
+			// Null for a coat with no style.
+			const scene::StrandStyle *Style = nullptr;
+			// Metres, and the most layers it takes.
+			float Height = 0.0f, Most = 0.0f;
+			// From so many metres on no piece of it is told apart, and the skin has their colour.
+			// Infinite for a coat that is not made of pieces.
+			float Far = std::numeric_limits<float>::infinity();
+			// Whether a picture beside the style says how long it is and which way it lies.
+			bool Pictured = false;
+		};
+		CoatLook CoatLookOf(const scene::SurfaceShells &shells, uint32_t slot);
+		// How a part wears it.
+		// @param pointed Whether the pass can draw the pieces by themselves.
+		CoatSeen CoatSeenOf(const CoatLook &coat, uint32_t slot, const glm::vec3 &eye, bool pointed);
+
+		// The coated parts of the pass being recorded, and the looks they have. Slots of one look
+		// share all that a run shares, `SlotsShareRun`, but need not be neighbours.
+		CoatDraws Coats;
+		RowStream CoatRows;
+		struct CoatedLook {
+			uint32_t Slot = 0;
+			CoatLook Coat;
+			// Whether the pass can draw the pieces by themselves.
+			bool Pointed = false;
+			// The next look with the same hash, or none.
+			uint32_t Next = std::numeric_limits<uint32_t>::max();
+		};
+		std::vector<CoatedLook> CoatedLooks;
+		std::unordered_map<uint64_t, uint32_t> CoatedLookOf;
+		// The number of the look a slot has in `CoatedLooks`, added if it is new.
+		uint32_t CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed);
+		// What of a slot's look a hash is worth taking of: enough to tell most looks apart.
+		ContentHash LookHashOf(uint32_t slot) const;
+
+		// Parts with levels of detail that chose the same level of the same look, gathered from the pass
+		// being recorded as coats are.
+		struct LodRun {
+			// The first of them, and the level it draws.
+			uint32_t Slot = 0;
+			LodDrawLevel Level;
+			bool SimpleShadow = false;
+			uint32_t Count = 0;
+			// The next run with the same hash, or none.
+			uint32_t Next = std::numeric_limits<uint32_t>::max();
+		};
+		std::vector<LodRun> LodRuns;
+		std::unordered_map<uint64_t, uint32_t> LodRunOf;
+		// The run of each part, and its row in `Lod.Instances`.
+		std::vector<std::array<uint32_t, 2>> LodParts;
+		RowStream LodRows;
+		// The rows of all pictures that `surface-capture` draws, one after another.
+		RowStream CaptureRows;
+		// Scratch: where each run starts, and the rows about to be sent.
+		std::vector<uint32_t> LodStarts, GatheredRows;
+		void GatherLod(uint32_t slot, const LodDrawLevel &level, bool simpleShadow);
 
 		// Issues the draws for one contiguous run of instance-buffer slots.
 		//
@@ -3869,11 +5036,14 @@ namespace engine::render {
 		enum class VisibilityPass : uint8_t { Secondary, MainCamera };
 
 		// One byte per packed slot: zero skips the slot in `DrawSlots`, and a
-		// slot past its end is drawn. Empty draws every slot. A surface capture
-		// sets it around its world draw, to drop what its frustum cannot see,
-		// and around its batched terminal panes; indirect phases ignore it,
-		// because their argument buffers count every slot.
+		// slot past its end is drawn. Empty draws every slot. Indirect phases ignore
+		// it, because their argument buffers count every slot. A slot it skips ends a
+		// run, so a pass that knows its slots before it opens uses `SecondarySlotPicks`.
 		std::span<const uint8_t> SecondarySlotMask;
+		// The slots the next `DrawSlots` draw, or null for all. Unlike the mask it
+		// leaves runs whole; it must cover every slot asked for. Also what
+		// `BindInstanceBuffers` binds. Indirect phases ignore it.
+		const SlotPicks *SecondarySlotPicks = nullptr;
 
 		uint32_t DrawSlots(
 			SDL_GPUCommandBuffer *command,
@@ -3893,6 +5063,7 @@ namespace engine::render {
 			core::Name weatherPipeline = {}
 		);
 
+		// Notes that slots of the main view are drawn. It walks them, so ask once for neighbours.
 		void RecordVisibilityDraw(uint32_t first, uint32_t count);
 		void RecordVisibilityCandidate(uint32_t first, uint32_t count);
 		void RecordVisibilityCandidates(std::span<const scene::DrawInstance> instances);
@@ -3914,7 +5085,10 @@ namespace engine::render {
 		bool EnsureDepth(NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format);
 		bool EnsureScene(uint32_t width, uint32_t height);
 		bool EnsureWindowCapture(uint32_t width, uint32_t height);
-		bool RetainSceneFrame(SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result);
+		// @param timingSlot The timestamps of `command`, for the copy it records.
+		bool RetainSceneFrame(
+			SDL_GPUCommandBuffer *command, size_t slot, const FrameResult &result, uint32_t timingSlot
+		);
 		bool SubmitSceneCommand(SDL_GPUCommandBuffer *command);
 		bool SubmitFrameBatchCommand(SDL_GPUCommandBuffer *command);
 		void DropStagedSceneFrames();
@@ -3943,6 +5117,7 @@ namespace engine::render {
 		//@{
 		std::deque<SDL_GPUFence *> HeadlessFrames;
 		uint32_t AllowedFramesInFlight = 1;
+		FramePace Pace;
 		void ThrottleHeadlessFrames();
 		void ReleaseHeadlessFrames();
 		//@}
@@ -3960,5 +5135,37 @@ namespace engine::render {
 							  : SDL_GetGPUSwapchainTextureFormat(Device, Window);
 		}
 		bool EnsureOverlay(int width, int height);
+
+		// What an authored shader is drawn as, each with pipelines of its own shape.
+		enum class ShaderFamily : uint8_t { Surface, Content, Lens, Grade, Pass, Count };
+		// New text of a shader, while its pipelines are made on the pool. What was there draws
+		// until all of these are and is then replaced in one go, so a material is never
+		// without its glass or its mirrors.
+		struct ShaderEdit;
+		using ShaderEditTable = std::unordered_map<uint64_t, std::shared_ptr<ShaderEdit>>;
+		std::array<ShaderEditTable, size_t(ShaderFamily::Count)> ShaderEditTables;
+		ShaderEditTable &EditsOf(ShaderFamily family) {
+			return ShaderEditTables[size_t(family)];
+		}
+		// The texts of a family that the device refused.
+		std::unordered_map<uint64_t, assets::ContentHash> &RefusalsOf(ShaderFamily family);
+		// Installs what the pool has finished for this shader and starts on `module` if
+		// that is not what is drawn then. One text of a shader is made at a time.
+		void MakeBehind(
+			Renderer &renderer,
+			ShaderFamily family,
+			core::Name name,
+			core::Name owner,
+			const ShaderModule &module
+		);
+		// Describes the pipelines of an edit from its own copy of the words.
+		std::optional<ShaderBuild>
+		DescribeEdit(ShaderFamily family, ShaderEdit &edit, const core::Name &name);
+		// Installs an edit that was tried, or notes that it was refused.
+		void InstallEdit(Renderer &renderer, ShaderFamily family, uint64_t key, ShaderEdit &edit);
+		// Gives the key the pipelines another owner has for the same words.
+		bool ShareVariant(Renderer &renderer, ShaderFamily family, uint64_t key, const ShaderEdit &edit);
+		// Below all that its tasks use. Made with the first edit, and ended with the variants.
+		std::unique_ptr<parallel::TaskScope> ShaderTasks;
 	};
 }

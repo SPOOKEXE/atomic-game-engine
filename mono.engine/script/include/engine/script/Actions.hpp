@@ -44,6 +44,8 @@
 
 namespace engine::script {
 
+	struct InputEdges;
+
 	// One input event, as a script sees it.
 	//
 	// **Roblox's `InputObject`, and what this engine used to hand nobody.** Both
@@ -147,6 +149,26 @@ namespace engine::script {
 	// A controller trigger change in one stable gamepad slot.
 	InputReport
 	ControllerTriggerReport(size_t slot, const scene::ControllerSlot &controller, scene::ControllerAxis axis);
+
+	// One thing a pad did, and the `UserInputService` signal that tells it.
+	struct ControllerEvent {
+		core::Name Signal;
+
+		// For `GamepadConnected` and `GamepadDisconnected` only its `Source` says
+		// anything, and no bound action hears it.
+		InputReport Report;
+		bool Connection = false;
+	};
+
+	// Everything the pads did since `edges` last reported them, in slot order: the
+	// connection, then buttons, sticks and triggers. Records them as reported.
+	//
+	// **Against what this runtime last told, for `InputEdges`'s reason**: the slots'
+	// own `Previous` fields are one frame old, and most frames run no tick. A button
+	// that went down and up again in between is known from `PressedButtons` alone and
+	// comes as both edges.
+	std::vector<ControllerEvent>
+	TakeControllerEvents(InputEdges &edges, const scene::ControllerState &controllers);
 
 	// A report for one finger's `Started`, `Moved` or `Ended` event, as an
 	// `Enum.UserInputType.Touch` input in window pixels.
@@ -294,6 +316,22 @@ namespace engine::script {
 
 		// Higher wins. Roblox's default is zero and so is this.
 		int Priority = 0;
+
+		// What a script says about it, for its button and for whoever lists actions.
+		//@{
+		std::string Title;
+		std::string Description;
+		std::string Image;
+		//@}
+
+		// Its button on a touch screen, or null. See `ContextButtons.hpp`.
+		//@{
+		ecs::Entity Button;
+		// Which was made first.
+		uint32_t ButtonOrder = 0;
+		// Whether a script has put it somewhere itself.
+		bool ButtonMoved = false;
+		//@}
 	};
 
 	// One bound action as a script sees it, which is Roblox's
@@ -331,9 +369,16 @@ namespace engine::script {
 		// it.
 		int StackOrder = 0;
 
-		// Accepted and ignored at bind time, for the reason `BindAction` gives,
-		// so it is always false rather than whatever was passed.
+		// Whether it has a button on a touch screen, rather than whether one was asked
+		// for: a server has no screen, and there are seven places.
 		bool CreateTouchButton = false;
+
+		// What a script set, empty when it did not.
+		//@{
+		std::string_view Title;
+		std::string_view Description;
+		std::string_view Image;
+		//@}
 	};
 
 	// Every action one VM has bound, highest priority first.
@@ -407,7 +452,18 @@ namespace engine::script {
 		const BoundAction *ClaimingFrom(const InputReport &report, size_t &position) const;
 
 		// One action by name, or null.
+		//@{
 		const BoundAction *Find(std::string_view name) const;
+		BoundAction *FindMutable(std::string_view name);
+		//@}
+
+		// The buttons of actions that have gone since the last call, to be destroyed.
+		std::vector<ecs::Entity> TakeOrphans();
+
+		// The next `BoundAction::ButtonOrder`.
+		uint32_t NextButton() {
+			return ButtonsMade++;
+		}
 
 		// Every action, highest priority first.
 		std::span<const BoundAction> Entries() const;
@@ -417,5 +473,8 @@ namespace engine::script {
 
 		// The presses `Admit` let through whose release has not come yet.
 		std::vector<InputClaim> Held;
+
+		std::vector<ecs::Entity> Orphans;
+		uint32_t ButtonsMade = 0;
 	};
 }

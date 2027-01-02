@@ -15,7 +15,7 @@
 // constraint are solved side by side: islands as whole tasks, and one large
 // island by waves of bodies no two of which touch. Every order is canonical, so
 // the answer does not depend on how many workers there are. The comparison that
-// chose it is in `docs/system-plans/physics-expansion.md`.
+// chose it is in `docs/engine/PHYSICS.md`.
 //
 // **Sleeping lives here, and `scene::RigidBody` no longer carries a flag for
 // it.** A body that has been still long enough loses its `scene::Motion`, which

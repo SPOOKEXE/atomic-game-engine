@@ -63,29 +63,30 @@ TEST_CASE("rows are ordered by depth mode, then faces under lines", "[render][ad
 	lines.push_back(Line(6, false));
 	lines.back().To = lines.back().From;
 	const std::vector<AdornmentFace> faces{Face(7, true), Face(8, false)};
+	const std::vector<AdornmentFace> hosted{Face(9, false), Face(10, true)};
 
 	std::vector<AdornmentRecord> records;
-	CHECK(PackAdornments(lines, faces, records) == 0);
+	CHECK(PackAdornments(lines, faces, hosted, records) == 0);
 	std::vector<float> order;
 	for (const AdornmentRecord &record : records)
 		order.push_back(record.A.X);
-	CHECK(order == std::vector<float>{8, 2, 4, 7, 1, 3});
+	CHECK(order == std::vector<float>{8, 9, 2, 4, 7, 10, 1, 3});
 
 	CHECK(records[0].Thickness == AdornmentRecord::FACE);
 	CHECK(records[0].AlwaysOnTop == 0);
 	CHECK(records[0].C == Vector3{8.0f, 1.0f, 1.0f});
 	CHECK(records[0].D == Vector3{8.0f, 0.0f, 1.0f});
-	CHECK(records[1].Thickness == 0.25f);
-	CHECK(records[1].B == Vector3{2.0f, 1.0f, 0.0f});
+	CHECK(records[2].Thickness == 0.25f);
+	CHECK(records[2].B == Vector3{2.0f, 1.0f, 0.0f});
 	// Alpha 128, blue clamped to 255, green 0, red 255.
-	CHECK(records[1].Colour == 0x80FF00FFu);
+	CHECK(records[2].Colour == 0x80FF00FFu);
 	CHECK(records[4].AlwaysOnTop == 1);
 
 	// The cap drops the tail and says how much.
 	lines.assign(MAX_ADORNMENT_RECORDS + 3, Line(1, true));
-	CHECK(PackAdornments(lines, {}, records) == 3);
+	CHECK(PackAdornments(lines, {}, {}, records) == 3);
 	CHECK(records.size() == MAX_ADORNMENT_RECORDS);
-	CHECK(PackAdornments({}, {}, records) == 0);
+	CHECK(PackAdornments({}, {}, {}, records) == 0);
 	CHECK(records.empty());
 }
 

@@ -120,8 +120,8 @@ namespace cells_over_link_bench {
 
 			auto ends = net::MakeLoopbackTransport(2);
 			net::LossSettings worse;
-			worse.LossChance = loss;
-			worse.DelaySeconds = 0.04;
+			worse.Inbound.LossChance = loss;
+			worse.Inbound.LatencySeconds = 0.04;
 			worse.Now = [] { return Clock; };
 			worse.Seed = 11;
 			ServerEnd = std::make_unique<net::LossyTransport>(std::move(ends[0]), worse);

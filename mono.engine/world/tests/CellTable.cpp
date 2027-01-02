@@ -142,3 +142,16 @@ TEST_CASE("a group is one shard's, the one its centre is in", "[world][shards]")
 	CHECK_FALSE(table.PlaceGroups(space));
 	CheckBytes(table);
 }
+
+TEST_CASE("a shard is found by text from outside, which is not kept", "[world][shards]") {
+	const CellTable table = *CellTable::Create(Name("Town"), *ParseCellSplit("x:0"));
+	CHECK(table.ShardNamed("Town") == 0);
+	CHECK(table.ShardNamed("Town~1") == 1);
+	for (const char *other : {"", "Town~2", "Town~", "a name nobody made~1", "a name nobody made"}) {
+		INFO(other);
+		CHECK_FALSE(table.ShardNamed(other));
+	}
+	CHECK_FALSE(Name::Exists("a name nobody made~1"));
+	CHECK_FALSE(Name::Exists("a name nobody made"));
+	CHECK_FALSE(CellTable().ShardNamed("Town"));
+}

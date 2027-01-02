@@ -22,8 +22,9 @@ namespace engine::scene {
 	//
 	// @since v0.27
 	struct FallHeight {
-		// In world metres, not relative to a moved world origin. Negative
-		// infinity, the default, removes nothing.
+		// In world metres, not relative to a moved world origin. In a world with a round
+		// body, metres over the zero height of the nearest one, so -500 is half a
+		// kilometre into the ground. Negative infinity, the default, removes nothing.
 		float Lowest = -std::numeric_limits<float>::infinity();
 	};
 

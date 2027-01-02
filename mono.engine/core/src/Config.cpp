@@ -81,6 +81,15 @@ namespace engine::core {
 			return name;
 		}
 
+		// What marks a variable as this engine's, for `Read`.
+		constexpr std::string_view VARIABLE_PREFIX = "ATOMIC_";
+
+		// The one place a setting is read out of the environment.
+		const char *ReadVariable(const std::string &name) {
+			// arch-waiver environment-read: this is the adapter every setting goes through
+			return std::getenv(name.c_str());
+		}
+
 		constexpr std::string_view LOG_LEVEL_FLAG = "engine.log-level";
 		constexpr std::string_view SOURCE_FLAG = "engine.log-source";
 
@@ -208,7 +217,7 @@ namespace engine::core {
 		// complain about. See the header.
 		for (const FlagDescription &description : Flags::Declared()) {
 			const std::string variable = VariableNameOf(prefix, description.Name);
-			const char *value = std::getenv(variable.c_str());
+			const char *value = ReadVariable(variable);
 			if (value == nullptr) {
 				continue;
 			}
@@ -221,6 +230,24 @@ namespace engine::core {
 		}
 
 		return report;
+	}
+
+	FlagValue Config::Read(const FlagDescription &setting) {
+		FlagValue value;
+		(void)ReadFlagValue(setting.Kind, setting.Default, value);
+		if (Flags::Has(setting.Name)) {
+			(void)ReadFlagValue(setting.Kind, Flag(setting.Name).Text(), value);
+			return value;
+		}
+
+		const std::string variable = VariableNameOf(VARIABLE_PREFIX, setting.Name);
+		if (const char *text = ReadVariable(variable);
+			text != nullptr && !ReadFlagValue(setting.Kind, text, value)) {
+			ENGINE_WARN(
+				"{}='{}' is not a value of that setting, so it is '{}'", variable, text, setting.Default
+			);
+		}
+		return value;
 	}
 
 	ConfigReport Config::ApplyArguments(const Arguments &arguments) {
@@ -283,7 +310,7 @@ namespace engine::core {
 				Flags::Freeze();
 				return report;
 			}
-		} else if (const char *variable = std::getenv(CONFIG_VARIABLE); variable != nullptr) {
+		} else if (const char *variable = ReadVariable(CONFIG_VARIABLE); variable != nullptr) {
 			path = std::filesystem::path(variable);
 		}
 

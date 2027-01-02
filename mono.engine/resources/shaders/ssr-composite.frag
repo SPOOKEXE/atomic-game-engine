@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "surface-planes.glsl"
 
 // Screen-space reflections over the lit image, added through Fresnel: the
 // surface's reflectance (water's 0.04 scaled by Specular, or the albedo for
@@ -23,25 +25,8 @@ layout(set = 3, binding = 0) uniform Composite {
 	vec4 Geometry;
 } composite;
 
-vec3 ClipWorld(vec2 uv, float distance) {
-	vec4 start = composite.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-	vec4 step = composite.InverseViewProjection[2];
-	float raw = (distance * start.w - dot(composite.CameraDepth, start)) /
-				(dot(composite.CameraDepth, step) - distance * step.w);
-	vec4 world = start + raw * step;
-	return world.xyz / world.w;
-}
-
-// Karis, "Physically based shading on mobile": the split-sum environment BRDF
-// fitted analytically.
-vec3 EnvironmentBrdf(vec3 reflectance, float roughness, float facing) {
-	const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-	const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-	vec4 r = roughness * c0 + c1;
-	float a004 = min(r.x * r.x, exp2(-9.28 * facing)) * r.x + r.y;
-	vec2 scale = vec2(-1.04, 1.04) * a004 + r.zw;
-	return reflectance * scale.x + scale.y;
-}
+#include "projection.glsl"
+#include "environment-brdf.glsl"
 
 void main() {
 	vec4 reflected = texture(reflectionImage, inUv);
@@ -51,13 +36,14 @@ void main() {
 		return;
 	}
 	vec2 geometry = inUv * composite.Geometry.xy;
-	vec3 normal = normalize(texture(normalImage, geometry).xyz * 2.0 - 1.0);
+	vec4 packed = texture(normalImage, geometry);
+	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
 	vec4 material = texture(materialImage, geometry);
 	vec3 albedo = texture(albedoImage, geometry).rgb;
-	vec3 world = ClipWorld(inUv, depth);
+	vec3 world = WorldAtLinearDepth(composite.InverseViewProjection, composite.CameraDepth, inUv, depth);
 	vec3 toEye = normalize(composite.Eye.xyz - world);
 	float facing = clamp(dot(normal, toEye), 0.0, 1.0);
-	vec3 reflectance = mix(vec3(0.04 * clamp(material.a, 0.0, 1.0)), albedo, clamp(material.g, 0.0, 1.0));
+	vec3 reflectance = mix(vec3(0.04 * SurfaceSpecular(packed.a, material.a)), albedo, SurfaceMetalness(packed.a, material.g));
 	vec3 response = EnvironmentBrdf(reflectance, clamp(material.r, 0.0, 1.0), facing);
 	outColour = vec4(reflected.rgb * response * reflected.a * clamp(material.b, 0.0, 1.0), 0.0);
 }

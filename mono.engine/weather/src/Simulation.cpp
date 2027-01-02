@@ -1,6 +1,7 @@
 #include "SimulationGrid.hpp"
 #include "StormSimulation.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/weather/Simulation.hpp>
 
@@ -899,6 +900,7 @@ namespace engine::weather {
 			state.Tick == std::numeric_limits<uint64_t>::max())
 			return SimulationStatus::Invalid;
 		try {
+			ENGINE_DELTA("weather.solver.step");
 			PrepareWorkspace(state, workspace);
 			workspace.Trial = state;
 			const auto status = Evolve(workspace.Trial, workspace);

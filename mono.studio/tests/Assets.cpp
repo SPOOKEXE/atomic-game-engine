@@ -14,6 +14,7 @@
 #include "AssetPublication.hpp"
 
 #include <engine/assets/LocalStore.hpp>
+#include <engine/effects/Registration.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -139,6 +140,18 @@ TEST_CASE("a picker is offered exactly on the properties that name content", "[s
 		REQUIRE(lens.IsValid());
 		CHECK(ContentKindOfProperty(material, "Shader") == AssetKind::Shader);
 		CHECK(ContentKindOfProperty(lens, "Shader") == AssetKind::Unknown);
+	}
+
+	SECTION("an emitter's meshes are content and a soft body's is a part") {
+		engine::scene::RegisterSceneClasses();
+		engine::effects::RegisterEffectClasses();
+		const auto emitter = engine::ecs::Classes::Find(engine::core::Name("ParticleEmitter"));
+		const auto body = engine::ecs::Classes::Find(engine::core::Name("SoftBody"));
+		REQUIRE(emitter.IsValid());
+		REQUIRE(body.IsValid());
+		CHECK(ContentKindOfProperty(emitter, "Mesh") == AssetKind::Mesh);
+		CHECK(ContentKindOfProperty(emitter, "FarMesh") == AssetKind::Mesh);
+		CHECK(ContentKindOfProperty(body, "Mesh") == AssetKind::Unknown);
 	}
 
 	SECTION("image slots include GUI states, scrolling bars and typed sky faces") {

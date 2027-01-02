@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -191,6 +192,32 @@ namespace client {
 	// @since v0.19
 	engine::ecs::Entity EnsureLocalPlayer(engine::ecs::Store &store);
 
+	// Turns on the change tracking that `InstallPresentation` needs.
+	//
+	// That does it too, so this is only for whoever fills a large world first.
+	// Tracking turned on in a full world moves every instance once more: 2.3
+	// seconds of a debug build for 600,000 of them, against nothing while the
+	// world is empty.
+	//
+	// @param store The world, before its content.
+	// @since v0.28
+	void ObservePresentation(engine::ecs::Store &store);
+
+	// Does what the first presented frame of a world does once: which instances
+	// are in the world, which of them are drawn, and what content they name.
+	//
+	// That frame does it anyway, so this is only for whoever fills a large world
+	// on another thread. For 600,000 instances the frame would hold the window
+	// for three and a half seconds of a debug build. Call it on the thread that
+	// owns the store, with the content complete.
+	//
+	// @param store The world, with its content.
+	// @param progress Given how much is done, from 0 to 1, between the steps. It
+	//        answers false to leave the rest to the first frame. May be empty.
+	// @return False when `progress` ended it early.
+	// @since v0.28
+	bool SettlePresentation(engine::ecs::Store &store, const std::function<bool(float)> &progress = {});
+
 	// The client's half of a world, installed onto one somebody else built.
 	//
 	// **`BuildScriptedWorld` is the demo's entry point and this is the general
@@ -244,7 +271,7 @@ namespace client {
 	// select the same profile without colliding because the installed key
 	// includes `world`.
 	//
-	// The world's selected profile is tried first. Otherwise `Default PBR` and
+	// The world's selected profile is tried first. Otherwise `DefaultPBR` and
 	// then each remaining profile are tried, which also recovers from an invalid
 	// authored graph. Profiles that this world does not select stay as documents
 	// and consume no runtime renderer resources.
@@ -267,6 +294,10 @@ namespace client {
 		engine::core::Name selected
 	);
 
+	// The frames `--rendering-profile` can name, separated by commas: the engine's, then
+	// those of `profiles` that the engine has none of.
+	std::string FrameChoices(const engine::graph::PipelineSet &profiles = {});
+
 	// The stable universe key assigned to a document named by --render-pipeline.
 	inline constexpr const char *COMMAND_LINE_RENDER_PIPELINE = "Command Line Render Pipeline";
 
@@ -274,6 +305,11 @@ namespace client {
 	// starts. On success it adds the document under COMMAND_LINE_RENDER_PIPELINE
 	// and returns that selection. On failure it leaves `profiles` and `selected`
 	// unchanged and explains the file, syntax, or graph error in `error`.
+	//
+	// The file holds one document, or a set: a frame with the subgraphs it uses.
+	// A set's only frame is the one drawn, or the one named `main` when it has more.
+	// Where there is no such file, `path` may name a frame of the engine, a member of
+	// `world::RenderingProfile`.
 	bool LoadRenderPipelineFile(
 		const std::filesystem::path &path,
 		engine::graph::PipelineSet &profiles,

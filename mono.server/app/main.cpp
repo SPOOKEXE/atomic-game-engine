@@ -4,17 +4,23 @@
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/CoreWait.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/dashboard/Dashboard.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/examples/Scene.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/world/Lifecycle.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <algorithm>
 #include <csignal>
@@ -48,6 +54,8 @@ int main(int argc, char **argv) {
 	// why the order matters.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::examples::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
 
 	// **Both verbs, because a server is the one program that does both.** It
 	// fetches nothing itself, but `--content-store` attaches an origin that
@@ -66,7 +74,11 @@ int main(int argc, char **argv) {
 	engine::core::Config::DeclareOptions(arguments);
 
 	arguments.Flag("unpaced", "Tick back to back instead of pacing to the tick rate");
-	arguments.Flag("graph", "Collect the frame graph (for a Tracy capture)");
+	arguments.Flag(
+		"graph",
+		"Collect the frame graph. In a terminal, Q and E print the last ten ticks as raw, q50, q90 or max, "
+		"and F1 saves all four"
+	);
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
 		"force-serial-compute",
@@ -86,6 +98,7 @@ int main(int argc, char **argv) {
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_SERVER_PORT) + ")"
 	);
+	engine::dashboard::AddFlags(arguments, engine::dashboard::DEFAULT_SERVER_PORT);
 	arguments.Flag(
 		"data-factory",
 		"Start an isolated headless data-factory host; scenes are created and retired through MCP"
@@ -98,6 +111,7 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("physics-tick-rate", "HZ", "Physics steps per second (default: the tick rate)");
 	arguments.Value("replication-tick-rate", "HZ", "Snapshots per second (default: every tick)");
+	server::DeclareUpscaleOptions(arguments);
 	arguments.Value("entities", "N", "Parts in the default Luau scene (default 4096)");
 	arguments.Value("worlds", "N", "Isolated worlds to distribute across physical-core processes");
 	arguments.Value("ticks", "N", "Exit after N ticks");
@@ -120,8 +134,14 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"split-world",
 		"WORLD=AXIS:CELLS",
-		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 (experimental, "
-		"without players)"
+		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 "
+		"(experimental)"
+	);
+	arguments.Value(
+		"shard-budget",
+		"MS",
+		"Move cells of a split world to a neighbouring shard while one costs more than this a tick "
+		"(default 0: never)"
 	);
 	arguments.Value(
 		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
@@ -179,7 +199,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"test-cloth-step-capture",
 		"DIRECTORY",
-		"Test hook: write what each cloth and soft body step is given, for just cloth-replay-bench"
+		"Test hook: write what each cloth and soft body step is given, for just bench "
+		"suite.engine.deform.bench.cloth-replay"
 	);
 	arguments.Value(
 		"test-cloth-step-capture-every", "TICKS", "Ticks between captured cloth steps (default 100)"
@@ -201,7 +222,19 @@ int main(int argc, char **argv) {
 	arguments.Value("profile-out", "PATH", "Fold this run's frame graph into a .folded flamegraph capture");
 	arguments.Value("benchmark-report", "PATH", "Write full-runtime benchmark measurements as JSON");
 	arguments.Value("benchmark-seconds", "SECONDS", "Benchmark wall-clock interval (default 5)");
-	arguments.Flag("benchmark-wait-for-client", "Start benchmark timing after the first client is admitted");
+	arguments.Value(
+		"benchmark-warmup", "SECONDS", "Run this long before benchmark measurement starts (default 10)"
+	);
+	arguments.Flag(
+		"benchmark-wait-for-client",
+		"Start the benchmark warm-up after a client is admitted, and serve it until it leaves"
+	);
+	arguments.Value(
+		"updates-report",
+		"PATH",
+		"Write what each tick updated, and what of it for nothing, when the run ends; JSON for .json"
+	);
+	arguments.Value("updates-after", "SECONDS", "Leave this much of the start out of it (default 5)");
 	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
@@ -214,6 +247,18 @@ int main(int argc, char **argv) {
 		"metrics-every", "SECONDS", "Report the engine's counters every SECONDS (0: only at shutdown)"
 	);
 	arguments.Value("listen", "PORT", "Serve the world to clients on this UDP port (0 for ephemeral)");
+	arguments.Value(
+		"page-origin",
+		"ORIGIN",
+		"Let web pages of this browser origin, or * for any, join as clients, over TCP at the port of "
+		"--listen. Repeat it for more. None by default"
+	);
+	arguments.Flag(
+		"page-webtransport",
+		"Let those pages connect by WebTransport too, on the UDP port, where a lost packet holds up nothing. "
+		"The log says what their address needs"
+	);
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
 	arguments.Value(
 		"max-viewers", "N", "How many more may look in through a wormhole in another world (default 64)"
@@ -250,6 +295,7 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"admit-key", "HEX", "Admit a client Ed25519 public key. Repeatable; clients prove the matching secret"
 	);
+	engine::game::DeclareScriptNetworkOptions(arguments);
 	arguments.Value(
 		"parent-pid", "PID", "Stop when this process ends. Set by a program that launched this one"
 	);
@@ -281,6 +327,8 @@ int main(int argc, char **argv) {
 	if (arguments.Has("force-serial-compute")) {
 		engine::core::Flags::Set("engine.serial-compute", "true", engine::core::FlagSource::CommandLine);
 	}
+
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -360,6 +408,12 @@ int main(int argc, char **argv) {
 		options.ControlPort =
 			static_cast<int>(arguments.GetInteger("mcp-port", engine::control::DEFAULT_SERVER_PORT));
 	}
+	if (!engine::dashboard::ReadFlags(
+			arguments, engine::dashboard::DEFAULT_SERVER_PORT, options.DashboardPort
+		)) {
+		std::fprintf(stderr, "--dashboard-port must be a port from 0 to 65535.\n");
+		return 2;
+	}
 	options.DataFactory = options.DataFactory || arguments.Has("data-factory");
 	options.Chatter = options.Chatter || arguments.Has("chatter");
 
@@ -376,8 +430,23 @@ int main(int argc, char **argv) {
 	if (auto key = arguments.Get("identity-key")) {
 		options.IdentityKey = std::string(*key);
 	}
+	for (const std::string_view origin : arguments.GetAll("page-origin")) {
+		options.PageOrigins.emplace_back(origin);
+	}
+	options.PageWebTransport = options.PageWebTransport || arguments.Has("page-webtransport");
 	for (const std::string_view key : arguments.GetAll("admit-key")) {
 		options.AdmittedKeys.emplace_back(key);
+	}
+	std::string refused;
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.ScriptAccess = std::move(*network);
+	} else {
+		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
+	if (std::string wrong; !server::ReadUpscaleOptions(arguments, options.Upscale, wrong)) {
+		std::fprintf(stderr, "%s\n", wrong.c_str());
+		return 2;
 	}
 	options.ParentProcess = static_cast<uint64_t>(arguments.GetInteger("parent-pid", 0));
 	if (auto transport = arguments.Get("transport")) {
@@ -407,7 +476,16 @@ int main(int argc, char **argv) {
 		options.BenchmarkReport = std::filesystem::path(*report);
 	}
 	options.BenchmarkSeconds = arguments.GetNumber("benchmark-seconds", options.BenchmarkSeconds);
+	options.BenchmarkWarmup = arguments.GetNumber("benchmark-warmup", options.BenchmarkWarmup);
 	options.BenchmarkWaitForClient = arguments.Has("benchmark-wait-for-client");
+	if (auto report = arguments.Get("updates-report")) {
+		options.UpdatesReport = std::filesystem::path(*report);
+	}
+	options.UpdatesAfter = arguments.GetNumber("updates-after", options.UpdatesAfter);
+	if (!std::isfinite(options.UpdatesAfter) || options.UpdatesAfter < 0.0) {
+		std::fprintf(stderr, "--updates-after needs a number of seconds, zero or more\n");
+		return 2;
+	}
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}
@@ -416,6 +494,7 @@ int main(int argc, char **argv) {
 	options.ProfilePath = server::ProcessOutputPath(options.ProfilePath, options.ProcessIndex);
 	options.BenchmarkReport = server::ProcessOutputPath(options.BenchmarkReport, options.ProcessIndex);
 	options.HeapReport = server::ProcessOutputPath(options.HeapReport, options.ProcessIndex);
+	options.UpdatesReport = server::ProcessOutputPath(options.UpdatesReport, options.ProcessIndex);
 	options.ProfileWindowTicks =
 		static_cast<uint64_t>(std::max<int64_t>(0, arguments.GetInteger("profile-window", 0)));
 	if (auto assets = arguments.Get("override-assets-directory")) {
@@ -425,8 +504,8 @@ int main(int argc, char **argv) {
 		options.DataStoreRoot = std::filesystem::path(*root);
 	}
 	if (auto environment = arguments.Get("datastore-environment")) {
-		const auto parsed = engine::world::SharedStoreEnvironmentOf(*environment);
-		if (!parsed) {
+		const auto storeEnvironment = engine::world::SharedStoreEnvironmentOf(*environment);
+		if (!storeEnvironment) {
 			std::fprintf(
 				stderr,
 				"--datastore-environment '%s' is not mock or live\n",
@@ -434,7 +513,7 @@ int main(int argc, char **argv) {
 			);
 			return 2;
 		}
-		options.DataStoreEnvironment = *parsed;
+		options.DataStoreEnvironment = *storeEnvironment;
 	}
 	if (auto host = arguments.Get("host")) {
 		options.HostName = std::string(*host);
@@ -451,6 +530,8 @@ int main(int argc, char **argv) {
 		options.RemoteWorlds.emplace_back(world);
 	}
 	if (const auto split = arguments.Get("split-world")) options.SplitWorld = std::string(*split);
+	options.ShardBudgetMilliseconds =
+		std::max(0.0, arguments.GetNumber("shard-budget", options.ShardBudgetMilliseconds));
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
 	options.AcceptHostsPort = static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));
@@ -502,6 +583,10 @@ int main(int argc, char **argv) {
 			static_cast<uint32_t>(arguments.GetInteger("physical-core", options.PhysicalCore));
 	}
 
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	if (arguments.Has("listen")) {
 		const int64_t port = arguments.GetInteger("listen", 0);
 		if (port < 0 || port > 65535) {
@@ -543,7 +628,11 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 
-	engine::core::FrameGraph::SetEnabled(arguments.Has("graph"));
+	options.WatchFrames = arguments.Has("graph");
+	// Before startup, whose spans a Tracy capture and the page want as well.
+	engine::core::FrameGraph::SetEnabled(options.WatchFrames || options.DashboardPort >= 0);
+	// A machine at work takes the core from a tick now and then. The page says so.
+	if (options.DashboardPort >= 0) engine::core::SetCoreWaitsRecorded(true);
 
 	server::Server host;
 	if (!host.Initialise(options)) {

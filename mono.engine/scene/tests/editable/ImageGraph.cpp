@@ -123,7 +123,7 @@ TEST_CASE("typed image graph input changes are bounded atomic and quiet on no-op
 	CHECK_FALSE(SetImageGraphOutput(store, graph, Name("mask")));
 }
 
-TEST_CASE("image graph reflected defaults accept writeback and mark declared writes", "[scene][imagegraph]") {
+TEST_CASE("image graph reflected defaults accept writeback and mark nothing for it", "[scene][imagegraph]") {
 	ImageGraphClass();
 	Store store("imagegraph.property.defaults");
 	const auto graph = store.CreateInstance(ImageGraphClass(), "Unconfigured");
@@ -134,7 +134,7 @@ TEST_CASE("image graph reflected defaults accept writeback and mark declared wri
 		REQUIRE(store.GetProperty(graph, Name(property), &value, sizeof(value)));
 		store.ClearChanges();
 		REQUIRE(store.SetProperty(graph, Name(property), &value, sizeof(value)));
-		CHECK(store.Changed<ImageGraph>(graph));
+		CHECK_FALSE(store.Changed<ImageGraph>(graph));
 		CHECK(store.Get<ImageGraph>(graph)->Revision == 0);
 		Name restored;
 		REQUIRE(store.GetProperty(graph, Name(property), &restored, sizeof(restored)));
@@ -149,7 +149,7 @@ TEST_CASE("image graph reflected defaults accept writeback and mark declared wri
 		REQUIRE(store.GetProperty(graph, Name(property), &value, sizeof(value)));
 		store.ClearChanges();
 		REQUIRE(store.SetProperty(graph, Name(property), &value, sizeof(value)));
-		CHECK(store.Changed<ImageGraph>(graph));
+		CHECK_FALSE(store.Changed<ImageGraph>(graph));
 		CHECK(store.Get<ImageGraph>(graph)->Revision == revision);
 	}
 	store.ClearChanges();
@@ -165,7 +165,7 @@ TEST_CASE("image graph reflected defaults accept writeback and mark declared wri
 	std::string inputs;
 	REQUIRE(store.GetProperty(graph, Name("Inputs"), &inputs, sizeof(inputs)));
 	REQUIRE(store.SetProperty(graph, Name("Inputs"), &inputs, sizeof(inputs)));
-	CHECK(store.Changed<ImageGraph>(graph));
+	CHECK_FALSE(store.Changed<ImageGraph>(graph));
 	CHECK(store.Get<ImageGraph>(graph)->Revision == revision);
 }
 

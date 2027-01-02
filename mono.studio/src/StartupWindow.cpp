@@ -66,6 +66,12 @@ namespace studio {
 			Close();
 			return false;
 		}
+		// The first draw keeps the window from opening blank. Wayland takes no
+		// pixels for a hidden window and maps it on the first ones after.
+		if (!Draw()) {
+			Close();
+			return false;
+		}
 		return true;
 	}
 

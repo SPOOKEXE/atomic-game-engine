@@ -2,6 +2,7 @@
 
 #include "AnimationMethods.hpp"
 
+#include "EffectMethods.hpp"
 #include "SoundMethods.hpp"
 
 #include <engine/assets/Animation.hpp>
@@ -26,20 +27,6 @@ namespace engine::script {
 	namespace {
 		// Roblox's defaults for `Play`, `Stop` and `AdjustWeight`.
 		constexpr double DEFAULT_FADE_SECONDS = 0.1;
-
-		// `ScriptMethods.cpp`'s ownership rule, for the rows these methods write:
-		// a client changes only its own local instances, a server never a
-		// client's.
-		void RequireAnimationOwnership(ScriptCall &call, ecs::Entity instance) {
-			const bool client = call.Role().Client && !call.Role().Server;
-			if (!client && !call.World().AdoptOnly() && ecs::IsClientLocalInstance(call.World(), instance)) {
-				call.Raise("server scripts cannot change client-local instances");
-			}
-			if ((client || call.World().AdoptOnly()) &&
-				!(ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(call.World(), instance))) {
-				call.Raise("client scripts may only change their own local instances");
-			}
-		}
 
 		const scene::AnimationTrack &RequireAnimationTrack(ScriptCall &call, const char *method) {
 			const scene::AnimationTrack *track = call.World().Get<scene::AnimationTrack>(call.Subject());
@@ -85,6 +72,17 @@ namespace engine::script {
 				if (key == name) return &value;
 			}
 			return nullptr;
+		}
+	}
+
+	void RequireAnimationOwnership(ScriptCall &call, ecs::Entity instance) {
+		const bool client = call.Role().Client && !call.Role().Server;
+		if (!client && !call.World().AdoptOnly() && ecs::IsClientLocalInstance(call.World(), instance)) {
+			call.Raise("server scripts cannot change client-local instances");
+		}
+		if ((client || call.World().AdoptOnly()) &&
+			!(ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(call.World(), instance))) {
+			call.Raise("client scripts may only change their own local instances");
 		}
 	}
 
@@ -136,9 +134,9 @@ namespace engine::script {
 	}
 
 	void AnimationTrackPlay(ScriptCall &call) {
-		// One method table serves every class, and a `VideoFrame` and a `Sound`
-		// have a `Play`.
-		if (PlayVideo(call) || PlaySoundMethod(call)) return;
+		// One method table serves every class, and a `VideoFrame`, a `Sound` and a
+		// `VisualEffect` have a `Play`.
+		if (PlayVideo(call) || PlaySoundMethod(call) || PlayEffectMethod(call)) return;
 		RequireAnimationTrack(call, "Play");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Play");
@@ -154,7 +152,7 @@ namespace engine::script {
 	}
 
 	void AnimationTrackStop(ScriptCall &call) {
-		if (StopSoundMethod(call)) return;
+		if (StopSoundMethod(call) || StopEffectMethod(call)) return;
 		RequireAnimationTrack(call, "Stop");
 		RequireAnimationOwnership(call, call.Subject());
 		const double fade = OptionalAnimationNumber(call, 0, DEFAULT_FADE_SECONDS, "Stop");

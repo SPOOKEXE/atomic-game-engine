@@ -24,7 +24,9 @@ mono_add_library(studio
 		Engine::world
 		Engine::datastore
 		Engine::scene
+		Engine::water
 		Engine::weather
+		Engine::vegetation
 		# The focused Play viewport consumes listener-local weather thunder.
 		Engine::audio
 		Engine::effects
@@ -58,6 +60,8 @@ mono_add_library(studio
 		# handshake and the tools any program with worlds can answer. This
 		# module adds the editor's own on top.
 		Engine::control
+		# The profilers as a page in a browser, behind `--dashboard` and the Web Dashboard panel.
+		Engine::dashboard
 
 		# L10, `shared`. What a game file is. The studio writes one and the
 		# server and the client read one, which is why the format is a module
@@ -179,6 +183,7 @@ configure_file(
 target_include_directories(studio_lib PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 mono_add_program(studio
+	STANDALONE
 	TIER client
 	SOURCE app/main.cpp
 	DEPS
@@ -189,8 +194,6 @@ mono_add_program(studio
 # The product MCP contract suite speaks the loopback wire directly.
 if(TARGET test_studio)
 	target_link_libraries(test_studio PRIVATE Vendor::asio Vendor::json)
-	# The example plugins are loaded by `studio.plugins` straight from the tree.
-	target_compile_definitions(test_studio PRIVATE STUDIO_EXAMPLE_PLUGINS="${CMAKE_CURRENT_SOURCE_DIR}/plugins")
 endif()
 
 # --- plugins that ship with Studio ---------------------------------------------
@@ -213,6 +216,7 @@ foreach(bundled IN LISTS studio_bundled_plugins)
 			COMMENT "Staging bundled plugin ${relative}"
 			VERBATIM)
 		list(APPEND staged_bundled_plugins "${staged}")
+		mono_bundle_file("${source}" "plugins/${relative}")
 	endforeach()
 endforeach()
 if(staged_bundled_plugins)
@@ -224,7 +228,7 @@ endif()
 #
 # **Staged as stripped JavaScript, exactly as the examples are**, and for the
 # reason `script/Runtime.hpp` has always given: the engine loads what a toolchain
-# emitted and does not compile TypeScript itself. `mono.engine/examples/assets/scripts`'s own
+# emitted and does not compile TypeScript itself. `builtin_demos`'s own
 # staging carries the argument at length; this is the second caller of it.
 #
 # These are not yet the editor's panels. `mono.studio` keeps Dear ImGui until the

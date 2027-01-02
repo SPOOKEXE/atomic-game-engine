@@ -1,11 +1,10 @@
 #pragma once
 
-// The per-format entry points `Image.cpp` dispatches to.
+// The per-format image readers behind the rows of `Importer.cpp`.
 //
-// Private, because which formats exist is `ImageFormat`'s business and a caller
-// that reached for `ReadPng` directly would be choosing a decoder by name -
-// which is exactly the mistake `ReadImage` sniffing the signature exists to
-// prevent.
+// Private, because a caller that reached for `ReadPng` directly would be
+// choosing a decoder by name, which is the mistake the registry asking the
+// signature first exists to prevent.
 
 #include <engine/assets/Texture.hpp>
 
@@ -60,6 +59,10 @@ namespace engine::bake {
 	// @param failure Set to why on failure.
 	// @return `false` on anything malformed or unsupported.
 	bool ReadBmp(std::span<const std::byte> bytes, assets::TextureData &out, std::string &failure);
+
+	// Reads the flattened picture of a Photoshop `.psd` or `.psb`. Layers are not
+	// composited, so a file saved without that picture is refused.
+	bool ReadPsd(std::span<const std::byte> bytes, assets::TextureData &out, std::string &failure);
 
 	// Rasterises the subset of SVG `Svg.cpp` draws, at an explicit size.
 	//

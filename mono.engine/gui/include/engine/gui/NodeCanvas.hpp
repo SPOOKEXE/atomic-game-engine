@@ -127,10 +127,6 @@ namespace engine::gui {
 	// Explains a link result in text suitable for a script error or a tool tip.
 	const char *Describe(NodeLinkResult result);
 
-	// Explains a bypass mapping result in text suitable for a script error or a
-	// tool tip.
-	const char *Describe(NodeBypassResult result);
-
 	// Validates the input and output a bypassing node declares directly beneath
 	// it. This is structural validation only: a graph runtime still validates an
 	// `any` source against its value at evaluation time.

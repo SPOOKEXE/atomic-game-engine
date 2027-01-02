@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <buildoverlap/Overlap.hpp>
+#include <cctype>
 #include <filesystem>
 #include <set>
+#include <sourcecheck/Source.hpp>
 #include <sstream>
 
 namespace buildoverlap {
@@ -78,6 +80,91 @@ namespace buildoverlap {
 				return normal.substr(sourceRoot.size() + 1);
 			}
 			return normal;
+		}
+
+		constexpr std::string_view TimeMacros[] = {"__DATE__", "__TIME__", "__TIMESTAMP__"};
+
+		// The `-fsanitize=` flags of an object. An instrumented copy of a source
+		// is a different program, not a repeat.
+		std::string Sanitizers(const Built &built) {
+			std::string out;
+			for (const std::string &word : built.Key) {
+				if (word.rfind("-fsanitize", 0) == 0) {
+					out += word + " ";
+				}
+			}
+			return out;
+		}
+
+		// Whether a flag puts the checkout's own path into the ccache key.
+		// Include paths are already relative here, and a prefix map only removes
+		// the path from the object.
+		bool NamesCheckout(const std::string &word, const std::string &sourceRoot) {
+			if (word.rfind("-f", 0) == 0 && word.find("-prefix-map=") != std::string::npos) {
+				return false;
+			}
+			for (size_t at = word.find(sourceRoot); at != std::string::npos;
+				 at = word.find(sourceRoot, at + 1)) {
+				const size_t end = at + sourceRoot.size();
+				// `/src/atomic-old` does not name the checkout `/src/atomic`.
+				if (end == word.size() || (std::isalnum(static_cast<unsigned char>(word[end])) == 0 &&
+										   word[end] != '-' && word[end] != '_' && word[end] != '.')) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// `mono.x/CMakeFiles/test_x.dir/tests/A.cpp.o` -> `mono.x/CMakeFiles/test_x.dir`.
+		std::string TargetOf(const std::string &object) {
+			const size_t at = object.find(".dir/");
+			return at == std::string::npos ? object : object.substr(0, at + 4);
+		}
+
+		bool IsSource(const std::string &path) {
+			const std::string extension = fs::path(path).extension().string();
+			return extension == ".c" || extension == ".cc" || extension == ".cpp" || extension == ".cxx";
+		}
+
+		bool IsWholeWord(const std::string &text, size_t at, size_t length) {
+			const auto isWord = [&](size_t index) {
+				return std::isalnum(static_cast<unsigned char>(text[index])) != 0 || text[index] == '_';
+			};
+			return (at == 0 || !isWord(at - 1)) && (at + length >= text.size() || !isWord(at + length));
+		}
+
+		std::string At(const SourceText &file, size_t offset) {
+			const auto line =
+				std::count(file.Text.begin(), file.Text.begin() + static_cast<std::ptrdiff_t>(offset), '\n');
+			return file.Path + ":" + std::to_string(line + 1);
+		}
+
+		// Whether `path` ends in the whole path components of `suffix`.
+		bool EndsWithPath(const std::string &path, const std::string &suffix) {
+			return path == suffix || (path.size() > suffix.size() && path.ends_with(suffix) &&
+									  path[path.size() - suffix.size() - 1] == '/');
+		}
+
+		// The source file an `#include` at `hash` names, without leading `../`.
+		std::string IncludedSource(const std::string &text, size_t hash) {
+			size_t at = text.find_first_not_of(" \t", hash + 1);
+			if (at == std::string::npos || text.compare(at, 7, "include") != 0) {
+				return {};
+			}
+			at = text.find_first_not_of(" \t", at + 7);
+			if (at == std::string::npos || (text[at] != '"' && text[at] != '<')) {
+				return {};
+			}
+			const size_t end = text.find_first_of("\">\n", at + 1);
+			if (end == std::string::npos || text[end] == '\n') {
+				return {};
+			}
+			std::string name =
+				fs::path(text.substr(at + 1, end - at - 1)).lexically_normal().generic_string();
+			while (name.rfind("../", 0) == 0) {
+				name.erase(0, 3);
+			}
+			return IsSource(name) ? name : std::string{};
 		}
 
 		struct Cause {
@@ -376,6 +463,125 @@ namespace buildoverlap {
 				if (hidden > 0) {
 					out << "  " << hidden << "  in " << (ranked.size() - causes) << " more cause(s)\n";
 				}
+			}
+		}
+		return out.str();
+	}
+
+	std::vector<Finding>
+	Check(const Tree &tree, const std::string &sourceRoot, const std::vector<SourceText> &texts) {
+		std::vector<Finding> findings;
+
+		std::map<std::string, std::set<std::string>> objectsByFlag;
+		for (const auto &[source, objects] : tree.Sources) {
+			std::map<std::string, std::vector<std::string>> copies;
+			for (const Built &built : objects) {
+				copies[Sanitizers(built)].push_back(built.Object);
+				for (const std::string &word : built.Key) {
+					if (NamesCheckout(word, sourceRoot)) {
+						objectsByFlag[word].insert(built.Object);
+					}
+				}
+			}
+			for (auto &[sanitizers, paths] : copies) {
+				if (paths.size() > 1) {
+					findings.push_back({"repeated-source", source, std::move(paths)});
+				}
+			}
+		}
+
+		// Included name -> where, and whether a header is among the includers.
+		std::map<std::string, std::vector<std::string>> includers;
+		std::set<std::string> fromHeader;
+		Finding times{"time-macro", "a build time in the source", {}};
+		for (const SourceText &file : texts) {
+			// Blanking comments and strings costs more than the search, so it
+			// waits until a file has something to judge.
+			std::string stripped;
+			const auto isCode = [&](size_t offset) {
+				if (stripped.empty()) {
+					stripped = sourcecheck::Strip(file.Text);
+				}
+				return stripped[offset] == file.Text[offset];
+			};
+			for (size_t hash = file.Text.find('#'); hash != std::string::npos;
+				 hash = file.Text.find('#', hash + 1)) {
+				const std::string name = IncludedSource(file.Text, hash);
+				if (name.empty() || !isCode(hash)) {
+					continue;
+				}
+				// A preset can leave out the file that does the including.
+				if (!IsSource(file.Path)) {
+					fromHeader.insert(name);
+				} else if (tree.Sources.count(file.Path) == 0) {
+					continue;
+				}
+				includers[name].push_back(At(file, hash));
+			}
+			for (const std::string_view macro : TimeMacros) {
+				for (size_t at = file.Text.find(macro); at != std::string::npos;
+					 at = file.Text.find(macro, at + macro.size())) {
+					if (isCode(at) && IsWholeWord(file.Text, at, macro.size())) {
+						times.Where.push_back(At(file, at));
+					}
+				}
+			}
+		}
+		for (auto &[name, where] : includers) {
+			const bool repeated = where.size() > 1 || fromHeader.count(name) != 0;
+			std::vector<std::string> compiled;
+			for (const auto &[source, objects] : tree.Sources) {
+				if (EndsWithPath(source, name)) {
+					for (const Built &built : objects) {
+						compiled.push_back("compiled as " + built.Object);
+					}
+				}
+			}
+			if (repeated || !compiled.empty()) {
+				where.insert(where.end(), compiled.begin(), compiled.end());
+				findings.push_back({"included-source", name, std::move(where)});
+			}
+		}
+
+		for (const auto &[flag, objects] : objectsByFlag) {
+			if (objects.size() < 2) {
+				continue;
+			}
+			std::map<std::string, size_t> targets;
+			for (const std::string &object : objects) {
+				++targets[TargetOf(object)];
+			}
+			Finding finding{"checkout-path", flag, {}};
+			for (const auto &[target, count] : targets) {
+				finding.Where.push_back(target + " (" + std::to_string(count) + " objects)");
+			}
+			findings.push_back(std::move(finding));
+		}
+		if (!times.Where.empty()) {
+			findings.push_back(std::move(times));
+		}
+		return findings;
+	}
+
+	std::string Describe(const std::vector<Finding> &findings) {
+		static const std::map<std::string, std::string> repairs = {
+			{"repeated-source", "Compile it in one library and link that from every target."},
+			{"included-source", "Move what is shared into a header, or compile the source once and link it."},
+			{"checkout-path",
+			 "Put the define on the one source that reads it (set_source_files_properties), or call "
+			 "engine::testing::SourceRoot()."},
+			{"time-macro", "Read the version or the clock at run time."},
+		};
+		std::ostringstream out;
+		std::string rule;
+		for (const Finding &finding : findings) {
+			if (finding.Rule != rule) {
+				rule = finding.Rule;
+				out << rule << ": " << repairs.at(rule) << "\n";
+			}
+			out << "  " << finding.Subject << "\n";
+			for (const std::string &where : finding.Where) {
+				out << "    " << where << "\n";
 			}
 		}
 		return out.str();

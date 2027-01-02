@@ -1,5 +1,7 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/HeapThreadCounters.hpp>
+#include <engine/core/SystemScope.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -12,6 +14,7 @@
 #include <functional>
 #include <iterator>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,6 +59,10 @@ namespace engine::core {
 
 			uint32_t Parent;
 			uint32_t Depth;
+
+			// One more than the `ProfileCategory` it was opened for, or zero for that of its
+			// parent.
+			std::atomic<uint8_t> System;
 
 			// Head of this node's child list, or zero. Published with release
 			// once the child is fully built.
@@ -105,8 +112,9 @@ namespace engine::core {
 		// A fixed arena rather than a string per node, because this is reached
 		// from inside `operator new` and a node created there must not allocate.
 		// 128 KiB against `MAXIMUM_NODES` is about thirty bytes a tag, which is
-		// well above what a span name runs to; a tag that will not fit is
-		// refused and counted, exactly as one past the node budget is.
+		// well above what a span name runs to, and the same name under another
+		// parent takes none; a tag that will not fit is refused and counted,
+		// exactly as one past the node budget is.
 		constexpr size_t NAME_ARENA_BYTES = 128 * 1024;
 
 		// Longer than this is truncated. Two names sharing a prefix this long
@@ -139,42 +147,56 @@ namespace engine::core {
 		constinit thread_local uint32_t ThreadNode = HeapProfile::ROOT;
 		constinit thread_local uint32_t ThreadDepth = 0;
 		constinit thread_local bool ThreadAllowsRegistration = true;
+		constinit thread_local HeapThreadCounters ThreadCounters{};
 
-		// Returns the child of `parent` named `name`, or zero.
-		uint32_t FindChild(uint32_t parent, std::string_view name) {
+		// Returns the child of `parent` named `name`, or zero. With a `system`, as `TagNode`
+		// writes it, only one filed under that.
+		uint32_t FindChild(uint32_t parent, std::string_view name, uint8_t system = 0) {
 			for (uint32_t child = Tree[parent].FirstChild.load(std::memory_order_acquire); child != 0;
 				 child = Tree[child].NextSibling.load(std::memory_order_acquire)) {
 				// The size compare rejects almost every mismatch before a byte
 				// is read, which matters because this runs on every scope of
 				// every frame.
-				if (Tree[child].Name == name) {
+				if (Tree[child].Name == name &&
+					(system == 0 || Tree[child].System.load(std::memory_order_relaxed) == system)) {
 					return child;
 				}
 			}
 			return 0;
 		}
 
+		// The text of `name` in the arena, or empty when it is full. A name is
+		// there once however many parents have a child of it. Under `CreationLock`.
+		std::string_view KeepName(std::string_view name, uint32_t nodes) {
+			name = name.substr(0, MAXIMUM_NAME);
+			for (uint32_t index = 1; index <= nodes; index++)
+				if (Tree[index].Name == name) return Tree[index].Name;
+			if (NameArenaUsed + name.size() > NAME_ARENA_BYTES) return {};
+			char *const text = NameArena + NameArenaUsed;
+			std::memcpy(text, name.data(), name.size());
+			NameArenaUsed += name.size();
+			return {text, name.size()};
+		}
+
 		// Creates, or finds under the lock, the child of `parent` named `name`.
 		// Returns zero when the tree is full.
-		uint32_t CreateChild(uint32_t parent, std::string_view name) {
+		uint32_t CreateChild(uint32_t parent, std::string_view name, uint8_t system = 0) {
 			while (CreationLock.test_and_set(std::memory_order_acquire)) {
 				// Contended only when two threads open a tag for the first time
 				// in the same breath, which happens once per tag per run.
 			}
 
-			uint32_t found = FindChild(parent, name);
+			uint32_t found = FindChild(parent, name, system);
 			if (found == 0) {
 				const uint32_t index = CreatedNodes.load(std::memory_order_relaxed) + 1;
-				const size_t length = std::min(name.size(), MAXIMUM_NAME);
-				if (index < HeapProfile::MAXIMUM_NODES && NameArenaUsed + length <= NAME_ARENA_BYTES) {
-					char *text = NameArena + NameArenaUsed;
-					std::memcpy(text, name.data(), length);
-					NameArenaUsed += length;
-
+				const std::string_view kept =
+					index < HeapProfile::MAXIMUM_NODES ? KeepName(name, index - 1) : std::string_view{};
+				if (!kept.empty()) {
 					TagNode &node = Tree[index];
-					node.Name = std::string_view{text, length};
+					node.Name = kept;
 					node.Parent = parent;
 					node.Depth = Tree[parent].Depth + 1;
+					node.System.store(system, std::memory_order_relaxed);
 					node.NextSibling.store(
 						Tree[parent].FirstChild.load(std::memory_order_relaxed), std::memory_order_relaxed
 					);
@@ -198,6 +220,9 @@ namespace engine::core {
 		// allocator hooks, so it is compiled out with them rather than left as a
 		// function nothing calls.
 		void RecordAllocation(uint32_t node, size_t bytes) {
+			ThreadCounters.AllocatedBytes += bytes;
+			ThreadCounters.Allocations++;
+
 			const auto amount = static_cast<int64_t>(bytes);
 			TagNode &entry = Tree[node];
 
@@ -225,6 +250,9 @@ namespace engine::core {
 
 		// Removes one allocation from the node it was charged to.
 		void RecordFree(uint32_t node, size_t bytes) {
+			ThreadCounters.ReleasedBytes += bytes;
+			ThreadCounters.Releases++;
+
 			const auto amount = static_cast<int64_t>(bytes);
 			TagNode &entry = Tree[node];
 
@@ -498,6 +526,11 @@ namespace engine::core {
 		return TRACKING;
 	}
 
+	std::optional<HeapThreadCounters> ReadHeapThreadCounters() {
+		if constexpr (!TRACKING) return std::nullopt;
+		return ThreadCounters;
+	}
+
 	size_t HeapProfile::BlockOverhead() {
 #if defined(MONO_HEAP_PROFILE)
 		// The header rounded up to the alignment an ordinary `new` asks for.
@@ -534,6 +567,28 @@ namespace engine::core {
 		return previous;
 	}
 
+	void FileHeapTag(std::string_view name, ProfileCategory system) {
+		if constexpr (!TRACKING) return;
+		const auto wanted = static_cast<uint8_t>(static_cast<uint8_t>(system) + 1);
+		TagNode &open = Tree[ThreadNode];
+		uint8_t filed = open.System.load(std::memory_order_relaxed);
+		if (filed == wanted || ThreadNode == HeapProfile::ROOT || open.Name != name) return;
+		if (filed == 0 && open.System.compare_exchange_strong(filed, wanted, std::memory_order_relaxed))
+			return;
+		if (filed == wanted) return;
+		uint32_t own = FindChild(open.Parent, name, wanted);
+		if (own == 0 && ThreadAllowsRegistration) own = CreateChild(open.Parent, name, wanted);
+		if (own != 0) ThreadNode = own;
+	}
+
+	ProfileCategory SystemOfHeapTag(uint32_t node) {
+		if (node >= HeapProfile::NodeCount()) return ProfileCategory::Engine;
+		for (; node != HeapProfile::ROOT; node = Tree[node].Parent)
+			if (const uint8_t filed = Tree[node].System.load(std::memory_order_relaxed); filed != 0)
+				return static_cast<ProfileCategory>(filed - 1);
+		return ProfileCategory::Engine;
+	}
+
 	bool HeapProfile::PrepareRootPath(std::span<const std::string_view> names) {
 		if constexpr (!TRACKING) return true;
 		if (names.size() > MAXIMUM_DEPTH) return false;
@@ -555,6 +610,22 @@ namespace engine::core {
 
 	HeapProfile::ExistingTagsScope::~ExistingTagsScope() {
 		if constexpr (TRACKING) ThreadAllowsRegistration = Previous;
+	}
+
+	HeapProfile::AdoptedScope::AdoptedScope(uint32_t node)
+		: PreviousNode(ThreadNode), PreviousDepth(ThreadDepth) {
+		if constexpr (TRACKING) {
+			if (node >= NodeCount()) return;
+			ThreadNode = node;
+			ThreadDepth = Tree[node].Depth;
+		}
+	}
+
+	HeapProfile::AdoptedScope::~AdoptedScope() {
+		if constexpr (TRACKING) {
+			ThreadNode = PreviousNode;
+			ThreadDepth = PreviousDepth;
+		}
 	}
 
 	void HeapProfile::Pop(uint32_t previous) {
@@ -654,31 +725,43 @@ namespace engine::core {
 			inclusive[Tree[index].Parent] += inclusive[index];
 		}
 
-		// Children by parent, built in one pass. The sibling lists in the tree
-		// itself are in reverse creation order, which is an order nobody wants
-		// to read.
-		std::vector<std::vector<uint32_t>> children(nodes);
+		// Children by parent, largest first, as one list with the start of each
+		// parent's run beside it. The sibling lists in the tree itself are in
+		// reverse creation order, which is an order nobody wants to read. Panels
+		// ask for this every second and most nodes are under their floor, so
+		// those are left out before the sort.
+		std::vector<uint32_t> children;
 		for (uint32_t index = 1; index < nodes; index++) {
-			children[Tree[index].Parent].push_back(index);
+			if (inclusive[index] >= minimumBytes) children.push_back(index);
 		}
-		for (auto &list : children) {
-			std::sort(list.begin(), list.end(), [&](uint32_t left, uint32_t right) {
-				return inclusive[left] > inclusive[right];
-			});
+		std::sort(children.begin(), children.end(), [&](uint32_t left, uint32_t right) {
+			const uint32_t leftParent = Tree[left].Parent;
+			const uint32_t rightParent = Tree[right].Parent;
+			if (leftParent != rightParent) return leftParent < rightParent;
+			if (inclusive[left] != inclusive[right]) return inclusive[left] > inclusive[right];
+			return left < right;
+		});
+		std::vector<uint32_t> firstChild(nodes, 0);
+		std::vector<uint32_t> childCount(nodes, 0);
+		for (uint32_t at = 0; at < children.size(); at++) {
+			const uint32_t parent = Tree[children[at]].Parent;
+			if (childCount[parent]++ == 0) firstChild[parent] = at;
 		}
 
 		// An explicit stack rather than recursion: the tree's depth is bounded
 		// by `MAXIMUM_DEPTH` and this is called from a panel, but a corrupted
 		// parent link would otherwise be a stack overflow rather than a wrong
 		// picture.
-		std::vector<uint32_t> pending(children[ROOT].rbegin(), children[ROOT].rend());
+		std::vector<uint32_t> pending;
+		const auto open = [&](uint32_t parent) {
+			for (uint32_t child = childCount[parent]; child-- > 0;) {
+				pending.push_back(children[firstChild[parent] + child]);
+			}
+		};
+		open(ROOT);
 		while (!pending.empty()) {
 			const uint32_t index = pending.back();
 			pending.pop_back();
-
-			if (inclusive[index] < minimumBytes) {
-				continue;
-			}
 
 			rows.push_back(
 				HeapTreeRow{
@@ -691,9 +774,7 @@ namespace engine::core {
 				}
 			);
 
-			for (size_t child = children[index].size(); child-- > 0;) {
-				pending.push_back(children[index][child]);
-			}
+			open(index);
 		}
 		return rows;
 	}
@@ -755,10 +836,6 @@ namespace engine::core {
 		} else {
 			// The buffers stay, so the report can still be asked for.
 		}
-	}
-
-	bool HeapProfile::IsSampling() {
-		return Sampling.load(std::memory_order_relaxed);
 	}
 
 	void HeapProfile::Sample() {

@@ -28,6 +28,15 @@ namespace discord {
 	}
 
 	namespace {
+		// A message as text.
+		//
+		// **Replaces what is not UTF-8 rather than throwing.** A world's name
+		// can come from the game or the server, and `dump` treats a bad byte
+		// as an error, which would end the program over a status line.
+		std::string Encoded(const json &message) {
+			return message.dump(-1, ' ', false, json::error_handler_t::replace);
+		}
+
 		// The activity, as Discord's RPC wants it.
 		//
 		// **Absent rather than empty for everything optional.** Discord reads a
@@ -207,7 +216,7 @@ namespace discord {
 		Incoming.clear();
 
 		const json hello{{"v", 1}, {"client_id", Wanted.ApplicationId}};
-		if (!Write(Opcode::Handshake, hello.dump())) {
+		if (!Write(Opcode::Handshake, Encoded(hello))) {
 			Drop(nowSeconds, "could not send the handshake");
 			return;
 		}
@@ -312,7 +321,7 @@ namespace discord {
 					{"nonce", std::to_string(++Nonce)},
 					{"args", json::object()},
 				};
-				Write(Opcode::Frame, subscribe.dump());
+				Write(Opcode::Frame, Encoded(subscribe));
 			}
 
 			// The first update goes out now rather than one interval from now.
@@ -377,7 +386,7 @@ namespace discord {
 			 }},
 		};
 
-		if (!Write(Opcode::Frame, message.dump())) {
+		if (!Write(Opcode::Frame, Encoded(message))) {
 			// `Send` closes the channel itself when a frame went out half
 			// written, which is the only unrecoverable case. Anything else is a
 			// refusal to take it now, and the next pump says the same thing

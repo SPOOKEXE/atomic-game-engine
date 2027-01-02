@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/types/AABB.hpp>
+#include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -27,7 +28,6 @@ namespace engine::render {
 	struct SurfaceCaptureEntry {
 		core::CFrame Frame;
 		scene::CameraMatrices Matrices;
-		std::array<uint16_t, scene::MAX_SURFACES> Children;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 		uint32_t Depth = 0;
@@ -37,6 +37,9 @@ namespace engine::render {
 		int16_t RootSlot = -1;
 		// The capture whose picture shows this one, or NO_SURFACE_CAPTURE for a root.
 		uint16_t Parent = NO_SURFACE_CAPTURE;
+		// One of the captures this one's picture shows, and another that its parent's shows.
+		uint16_t Child = NO_SURFACE_CAPTURE;
+		uint16_t Sibling = NO_SURFACE_CAPTURE;
 	};
 
 	// Every capture one view owes, in the order they were found. `Postorder`
@@ -46,6 +49,15 @@ namespace engine::render {
 		std::vector<uint16_t> Postorder;
 		std::array<uint16_t, scene::MAX_SURFACES> Roots;
 		uint64_t Pixels = 0;
+
+		// The capture that the mirror in `slot` shows inside the picture `entry`, or
+		// NO_SURFACE_CAPTURE.
+		uint16_t ChildOf(const SurfaceCaptureEntry &entry, size_t slot) const {
+			uint16_t child = entry.Child;
+			while (child != NO_SURFACE_CAPTURE && size_t(Entries[child].Slot) != slot)
+				child = Entries[child].Sibling;
+			return child;
+		}
 	};
 
 	struct SurfaceCaptureRequest {
@@ -65,6 +77,13 @@ namespace engine::render {
 		// slot; zero or a missing entry means none. A root mirror keeps a held
 		// size while it still covers more than a quarter of it on screen.
 		std::span<const uint32_t> Held;
+		// The size of each level's captures on the picture that shows them, in (0, 1].
+		float Scale = 1.0f;
+		// The pixels a frame would like to stay inside, or zero for no such wish.
+		// Unlike `PixelBudget`, whose excess refuses the plan, a plan over it is
+		// made again smaller: a level shallower at a time, then at half the scale up
+		// to three times, then with half the root mirrors.
+		uint64_t PixelGoal = 0;
 	};
 
 	struct CaptureBlendSlot {
@@ -124,14 +143,37 @@ namespace engine::render {
 		uint32_t height
 	);
 
+	// What a capture sees: its frustum, and how small a thing may look in it, as the view's own
+	// `cull-frustum` asks.
+	struct CaptureSight {
+		graph::Frustum Frustum;
+		graph::SmallestSeen Smallest;
+
+		// @param width, height Pixels of the picture, whose projection may stretch one of them.
+		static CaptureSight Of(const glm::mat4 &viewProjection, uint32_t width, uint32_t height);
+
+		bool Sees(const scene::DrawInstance &row) const;
+	};
+
+	// Takes the rows that `sight` does not see out of `order`.
+	void KeepSeen(
+		std::span<const scene::DrawInstance> instances,
+		const CaptureSight &sight,
+		std::vector<CaptureBlendSlot> &order
+	);
+
 	// The world-space box of each packed slot a capture draws, built once a
 	// frame and shared by every capture. Consecutive slots are also grouped in
 	// blocks of BLOCK, each with the union of its slots' boxes, so a capture can
-	// reject a whole block with one test.
+	// reject a whole block with one test. The box of a skinned one has room for its bones.
 	struct CaptureSlotBounds {
 		static constexpr uint32_t BLOCK = 16;
 		std::vector<core::AABB> Slots;
 		std::vector<core::AABB> Blocks;
+		// Whether each slot shows at any size, see `graph::ShowsWhenSmall`, and of each block the
+		// widest diagonal of a box, or endless where one of them does.
+		std::vector<uint8_t> ShowsSmall;
+		std::vector<float> Widest;
 
 		// Bounds packed slots [0, count), where `packed[slot]` indexes `instances`.
 		// Returns false, leaving nothing built, when a slot names no instance.
@@ -142,15 +184,14 @@ namespace engine::render {
 		void Clear();
 
 		// Appends one box as the next slot.
-		void Add(const core::AABB &box);
+		void Add(const core::AABB &box, bool showsSmall = true);
 	};
 
-	// Sets `mask[slot]` to 1 for each bounded slot whose box `frustum` may see
+	// Sets `mask[slot]` to 1 for each bounded slot whose box `sight` may see
 	// and 0 for the rest, and returns how many may be seen. Conservative: a slot
-	// that is visible is never cleared.
-	uint32_t CullCaptureSlots(
-		const CaptureSlotBounds &bounds, const graph::Frustum &frustum, std::vector<uint8_t> &mask
-	);
+	// that is visible and covers a sample or more is never cleared.
+	uint32_t
+	CullCaptureSlots(const CaptureSlotBounds &bounds, const CaptureSight &sight, std::vector<uint8_t> &mask);
 
 	// Walks the mirrors visible from the view and, inside each capture, the ones
 	// visible from its reflected camera, depth first in slot order. The path is

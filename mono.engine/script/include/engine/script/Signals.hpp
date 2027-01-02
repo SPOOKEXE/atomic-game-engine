@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -405,6 +406,13 @@ namespace engine::script {
 		// @since v0.26
 		AffordanceInteracted,
 
+		// `VegetationService.PlantsCleared` and its two siblings. No subject; the
+		// connection carries the signal's name. Called with one table
+		// (`VegetationService.hpp`).
+		//
+		// @since v0.28
+		Vegetation,
+
 		// `ChatService.MessageReceived` - a chat message this world logged:
 		// delivered, accepted, or a refusal of this host's own send. Fired on
 		// the `ChatService` instance with the `TextChatService.hpp` message table.
@@ -518,6 +526,12 @@ namespace engine::script {
 		// @since v0.27
 		PlayerTeleport,
 
+		// `MaskService:GetMaskChangedSignal(mask)` - paint of that mask changed on
+		// an instance. No subject; the connection carries the mask's name. The
+		// handler gets the instance, or nil when it was destroyed or left
+		// Workspace. Fired at the barrier, once however many strokes there were.
+		SurfaceMaskChanged,
+
 		// `TeleportService.LocalPlayerArrivedFromTeleport` - this client's player
 		// got here by teleport. Called once with the arriving gui and the data,
 		// at the first barrier that has both a handler and the arrived player, so
@@ -574,7 +588,59 @@ namespace engine::script {
 		SoundStopped,
 		SoundDidLoop,
 		SoundEnded,
+
+		// `VirtualDeviceService.OnDeviceConnected(device, metadata)` - a virtual
+		// device took its first valid sample, or its first after a cancellation.
+		// Fired by `PumpVirtualDevices` at the head of the beat.
+		//
+		// @since v0.28
+		VirtualDeviceConnected,
+		// `VirtualDeviceService.OnDeviceDisconnected(device, reason, metadata)`.
+		VirtualDeviceDisconnected,
+		// `device.OnDataReceived(sample, metadata)`. The subject is the device.
+		VirtualDeviceData,
+		// `device.OnValueChanged(field, now, before, metadata)`.
+		VirtualDeviceValue,
+		// `device.OnStatusChanged(status, reason, metadata)`.
+		VirtualDeviceStatusChanged,
+		// `device.OnError(info)`.
+		VirtualDeviceError,
+
+		// Everything `InputActionService` tells, told apart by the property: an
+		// event's name, or `Performed:Jump` for one action. Fired by the beat right
+		// after the raw input it was made of.
+		//
+		// @since v0.28
+		InputAction,
 		//@}
+
+		// `AutomationService.OnStopped(reason)` - the host let go of everything scripts
+		// held and forgot what waited. Fired by `PumpAutomation`.
+		//
+		// @since v0.28
+		AutomationStopped,
+
+		// A `WebSocket`'s four and a `WebSocketServer`'s one, fired at the barrier
+		// in the order things happened to the sockets. `Opened` takes nothing,
+		// `MessageReceived` the message and whether it was binary, `Closed` the
+		// code, the reason and whether both sides agreed to it, `Error` what went
+		// wrong, and `ClientConnected` the new `WebSocket`.
+		//
+		// @since v0.28
+		//@{
+		WebSocketOpened,
+		WebSocketMessageReceived,
+		WebSocketClosed,
+		WebSocketError,
+		WebSocketClientConnected,
+		//@}
+
+		// `Terrain.RegionChanged(key)` - a brush or a script edited a region of the ground
+		// or of painted water, or took its edits away. Fired at the barrier, once a region.
+		// `WriteRegion` is not among them, and a client hears none.
+		//
+		// @since v0.28
+		TerrainRegionChanged,
 	};
 
 	// The signal a `VideoFrame` member name means, or nothing.
@@ -620,6 +686,13 @@ namespace engine::script {
 	// @return `true` when a player joined or left.
 	// @since v0.13
 	bool IsPlayerOfService(const ecs::Store &store, ecs::Entity container, ecs::Entity instance);
+
+	// The same for the two signals. In a world split into shards a player who changes
+	// shard leaves this store or comes to it and has neither left nor joined.
+	//@{
+	bool HasPlayerJoined(const ecs::Store &store, ecs::Entity container, ecs::Entity instance);
+	bool IsPlayerLeaving(const ecs::Store &store, ecs::Entity container, ecs::Entity instance);
+	//@}
 
 	// Which player is about to lose the body being removed, or a null entity.
 	//
@@ -763,18 +836,6 @@ namespace engine::script {
 		// @param kind Which signal.
 		bool Any(SignalKind kind) const;
 
-		// Every instance with at least one connection of a kind, in the order
-		// their first connection was made.
-		//
-		// **Insertion order, not hash order**, and that is the whole reason this
-		// is not a bare walk of the map. `.Changed` fires per instance, so the
-		// order instances are visited in is the order a script sees its world
-		// change - and a hash walk would make that depend on pointer values.
-		//
-		// @param kind Which signal.
-		// @param body Called with each subject.
-		void EachSubject(SignalKind kind, const std::function<void(ecs::Entity)> &body) const;
-
 		// Drops every connection on one instance and reports what to release.
 		//
 		// Called when an instance is destroyed: a `.Changed` connection on a row
@@ -783,6 +844,13 @@ namespace engine::script {
 		// @param subject  The instance being dropped.
 		// @param released Appended with every callable to release.
 		void DropSubject(ecs::Entity subject, std::vector<CallbackRef> &released);
+
+		// The same for a subject that is a handle and not an instance.
+		//
+		// @param kinds Every signal the handle has.
+		void DropSubject(
+			ecs::Entity subject, std::span<const SignalKind> kinds, std::vector<CallbackRef> &released
+		);
 
 		// Empties the table and reports every callable to release.
 		//
@@ -820,8 +888,7 @@ namespace engine::script {
 		// signal in the world.
 		std::unordered_map<ConnectionId, uint64_t> Owners;
 
-		// Subjects in first-connection order, per kind. What `EachSubject`
-		// walks, and the reason a hash map alone is not enough.
+		// The subjects that hold a connection, per kind. What `Any` asks.
 		std::unordered_map<uint8_t, std::vector<ecs::Entity>> SubjectOrder;
 
 		// How deep a fire is, so a nested one does not compact a list an outer

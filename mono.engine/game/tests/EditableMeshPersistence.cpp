@@ -141,7 +141,8 @@ TEST_CASE(
 		CHECK(held->Indices == geometry.Indices);
 		CHECK(held->Joints == geometry.Joints);
 		CHECK(held->Weights == geometry.Weights);
-		CHECK(held->Attributes == geometry.Attributes);
+		for (size_t channel = 0; channel < geometry.Attributes.size(); channel++)
+			CHECK(held->Attributes[channel] == geometry.Attributes[channel]);
 		CHECK(held->Welds == std::vector<uint32_t>{0, 1, 0});
 		const core::Name expected = scene::EditableMeshContentName(store, mesh);
 		CHECK(store.Get<scene::Visual>(part)->Mesh == expected);

@@ -44,5 +44,7 @@ void main() {
 	// at the top left with Y growing downward. So Y is flipped here and X is
 	// not, which is the one asymmetry in this file and the one everybody writes
 	// symmetrically the first time.
-	gl_Position = vec4(normalised.x * 2.0 - 1.0, 1.0 - normalised.y * 2.0, 0.0, 1.0);
+	//
+	// At the near plane of a scene's depth, which a `ShaderScript` reads as 0.
+	gl_Position = vec4(normalised.x * 2.0 - 1.0, 1.0 - normalised.y * 2.0, 1.0, 1.0);
 }

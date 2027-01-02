@@ -172,7 +172,9 @@ namespace client {
 			accesskit_action_request_free(request);
 		}
 
+#if defined(__linux__)
 		void Deactivated(void *) {}
+#endif
 
 		void PublishNativeTree(AccessibilityAdapter::State &state) {
 #if defined(__linux__)

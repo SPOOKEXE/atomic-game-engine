@@ -184,6 +184,15 @@ TEST_CASE("hierarchy overlap matches a complete bounds scan", "[trianglemesh]") 
 	const size_t written = OverlapTriangles(mesh, query, found);
 	found.resize(written);
 	CHECK(found == expected);
+
+	// Asked for all of them, it needs no size and forgets what was there.
+	std::vector<uint32_t> all{7, 7, 7};
+	engine::collision::CollectOverlaps(mesh, query, all);
+	CHECK(all == expected);
+	engine::collision::CollectOverlaps(mesh, mesh.Bounds, all);
+	CHECK(all.size() == mesh.TriangleCount());
+	engine::collision::CollectOverlaps(mesh, Around(Vector3{500.0f, 500.0f, 500.0f}, 1.0f), all);
+	CHECK(all.empty());
 }
 
 TEST_CASE("a sweep visits what its path meets and nothing past where it is told to stop", "[trianglemesh]") {

@@ -77,9 +77,10 @@ namespace client {
 					scene::AppendWindowInterest(store, settings, view.Sources, &portals);
 				scene::ExpireStreamingLeases(store);
 				scene::AppendLeaseInterest(store, ecs::NULL_ENTITY, true, view.Sources);
+				const bool sourced = content.Client && !content.PackagedOnly;
 				const game::CellSource source =
-					content.Client ? game::CellSourceOf(*content.Client) : game::CellSource{};
-				view.Streamer.Tick(store, content.Client ? &source : nullptr, view.Sources);
+					sourced ? game::CellSourceOf(*content.Client) : game::CellSource{};
+				view.Streamer.Tick(store, sourced ? &source : nullptr, view.Sources);
 
 				const game::CellStreamerState &state = view.Streamer.State();
 				core::Metrics::SetGauge("client.cells.wanted", state.Wanted);

@@ -12,6 +12,8 @@
 
 #include "RigidBlocks.hpp"
 
+#include <cmath>
+
 namespace engine::physics {
 
 	// Fills the cluster arrays of `blocks` and each joint's and island's `Direct`, and
@@ -21,5 +23,7 @@ namespace engine::physics {
 
 	// Whether a row may push and pull without end. A stop, a rope and a motor may
 	// not.
-	bool FirmRow(const JointBlock &joint, size_t lane);
+	inline bool FirmRow(const JointBlock &joint, size_t lane) {
+		return std::isinf(joint.Lower[lane]) && std::isinf(joint.Upper[lane]);
+	}
 }

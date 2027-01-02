@@ -15,24 +15,29 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.spatialcanvas")
 TEST_DEPENDS("engine.gui.layout")
@@ -416,7 +421,206 @@ TEST_CASE("a billboard's canvas is studs against the camera, resolved every fram
 		world.Data.SetResource(engine::scene::ActiveCamera{});
 		REQUIRE(ResolveSpatialCanvases(world.Data, world.Display, &camera, &frame) == 1);
 		CHECK(world.Resolved(collector)->Size == canvas->Size);
+
+		// A flat camera shows 24 metres on 900 pixels from any distance, which is what a
+		// lens of 70 degrees sees from 17.1.
+		const auto face = world.Collector("SurfaceGui", part);
+		engine::gui::Surface surface;
+		surface.On = engine::gui::Face::Back;
+		surface.MaxDistance = billboard.MaxDistance = 18.5f;
+		world.Data.Set(face, surface);
+		world.Data.Set(collector, billboard);
+		camera.Projection = engine::scene::CameraProjection::Orthographic;
+		camera.OrthographicSize = 24.0f;
+		for (const float stand : {40.0f, 1990.0f}) {
+			INFO("camera " << stand + 10.0f << " metres away");
+			const CFrame far(Vector3{0.0f, 0.0f, stand});
+			REQUIRE(ResolveSpatialCanvases(world.Data, world.Display, &camera, &far) == 2);
+			for (const Entity gui : {collector, face}) {
+				CHECK(world.Resolved(gui)->CurrentDistance == Approx(17.1378f).epsilon(1e-4));
+				CHECK(world.Resolved(gui)->Visible);
+			}
+			CHECK(world.Resolved(collector)->Size.X == Approx(75.0f));
+		}
 	}
+}
+
+TEST_CASE("a moving camera compiles no interface whose canvases keep their size", "[render][canvas][cache]") {
+	World world("render_canvas.moving_camera");
+	const auto label = [&](Entity collector, const char *words) {
+		const Entity made = world.Data.CreateInstance(engine::gui::GuiClass("TextLabel"), "Words");
+		world.Data.SetParent(made, collector);
+		engine::gui::Element element;
+		element.Size = UDim2{1.0f, 0.0f, 1.0f, 0.0f};
+		world.Data.Set(made, element);
+		engine::gui::Label text = *world.Data.Get<engine::gui::Label>(made);
+		text.Text = words;
+		world.Data.Set(made, text);
+	};
+	// A sign on each of a row of balls, and a name tag sized in pixels.
+	std::vector<Entity> balls;
+	for (int index = 0; index < 4; index++) {
+		balls.push_back(world.Part(Vector3{static_cast<float>(index) * 6.0f, 0.0f, 0.0f}, Vector3::One));
+		label(world.Collector("SurfaceGui", balls.back()), "engine.Tree");
+	}
+	const Entity tag = world.Collector("BillboardGui", balls[0]);
+	engine::gui::Billboard pixels;
+	pixels.Size = UDim2{0.0f, 200.0f, 0.0f, 32.0f};
+	pixels.MaxDistance = 60.0f;
+	world.Data.Set(tag, pixels);
+	label(tag, "Somebody");
+	world.Camera(Vector3{0.0f, 2.0f, 20.0f}, RIGHT_ANGLE);
+	const Entity eye = world.Data.Resource<engine::scene::ActiveCamera>()->Entity;
+
+	engine::gui::Compiled list;
+	engine::gui::CompileRequest request;
+	request.Display = world.Display;
+	const auto frame = [&] {
+		(void)ResolveSpatialCanvases(world.Data, world.Display);
+		return list.Rebuild(world.Data, request);
+	};
+	REQUIRE(frame());
+	const size_t commands = list.Commands().Commands.size();
+	REQUIRE(commands >= 5);
+	const engine::gui::Compiled::WorkCounters before = list.Work();
+
+	for (int step = 1; step <= 30; step++) {
+		const auto distance = static_cast<float>(step);
+		world.Data.Set(
+			eye, engine::scene::Transform{CFrame(Vector3{distance * 0.3f, 2.0f, 20.0f - distance * 0.4f})}
+		);
+		world.Data.Set(balls[1], engine::scene::Transform{CFrame(Vector3{6.0f, distance * 0.1f, 0.0f})});
+		CHECK_FALSE(frame());
+	}
+	CHECK(list.Rebuilds() == 1);
+	CHECK(list.Work().Layouts == before.Layouts);
+	// The placement did follow, which is all the draw needs.
+	CHECK(world.Resolved(tag)->CurrentDistance < 15.0f);
+
+	// A still camera writes nothing at all.
+	const auto canvases = engine::ecs::Components::Of<engine::gui::SpatialCanvas>();
+	const uint64_t writes = world.Data.ComponentMutationVersion(canvases);
+	CHECK_FALSE(frame());
+	CHECK(world.Data.ComponentMutationVersion(canvases) == writes);
+
+	// Nor does a store that watches canvases miss one that was written, or hear of one that was
+	// not. One on a ball that stands still, sized in pixels, changes only with the camera.
+	world.Data.Observe(canvases);
+	const Entity late = world.Collector("BillboardGui", balls[2]);
+	world.Data.Set(late, pixels);
+	(void)frame();
+	const auto heard = [&] {
+		std::vector<Entity> rows;
+		world.Data.EachChanged<const engine::gui::SpatialCanvas>([&](Entity row, const auto &) {
+			rows.push_back(row);
+		});
+		world.Data.ClearChanges();
+		return rows;
+	};
+	CHECK(std::ranges::count(heard(), late) == 1);
+	(void)frame();
+	CHECK(heard().empty());
+	world.Data.Set(balls[2], engine::scene::Transform{CFrame(Vector3{12.0f, 3.0f, 0.0f})});
+	(void)frame();
+	const std::vector<Entity> moved = heard();
+	CHECK(std::ranges::count(moved, late) == 1);
+	CHECK(std::ranges::count(moved, tag) == 0);
+	CHECK(world.Resolved(late)->Origin.Y == Approx(3.0f));
+	CHECK_FALSE(world.Data.ComponentMutationEscaped(canvases));
+	world.Data.Destroy(late);
+	(void)frame();
+
+	// Out of range and back again are both changes of what is drawn.
+	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 200.0f})});
+	REQUIRE(frame());
+	CHECK(list.RebuiltBy() == "gui rebuilt by gui.SpatialCanvas");
+	CHECK(list.Commands().Commands.size() < commands);
+	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 20.0f})});
+	REQUIRE(frame());
+	CHECK(list.Commands().Commands.size() == commands);
+
+	// One measured in studs gets more pixels as it comes near, and its words are
+	// set for the new size. The other canvases keep what they had.
+	pixels.Size = UDim2{4.0f, 0.0f, 1.0f, 0.0f};
+	world.Data.Set(tag, pixels);
+	REQUIRE(frame());
+	const engine::gui::Compiled::WorkCounters studs = list.Work();
+	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 10.0f})});
+	REQUIRE(frame());
+	CHECK(list.Work().CollectorsWalked == studs.CollectorsWalked + 1);
+	CHECK(list.Work().CollectorsKept == studs.CollectorsKept + balls.size());
+}
+
+TEST_CASE("a sign stays where its part is drawn, in every frame between two ticks", "[render][canvas]") {
+	World world("render_canvas.drawn_pose");
+	const Entity head = world.Part(Vector3::Zero, Vector3{1.0f, 0.5f, 0.5f});
+	world.Data.Set(head, engine::scene::PreviousTransform{});
+	world.Data.Set(head, engine::scene::Rendered{});
+	const Entity point =
+		world.Data.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Attachment")), "Point");
+	world.Data.SetParent(point, head);
+	world.Data.GetMutable<engine::scene::Attachment>(point)->Frame.Position = {0.0f, 2.0f, 0.0f};
+
+	// As a name plate hangs: sized in pixels, so that no camera and no walk changes its size.
+	engine::gui::Billboard plate;
+	plate.Size = UDim2{0.0f, 200.0f, 0.0f, 32.0f};
+	plate.ExtentsOffsetWorldSpace = plate.StudsOffsetWorldSpace = Vector3::YAxis;
+	plate.AlwaysOnTop = true;
+	const Entity name = world.Collector("BillboardGui", head);
+	world.Data.Set(name, plate);
+	const Entity mark = world.Collector("BillboardGui", point);
+	plate.ExtentsOffsetWorldSpace = plate.StudsOffsetWorldSpace = Vector3::Zero;
+	world.Data.Set(mark, plate);
+	const Entity face = world.Collector("SurfaceGui", head);
+	world.Camera(Vector3{0.0f, 2.0f, 20.0f}, RIGHT_ANGLE);
+
+	engine::gui::Compiled list;
+	engine::gui::CompileRequest request;
+	request.Display = world.Display;
+	engine::render::InterfacePass drawn;
+	// What a host does in a frame. Whether the draw was given other places is the answer.
+	const auto frame = [&](float alpha) {
+		world.Data.SetFrame(0.004f, alpha);
+		(void)ResolveSpatialCanvases(world.Data, world.Display);
+		if (!list.Rebuild(world.Data, request)) return drawn.PlaceCanvases(world.Data);
+		drawn.Submit(list.Commands(), {1600.0f, 900.0f}, {1600.0f, 900.0f}, world.Data, list.Signature());
+		return true;
+	};
+	REQUIRE(frame(0.0f));
+	const Vector3 corner = world.Resolved(face)->Origin;
+
+	Vector3 before = Vector3::Zero;
+	for (int tick = 1; tick <= 5; ++tick) {
+		// It walks, and jumps in the third tick.
+		const Vector3 now{static_cast<float>(tick) * 0.5f, tick == 3 ? 1.5f : 0.0f, 0.0f};
+		world.Data.Set(head, engine::scene::PreviousTransform{CFrame(before)});
+		world.Data.Set(head, engine::scene::Transform{CFrame(now)});
+		for (const float alpha : {0.0f, 0.25f, 0.5f, 0.75f}) {
+			const Vector3 body = before + (now - before) * alpha;
+			CHECK((frame(alpha) || alpha == 0.0f));
+			CHECK((world.Resolved(name)->Origin - (body + Vector3{0.0f, 1.5f, 0.0f})).Magnitude() < 1.0e-4f);
+			CHECK((world.Resolved(mark)->Origin - (body + Vector3{0.0f, 2.0f, 0.0f})).Magnitude() < 1.0e-4f);
+			CHECK((world.Resolved(face)->Origin - (body + corner)).Magnitude() < 1.0e-4f);
+		}
+		before = now;
+	}
+	// None of that was a new list, which is why the draw has to be told.
+	CHECK(list.Rebuilds() == 1);
+
+	// Standing and turned it is the same to the bit at every alpha, so nothing is told again.
+	const CFrame turned = CFrame::FromEulerAnglesXYZ(0.3f, 0.7f, 0.1f);
+	world.Data.Set(head, engine::scene::PreviousTransform{turned});
+	world.Data.Set(head, engine::scene::Transform{turned});
+	CHECK(frame(0.1f));
+	for (const float alpha : {0.3f, 0.6f, 0.9f})
+		CHECK_FALSE(frame(alpha));
+
+	// One that is gone leaves the draw too, though no canvas was written.
+	CHECK(drawn.HasWorldOverlay());
+	world.Data.Destroy(name);
+	world.Data.Destroy(mark);
+	CHECK(drawn.PlaceCanvases(world.Data));
+	CHECK_FALSE(drawn.HasWorldOverlay());
 }
 
 TEST_CASE("a window pointer projects onto an interactive surface canvas", "[render][canvas][input]") {
@@ -633,6 +837,20 @@ TEST_CASE("a window pointer projects onto an interactive surface canvas", "[rend
 			&geometryNear
 		)
 	);
+	// A flat camera reaches what it draws from any distance: 7.1 metres here.
+	engine::scene::Camera flatLens;
+	flatLens.Projection = engine::scene::CameraProjection::Orthographic;
+	flatLens.OrthographicSize = 10.0f;
+	flatLens.FarPlane = 4000.0f;
+	for (const float stand : {40.0f, 1990.0f}) {
+		INFO("camera at " << stand);
+		const CFrame flatFrame(Vector3{0.0f, 0.0f, stand});
+		CHECK(
+			engine::render::ResolveSpatialPointer(
+				world.Data, list, world.Display, windowPointer, router, pointer, &flatLens, &flatFrame
+			)
+		);
+	}
 	world.Data.Set(surface, originalCanvas);
 	const CFrame geometryBehind(Vector3{0.0f, 0.0f, -20.0f});
 	CHECK_FALSE(
@@ -707,6 +925,34 @@ TEST_CASE("a window pointer projects onto an interactive surface canvas", "[rend
 	CHECK_FALSE(
 		engine::render::ResolveSpatialPointer(world.Data, list, world.Display, windowPointer, router, pointer)
 	);
+}
+
+// A lens far from the origin has no far plane, so a ray cannot end on one.
+TEST_CASE("a pointer has a ray at any distance from the origin", "[render][canvas][input]") {
+	World world("canvas-far-ray");
+	engine::scene::Camera lens;
+	engine::gui::Pointer pointer;
+	pointer.Inside = true;
+	const float width = world.Display.Width, height = world.Display.Height;
+	for (const float away : {0.0f, 1.0e4f, 1.0e5f, 2.0e6f}) {
+		CAPTURE(away);
+		const CFrame eye(Vector3{away * 0.6f, away * -0.5f, away * 0.4f});
+		engine::render::SpatialDepthFrameInfo frame;
+		frame.ViewProjection = engine::scene::ResolveCamera(eye, lens, width / height).ViewProjection;
+		frame.CameraFrame = frame.GeometryFrame = eye;
+		frame.Width = uint32_t(width);
+		frame.Height = uint32_t(height);
+		engine::render::SpatialPickRay middle, aside;
+		pointer.Position = {width * 0.5f, height * 0.5f};
+		REQUIRE(engine::render::MakeSpatialPickRay(world.Display, pointer, frame, middle));
+		pointer.Position = {width * 0.75f, height * 0.5f};
+		REQUIRE(engine::render::MakeSpatialPickRay(world.Display, pointer, frame, aside));
+		CHECK(middle.Direction.Dot(Vector3{0.0f, 0.0f, -1.0f}) > 0.99999f);
+		const float slope = std::tan(lens.FieldOfViewRadians * 0.5f) * width / height * 0.5f;
+		CHECK(aside.Direction.X / -aside.Direction.Z == Approx(slope).epsilon(0.001));
+		CHECK((middle.Origin - eye.Position).Magnitude() < 1.0f + away * 1.0e-6f);
+		CHECK(middle.Length > 100.0f);
+	}
 }
 
 TEST_CASE("a spatial scrolling frame accepts its background drag and wheel", "[render][canvas][input]") {

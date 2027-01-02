@@ -1,0 +1,222 @@
+title = "Effects and particles"
+order = 12
+summary = "Particle emitters, beams, trails, timed effects, vector fields and particle fields."
+
+[classes.ParticleEmitter]
+summary = "An emitter of flat or mesh particles at a part or attachment, for sparks, smoke, dust and debris."
+details = """
+Parent it to a `BasePart` or an `Attachment`. `Rate` with `Enabled` gives a steady stream, and `Emit` gives a burst.
+
+The particles are for the eye only. They do not collide, and game rules must not read them. For wind or a vortex, put the emitter under a `VectorField3D`. `LightInfluence` is 0 by default, so particles glow in the dark until you set it.
+"""
+example = '''
+local host = Instance.new("Part")
+host.Anchored = true
+host.Parent = workspace
+
+local sparks = Instance.new("ParticleEmitter")
+sparks.Enabled = false
+sparks.Lifetime = NumberRange.new(0.5, 0.8)
+sparks.Parent = host
+
+sparks:Emit(40)
+'''
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+[classes.ParticleEmitter.members]
+Emit = "Releases that many particles at once, also while the emitter is off. Raises for a count that is negative or not whole, and on an instance that is not an emitter."
+
+[classes.ParticleEmitter2D]
+summary = "An emitter of interface particles that draw over a GUI element, for confetti, glows and UI trails."
+details = """
+Parent it to a GUI element. Lengths are in pixels and speeds in pixels per second. Y points down, so gravity is positive.
+
+One emitter holds at most 4096 particles. It does nothing under a `UIVirtualCollection` template or in a `NodeCanvas`.
+"""
+guides = ["docs/engine/INTERFACE_PARTICLES.md", "skills/atomic-effects/SKILL.md"]
+
+[classes.Beam]
+summary = "A textured ribbon between two attachments, for lasers, lightning and ropes of light."
+details = """
+Set `Attachment0` and `Attachment1`. `CurveSize0` and `CurveSize1` bend the ribbon.
+"""
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+
+[classes.Trail]
+summary = "A ribbon that follows two attachments as they move, for sword swings and projectiles."
+details = """
+Set `Attachment0` and `Attachment1`. The path stays for `Lifetime` seconds. The trail is sampled once a tick.
+"""
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+
+[classes.VisualEffect]
+summary = "An attachment that plays emitters, beams, trails, lights, decals, sounds and other effects on a timeline."
+details = """
+Put the parts under it and author them off. Each `EffectEvent` child says what happens to one `Target` and when. No script is needed to build the timeline.
+
+A play on the server shows on every client. A play on a client shows only there.
+"""
+example = '''
+local effect = Instance.new("VisualEffect")
+local host = Instance.new("Part")
+host.Anchored = true
+host.Parent = workspace
+effect.Parent = host
+
+local flash = Instance.new("PointLight")
+flash.Enabled = false
+flash.Parent = effect
+
+local light = Instance.new("EffectEvent")
+light.Target = flash
+light.Duration = 0.06
+light.FadeTime = 0.4
+light.Parent = effect
+
+effect:Play()
+'''
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+[classes.VisualEffect.members]
+Play = "Plays the effect from its start. A client call on a replicated effect stays on that client. Raises when a server script plays a client-local instance."
+Stop = "Ends the effect. Particles already in the air finish, unless `clear` is true."
+
+[classes.EffectEvent]
+summary = "One row of a `VisualEffect` that says what a part does and when."
+details = """
+Parent it to the `VisualEffect` and set `Target`. The class of the target decides the action: an emitter bursts `Count` particles or runs for `Duration`, a beam, trail or light stays on for `Duration` then fades over `FadeTime`, a decal stamps, and a sound or effect plays.
+
+`Trigger` is a time, or the birth, death or life share of each particle of `Source`.
+"""
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+
+[classes.VectorField2D]
+summary = "A volume that pushes the particles of its descendants in the XZ plane."
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+
+[classes.VectorField3D]
+summary = "A volume that pushes the particles of its descendants, for wind, vortices and attraction."
+details = """
+Put emitters and GPU particle fields under it. `Vector`, `Radial` and `Tangential` add to the motion of the particles. `Bounds` is the half size, and 0 means no limit.
+"""
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+
+[classes.GpuParticleField]
+summary = "A very large population of specks that lives on the GPU, for stars, snow and storms."
+details = """
+The particles do not collide and are not saved. It draws up to three styles, set with `SetLayer`. `RequestedCount` rounds up to a supported preset, at most 50 million.
+
+A `VectorField3D` ancestor drives the motion. A weather `Source` draws rain, snow and hail.
+"""
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+[classes.GpuParticleField.members]
+SetLayer = "Sets the look of style `index` (0 to 2): colour, opacity 0 to 1, size (at most 64) and a constant acceleration. Returns false for another index, a value out of range or a copy the server owns."
+SetSpawnSamples = "Replaces the start conditions with packed little-endian records of 32 bytes: position, lifetime, velocity and layer index. At most 8192 records. An empty buffer clears them. Returns false when the data is refused."
+
+[classes.PhysicalParticleField]
+summary = "An emitter of particles that collide with anchored parts and report their hits, for hail and rubble."
+details = """
+Particles start on the top face of a box of half size `Bounds`. Server and client each step the same particles from the same seed, so nothing per particle is replicated. At most 4096 are live in one field, each for at most 30 seconds.
+"""
+example = '''
+local hail = Instance.new("PhysicalParticleField")
+hail.Position = Vector3.new(0, 4, 0)
+hail.Bounds = Vector3.new(4, 1, 4)
+hail.Rate = 60
+hail.Lifetime = 2
+hail.MaxEventsPerStep = 4
+hail.Parent = workspace
+
+hail.OnParticleCollision:Connect(function(hit)
+	local struck = hit.Instance
+	if struck then
+		print(`hit {struck.Name} at {hit.Speed} m/s`)
+	end
+end)
+'''
+guides = ["docs/engine/EFFECTS.md", "skills/atomic-effects/SKILL.md"]
+[classes.PhysicalParticleField.members]
+OnParticleCollision = "Fires for a particle hit with its position, velocity, normal, speed, age, id and the part struck. Logs at most `MaxEventsPerStep` hits a step. `Instance` is nil when the part is gone."
+
+[enums.EffectTrigger]
+summary = "What starts an `EffectEvent`."
+[enums.EffectTrigger.items]
+Time = "A time in seconds into the effect."
+ParticleBorn = "Each particle of `Source` as it is born."
+ParticleDied = "Each particle of `Source` as its life ends."
+ParticleLived = "Each particle of `Source` after `LifeShare` of its life."
+
+[enums.ParticleBlendMode]
+summary = "How an interface particle mixes with what is below it."
+[enums.ParticleBlendMode.items]
+Normal = "Covers it."
+Additive = "Adds light to it."
+Multiply = "Tints it. White changes nothing."
+
+[enums.ParticleChannel]
+summary = "Which weather rate scales the spawn rate of a particle field."
+[enums.ParticleChannel.items]
+All = "Rain, snow and hail together."
+Debris = "Airborne debris, from 0 to 1."
+
+[enums.ParticleEmitter2DMode]
+summary = "Which way an interface particle starts."
+[enums.ParticleEmitter2DMode.items]
+Angle = "At `EmissionAngle`."
+Outward = "Away from the middle of the shape."
+Inward = "Toward the middle of the shape."
+
+[enums.ParticleEmitter2DShape]
+summary = "The shape that interface particles start in."
+[enums.ParticleEmitter2DShape.items]
+Border = "The edge of the parent element, along its `UICorner`."
+
+[enums.ParticleEmitterShape]
+summary = "The volume that particles of a `ParticleEmitter` start in."
+
+[enums.ParticleEmitterShapeInOut]
+summary = "Which way particles leave the emitter shape."
+[enums.ParticleEmitterShapeInOut.items]
+InAndOut = "Some go out and some go in."
+
+[enums.ParticleEmitterShapeStyle]
+summary = "Where in the emitter shape particles start."
+[enums.ParticleEmitterShapeStyle.items]
+Volume = "Anywhere inside."
+Surface = "On the surface only."
+
+[enums.ParticleFlipbookLayout]
+summary = "The grid of frames in a flipbook texture."
+[enums.ParticleFlipbookLayout.items]
+None = "The texture is one picture."
+
+[enums.ParticleFlipbookMode]
+summary = "How a particle steps through flipbook frames."
+[enums.ParticleFlipbookMode.items]
+Loop = "Repeats from the first frame."
+OneShot = "Plays once over the life of the particle."
+PingPong = "Plays forward and then backward."
+Random = "Picks frames at random."
+
+[enums.ParticleOrientation]
+summary = "How a particle faces the camera."
+[enums.ParticleOrientation.items]
+FacingCamera = "Faces the camera."
+FacingCameraWorldUp = "Turns to the camera but stays upright."
+VelocityParallel = "Lies along its velocity."
+VelocityPerpendicular = "Stands across its velocity."
+
+[enums.ParticleResponse]
+summary = "What a physical particle does when it hits a part."
+[enums.ParticleResponse.items]
+Bounce = "Reflects with `Restitution`, then rolls and rests."
+Stick = "Stays at the hit until its life ends."
+Die = "Is removed at the hit."
+
+[enums.SurfaceEffect]
+summary = "A screen effect on a picture."
+[enums.SurfaceEffect.items]
+None = "The picture as rendered."
+NightVision = "Green, brightened, grained and vignetted."
+Thermal = "A heat map that uses brightness as temperature."
+
+[types]
+ParticleCollisionHit = "One particle of a `PhysicalParticleField` that hit something."

@@ -154,6 +154,8 @@ namespace engine::render {
 		float FogStart = 100000;
 		// Distance where fog reaches its end, in world units.
 		float FogEnd = 100001;
+		// Above zero, metres of haze in place of that end, as in `scene::WorldLighting`.
+		float HazeDistance = 0;
 		// Number of valid entries in Lights.
 		uint8_t LightCount = 0;
 		// Bounded evaluated lights; only the first LightCount entries are used.

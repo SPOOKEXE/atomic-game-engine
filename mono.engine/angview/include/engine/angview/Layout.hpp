@@ -10,6 +10,7 @@
 #include <engine/angview/Theme.hpp>
 
 #include <functional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -107,6 +108,16 @@ namespace engine::angview {
 		std::vector<NodeLayout> NodeList{};
 		std::unordered_map<std::string, size_t> Index{};
 	};
+
+	// Positions for nodes nobody placed: a column for each step a node is from the
+	// first that feeds it, `column` apart, and rows beside what feeds them.
+	// `height` answers how tall a node draws. The links must hold no cycle.
+	std::vector<core::Vector2> ArrangeByDepth(
+		std::span<const ang::NodeInstance> nodes,
+		std::span<const ang::Link> links,
+		float column,
+		const std::function<float(const ang::NodeInstance &)> &height
+	);
 
 	// Port list for a node, from its definition, a subgraph, or its links when unknown.
 	std::vector<ang::PortDef> PortsOf(

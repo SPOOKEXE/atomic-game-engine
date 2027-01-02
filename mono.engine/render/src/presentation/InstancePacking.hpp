@@ -77,17 +77,32 @@ namespace engine::render {
 
 	// Alpha mode in the low byte, cutoff as UNORM8 in the next one, the
 	// resample mode in the third and the `scene::SurfaceEffect` grade in bits
-	// 24 to 26, which `surface-effect.glsl` reads as `ContentEffectOf`.
+	// 24 to 26, which `surface-effect.glsl` reads as `ContentEffectOf`. The top five
+	// are how much of it is drawn, which `reveal.glsl` reads: fifteenths, then
+	// whether they count from the other end.
 	inline uint32_t PackAppearance(
 		scene::AlphaMode mode,
 		float cutoff,
 		scene::SurfaceResampleMode resample = scene::SurfaceResampleMode::Default,
-		scene::SurfaceEffect effect = scene::SurfaceEffect::None
+		scene::SurfaceEffect effect = scene::SurfaceEffect::None,
+		float reveal = 0.0f
 	) {
 		const uint32_t threshold =
 			static_cast<uint32_t>(std::lround(std::clamp(cutoff, 0.0f, 1.0f) * 255.0f));
+		// A share and its complement round to steps that add to fifteen, and a
+		// share too small for one step still leaves the part out.
+		const float share = std::clamp(reveal, -1.0f, 1.0f);
+		uint32_t shown = 0;
+		if (share != 0.0f && std::abs(share) < 1.0f) {
+			const auto steps =
+				static_cast<uint32_t>(std::lround((share > 0.0f ? share : 1.0f + share) * 15.0f));
+			if (share > 0.0f && steps < 15)
+				shown = steps + 1;
+			else if (share < 0.0f && steps > 0)
+				shown = 16 + steps;
+		}
 		return static_cast<uint32_t>(mode) | (threshold << 8) | (static_cast<uint32_t>(resample) << 16) |
-			   ((static_cast<uint32_t>(effect) & 0x7u) << 24);
+			   ((static_cast<uint32_t>(effect) & 0x7u) << 24) | (shown << 27);
 	}
 
 	// The grade a packed appearance carries.
@@ -243,8 +258,9 @@ namespace engine::render {
 			),
 			.Rotation = rotation,
 			.Scale = scale,
-			.Appearance =
-				PackAppearance(instance.Alpha, instance.AlphaCutoff, instance.Resample, instance.Effect),
+			.Appearance = PackAppearance(
+				instance.Alpha, instance.AlphaCutoff, instance.Resample, instance.Effect, instance.Reveal
+			),
 			.SurfaceColour = PackColour(
 				glm::vec4{instance.SurfaceColour.R, instance.SurfaceColour.G, instance.SurfaceColour.B, 1.0f}
 			),

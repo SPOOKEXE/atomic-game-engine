@@ -161,7 +161,7 @@ TEST_CASE("a link past its tear stretch tears and stops holding", "[deform]") {
 }
 
 TEST_CASE("a dropped particle stays where it was and nothing meets it", "[deform]") {
-	// cloth-pieces.md PS7: a 3 x 3 sheet at rest with no gravity, and one
+	// A 3 x 3 sheet at rest with no gravity, and one
 	// more particle 0.1 in front of its middle, linked to a corner and
 	// touched by a pushable ball. Dropped, it tears its link, freezes, and
 	// pushes neither the sheet (self contact, particle or face) nor the ball.
@@ -467,7 +467,7 @@ TEST_CASE("a ball thrown at a free sheet under VBD gives it what it loses", "[de
 	ThrowAtFreeSheet(SolverKind::VBD);
 }
 
-// U13's probe (docs/system-plans/cloth-remake.md): the free sheet above with
+// A probe of energy made by contact: the free sheet above with
 // the energy meter set, the ball's energy added as the scene moves it. For
 // each solver, over the 30 steps, the largest remainder of a step and their
 // sum as shares of the ball's entry energy, and where the energy is at the
@@ -1390,10 +1390,10 @@ TEST_CASE("the self grid gives every later particle in reach once, where the pas
 	CHECK(wrong == 0);
 }
 
-// The free sheet above at 1 to 32 substeps and 1 and 4 iterations
-// (cloth-remake.md, the S12 diagnosis): the momentum the ball and sheet carry
-// after 30 steps, against the 50 thrown, and their kinetic energy as shares of
-// the 250 thrown. Hidden: prints a row a run and judges nothing.
+// The free sheet above at 1 to 32 substeps and 1 and 4 iterations: the momentum the
+// ball and sheet carry after 30 steps, against the 50 thrown, and their kinetic
+// energy as shares of the 250 thrown. Hidden: prints a row a run and judges
+// nothing.
 TEST_CASE("fling probe: a ball thrown at a free sheet at each substep count", "[.][fling-probe]") {
 	for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
 		for (const int substeps : {1, 2, 4, 8, 16, 32})

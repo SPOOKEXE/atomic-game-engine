@@ -21,36 +21,38 @@
 //   planning walks compact resident rows and births dispatch over plans.
 //
 // What it measured, in the `bench` preset, on a 24-thread machine. Figures are
-// the minimum sample per iteration:
+// the minimum sample per frame, read when each body ran one frame and reported
+// it divided by the row's count, and multiplied back:
 //
 // | Row | Cost |
 // |---|---|
-// | Frame · 1,000 emitters · 5,000 particles | 0.34 us |
-// | Frame · 10,000 emitters · 50,000 particles | 14.1 us |
-// | **Frame · 100,000 emitters · 500,000 particles** | **427 us** |
-// | Refresh only · 100,000 emitters | 112 us |
-// | Step only · 100,000 emitters · 500,000 particles | 304 us |
-// | Step at zero delta · 100,000 emitters | 307 us |
+// | Frame · 1,000 emitters · 5,000 particles | 68 us |
+// | Frame · 10,000 emitters · 50,000 particles | 0.71 ms |
+// | **Frame · 100,000 emitters · 500,000 particles** | **8.5 ms** |
+// | Refresh only · 100,000 emitters | 2.2 ms |
+// | Step only · 100,000 emitters · 500,000 particles | 6.1 ms |
+// | Step at zero delta · 100,000 emitters | 6.1 ms |
 //
-// **The roadmap's number holds with room to spare: 427 microseconds is 2.6 per
-// cent of a 60 Hz frame.** The scaling from 10,000 to 100,000 is 30x for 10x the
-// work. That cache cost is visible, but it remains far below quadratic growth.
+// **The roadmap's number fits, and takes half of a 60 Hz frame when the host
+// steps it.** A client with a renderer does not: its device owns the ageing, and
+// the "Device step" rows are what is left on this side. The scaling from 10,000
+// to 100,000 is 12x for 10x the work.
 //
 // **Two findings came out of this suite rather than out of reading the code.**
 //
 // - **The refresh pass used to be 70 per cent of the frame.** It was re-sampling
 //   four curves per emitter per frame for tables that almost never change.
 //   Gating that on `Store::Changed<ParticleEmitter>` remains the single largest
-//   optimisation in the module. The old 522 to 192 us comparison actually
+//   optimisation in the module. The old 10.4 to 3.8 ms comparison actually
 //   measured 65,535 emitters because the former uint16 slot cap silently refused
-//   the rest. The authored gate alone measured 304 us at the true 100,000
+//   the rest. The authored gate alone measured 6.1 ms at the true 100,000
 //   target. Caching steady parent frames and texture playback reduced it to
-//   184 us. Moving authored-row reads onto the change walk and keeping the
-//   steady claim row at twelve bytes reduced it again to 112 us.
+//   3.7 ms. Moving authored-row reads onto the change walk and keeping the
+//   steady claim row at twelve bytes reduced it again to 2.2 ms.
 // - **The spawn half really is free.** "Step at zero delta" ages nothing and
-//   spawns nothing and costs 307 us, which is within noise of the full step's
-//   304 us. So the entire cost of the host step is the walk and per-particle
-//   arithmetic rather than births.
+//   spawns nothing and costs what the full step does, within noise. So the
+//   entire cost of the host step is the walk and per-particle arithmetic rather
+//   than births.
 //
 // **A harness bug is recorded here rather than quietly fixed**, because it is the
 // kind that produces a confident wrong number: the first version of `Frame` did
@@ -191,19 +193,25 @@ using namespace particle_bench;
 
 BENCH("Frame · 1,000 emitters · 5,000 particles", 200) {
 	Store &store = WorldOf(1000);
-	Consume(Frame(store));
+	for (int pass = 0; pass < 200; ++pass) {
+		Consume(Frame(store));
+	}
 }
 
 BENCH("Frame · 10,000 emitters · 50,000 particles", 50) {
 	Store &store = WorldOf(10000);
-	Consume(Frame(store));
+	for (int pass = 0; pass < 50; ++pass) {
+		Consume(Frame(store));
+	}
 }
 
 // **The roadmap's row.** A hundred thousand emitters at five particles each is
 // what v0.10 asks for by name, and this is the figure that says whether it holds.
 BENCH("Frame · 100,000 emitters · 500,000 particles", 20) {
 	Store &store = WorldOf(100000);
-	Consume(Frame(store));
+	for (int pass = 0; pass < 20; ++pass) {
+		Consume(Frame(store));
+	}
 }
 
 // --- the halves, at the target count ------------------------------------------
@@ -214,8 +222,10 @@ BENCH("Frame · 100,000 emitters · 500,000 particles", 20) {
 
 BENCH("Refresh only · 100,000 emitters", 20) {
 	Store &store = WorldOf(100000);
-	store.ClearChanges();
-	Consume(engine::effects::RefreshEmitters(store));
+	for (int pass = 0; pass < 20; ++pass) {
+		store.ClearChanges();
+		Consume(engine::effects::RefreshEmitters(store));
+	}
 }
 
 // **A world that moves and has no particles**, which is ReplicationStress: every
@@ -237,15 +247,19 @@ BENCH("Refresh only · no emitters · 20,000 moved parts", 50) {
 			parts.push_back(engine::scene::MakePart(*world, desc));
 		}
 	}
-	world->ClearChanges();
-	for (const Entity part : parts)
-		world->MarkChanged<engine::scene::Transform>(part);
-	Consume(engine::effects::RefreshEmitters(*world));
+	for (int pass = 0; pass < 50; ++pass) {
+		world->ClearChanges();
+		for (const Entity part : parts)
+			world->MarkChanged<engine::scene::Transform>(part);
+		Consume(engine::effects::RefreshEmitters(*world));
+	}
 }
 
 BENCH("Step only · 100,000 emitters · 500,000 particles", 20) {
 	Store &store = WorldOf(100000);
-	Consume(engine::effects::StepParticles(store, 1.0f / 60.0f).Live);
+	for (int pass = 0; pass < 20; ++pass) {
+		Consume(engine::effects::StepParticles(store, 1.0f / 60.0f).Live);
+	}
 }
 
 // **The serial spawn half, isolated.** `StepParticles` runs its ageing loop in
@@ -256,7 +270,9 @@ BENCH("Step only · 100,000 emitters · 500,000 particles", 20) {
 // the difference between it and the row above is the work rather than the walk.
 BENCH("Step at zero delta · 100,000 emitters", 20) {
 	Store &store = WorldOf(100000);
-	Consume(engine::effects::StepParticles(store, 0.0f).Live);
+	for (int pass = 0; pass < 20; ++pass) {
+		Consume(engine::effects::StepParticles(store, 0.0f).Live);
+	}
 }
 
 // The ordinary rendered path. The device owns ageing, so this row isolates the
@@ -265,10 +281,14 @@ BENCH("Step at zero delta · 100,000 emitters", 20) {
 // scene used by Studio's frame graph rather than an extrapolation from 100,000.
 BENCH("Device step · 5,120 emitters", 100) {
 	Store &store = WorldOf(5120, true);
-	Consume(engine::effects::StepParticles(store, 1.0f / 60.0f).Live);
+	for (int pass = 0; pass < 100; ++pass) {
+		Consume(engine::effects::StepParticles(store, 1.0f / 60.0f).Live);
+	}
 }
 
 BENCH("Device step at zero delta · 5,120 emitters", 100) {
 	Store &store = WorldOf(5120, true);
-	Consume(engine::effects::StepParticles(store, 0.0f).Live);
+	for (int pass = 0; pass < 100; ++pass) {
+		Consume(engine::effects::StepParticles(store, 0.0f).Live);
+	}
 }

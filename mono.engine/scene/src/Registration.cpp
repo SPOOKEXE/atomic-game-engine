@@ -19,6 +19,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/UpdateCadence.hpp>
@@ -27,6 +28,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/cameras/CameraGround.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
@@ -40,16 +42,21 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Device.hpp>
+#include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/characters/Tools.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
@@ -62,45 +69,73 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/devices/VirtualDeviceTrace.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/FallHeight.hpp>
+#include <engine/scene/environment/GlobalWind.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/ReflectionProbe.hpp>
+#include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/Trample.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/Fur.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/scene/meshes/InstanceGroup.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/planets/FarWoods.hpp>
+#include <engine/scene/planets/PlanetMap.hpp>
+#include <engine/scene/planets/PlanetWait.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainIsles.hpp>
+#include <engine/scene/terrain/TerrainWorks.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace engine::scene {
@@ -324,6 +359,8 @@ namespace engine::scene {
 				rigs[index].Rig = reader.ReadName();
 				rigs[index].JointCount = reader.ReadUInt16();
 				rigs[index].PoseScale = reader.ReadFloat();
+				// A joint mask has one bit for each joint a rig may hold.
+				if (rigs[index].JointCount > MAX_JOINTS) reader.Fail();
 				if (!std::isfinite(rigs[index].PoseScale) || rigs[index].PoseScale <= 0) reader.Fail();
 			}
 		}
@@ -345,6 +382,34 @@ namespace engine::scene {
 				keypoints[index].Joint = reader.ReadUInt16();
 				keypoints[index].Reserved[0] = 0;
 				keypoints[index].Reserved[1] = 0;
+			}
+		}
+
+		// The row as it lies in memory: it holds no name and has no padding.
+		void WriteAnimationTracks(core::ByteWriter &writer, const void *source, size_t count) {
+			writer.WriteRaw(source, count * sizeof(AnimationTrack));
+		}
+
+		// A priority picks one of a few layers and a flag is a `bool`, so a byte that is
+		// neither is refused before it becomes one.
+		void ReadAnimationTracks(core::ByteReader &reader, void *destination, size_t count) {
+			auto *tracks = static_cast<AnimationTrack *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				std::array<uint8_t, sizeof(AnimationTrack)> bytes{};
+				reader.ReadRaw(bytes.data(), bytes.size());
+				bool valid =
+					bytes[offsetof(AnimationTrack, Priority)] <= uint8_t(AnimationPriority::Override) &&
+					bytes[offsetof(AnimationTrack, BlendMode)] <= uint8_t(AnimationBlendMode::Additive);
+				for (const size_t flag :
+					 {offsetof(AnimationTrack, Looped),
+					  offsetof(AnimationTrack, Playing),
+					  offsetof(AnimationTrack, Stopping),
+					  offsetof(AnimationTrack, InPlace),
+					  offsetof(AnimationTrack, Inertial)})
+					valid = valid && bytes[flag] <= 1;
+				if (!valid) reader.Fail();
+				if (reader.Failed()) return;
+				tracks[index] = std::bit_cast<AnimationTrack>(bytes);
 			}
 		}
 
@@ -476,6 +541,35 @@ namespace engine::scene {
 				for (const float distance : settings[index].MinimumDistances) {
 					writer.WriteFloat(distance);
 				}
+			}
+		}
+
+		// The largest `FogEffect` row, which is one with haze.
+		constexpr uint32_t FOG_BYTES = 28;
+
+		// A row without haze has the bytes it had before there was any. The byte after
+		// `Enabled`, which was always zero, says that a haze distance follows.
+		void WriteFogEffects(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const FogEffect *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const FogEffect &row = rows[index];
+				const bool haze = row.HazeDistance != 0.0f;
+				for (const float value : {row.Color.R, row.Color.G, row.Color.B, row.Start, row.End})
+					writer.WriteFloat(value);
+				writer.WriteUInt32((row.Enabled ? 1u : 0u) | (haze ? 0x100u : 0u));
+				if (haze) writer.WriteFloat(row.HazeDistance);
+			}
+		}
+
+		void ReadFogEffects(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<FogEffect *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				FogEffect &row = rows[index];
+				for (float *value : {&row.Color.R, &row.Color.G, &row.Color.B, &row.Start, &row.End})
+					*value = reader.ReadFloat();
+				const uint32_t flags = reader.ReadUInt32();
+				row.Enabled = (flags & 0xffu) != 0;
+				row.HazeDistance = (flags & 0xff00u) != 0 ? reader.ReadFloat() : 0.0f;
 			}
 		}
 
@@ -1025,10 +1119,15 @@ namespace engine::scene {
 			std::copy(candidate.begin(), candidate.end(), definitions);
 		}
 
+		// Starts a cloud or volume row that ends with how light spreads through it. The first
+		// word of an older row is a cell size or a colour, which is never this not-a-number.
+		constexpr uint32_t MEDIUM_SCATTER_ROW_MARK = 0xFFFFFFFEu;
+
 		void WriteCloudCompute(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *clouds = static_cast<const CloudCompute *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const CloudCompute &cloud = clouds[index];
+				writer.WriteUInt32(MEDIUM_SCATTER_ROW_MARK);
 				writer.WriteFloat(cloud.CellSize);
 				writer.WriteFloat(cloud.Detail);
 				writer.WriteFloat(cloud.Height);
@@ -1038,6 +1137,7 @@ namespace engine::scene {
 				writer.WriteName(core::Name(Describe(cloud.Shader)));
 				// Retired compute switch slot; the cloud's one `Enabled` is on `Clouds`.
 				writer.WriteBool(true);
+				writer.WriteFloat(cloud.Scattering);
 			}
 		}
 
@@ -1045,7 +1145,9 @@ namespace engine::scene {
 			auto *clouds = static_cast<CloudCompute *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				CloudCompute &cloud = clouds[index];
-				cloud.CellSize = reader.ReadFloat();
+				const uint32_t first = reader.ReadUInt32();
+				const bool scatters = first == MEDIUM_SCATTER_ROW_MARK;
+				cloud.CellSize = scatters ? reader.ReadFloat() : std::bit_cast<float>(first);
 				cloud.Detail = reader.ReadFloat();
 				cloud.Height = reader.ReadFloat();
 				cloud.Thickness = reader.ReadFloat();
@@ -1053,6 +1155,36 @@ namespace engine::scene {
 				cloud.Steps = reader.ReadUInt32();
 				cloud.Shader = CloudComputeShaderFromName(reader.ReadName());
 				reader.ReadBool();
+				cloud.Scattering = scatters ? reader.ReadFloat() : 0.0f;
+			}
+		}
+
+		// The words of a `Volume` row before its spread of light, which are the whole of an
+		// older row, saved as it lay in memory.
+		constexpr size_t VOLUME_ROW_WORDS = offsetof(Volume, Scattering) / sizeof(uint32_t);
+		static_assert(sizeof(Volume) == (VOLUME_ROW_WORDS + 1) * sizeof(uint32_t));
+
+		void WriteVolumes(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *volumes = static_cast<const Volume *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteUInt32(MEDIUM_SCATTER_ROW_MARK);
+				writer.WriteRaw(&volumes[index], sizeof(Volume));
+			}
+		}
+
+		void ReadVolumes(core::ByteReader &reader, void *destination, size_t count) {
+			auto *volumes = static_cast<Volume *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				std::array<uint32_t, VOLUME_ROW_WORDS + 1> words{};
+				words[0] = reader.ReadUInt32();
+				const bool scatters = words[0] == MEDIUM_SCATTER_ROW_MARK;
+				if (scatters) words[0] = reader.ReadUInt32();
+				const size_t held = scatters ? words.size() : VOLUME_ROW_WORDS;
+				reader.ReadRaw(words.data() + 1, (held - 1) * sizeof(uint32_t));
+				// Of an unknown row only the switch could be a value its type does not have.
+				auto &enabled = reinterpret_cast<uint8_t *>(words.data())[offsetof(Volume, Enabled)];
+				enabled = enabled != 0 ? 1 : 0;
+				std::memcpy(static_cast<void *>(&volumes[index]), words.data(), sizeof(Volume));
 			}
 		}
 
@@ -1144,13 +1276,32 @@ namespace engine::scene {
 		void ReadCloudShadows(core::ByteReader &reader, void *destination, size_t count) {
 			auto *shadows = static_cast<CloudShadows *>(destination);
 			for (size_t index = 0; index < count; index++) {
-				CloudShadows &shadow = shadows[index];
+				CloudShadows shadow;
 				shadow.Strength = reader.ReadFloat();
 				shadow.DistanceMetres = reader.ReadFloat();
 				shadow.Resolution = reader.ReadUInt32();
 				shadow.Cascades = reader.ReadUInt32();
 				shadow.UpdateSeconds = reader.ReadFloat();
 				shadow.Enabled = reader.ReadBool();
+				shadows[index] = Clamped(shadow);
+			}
+		}
+
+		void WriteCloudRain(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rains = static_cast<const CloudRain *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteFloat(rains[index].Strength);
+				writer.WriteBool(rains[index].Enabled);
+			}
+		}
+
+		void ReadCloudRain(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rains = static_cast<CloudRain *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				CloudRain rain;
+				rain.Strength = reader.ReadFloat();
+				rain.Enabled = reader.ReadBool();
+				rains[index] = Clamped(rain);
 			}
 		}
 
@@ -1394,6 +1545,56 @@ namespace engine::scene {
 				values[index] = TerrainChunk{};
 		}
 
+		// **A camera, in the form old snapshots hold.** The first forty bytes are what
+		// `Camera` was before it had a projection and tag filters. The first reserved
+		// byte was always zero there, so a one says the rest follows. A plain
+		// perspective camera is still written as it always was.
+		constexpr size_t PLAIN_CAMERA_BYTES = offsetof(Camera, ShowTags);
+		constexpr size_t LENS_BYTES = sizeof(Camera) - PLAIN_CAMERA_BYTES;
+		static_assert(PLAIN_CAMERA_BYTES == 40);
+
+		void WriteCameras(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *cameras = static_cast<const Camera *>(source);
+			static const Camera PLAIN;
+			for (size_t index = 0; index < count; index++) {
+				Camera camera = cameras[index];
+				const std::byte *lens = reinterpret_cast<const std::byte *>(&camera) + PLAIN_CAMERA_BYTES;
+				const bool whole =
+					std::memcmp(
+						lens, reinterpret_cast<const std::byte *>(&PLAIN) + PLAIN_CAMERA_BYTES, LENS_BYTES
+					) != 0;
+				camera.Reserved[0] = whole ? 1 : 0;
+				writer.WriteRaw(&camera, whole ? sizeof(Camera) : PLAIN_CAMERA_BYTES);
+			}
+		}
+
+		void ReadCameras(core::ByteReader &reader, void *destination, size_t count) {
+			auto *cameras = static_cast<Camera *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				Camera camera;
+				auto *bytes = reinterpret_cast<std::byte *>(&camera);
+				reader.ReadRaw(bytes, PLAIN_CAMERA_BYTES);
+				if (camera.Reserved[0] == 1) reader.ReadRaw(bytes + PLAIN_CAMERA_BYTES, LENS_BYTES);
+				if (camera.Reserved[0] > 1 || camera.Projection > CameraProjection::Oblique) reader.Fail();
+				camera.Reserved[0] = 0;
+				// The height and the slant have a range for scripts too. The others have
+				// none, so what arrives there only has to be a number.
+				constexpr float ANY = std::numeric_limits<float>::max();
+				const Camera usual;
+				const auto hold = [](float &value, float low, float high, float otherwise) {
+					value = std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
+				};
+				hold(camera.FieldOfViewRadians, -ANY, ANY, usual.FieldOfViewRadians);
+				hold(camera.NearPlane, -ANY, ANY, usual.NearPlane);
+				hold(camera.FarPlane, -ANY, ANY, usual.FarPlane);
+				hold(camera.OrthographicSize, 0.001f, 1.0e6f, usual.OrthographicSize);
+				hold(camera.ObliqueAngleRadians, -ANY, ANY, usual.ObliqueAngleRadians);
+				hold(camera.ObliqueDepth, 0.0f, 4.0f, usual.ObliqueDepth);
+				hold(camera.ObliqueDistance, -ANY, ANY, usual.ObliqueDistance);
+				cameras[index] = reader.Failed() ? Camera{} : camera;
+			}
+		}
+
 		void WriteLocalTransparencies(core::ByteWriter &, const void *, size_t) {}
 
 		void ReadLocalTransparencies(core::ByteReader &, void *destination, size_t count) {
@@ -1401,6 +1602,13 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				values[index] = LocalTransparency{};
 			}
+		}
+
+		void WriteLocalReveals(core::ByteWriter &, const void *, size_t) {}
+
+		// A restored world has no viewer yet, so nothing is revealed: a share of 0.
+		void ReadLocalReveals(core::ByteReader &, void *destination, size_t count) {
+			std::fill_n(static_cast<LocalReveal *>(destination), count, LocalReveal{0.0f});
 		}
 
 		// **A `RenderedSignature` is derived state, and its serialisation says
@@ -1494,6 +1702,7 @@ namespace engine::scene {
 				writer.WriteUInt16(passes[index].ParameterMask);
 				writer.WriteBool(passes[index].Composite);
 				writer.WriteBool(passes[index].Enabled);
+				writer.WriteBool(passes[index].ScreenFixed);
 			}
 		}
 
@@ -1511,6 +1720,7 @@ namespace engine::scene {
 				passes[index].ParameterMask = reader.ReadUInt16();
 				passes[index].Composite = reader.ReadBool();
 				passes[index].Enabled = reader.ReadBool();
+				passes[index].ScreenFixed = reader.ReadBool();
 			}
 		}
 
@@ -1607,15 +1817,31 @@ namespace engine::scene {
 			}
 		}
 
+		// A name, so a hand-written pair.
+		void WriteBakedShaders(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *baked = static_cast<const BakedShader *>(source);
+			for (size_t index = 0; index < count; index++)
+				writer.WriteName(baked[index].Asset);
+		}
+
+		void ReadBakedShaders(core::ByteReader &reader, void *destination, size_t count) {
+			auto *baked = static_cast<BakedShader *>(destination);
+			for (size_t index = 0; index < count; index++)
+				baked[index].Asset = reader.ReadName();
+		}
+
 		// Starts a row that holds maps. No name is this long, so a row written
 		// before they existed still reads.
 		constexpr uint32_t MATERIAL_ROW_MARK = 0xFFFFFFFFu;
+
+		// Starts a row that also holds what the material scatters.
+		constexpr uint32_t MATERIAL_SCATTER_ROW_MARK = 0xFFFFFFFEu;
 
 		// A name, so a hand-written pair. The rule this file opens with.
 		void WriteMaterialRefs(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *refs = static_cast<const MaterialRef *>(source);
 			for (size_t index = 0; index < count; index++) {
-				writer.WriteUInt32(MATERIAL_ROW_MARK);
+				writer.WriteUInt32(MATERIAL_SCATTER_ROW_MARK);
 				writer.WriteName(refs[index].Asset);
 
 				// Written the day it was added, which is `WriteVisuals`' lesson:
@@ -1645,6 +1871,10 @@ namespace engine::scene {
 				writer.WriteFloat(refs[index].TransmissionFactor);
 				writer.WriteFloat(refs[index].IndexOfRefraction);
 				writer.WriteFloat(refs[index].Thickness);
+				writer.WriteName(refs[index].ScatterMap);
+				writer.WriteFloat(refs[index].Scattering);
+				writer.WriteFloat(refs[index].Sparkle);
+				writer.WriteFloat(refs[index].SparkleGrains);
 			}
 		}
 
@@ -1653,7 +1883,8 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				refs[index] = {};
 				const uint32_t first = reader.ReadUInt32();
-				const bool marked = first == MATERIAL_ROW_MARK;
+				const bool scatters = first == MATERIAL_SCATTER_ROW_MARK;
+				const bool marked = scatters || first == MATERIAL_ROW_MARK;
 				if (marked) {
 					refs[index].Asset = reader.ReadName();
 				} else {
@@ -1692,6 +1923,11 @@ namespace engine::scene {
 				refs[index].TransmissionFactor = reader.ReadFloat();
 				refs[index].IndexOfRefraction = reader.ReadFloat();
 				refs[index].Thickness = reader.ReadFloat();
+				if (!scatters) continue;
+				refs[index].ScatterMap = reader.ReadName();
+				refs[index].Scattering = reader.ReadFloat();
+				refs[index].Sparkle = reader.ReadFloat();
+				refs[index].SparkleGrains = reader.ReadFloat();
 			}
 		}
 
@@ -1724,13 +1960,42 @@ namespace engine::scene {
 			return EditableMeshContentKey(*static_cast<const EditableMesh *>(value));
 		}
 
-		// **A written pair for `WriteShaderSources`' reason**: five
-		// `std::vector`s hold no object representation a raw copy could
+		// **A written pair for `WriteShaderSources`' reason**: arrays
+		// on the heap hold no object representation a raw copy could
 		// write. The vertex count is written once and read back to size
 		// every array the same way, rather than once per array, because the
 		// four are parallel by construction - `EditableMesh`'s own header
 		// carries that invariant. A `SplitCollisionCell`'s mesh holds positions
 		// alone; its missing arrays are written as a new vertex's values.
+		//
+		// **In blocks and not a word at a time.** A world that builds its own
+		// ground saves and sends millions of these words. The bytes are the ones
+		// `WriteFloat` and `WriteUInt32` write.
+		static_assert(std::endian::native == std::endian::little);
+		constexpr size_t MESH_VERTEX_WORDS = 12;
+		constexpr uint32_t MESH_BLOCK_VERTICES = 256;
+
+		// Appends the object bytes of a run of packed 32-bit values.
+		template <class T> void WriteWords(core::ByteWriter &writer, const core::SharedArray<T> &values) {
+			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
+			writer.WriteRaw(values.data(), values.size() * sizeof(T));
+		}
+
+		// Reads `count` values `WriteWords` wrote, after checking that the bytes
+		// for them are there. Fails the reader and leaves none when they are not.
+		template <class T>
+		void ReadWords(core::ByteReader &reader, core::SharedArray<T> &into, uint32_t count) {
+			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
+			std::vector<T> &values = into.Edit();
+			values.clear();
+			if (count > reader.Remaining() / sizeof(T)) {
+				reader.Fail();
+				return;
+			}
+			values.resize(count);
+			if (!reader.ReadRaw(values.data(), count * sizeof(T))) values.clear();
+		}
+
 		void WriteEditableMeshes(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *meshes = static_cast<const EditableMesh *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -1740,29 +2005,35 @@ namespace engine::scene {
 				const auto at = [](const auto &values, uint32_t vertex, auto absent) {
 					return vertex < values.size() ? values[vertex] : absent;
 				};
-				for (uint32_t vertex = 0; vertex < vertices; vertex++) {
-					const core::Vector3 normal = at(mesh.Normals, vertex, core::Vector3{0.0f, 1.0f, 0.0f});
-					const core::Vector2 uv = at(mesh.UVs, vertex, core::Vector2{});
-					const core::Color3 colour = at(mesh.Colours, vertex, core::Color3{1.0f, 1.0f, 1.0f});
-					writer.WriteFloat(mesh.Positions[vertex].X);
-					writer.WriteFloat(mesh.Positions[vertex].Y);
-					writer.WriteFloat(mesh.Positions[vertex].Z);
-					writer.WriteFloat(normal.X);
-					writer.WriteFloat(normal.Y);
-					writer.WriteFloat(normal.Z);
-					writer.WriteFloat(uv.X);
-					writer.WriteFloat(uv.Y);
-					writer.WriteFloat(colour.R);
-					writer.WriteFloat(colour.G);
-					writer.WriteFloat(colour.B);
-					writer.WriteFloat(at(mesh.Alphas, vertex, 0.0f));
+				std::array<float, MESH_VERTEX_WORDS * MESH_BLOCK_VERTICES> block;
+				for (uint32_t first = 0; first < vertices; first += MESH_BLOCK_VERTICES) {
+					const uint32_t last = std::min(vertices, first + MESH_BLOCK_VERTICES);
+					float *out = block.data();
+					for (uint32_t vertex = first; vertex < last; vertex++, out += MESH_VERTEX_WORDS) {
+						const core::Vector3 position = mesh.Positions[vertex];
+						const core::Vector3 normal =
+							at(mesh.Normals, vertex, core::Vector3{0.0f, 1.0f, 0.0f});
+						const core::Vector2 uv = at(mesh.UVs, vertex, core::Vector2{});
+						const core::Color3 colour = at(mesh.Colours, vertex, core::Color3{1.0f, 1.0f, 1.0f});
+						out[0] = position.X;
+						out[1] = position.Y;
+						out[2] = position.Z;
+						out[3] = normal.X;
+						out[4] = normal.Y;
+						out[5] = normal.Z;
+						out[6] = uv.X;
+						out[7] = uv.Y;
+						out[8] = colour.R;
+						out[9] = colour.G;
+						out[10] = colour.B;
+						out[11] = at(mesh.Alphas, vertex, 0.0f);
+					}
+					writer.WriteRaw(block.data(), (last - first) * MESH_VERTEX_WORDS * sizeof(float));
 				}
 
 				const auto indices = static_cast<uint32_t>(mesh.Indices.size());
 				writer.WriteUInt32(indices);
-				for (uint32_t entry = 0; entry < indices; entry++) {
-					writer.WriteUInt32(mesh.Indices[entry]);
-				}
+				WriteWords(writer, mesh.Indices);
 				writer.WriteString(EditablePackingFormatName(mesh.Packing.Format));
 				writer.WriteUInt8(mesh.Packing.Attributes);
 				writer.WriteFloat(mesh.Packing.Minimum);
@@ -1779,25 +2050,18 @@ namespace engine::scene {
 				writer.WriteUInt32(skinned ? vertices : 0);
 				if (skinned) {
 					for (uint32_t vertex = 0; vertex < vertices; vertex++) {
-						for (const uint16_t joint : mesh.Joints[vertex])
-							writer.WriteUInt16(joint);
-						for (const float weight : mesh.Weights[vertex])
-							writer.WriteFloat(weight);
+						writer.WriteRaw(&mesh.Joints[vertex], sizeof(EditableJoints));
+						writer.WriteRaw(&mesh.Weights[vertex], sizeof(EditableWeights));
 					}
 				}
 				for (const auto &channel : mesh.Attributes) {
 					const bool present = channel.size() == vertices;
 					writer.WriteUInt32(present ? vertices : 0);
-					if (present)
-						for (const auto &value : channel)
-							for (const float component : value)
-								writer.WriteFloat(component);
+					if (present) WriteWords(writer, channel);
 				}
 				const bool welded = mesh.Welds.size() == vertices;
 				writer.WriteUInt32(welded ? vertices : 0);
-				if (welded)
-					for (const uint32_t weld : mesh.Welds)
-						writer.WriteUInt32(weld);
+				if (welded) WriteWords(writer, mesh.Welds);
 			}
 		}
 
@@ -1812,43 +2076,41 @@ namespace engine::scene {
 				mesh.Alphas.clear();
 				mesh.Indices.clear();
 
+				// Counts are checked against the bytes left before anything is
+				// sized by them: a row a server sent is not a row this wrote.
+				constexpr size_t VERTEX_BYTES = MESH_VERTEX_WORDS * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
-				mesh.Positions.reserve(vertices);
-				mesh.Normals.reserve(vertices);
-				mesh.UVs.reserve(vertices);
-				mesh.Colours.reserve(vertices);
-				mesh.Alphas.reserve(vertices);
-				for (uint32_t vertex = 0; vertex < vertices; vertex++) {
-					core::Vector3 position;
-					position.X = reader.ReadFloat();
-					position.Y = reader.ReadFloat();
-					position.Z = reader.ReadFloat();
-					mesh.Positions.push_back(position);
-
-					core::Vector3 normal;
-					normal.X = reader.ReadFloat();
-					normal.Y = reader.ReadFloat();
-					normal.Z = reader.ReadFloat();
-					mesh.Normals.push_back(normal);
-
-					core::Vector2 uv;
-					uv.X = reader.ReadFloat();
-					uv.Y = reader.ReadFloat();
-					mesh.UVs.push_back(uv);
-
-					core::Color3 colour;
-					colour.R = reader.ReadFloat();
-					colour.G = reader.ReadFloat();
-					colour.B = reader.ReadFloat();
-					mesh.Colours.push_back(colour);
-
-					mesh.Alphas.push_back(reader.ReadFloat());
+				if (vertices > reader.Remaining() / VERTEX_BYTES) {
+					reader.Fail();
+					return;
+				}
+				std::vector<core::Vector3> &positions = mesh.Positions.Edit(), &normals = mesh.Normals.Edit();
+				std::vector<core::Vector2> &uvs = mesh.UVs.Edit();
+				std::vector<core::Color3> &colours = mesh.Colours.Edit();
+				std::vector<float> &alphas = mesh.Alphas.Edit();
+				positions.resize(vertices);
+				normals.resize(vertices);
+				uvs.resize(vertices);
+				colours.resize(vertices);
+				alphas.resize(vertices);
+				const std::byte *from = reader.ReadRawView(vertices * VERTEX_BYTES).data();
+				for (uint32_t vertex = 0; vertex < vertices; vertex++, from += VERTEX_BYTES) {
+					float in[MESH_VERTEX_WORDS];
+					std::memcpy(in, from, sizeof(in));
+					positions[vertex] = {in[0], in[1], in[2]};
+					normals[vertex] = {in[3], in[4], in[5]};
+					uvs[vertex] = {in[6], in[7]};
+					colours[vertex] = {in[8], in[9], in[10]};
+					alphas[vertex] = in[11];
 				}
 
-				const uint32_t indices = reader.ReadUInt32();
-				mesh.Indices.reserve(indices);
-				for (uint32_t entry = 0; entry < indices; entry++) {
-					mesh.Indices.push_back(reader.ReadUInt32());
+				ReadWords(reader, mesh.Indices, reader.ReadUInt32());
+				// Every consumer indexes the arrays above with these.
+				if (std::ranges::any_of(mesh.Indices, [&](uint32_t entry) { return entry >= vertices; }))
+					reader.Fail();
+				if (reader.Failed()) {
+					mesh.Indices.clear();
+					return;
 				}
 				const std::string_view format = reader.ReadString();
 				EditablePacking packing;
@@ -1871,27 +2133,22 @@ namespace engine::scene {
 				mesh.Joints.clear();
 				mesh.Weights.clear();
 				const uint32_t skinned = optionalCount();
-				mesh.Joints.resize(skinned);
-				mesh.Weights.resize(skinned);
-				for (uint32_t vertex = 0; vertex < skinned; vertex++) {
-					for (uint16_t &joint : mesh.Joints[vertex])
-						joint = reader.ReadUInt16();
-					for (float &weight : mesh.Weights[vertex])
-						weight = reader.ReadFloat();
+				if (skinned != 0) {
+					std::vector<EditableJoints> &joints = mesh.Joints.Edit();
+					std::vector<EditableWeights> &weights = mesh.Weights.Edit();
+					joints.resize(skinned);
+					weights.resize(skinned);
+					for (uint32_t vertex = 0; vertex < skinned; vertex++) {
+						reader.ReadRaw(&joints[vertex], sizeof(EditableJoints));
+						reader.ReadRaw(&weights[vertex], sizeof(EditableWeights));
+					}
 				}
 				for (auto &channel : mesh.Attributes) {
-					channel.clear();
-					channel.resize(optionalCount());
-					for (auto &value : channel)
-						for (float &component : value)
-							component = reader.ReadFloat();
+					ReadWords(reader, channel, optionalCount());
 				}
-				mesh.Welds.clear();
-				mesh.Welds.resize(optionalCount());
-				for (uint32_t &weld : mesh.Welds) {
-					weld = reader.ReadUInt32();
-					if (weld >= vertices) reader.Fail();
-				}
+				ReadWords(reader, mesh.Welds, optionalCount());
+				if (std::ranges::any_of(mesh.Welds, [&](uint32_t weld) { return weld >= vertices; }))
+					reader.Fail();
 				if (reader.Failed()) mesh.Welds.clear();
 				// Describes edits to the row this one replaced, not to these arrays.
 				mesh.StreamChanges = {};
@@ -1899,6 +2156,26 @@ namespace engine::scene {
 				// comparison recomputes it from the exact geometry just read.
 				mesh.Signature = 0;
 			}
+		}
+
+		// Replication's content key for one image. Every call that changes a pixel
+		// or the policy bumps `Revision`, and a loaded store has a new identity, so
+		// the pixels themselves are not read.
+		uint64_t EditableImageContentRevision(const void *value) {
+			const auto &image = *static_cast<const EditableImage *>(value);
+			uint64_t key = image.Revision;
+			const auto mix = [&key](uint64_t part) {
+				key = (key ^ part) * 0x9E3779B97F4A7C15ull;
+				key ^= key >> 32;
+			};
+			mix((uint64_t{image.Width} << 32) | image.Height);
+			mix(image.Pixels.size());
+			mix(static_cast<uint64_t>(image.Space));
+			mix((uint64_t{image.Packing.Revision} << 32) | image.Packing.Attributes);
+			mix(static_cast<uint64_t>(image.Packing.Format));
+			mix((uint64_t{std::bit_cast<uint32_t>(image.Packing.Minimum)} << 32) |
+				std::bit_cast<uint32_t>(image.Packing.Maximum));
+			return key;
 		}
 
 		// **A written pair for `WriteEditableMeshes`' identical reason.**
@@ -1937,8 +2214,8 @@ namespace engine::scene {
 				const uint32_t height = reader.ReadUInt32();
 				const uint32_t bytes = reader.ReadUInt32();
 				const uint64_t pixels = static_cast<uint64_t>(width) * height;
-				if (reader.Failed() || width == 0 || height == 0 || pixels > MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-					bytes != pixels * 4 || bytes > reader.Remaining()) {
+				if (reader.Failed() || !IsEditableImageSize(width, height) || bytes != pixels * 4 ||
+					bytes > reader.Remaining()) {
 					reader.Fail();
 					return;
 				}
@@ -2422,15 +2699,19 @@ namespace engine::scene {
 		 "Process-local, so its saved form is empty.",
 		 true},
 		{"scene.ViewEye",
-		 "Temporary per-view camera frame used during presentation without changing the camera's "
-		 "authored transform.",
+		 "Temporary per-view camera frame, and lens when the host brings one, used during presentation "
+		 "without changing what the camera was authored with.",
+		 true},
+		{"scene.OriginOnlookers",
+		 "Resource: where the clients of a Play authority look from, as places in the world. The origin "
+		 "follows them in place of the authority's own camera. Set by the host, never saved or sent.",
 		 true},
 		{"scene.ViewportPoints",
 		 "Resource: the live camera's image in the logical pixels the interface and the pointer use, on "
 		 "a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved.",
 		 true},
 		{"scene.PresentedView",
-		 "The eye, field of view and image size a host last presented one camera through, kept "
+		 "The eye, lens and image size a host last presented one camera through, kept "
 		 "between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. "
 		 "Never saved.",
 		 true},
@@ -2458,6 +2739,53 @@ namespace engine::scene {
 		 "One clip playing on one animator: its play head, speed, current and target weight, fade time "
 		 "and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is "
 		 "running or stopping."},
+		{"scene.AnimatorSamples",
+		 "What each Animator read out of its clips this frame besides bones: named curves and how fast the "
+		 "clips travel. Never saved or sent.",
+		 true},
+		{"scene.MotionDatabase",
+		 "On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the "
+		 "authority."},
+		{"scene.MotionMatcher",
+		 "The searching half of a `MotionMatcher` track: which library, what movement to follow and how "
+		 "often "
+		 "to look."},
+		{"scene.MotionMatcherState",
+		 "What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost "
+		 "and how often it has changed clip.",
+		 true},
+		{"scene.RetargetProfile",
+		 "On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one "
+		 "rig's clips for the other."},
+		{"scene.MorphTargets",
+		 "Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how "
+		 "much."},
+		{"scene.MorphWeights",
+		 "The morph target weights authored on a part; a target not listed keeps the mesh's own default."},
+		{"scene.FaceController",
+		 "On a `FaceController` under a part: its expression, mouth shape and blinking."},
+		{"scene.FacePoses",
+		 "The face shapes one `FaceController` adds to or puts in place of the built-in ones."},
+		{"scene.FaceSpeech", "The line a `FaceController` is saying: timed mouth shapes from a tick."},
+		{"scene.FaceBlends",
+		 "How far each shape of each face has come in, between frames; never saved.",
+		 true},
+		{"scene.MorphPoses",
+		 "The morph target weights each part shows this frame; never saved or sent.",
+		 true},
+		{"scene.FootLockController",
+		 "On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's "
+		 "speed."},
+		{"scene.FootLocks",
+		 "Where each `FootLockController` is holding each foot; never saved or sent.",
+		 true},
+		{"scene.BoneSolves",
+		 "The last solve of each IK bone controller: each bone before and after, and how far the tip "
+		 "ended from its target; never saved or sent.",
+		 true},
+		{"scene.SpringBones",
+		 "The simulated joints of each `SpringBoneController`; never saved or sent.",
+		 true},
 		{"scene.AnimationTrackLayer",
 		 "A track's optional bone mask (saved bone names and their revision) and sync group, on tracks "
 		 "that use either."},
@@ -2510,9 +2838,9 @@ namespace engine::scene {
 		 "One joint of a rig on a `Bone` instance: its rest frame, the animated offset on top of it, its "
 		 "inverse bind frame, its resolved world frame, and its palette slot and parent slot."},
 		{"scene.Camera",
-		 "The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect "
-		 "ratio, because that is a fact about a window and not about the world; plain Camera instances "
-		 "are local to their viewer."},
+		 "The lens: its projection, how much it sees, near and far planes, and the tags it shows and "
+		 "hides. It deliberately holds no aspect ratio, because that is a fact about a window and not "
+		 "about the world; plain Camera instances are local to their viewer."},
 		{"scene.CameraSubject",
 		 "The camera's follow target, chosen explicitly or automatically from the local player's "
 		 "Humanoid. Each camera keeps its own selection before and after becoming current."},
@@ -2525,9 +2853,13 @@ namespace engine::scene {
 		 "detail, deterministic seed, generator shader and bounded ray-march quality for the resident "
 		 "environment texture."},
 		{"scene.CloudShadows",
-		 "Sun shadow settings on a `CloudShadows` child of the drawn cloud: strength, distance, "
-		 "resolution, cascades and update rate. Present, it replaces the drawn weather's own shadow "
-		 "settings, or the defaults of a cloud without weather; disabled, clouds cast no shadow."},
+		 "A cloud's own sun shadow settings: strength, distance, resolution, cascades and update rate. "
+		 "Added when a shadow property of a `CloudCompute` is written. Present, it replaces the drawn "
+		 "weather's own shadow settings, or the defaults of a cloud without weather; disabled, clouds cast "
+		 "no shadow."},
+		{"scene.CloudRain",
+		 "What the clouds round a planet drop: whether they rain and snow, and how much. Added when a rain "
+		 "property of a `CloudCompute` is written; without it they rain at a strength of one."},
 		{"scene.CloudSource",
 		 "On a `CloudCompute`: the `WeatherCompute` whose field it draws with its own look, every "
 		 "`Clouds` and `CloudCompute` property laid over the field as presentation relative to the "
@@ -2546,6 +2878,10 @@ namespace engine::scene {
 		{"scene.MotorJoint",
 		 "On a `Motor6D`: the `Bone` its animated rig moves the joined part with, or null while the motor "
 		 "is a plain weld."},
+		{"scene.TicksSincePose",
+		 "Resource: the ticks captured since the limbs were last posed, by which a limb's previous frame is "
+		 "known to be older than its root's. Never saved or replicated.",
+		 true},
 		{"scene.MotorRigState",
 		 "Resource: the joint table versions the last motor rig scan saw. Never saved or replicated.",
 		 true},
@@ -2704,6 +3040,78 @@ namespace engine::scene {
 		 "Resource: the height below which moving bodies are removed and characters die. Set through the "
 		 "`workspace.FallenPartsDestroyHeight` property.",
 		 true},
+		{"scene.SmoothTerrain",
+		 "On the `Terrain`: whether its ground is a field that is edited in place, the metres between two "
+		 "samples of it, how far and how finely it is drawn, and how many rivers run through it."},
+		{"scene.TerrainRegion",
+		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side, and the "
+		 "water painted in it. Everywhere else the ground is what the recipe makes."},
+		{"scene.TerrainPack",
+		 "On a `TerrainPack`: the edited ground of one patch of a planet that nobody is near, 128 voxels a "
+		 "side, packed. Saved with the world and never sent."},
+		{"scene.TerrainLayer",
+		 "On a `TerrainLayer`: the material or colour the ground is covered with, and the slopes and heights "
+		 "it covers."},
+		{"scene.TerrainGathered",
+		 "Resource: what of the ground was edited, as one sorted volume and by place, kept in step with the "
+		 "regions and packs. Never saved or sent.",
+		 true},
+		{"scene.TerrainHeights",
+		 "Resource: the heights of the squares of ground last made solid, kept so that an edit builds them "
+		 "again quickly. Never saved or sent.",
+		 true},
+		{"scene.TerrainIsland",
+		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what "
+		 "kind "
+		 "of land and shore it has."},
+		{"scene.TerrainPlanet",
+		 "On a `TerrainPlanet`: where a round body lies, how large it is, how hard it pulls and what its map "
+		 "is made from."},
+		{"scene.PlanetMaps",
+		 "Resource: the baked maps this machine holds, by the name a `TerrainPlanet` asks for. Filled by its "
+		 "host, never saved or sent.",
+		 true},
+		{"scene.FarWoodsShown",
+		 "Resource: how the woods of round ground go on past the last tree that stands, from the layer of "
+		 "plants that reaches furthest. Never saved or sent.",
+		 true},
+		{"scene.CameraGround",
+		 "On a camera a host has drawn: how much of the smooth ground its last picture shows, and whether "
+		 "that is all of it. Answers `Camera.GroundReady` and `Camera.GroundFineWithin`. Never saved or "
+		 "sent.",
+		 true},
+		{"scene.TerrainPad",
+		 "On a `TerrainPad`: a level place worked into smooth ground, how large it is and which layer covers "
+		 "it."},
+		{"scene.TerrainRoad",
+		 "On a `TerrainRoad`: the points a road runs through, its width and grade and which layer covers it."},
+		{"scene.TerrainRivers",
+		 "Resource: the islands, rivers, ponds, roads and pads of the recipe's ground, or the work that is "
+		 "making them. Never saved or sent: every machine makes the same.",
+		 true},
+		{"scene.FoliageBuilt",
+		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
+		 "signature of the settings they came from. Never saved or sent.",
+		 true},
+		{"scene.TrampleMemory",
+		 "Resource: where characters, moving parts and scripts went over the ground of a world whose plants "
+		 "have a `TrailSeconds`, and who is on their way. Never saved or sent: each machine sees it happen.",
+		 true},
+		{"scene.TrampleCalls",
+		 "Resource: the last places `VegetationService:Trample` pressed on the authority, for its clients.",
+		 true},
+		{"scene.FoliageField",
+		 "On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the "
+		 "generator, seed and box that every machine rebuilds them from."},
+		{"scene.FoliageSpecies",
+		 "On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf "
+		 "surface, and how the scatter brush places it. A batch finds it by the instance's name."},
+		{"scene.InstanceGroup",
+		 "On an `InstanceGroup`: its packed points, 48 bytes each with no entity of their own, and the seed "
+		 "that shares its meshes out among them."},
+		{"scene.InstanceMesh",
+		 "On an `InstanceMesh`: the part a group's points are drawn as, its share of the mixed ones and how "
+		 "far their size and shade stray."},
 		{"scene.GpuBodyField",
 		 "On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the "
 		 "recent "
@@ -2716,7 +3124,7 @@ namespace engine::scene {
 		 "supplies where and how fast rain, snow and hail fall; the field supplies their look, a "
 		 "population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead."},
 		{"scene.Humanoid",
-		 "On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, "
+		 "On a `Humanoid`: the tuning the bound controller reads (walk, swim and jump speed, step height, "
 		 "slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground "
 		 "facts, move direction and external velocity the character step commits."},
 		{"scene.InputState",
@@ -2744,15 +3152,22 @@ namespace engine::scene {
 		{"scene.StarsEffect",
 		 "On a child of `Lighting`: the procedural point-star field drawn per pixel in the sky pass, "
 		 "with density, size, brightness, tint, twinkle and horizon fade."},
+		{"scene.AuroraEffect",
+		 "On a child of `Lighting`: the curtains of aurora the sky pass draws behind the clouds, with "
+		 "brightness, cover, speed, seed and the colours of foot and top."},
 		{"scene.DepthOfFieldEffect",
 		 "On a child of `Lighting`: whether depth of field contributes and its blur intensity, focus "
 		 "distance, focus range and radius."},
 		{"scene.FogEffect",
-		 "On a child of `Lighting`: whether distance fog contributes, its colour and the start and end "
-		 "distances of its linear fade."},
+		 "On a child of `Lighting`: whether distance fog contributes, its colour, the start and end "
+		 "distances of its linear fade, and the distance of the haze that can take its place."},
 		{"scene.GodRaysEffect",
 		 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
 		 "threshold and spread radius."},
+		{"scene.RaytraceOptions",
+		 "On `Lighting`, or on an old child of it, which goes first: whether rays light the world, and the "
+		 "size, rays, reach and denoising of each part of the light. A host that draws turns it into a "
+		 "frame of its own."},
 		{"scene.LODAuto",
 		 "Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, "
 		 "level count, projected quad-area target, and optional final billboard texture. On a container "
@@ -2763,6 +3178,9 @@ namespace engine::scene {
 		{"scene.LODHider",
 		 "The distance from each view's eye past which an item is not drawn. Applies to every drawable "
 		 "below its holder unless a nearer row overrides; zero never hides."},
+		{"scene.LODImpostor",
+		 "The distance at which an item's coarsest mesh hands over to an impostor drawn from it. Applies to "
+		 "every drawable below its holder unless a nearer row overrides; below zero never."},
 		{"scene.LODSettings",
 		 "Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the "
 		 "active view's default mesh LOD distances."},
@@ -2805,6 +3223,11 @@ namespace engine::scene {
 		{"scene.RegionVisits",
 		 "Resource: which player's character is in which region. Saved and never sent.",
 		 true},
+		{"scene.FittedShapes",
+		 "Resource: the baked collision geometry of each part that draws its mesh centred or stretched, "
+		 "placed the same way. Derived from the colliders, the parts and `CollisionShapes`. Never saved or "
+		 "sent.",
+		 true},
 		{"scene.ShapedColliders",
 		 "Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as "
 		 "a "
@@ -2840,10 +3263,66 @@ namespace engine::scene {
 		 "Tag on a body, character, animation or script in a streaming cell that rests: physics, "
 		 "animation "
 		 "and the script runtimes leave it as it is. Never sent."},
+		{"scene.AwaitsGround",
+		 "Tag on a body or character that is held, with `scene.Suspended`, because a planet beside it still "
+		 "waits for its map, or the ground beside it for its edits. Never sent."},
+		{"scene.EditsAround",
+		 "On the root of a character whose player looks on from another machine: how many edited regions of "
+		 "a planet's ground that machine must have round it before it moves the character by itself. Written "
+		 "by the host, sent with the pose."},
+		{"scene.TerrainLateEdits",
+		 "On the Terrain: large edits of a planet's ground that a script made and that are still worked out "
+		 "behind the ticks, with the ticks until each lands. Never sent."},
 		{"scene.WorldShard",
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.PlacementCut",
+		 "On something `CutTo` put elsewhere: how many times. A view that finds another count forgets "
+		 "where it drew the thing before, so motion blur and temporal passes see no jump.",
+		 true},
+		{"scene.LocalReveal",
+		 "On a part whose `Visible` is off: how much of it this machine draws all the same. The streamer "
+		 "puts it on what stands in for a cell that is not loaded.",
+		 true},
+		{"scene.AutomationState",
+		 "Resource: the emulated input a world's scripts asked for and have not been fed yet, and what "
+		 "it holds down. The host feeds it to its input adapter. Never saved or sent.",
+		 true},
+		{"scene.VirtualDevicePlayback",
+		 "Resource: the recorded device samples and cancellations a world plays instead of live ones, and "
+		 "how far it has come. Never saved or sent.",
+		 true},
+		{"scene.VirtualDeviceRegistry",
+		 "Resource: the virtual devices scripts and host bridges feed, with their definitions, committed "
+		 "values, status and recent changes, which each script runtime reads with a cursor. Never saved "
+		 "or sent.",
+		 true},
+		{"scene.ShardPassenger",
+		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
+		 "client can go there yet, and the last input it had. Saved and never sent.",
+		 true},
+		{"scene.ShardBirth",
+		 "On a `Player` of a distributed world from the end of one character until the next one stands: how "
+		 "far the way over the home shard is, which makes it. Saved and never sent to a client.",
+		 true},
+		{"scene.ShardGuest",
+		 "On the root of a subtree another shard simulates here because it touches bodies of this shard. It "
+		 "goes home once it has touched none of them for a second."},
+		{"scene.OfferedPiles",
+		 "Piles over a border that go to another shard at the end of this tick. Never saved."},
+		{"scene.ShardGhost",
+		 "On every instance of a copy that a shard holds of what is past its border: the shard that has "
+		 "the real one. Saved and never sent."},
+		{"scene.ShardNeighbours",
+		 "Resource: what a shard last told and heard from each of its neighbours about what is near the "
+		 "border. Neither saved nor sent."},
+		{"scene.ShardCommons",
+		 "Resource: the instances outside cells and the players this shard tells the others about, and what "
+		 "changed of them. Neither saved nor sent."},
+		{"scene.ShardPlayers",
+		 "Resource: players who came from or went to another shard, so a script hears of each of them once. "
+		 "Saved and never sent."},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -2885,7 +3364,7 @@ namespace engine::scene {
 		 "and the possession revision moves are stamped with. It backs `Player.Character` and the roster "
 		 "methods."},
 		{"scene.PlayerIdentity",
-		 "On a `Player`: the stable `UserId` a game keys saved data by, the display name shown instead "
+		 "On a `Player`: the `UserId` a game keys saved data by, the display name shown instead "
 		 "of the instance name, and this player's own respawn delay."},
 		{"scene.PlayerLocale",
 		 "On a `Player`: the locale that person's client reported, checked by the server. Other clients "
@@ -2997,6 +3476,10 @@ namespace engine::scene {
 		{"scene.ShaderSource",
 		 "The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision "
 		 "bumped on every write so a compiler knows when to rebuild."},
+		{"scene.BakedShader",
+		 "Optional row on a `MaterialGraph`: the `.ashader` asset its used shaders were baked into. A client "
+		 "asks for the asset and installs its words where the text still matches, and compiles where it "
+		 "does not."},
 		{"scene.ShaderLens",
 		 "A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. "
 		 "Its lens shader name and numeric controls are authored world data; the renderer resolves a "
@@ -3066,6 +3549,9 @@ namespace engine::scene {
 		{"scene.SoundProgress",
 		 "What this machine has reported about a sound: its last playback, loops and loaded clip. Local "
 		 "and never saved."},
+		{"scene.SoundSpot",
+		 "The point a parentless copy of a sound is heard from, kept by the machine that plays it. Local and "
+		 "never saved."},
 		{"scene.LocalSound",
 		 "What a client's own scripts changed on a server's sound, kept until the server changes the same "
 		 "field. Local and never saved."},
@@ -3109,6 +3595,14 @@ namespace engine::scene {
 		{"scene.SurfaceLimit",
 		 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
 		 "`workspace.MaxSurfaces` property.",
+		 true},
+		{"scene.SurfaceMasks",
+		 "The surface masks painted on a part or on the terrain: per mask, the painted tiles by facing, "
+		 "depth and place, and the size and cell they were laid out at.",
+		 false},
+		{"scene.SurfaceMaskTable",
+		 "Resource: the surface masks this world names and the colour each is shown in, with the count "
+		 "their revisions are drawn from.",
 		 true},
 		{"scene.SurfaceTable",
 		 "Resource: the world's material table, mapping a `Surface::Material` name to its friction, "
@@ -3209,12 +3703,12 @@ namespace engine::scene {
 		 "ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot "
 		 "for the renderer."},
 		{"scene.VolumeFieldSample",
-		 "The density factor a field-sourced `Volume` last sampled, written each tick by "
+		 "The density factor a field-sourced `FogVolume` last sampled, written each tick by "
 		 "`weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved "
 		 "or replicated.",
 		 true},
 		{"scene.VolumeSource",
-		 "On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
+		 "On a `FogVolume`: the `WeatherCompute` whose sample at the volume's centre scales its density "
 		 "each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A "
 		 "`WeatherVortex` shapes the medium point by point instead."},
 		{"scene.WorldBounds",
@@ -3256,6 +3750,10 @@ namespace engine::scene {
 		 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
 		 "host; never authored, saved or replicated.",
 		 true},
+		{"scene.HostDerived",
+		 "Tag on a part every host makes for itself from a replicated recipe, such as a chunk of "
+		 "generated ground or a plant's trunk. An authority's physics takes it in although it is local.",
+		 true},
 		{"scene.Unpresented",
 		 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
 		 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
@@ -3277,16 +3775,21 @@ namespace engine::scene {
 		 "empty, so the first sync after a load walks the tree.",
 		 true},
 		{"scene.SplitCollisionCell",
-		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the "
-		 "revision it was cut from. Cells bake on their own, only when a body is near.",
+		 "One cell of a split mesh collider: the owning part, the `EditableMesh` it names, and the "
+		 "revision and the fit it was cut at. Cells bake on their own, only when a body is near.",
 		 true},
 		{"scene.SurfaceWetness",
 		 "Asks the renderer for a UV-space water state over its parent part (film, soak, drops, dry "
 		 "clock), stepped from rain, splashes and wipes with the part's Porosity, Absorb, Bead, DryTime "
-		 "and SoakTime; the Wet and RainDrops layers draw it."},
+		 "and SoakTime, and says how its fluid looks fresh and aged; the Wet and RainDrops layers draw it, "
+		 "and Wet by itself on a part where nothing does."},
 		{"scene.RainSettings",
 		 "Resource: the side of the camera-centred box the renderer's rain exposure map covers "
 		 "(Workspace.RainExposureExtent).",
+		 true},
+		{"scene.GlobalWind",
+		 "Resource: the wind an author sets for the plants and water ripples of the whole world, and whether "
+		 "the weather blows without one (Workspace.GlobalWind and Workspace.WindFromWeather).",
 		 true},
 		{"scene.SurfaceWetnessStrokes",
 		 "This machine's ring of recent Splash and Wipe calls on a SurfaceWetness, applied once each by "
@@ -3300,9 +3803,78 @@ namespace engine::scene {
 		 "The SurfaceWetness state as the renderer last read it back: means and a coarse grid for "
 		 "GetWetness; never saved or sent.",
 		 true},
+		{"scene.WaterBody",
+		 "A body of water: its shape, size, level, current, density and how hard it pushes. "
+		 "`engine::water` floats bodies in it and the renderer draws it."},
+		{"scene.WaterWaves",
+		 "The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. "
+		 "Physics and the picture sum the same waves."},
+		{"scene.WaterBalance",
+		 "What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays "
+		 "between."},
+		{"scene.WaterLedger",
+		 "The authority's running account of one WaterBody: rain and inflow not yet worth a change of "
+		 "level. Saved, never sent."},
+		{"scene.WaterAppearance",
+		 "How a WaterBody looks: colour, absorption, foam, spray, refraction, caustics, the wet band on its "
+		 "shore, and how ground its waves left shines and dries."},
+		{"scene.WaterCaustics",
+		 "The pattern of the light a WaterBody focuses on its bed: a picture of its own, or lines under its "
+		 "waves, in place of the engine's net."},
+		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
+		{"scene.Buoyancy",
+		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
+		{"scene.WaterCells",
+		 "How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and "
+		 "what soaks away."},
+		{"scene.WaterSource", "A spring or a drain: cubic metres a second into the water it stands in."},
+		{"scene.WaterTile",
+		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, or of the ground of an Ocean with "
+		 "ShoreWaves, made and sent by the authority."},
+		{"scene.WaterShore",
+		 "On an Ocean with ShoreWaves whose ground was found: a number of all its heights, by which a "
+		 "replica knows it has every tile."},
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
+		{"scene.BouncedLightSettings",
+		 "`Lighting.BouncedLight`: whether light off the surfaces in the picture is traced off, at half or "
+		 "at "
+		 "full resolution; a service without one traces none."},
+		{"scene.LocalBouncedLight",
+		 "Resource: the `Lighting.BouncedLight` the scripts of a joined machine set for that machine alone, "
+		 "kept until the server changes its own. Never saved or replicated.",
+		 true},
+		{"scene.LightProbes",
+		 "On a `LightProbeVolume`: the box its probes stand in, how far apart, and the picture their baked "
+		 "light is in."},
+		{"scene.ReflectionProbe",
+		 "On a `ReflectionProbe`: the box whose shining things it is for, where it looks from, and the "
+		 "picture of what is round it."},
+		{"scene.RenderingProfileSettings",
+		 "`Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service "
+		 "without one leaves the world its own setting. Presentation only."},
+		{"scene.LocalRenderingProfile",
+		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
+		 "server sends. Never saved or replicated.",
+		 true},
+		{"scene.UpscaleOptions",
+		 "On `Lighting`: the upscaler a game asks for, the part of each side that is drawn, the lines it is "
+		 "built up to and the sharpening; a service without one leaves the frame as its author made it."},
+		{"scene.LocalUpscaleOptions",
+		 "Resource: the upscaling the scripts of a joined machine set for that machine alone, before the one "
+		 "the server sends. Never saved or replicated.",
+		 true},
+		{"scene.SunShadowSettings",
+		 "On `Lighting`: how far the picture is searched towards the sun for small shade, how much of the "
+		 "sun hollows lose, how far off plants cast, and how far from the eye the edges are fine; a service "
+		 "without one has the defaults."},
+		{"scene.SunTintSettings",
+		 "On `Lighting`: the colour the sun's light is multiplied by; a service without one is white."},
+		{"scene.LocalLighting",
+		 "Resource: the ambient light, brightness, hour and latitude the scripts of a joined machine set for "
+		 "that machine alone, each kept until the server changes the same field. Never saved or replicated.",
+		 true},
 	};
 
 	void RegisterSceneComponents() {
@@ -3419,6 +3991,7 @@ namespace engine::scene {
 		ecs::Components::Register<LocalTransparency>(
 			"scene.LocalTransparency", WriteLocalTransparencies, ReadLocalTransparencies
 		);
+		ecs::Components::Register<LocalReveal>("scene.LocalReveal", WriteLocalReveals, ReadLocalReveals);
 		ecs::Components::Register<SurfaceCamera>("scene.SurfaceCamera");
 		ecs::Components::Register<RenderCamera>("scene.RenderCamera");
 
@@ -3426,7 +3999,7 @@ namespace engine::scene {
 		// holds a `std::string` and is therefore not trivially copyable -
 		// `DescribeType` offers raw serialisation only for a type that is.
 		ecs::Components::Register<TextContent>("scene.TextContent", WriteTexts, ReadTexts);
-		ecs::Components::Register<Camera>("scene.Camera");
+		ecs::Components::Register<Camera>("scene.Camera", WriteCameras, ReadCameras, sizeof(Camera));
 		ecs::Components::Register<CameraSubject>("scene.CameraSubject");
 
 		// A name again, so a hand-written pair again. See `WriteSounds`.
@@ -3440,21 +4013,22 @@ namespace engine::scene {
 		// every process, so the object representation is the format and the
 		// generated pair is correct.
 		//
-		// **The derived half of an `Attachment` crosses too**, and that is worth a
+		// **The derived half of an `Attachment` is saved too**, and that is worth a
 		// sentence rather than a shrug: `WorldFrame` is a cache with one writer,
 		// and writing a cache into a snapshot is normally the thing rule 2
 		// refuses. It goes in because the alternative is a restored world whose
 		// beams draw at the origin for one frame - `ResolveAttachments` runs in
 		// `PreRender`, so a load that cleared it would present before it was
 		// filled. One frame of a beam in the wrong place is more visible than
-		// thirty-two bytes an entity.
+		// thirty-two bytes an entity. A delta leaves it out (`AttachmentWire`): it
+		// moves with every part, and each machine works it out from its own.
 		// **Generated, because a `Pivot` is one `CFrame`** - no name, so the
 		// object representation is the format. Registered beside `Attachment`
 		// for the same reason it is: both are placements relative to something
 		// else.
 		ecs::Components::Register<Pivot>("scene.Pivot");
 
-		ecs::Components::Register<Attachment>("scene.Attachment");
+		ecs::Components::Register<Attachment>("scene.Attachment", AttachmentWire());
 		ecs::Components::Register<Light>("scene.Light");
 
 		// **Generated, because a `Humanoid` is nine floats and four flags.** No
@@ -3512,10 +4086,15 @@ namespace engine::scene {
 			"scene.EditableImage",
 			WriteEditableImages,
 			ReadEditableImages,
-			MAXIMUM_EDITABLE_IMAGE_PIXELS * 4 + 128
+			MAXIMUM_EDITABLE_IMAGE_PIXELS * 4 + 128,
+			EditableImageContentRevision
 		);
 		ecs::Components::Register<ImageGraph>(
-			"scene.ImageGraph", detail::WriteImageGraphs, detail::ReadImageGraphs
+			"scene.ImageGraph",
+			detail::WriteImageGraphs,
+			detail::ReadImageGraphs,
+			0,
+			detail::ImageGraphContentRevision
 		);
 
 		// The render gate, at the end for the reason this list opens with.
@@ -3579,10 +4158,8 @@ namespace engine::scene {
 			[](core::ByteWriter &, const void *, size_t) {},
 			[](core::ByteReader &, void *destination, size_t count) {
 				auto *tables = static_cast<CollisionShapes *>(destination);
-				for (size_t index = 0; index < count; index++) {
-					tables[index].Hulls.clear();
-					tables[index].Meshes.clear();
-				}
+				for (size_t index = 0; index < count; index++)
+					tables[index] = CollisionShapes{};
 			}
 		);
 		// **The bake ledger beside the table it fills.** Which revision of each
@@ -3612,6 +4189,15 @@ namespace engine::scene {
 				auto *views = static_cast<ViewEye *>(destination);
 				for (size_t index = 0; index < count; ++index)
 					views[index] = {};
+			}
+		);
+		ecs::Components::Register<OriginOnlookers>(
+			"scene.OriginOnlookers",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *onlookers = static_cast<OriginOnlookers *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					onlookers[index] = {};
 			}
 		);
 		ecs::Components::Register<ViewportPoints>(
@@ -3937,7 +4523,9 @@ namespace engine::scene {
 		// predicting the same field rather than needing a second one. Nothing new
 		// has to be stored for the v0.24 decision to go either way.
 		ecs::Components::Register<Animator>("scene.Animator");
-		ecs::Components::Register<AnimationTrack>("scene.AnimationTrack");
+		ecs::Components::Register<AnimationTrack>(
+			"scene.AnimationTrack", WriteAnimationTracks, ReadAnimationTracks
+		);
 		// Studio's preview pose. Registered here so its first install after the
 		// table is sealed does not register it late; it is never written.
 		ecs::Components::Register<AnimationPreview>("scene.AnimationPreview");
@@ -3977,7 +4565,7 @@ namespace engine::scene {
 		// component at all.
 		ecs::Components::Register<Atmosphere>("scene.Atmosphere");
 		ecs::Components::Register<Clouds>("scene.Clouds");
-		ecs::Components::Register<Volume>("scene.Volume");
+		ecs::Components::Register<Volume>("scene.Volume", WriteVolumes, ReadVolumes);
 		ecs::Components::Register<VolumeSource>("scene.VolumeSource", WriteVolumeSource, ReadVolumeSource);
 		// Derived every tick on both sides, so neither saved nor replicated.
 		ecs::Components::Register<VolumeFieldSample>("scene.VolumeFieldSample", nullptr, nullptr);
@@ -4076,7 +4664,7 @@ namespace engine::scene {
 		ecs::Components::Register<BloomEffect>("scene.BloomEffect");
 		ecs::Components::Register<DepthOfFieldEffect>("scene.DepthOfFieldEffect");
 		ecs::Components::Register<GodRaysEffect>("scene.GodRaysEffect");
-		ecs::Components::Register<FogEffect>("scene.FogEffect");
+		ecs::Components::Register<FogEffect>("scene.FogEffect", WriteFogEffects, ReadFogEffects, FOG_BYTES);
 
 		// Weather definitions append without renumbering existing snapshot components.
 		ecs::Components::Register<WeatherCompute>(
@@ -4267,6 +4855,96 @@ namespace engine::scene {
 		// Appended for the same reason: the bodies gravity passes over. Written
 		// at admission and cleared as the tick ends, so nothing is saved.
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
+		RegisterUnsaved<VirtualDeviceRegistry>("scene.VirtualDeviceRegistry");
+		// Appended for the same reason: painted surface masks.
+		RegisterSurfaceMaskComponents();
+		ecs::Components::Register<HostDerived>("scene.HostDerived");
+		// Appended for the same reason: plants held as batches.
+		RegisterFoliageComponents();
+		RegisterUnsaved<AutomationState>("scene.AutomationState");
+		RegisterUnsaved<VirtualDevicePlayback>("scene.VirtualDevicePlayback");
+		// Appended for the same reason: what a material graph was baked into.
+		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
+		// Appended for the same reason.
+		ecs::Components::Register<RenderingProfileSettings>(
+			"scene.RenderingProfileSettings",
+			[](core::ByteWriter &writer, const void *source, size_t count) {
+				const auto *settings = static_cast<const RenderingProfileSettings *>(source);
+				for (size_t index = 0; index < count; index++)
+					writer.WriteName(settings[index].Profile);
+			},
+			[](core::ByteReader &reader, void *destination, size_t count) {
+				auto *settings = static_cast<RenderingProfileSettings *>(destination);
+				for (size_t index = 0; index < count; index++)
+					settings[index].Profile = reader.ReadName();
+			}
+		);
+		// Appended for the same reason.
+		RegisterUnsaved<LocalRenderingProfile>("scene.LocalRenderingProfile");
+		// Appended for the same reason. One float, so the object representation is the format.
+		ecs::Components::Register<LODImpostor>("scene.LODImpostor");
+		// Appended for the same reason: water bodies and what floats on them.
+		RegisterWaterComponents();
+		// Appended for the same reason: motion matching, retargeting, faces and feet.
+		RegisterMotionMatchingComponents();
+		RegisterRetargetingComponents();
+		RegisterFaceComponents();
+		RegisterFootLockComponents();
+		RegisterMorphTargetComponents();
+		// Appended for the same reason: ground that is a field.
+		RegisterTerrainComponents();
+		// Appended for the same reason: baked shapes placed as their parts draw them.
+		RegisterFittedShapes();
+		// Appended for the same reason: the rivers a world's ground was last cut for.
+		RegisterTerrainRivers();
+
+		// Appended for the same reason: what a view must forget of a thing put elsewhere.
+		RegisterUnsaved<PlacementCut>("scene.PlacementCut");
+		// Appended for the same reason: how far the limbs are behind their roots.
+		RegisterUnsaved<TicksSincePose>("scene.TicksSincePose");
+		// Appended for the same reason: what rays light, under Lighting.
+		RegisterRaytraceOptionsComponent();
+		// Appended for the same reason: the light a client's scripts set for its player.
+		RegisterUnsaved<LocalLighting>("scene.LocalLighting");
+		// Appended for the same reason; explicit padding keeps the generated form deterministic.
+		ecs::Components::Register<AuroraEffect>("scene.AuroraEffect");
+		// Appended for the same reason: the pattern of the light under water.
+		RegisterWaterCaustics();
+		// Appended for the same reason: how the picture is upscaled.
+		RegisterUpscaleOptionsComponent();
+		RegisterUnsaved<LocalUpscaleOptions>("scene.LocalUpscaleOptions");
+		// Appended for the same reason: where plants were trodden down.
+		RegisterTrampleComponents();
+		// Appended for the same reason: how far the sun's shade is drawn, and its colour.
+		RegisterSunComponents();
+		// Appended for the same reason: light off other surfaces.
+		RegisterBouncedLightComponents();
+		// Appended for the same reason: the islands of the ground.
+		RegisterTerrainIslandComponent();
+		// Appended for the same reason: one look at many places.
+		RegisterInstanceGroupComponents();
+		// Appended for the same reason: the pads and roads in the ground.
+		RegisterTerrainWorkComponents();
+		// Appended for the same reason: the bounced light a client's scripts set for its player.
+		RegisterUnsaved<LocalBouncedLight>("scene.LocalBouncedLight");
+		// Appended for the same reason: the round bodies of the ground.
+		RegisterTerrainPlanetComponent();
+		// Appended for the same reason: a way down of its own for one thing.
+		RegisterGravityControllerComponents();
+		// Appended for the same reason: the maps those bodies name.
+		RegisterUnsaved<PlanetMaps>("scene.PlanetMaps");
+		// Appended for the same reason: what is held until such a map is there.
+		RegisterPlanetWaitComponent();
+		// Appended for the same reason: how the woods of a round body look from afar.
+		RegisterUnsaved<FarWoodsShown>("scene.FarWoodsShown");
+		// Appended for the same reason: how much of the ground a camera's picture shows.
+		RegisterUnsaved<CameraGround>("scene.CameraGround");
+		// Appended for the same reason: the wind an author sets for the world.
+		RegisterGlobalWindComponent();
+		// Appended for the same reason: what the clouds of a planet drop.
+		ecs::Components::Register<CloudRain>("scene.CloudRain", WriteCloudRain, ReadCloudRain);
+		// Appended for the same reason: what is reflected indoors.
+		RegisterReflectionProbeComponent();
 	}
 
 	void RegisterSceneClasses() {
@@ -4292,6 +4970,7 @@ namespace engine::scene {
 		(void)ShaderScriptClass();
 		(void)ShaderModuleClass();
 		(void)MaterialLayerClass();
+		(void)FurClass();
 		(void)MaterialGraphClass();
 		(void)RenderPassClass();
 		(void)RenderCameraClass();

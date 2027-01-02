@@ -337,9 +337,6 @@ namespace engine::render {
 		core::Name WorldName;
 		// View slot used to produce the capture.
 		size_t ViewSlot = 0;
-		// This is false only for Preserve. Reset and Disable are refused until a
-		// render-only pass applies their declared renderer-local history policy.
-		bool TemporalHistoryChanged = false;
 		// Coordinate conventions attached to every result.
 		DataCaptureCameraConvention Camera;
 		// Camera transform, projection and crop used for this result.

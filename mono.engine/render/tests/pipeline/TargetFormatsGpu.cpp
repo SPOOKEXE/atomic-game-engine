@@ -12,6 +12,7 @@
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -384,7 +385,9 @@ TEST_CASE(
 	scene.AddEffects();
 	scene.Install("effects.default", "");
 
-	std::ifstream input(MONO_SOURCE_ROOT "/mono.engine/graph/tests/golden/DefaultFramesVersion3.pipelines");
+	std::ifstream input(
+		engine::testing::SourceRoot() / "mono.engine/graph/tests/golden/DefaultFramesVersion3.pipelines"
+	);
 	const std::string saved{std::istreambuf_iterator<char>(input), {}};
 	graph::PipelineSet frames;
 	graph::PipelineDocumentError error;

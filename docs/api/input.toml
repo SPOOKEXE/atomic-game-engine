@@ -1,0 +1,429 @@
+title = "Input and devices"
+order = 5
+summary = "Keys, mouse, touch and gamepads, input actions, automation, virtual devices and VR."
+
+[classes.UserInputService]
+summary = "The service that reports raw keyboard, mouse, touch and gamepad input on a client. Use it to read the devices directly."
+details = """
+Read what is down now with the polling methods, or connect to the signals. A handler gets an `InputObject` and whether the interface took the input. For controls a player can rebind, use `InputActionService`.
+"""
+example = '''
+local UserInputService = game:GetService("UserInputService")
+
+UserInputService.InputBegan:Connect(function(input: InputObject, taken: boolean)
+	if taken then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.E then
+		print("use")
+	end
+end)
+'''
+guides = ["skills/atomic-input-devices/SKILL.md", "docs/engine/INPUT.md"]
+[classes.UserInputService.members]
+AccelerometerEnabled = "Always false. The engine has no sensor."
+GamepadConnected = "Fires with the gamepad's `Enum.UserInputType` when a pad connects."
+GamepadDisconnected = "Fires with the gamepad's `Enum.UserInputType` when a pad disconnects."
+GamepadEnabled = "True while a gamepad or joystick is connected, or an emulated device has one."
+GetConnectedGamepads = "Returns the slots, `Gamepad1` to `Gamepad8`, that have a pad."
+GetFocusedTextBox = "Returns the `TextBox` that has the keyboard, or nil."
+GetGamepadState = "Returns input objects for the held buttons, both sticks and both triggers of a pad. An empty list means no pad. Raises for a value that is not a gamepad."
+GetKeysPressed = "Returns every key that is down now."
+GetLastInputType = "Returns the kind of device used last. It returns `Keyboard` when nothing was used."
+GetMouseButtonsPressed = "Returns an input object for each mouse button that is down."
+GetMouseDelta = "Returns how far the mouse moved since the last rendered frame, in pixels times `MouseDeltaSensitivity`. It also works while the pointer is locked."
+GetMouseLocation = "Returns the pointer position in pixels from the top left of the window."
+GetPropertyChangedSignal = "Returns a signal that fires when the property's value changes. Raises for a name that is not a property of this service."
+GetSupportedGamepadKeyCodes = "Returns the buttons and sticks the engine maps for a pad. The list is the same for every pad."
+GyroscopeEnabled = "Always false. The engine has no sensor."
+InputBegan = "Fires when a key, button or finger goes down. The second argument is true when the interface took the input."
+InputChanged = "Fires for pointer motion, wheel motion, finger motion, sticks and triggers."
+InputEnded = "Fires when a key, button or finger goes up."
+IsGamepadButtonDown = "Returns whether the button is down on a pad. It returns false for a pad that is not connected."
+IsKeyDown = "Returns whether the key is down now."
+IsMouseButtonPressed = "Returns whether a mouse button is down. It returns false for a value that is not a mouse button."
+KeyboardEnabled = "True when the machine, or the emulated device, has a keyboard."
+LastInputTypeChanged = "Fires when the player changes to another kind of device."
+MouseBehavior = "Whether the pointer moves freely or is locked. A locked pointer is hidden. A server has no window and drops a write."
+MouseDeltaSensitivity = "A factor on `GetMouseDelta`, 1 by default. A negative value becomes 0."
+MouseEnabled = "True when the machine, or the emulated device, has a mouse."
+MouseIconEnabled = "Whether the pointer is drawn while it is not locked."
+PreferredInput = "The kind of controls to show prompts for, from the devices present and the one used last."
+TouchEnabled = "True when the machine has a touch screen or a finger has landed."
+TouchEnded = "Fires when a finger lifts. It gives the same input object as `TouchStarted`."
+TouchLongPress = "Fires when a finger stays for half a second, then for each move until it lifts."
+TouchMoved = "Fires when a finger moves."
+TouchPan = "Fires while held fingers drag: positions, total movement and speed in pixels per second."
+TouchPinch = "Fires while two fingers move apart or together. `scale` is their distance divided by the distance at the start. `velocity` is its change per second."
+TouchRotate = "Fires while two fingers turn about each other. `rotation` is the turn since the start in radians, clockwise."
+TouchStarted = "Fires when a finger lands. `gameProcessedEvent` is true when it landed on an element that takes input."
+TouchSwipe = "Fires for a quick drag that lifted, with its direction and number of fingers."
+TouchTap = "Fires when a finger lifts soon after it landed and did not travel."
+TouchTapInWorld = "Fires for the same tap as `TouchTap`, with its one position. `processedByUI` is true when the interface took it."
+VREnabled = "True when a headset is offered. Only Studio's device emulator supplies one."
+WindowFocusReleased = "Fires when the window loses the focus. Everything then reads as released."
+WindowFocused = "Fires when the window gets the focus."
+
+[classes.ContextActionService]
+summary = "The service that binds handlers to keys by priority. Use it to claim an input for a while."
+details = """
+The claim with the highest priority hears first. With its third argument true, `BindAction` also makes a touch button. At most 7 buttons fit.
+"""
+example = '''
+local ContextActionService = game:GetService("ContextActionService")
+
+ContextActionService:BindAction("Open", function(_: string, state: Enum.UserInputState, _: InputObject)
+	if state == Enum.UserInputState.Begin then
+		print("open the door")
+	end
+	return Enum.ContextActionResult.Sink
+end, true, Enum.KeyCode.E)
+ContextActionService:SetTitle("Open", "Open")
+'''
+guides = ["skills/atomic-input-devices/SKILL.md"]
+[classes.ContextActionService.members]
+BindAction = "Gives a handler the listed keys and input types at priority 0. The same name replaces the earlier binding. The handler returns `Enum.ContextActionResult.Pass` to let the next claim hear the input; nil or a raised error stops it."
+BindActionAtPriority = "Does what `BindAction` does with a priority. A higher priority hears first. At equal priority the earlier binding hears first, which differs from Roblox."
+GetAllBoundActionInfo = "Returns the info of every bound action by name."
+GetBoundActionInfo = "Returns the info of one bound action, or nil when the name is not bound."
+GetButton = "Returns the touch button of an action, or nil when it has none."
+SetDescription = "Stores a description for an action. It is shown nowhere. Does nothing for an unbound name."
+SetImage = "Sets the picture of the action's touch button. Does nothing for an unbound name."
+SetPosition = "Sets the place of the centre of the action's touch button. Does nothing for an unbound name."
+SetTitle = "Sets the text of the action's touch button. Does nothing for an unbound name."
+UnbindAction = "Removes a bound action and its button."
+UnbindAllActions = "Removes every bound action of this script runtime."
+
+[classes.InputActionService]
+summary = "The service for named, typed input actions that a player can rebind. Use it for gameplay controls on keys, pad and touch."
+details = """
+A map declares actions, their bindings and the contexts where they are live. A script adds its own maps over the project's. It works on a client only; a server cannot read actions or rumble, so send a remote.
+
+The engine's own map has `Move`, `Jump`, `Look`, `PointerLook`, `Zoom`, `ZoomStep`, `ShiftLock`, `ToggleChat` and `Fire` in the context `Gameplay`.
+"""
+example = '''
+local InputActionService = game:GetService("InputActionService")
+
+InputActionService:AddMap({
+	contexts = { { name = "Boat", priority = 10 } },
+	actions = {
+		{ name = "Horn", contexts = { "Boat" }, bindings = { "keyboard/h", "gamepad/button/west" } },
+	},
+})
+local token = InputActionService:PushContext("Boat")
+InputActionService:GetActionSignal("Horn", "Performed"):Connect(function()
+	print("honk")
+end)
+InputActionService:PopContext(token)
+'''
+guides = ["docs/engine/INPUT_ACTIONS.md", "skills/atomic-input-devices/SKILL.md"]
+[classes.InputActionService.members]
+ActionCancelled = "Fires when an action ends without completing, for example after focus loss. Gives the action name, the value and the local player."
+ActionChanged = "Fires when the value of any action changes."
+ActionCompleted = "Fires when any action completes, for example when its control is released."
+ActionPerformed = "Fires when any action performs."
+ActionStarted = "Fires when any action starts."
+AddBinding = "Adds one more way to ask for an action and returns the binding's id. Raises for an unknown action or a bad binding."
+AddLocalPlayer = "Adds a local player and returns its number. Raises when 8 already play."
+AddMap = "Adds contexts, actions and touch controls over the project's maps. An action or context of the same name replaces the earlier one. It lasts until the scripts end. Raises for a map with an error."
+AssignDevice = "Gives a device to a local player, or to nobody with nil. Returns whether it did."
+BeginRebind = "Waits for the player to press a new control for a binding. Their actions are quiet until it ends. `Timeout` is in seconds, up to 600. Escape cancels unless `EscapeCancels` is false."
+BindingsChanged = "Fires when a binding, a map, the pad model or the language changes. Read prompts again."
+CancelRebind = "Stops a rebind and returns whether one was open."
+CloseControls = "Closes controls that `OpenControls` made and lets go of their values."
+CreateAction = "Adds one action, as `AddMap` does."
+CreateContext = "Adds one context, as `AddMap` does."
+DeviceActivated = "Fires when something is pressed on a device that no player has."
+DeviceAssigned = "Fires with the device and the player when a device gets a player."
+DeviceUnassigned = "Fires when a device loses its player."
+EnableContext = "Turns a context on or off without a token. Raises for an unknown context."
+GetAccessibility = "Returns the player's accessibility settings, as they count for one model of pad when you give one."
+GetActionSignal = "Returns a signal for one transition of one action. Its handler gets the value and the player. The action can be added later."
+GetActionState = "Returns the type, phase, value and the control and binding that drive an action. Raises for an unknown action."
+GetActionValue = "Returns a boolean, number, `Vector2`, `Vector3` or `CFrame` by the action's type. A lost pose gives nil. In a render step it is the newest input, else the tick's sample."
+GetActions = "Returns every action with its type, translated names, contexts and flags."
+GetActiveContexts = "Returns the live contexts with priority, owner and token."
+GetBindingDisplay = "Returns the text of the first binding for `KeyboardMouse`, `Gamepad` or `Touch`, or for what the player used last. Returns nil when nothing is bound."
+GetBindings = "Returns the bindings of an action as the player has them, for the current or a named model of pad."
+GetConflicts = "Returns pairs of bindings that use one control. `Hard` means one press would do both."
+GetDevices = "Returns the connected devices."
+GetLocalPlayers = "Returns the numbers of the local players, from 1."
+GetRebind = "Returns the state of the player's rebind."
+GetTouchControls = "Returns the touch buttons and sticks of the map with their places and values."
+IsActionActive = "Returns whether the action is in the Performed phase."
+IsTouchControl = "Returns whether a finger belongs to a touch control, so that a camera can ignore it."
+OpenControls = "Makes a virtual device with typed fields and returns its number. Each field is the control `virtual/<definition>/<instance>/<field>`. Raises when the name is open or the limit is reached."
+PlayRumble = "Runs the motors of the pad used last and returns a token. Levels go from 0 to 1 and `Seconds` to 5. Returns nil when there is no pad with motors to run."
+PopContext = "Ends a pushed context by its token. Returns false for an unknown token."
+PushContext = "Makes a context live until its token is popped or `owner` is destroyed. Returns the token. A player has at most 64 pushed contexts."
+RebindChanged = "Fires with the rebind state and the player when a rebind changes."
+ReleaseControls = "Lets go of everything the opened controls hold."
+RemoveAction = "Removes an action that this script added. Returns false for a project's own action."
+RemoveBinding = "Removes a binding by id from this script's copy of the action. Returns false when there is none."
+RemoveContext = "Removes a context that this script added and returns whether it did."
+RemoveLocalPlayer = "Removes a local player. The first player cannot be removed."
+ResetBindings = "Gives back the game's controls for one binding, one action or all of them."
+ResolveRebind = "Answers a rebind in the `Conflicted` state with `Replace`, `Swap`, `KeepBoth` or `Cancel`."
+SetAccessibility = "Changes the settings you name. Raises for a toggle on an action the map does not mark `toggleable`. With `Model`, the change counts for that model of pad only."
+SetBinding = "Changes the controls of a binding for this player on this machine. Empty controls unbind it. Raises when the action cannot be rebound."
+SetControl = "Sets the value of one field of opened controls. Nil loses a `Pose`. Raises for a wrong type."
+SetTouchControls = "Turns touch controls on, keeps sticks fixed or hides named controls."
+StopRumble = "Stops one effect by its token, or every effect of a player."
+
+[classes.InputActionMap]
+summary = "A value object that holds an input action map as JSON. Put it under `ReplicatedStorage`."
+details = """
+A map that does not parse is left out with a warning.
+"""
+guides = ["docs/engine/INPUT_ACTIONS.md"]
+
+[classes.VRService]
+summary = "The service that reports headset tracking."
+details = """
+No XR runtime is in the engine. Studio's device emulator supplies a headset.
+"""
+guides = ["skills/atomic-input-devices/SKILL.md"]
+[classes.VRService.members]
+GetUserCFrame = "Returns the tracked pose of the point, or the identity when it is not tracked."
+GetUserCFrameEnabled = "Returns whether the point is tracked now."
+RecenterUserHeadCFrame = "Makes the current head direction the new forward. Does nothing without a headset."
+UserCFrameChanged = "Fires with the point and its new pose when it moves."
+VREnabled = "True when a headset is offered and tracks. Only Studio's device emulator supplies one."
+
+[classes.VirtualDeviceService]
+summary = "The service for controllers that software feeds, such as a hand tracker, a wheel or a test."
+details = """
+Define a device type, create a device, then push raw data. The data is checked and applied on the next tick. An input action map binds each field as `virtual/<definition>/<device>/<field>`. Devices are local and are not saved or sent.
+"""
+example = '''
+local Devices = game:GetService("VirtualDeviceService")
+local Kind = Enum.VirtualDeviceValueType
+
+local wheel = Devices:DefineDevice("Wheel", Enum.VirtualDeviceDefinitions.Singleton, {
+	Turn = { Type = Kind.Scalar, Default = 0, Min = -1, Max = 1 },
+})
+local device = wheel:CreateDevice()
+device.OnDataReceived:Connect(function(sample: { [string]: any })
+	print(sample.Turn)
+end)
+device:PushData({ Turn = 0.5 })
+'''
+guides = ["docs/engine/VIRTUAL_DEVICES.md", "skills/atomic-input-devices/SKILL.md"]
+[classes.VirtualDeviceService.members]
+DefineDevice = "Declares a device type with 1 to 32 typed fields and returns its definition. Raises for a bad name or schema."
+GetDefinition = "Returns the definition of this name, or nil."
+GetDefinitions = "Returns every definition in name order."
+GetDevice = "Returns a device by definition, name and local player, or nil. A `Multiple` definition needs a name."
+GetDevices = "Returns the devices that match the filter, in creation order."
+OnDeviceConnected = "Fires when a device gets its first good sample after it was not connected."
+OnDeviceDisconnected = "Fires when a connected device stops, with the reason."
+
+[datatypes.VirtualDevice]
+summary = "A handle to one virtual device, with its values, status and signals."
+guides = ["docs/engine/VIRTUAL_DEVICES.md"]
+[datatypes.VirtualDevice.members]
+DefinitionName = "The name of the device's definition."
+Destroy = "Removes the device. Only its creator can call it."
+Disconnect = "Puts every field back to its default and marks the device disconnected. The next good sample connects it again. Only its creator can call it."
+GetDiagnostics = "Returns counters, pending data, the last refusal and the value ranges seen. Raises for a destroyed device."
+GetLatestSample = "Returns the last accepted values by field name, or nil."
+GetStatus = "Returns the status, its reason and the ticks of the last data."
+GetValue = "Returns the current value of one field. Raises for an unknown field or a destroyed device."
+IsProducer = "True for the handle of the script that created the device."
+LocalPlayer = "The local player the device belongs to, from 1."
+Name = "The name of the device."
+OnDataReceived = "Fires for each accepted sample, before the changed values."
+OnError = "Fires when a sample is refused."
+OnStatusChanged = "Fires with the new status and the reason."
+OnValueChanged = "Fires for each field whose value changed."
+PreprocessData = "A function that turns raw data into the schema's fields. It returns nil to drop a sample. It cannot wait. Only the creator can set it."
+PushData = "Queues raw data for the next tick. Returns false and a reason when it is refused. Raises `NotOwner` for a script that did not create the device."
+SetProfile = "Sets corrections for the values, or removes them with nil. Only the creator can call it."
+
+[datatypes.VirtualDeviceDefinition]
+summary = "A handle to a declared device type."
+guides = ["docs/engine/VIRTUAL_DEVICES.md"]
+[datatypes.VirtualDeviceDefinition.members]
+CreateDevice = "Makes a device of this type. A `Singleton` needs no name and a `Multiple` needs one. Only the script that defined the type can call it. A device goes stale after 60 ticks without data unless you set `StaleAfterTicks`."
+Destroy = "Removes the definition. It refuses while a device of it lives."
+Fields = "The declared fields in schema order."
+Multiplicity = "Whether one local player can have one device or several."
+Name = "The name of the definition."
+Revision = "The revision number of the schema, 1 by default."
+
+[datatypes.InputObject]
+summary = "One input event: what it was, its state and its position."
+[datatypes.InputObject.members]
+Delta = "The movement since the previous frame in pixels. Zero for keys and button edges."
+KeyCode = "The key or button, or `Unknown`."
+Position = "The pointer or finger position in pixels from the top left, with wheel notches in `Z`. Zero for a keyboard event."
+UserInputState = "Whether the input began, changed or ended."
+UserInputType = "The device the input came from."
+
+[datatypes.BoundActionInfo]
+summary = "The record that describes one `ContextActionService` binding."
+[datatypes.BoundActionInfo.members]
+createTouchButton = "Whether the action has a touch button."
+description = "The text that `SetDescription` stored."
+image = "The picture of the touch button."
+inputTypes = "The keys and input types the action claims."
+priorityLevel = "The priority of the binding."
+stackOrder = "The place in the stack. A larger number is nearer the top and hears first."
+title = "The text of the touch button."
+
+[classes.AutomationService]
+summary = "The service that lets a client script play the game as a person does: it looks at the screen and presses inputs."
+details = """
+Use it for an AI that plays, a tutorial or a test. The game cannot tell the input from a person's. Only client scripts have it. F11 stops all scripts. A request returns true, or false and a reason such as `NoHost`, `NotFocused` or `RateLimited`.
+"""
+example = '''
+local AutomationService = game:GetService("AutomationService")
+
+local button = AutomationService:WaitForGui({ Class = "TextButton", TextContains = "Play" }, 5)
+if button then
+	local taken, why = AutomationService:Click(button)
+	print(taken, why)
+end
+AutomationService:HoldKey(Enum.KeyCode.W, 1.5)
+AutomationService:TapKey(Enum.KeyCode.Space)
+AutomationService:WaitUntilIdle()
+'''
+guides = ["docs/engine/AUTOMATION.md"]
+[classes.AutomationService.members]
+Click = "Presses a mouse button and releases it one tick later, at a point, on a `GuiObject` or where the pointer is. Returns false and a reason when refused."
+FindAllGui = "Returns every visible element that matches, front first."
+FindGui = "Returns the front visible element that matches, or nil."
+GetCharacterState = "Returns position, velocity, state, health and speed of the local player's character, or nil."
+GetGuiAtPoint = "Returns the element that a press at the point goes to, or nil."
+GetGuiPoint = "Returns the middle of the visible part of an element, or nil."
+GetHeldInput = "Returns the keys, buttons, mouse position and sticks held now, by a script or by the person."
+GetInteractiveGui = "Returns every visible element that a press does something to."
+GetStatus = "Returns whether requests are taken, why not, and counts of waiting, held, fed and refused input."
+GetViewportSize = "Returns the size of the screen in pixels."
+GetVisibleParts = "Returns the parts in view and their distances, nearest first. It gives 64 parts within 512 studs by default and at most 256. `Unobstructed` also drops parts whose middle is hidden."
+GetWorldAtPoint = "Returns the first thing behind a pixel, past the player's own character, or nil. The distance is 512 by default."
+HoldKey = "Holds a key or gamepad button for a time in seconds, at most 3600 ticks."
+KeyDown = "Presses a key, or a gamepad button from `ButtonA` on."
+KeyUp = "Releases a key or gamepad button."
+MouseDown = "Presses a mouse button, the left one by default."
+MouseUp = "Releases a mouse button."
+MoveMouse = "Moves the pointer to a point in pixels. Returns false and a reason when refused."
+MoveMouseBy = "Moves the pointer by an offset. Use it to turn a camera that locks the pointer."
+OnStopped = "Fires with the reason when the player or the host stops automation and everything held is released."
+ReleaseAll = "Drops this script's waiting input and releases what it holds."
+Scroll = "Turns the wheel by notches, at most 100."
+SetThumbstick = "Holds `Thumbstick1` or `Thumbstick2` at a value from -1 to 1 until you set it again."
+TapKey = "Presses a key or gamepad button and releases it one tick later."
+TouchDrag = "Drags a finger between two points over a time in seconds. Fingers go from 0 to 9."
+TouchTap = "Puts a finger down at a point and lifts it one tick later."
+TypeText = "Types into the text box that has the keyboard, at most 1024 bytes. Raises on control characters."
+WaitForGui = "Yields until an element matches, or returns nil after the given seconds."
+WaitUntilIdle = "Yields until this script's requests were fed and the game had a tick to react. Returns false after a timeout, 60 seconds by default, or after a stop."
+WorldToScreen = "Returns the pixel of a world position, whether it is on the screen and its depth in front of the camera."
+
+[enums.ContextActionResult]
+summary = "What a bound action's handler answers."
+[enums.ContextActionResult.items]
+Sink = "Stops the input here."
+Pass = "Lets the next claim hear the input."
+
+[enums.KeyCode]
+summary = "A keyboard key, gamepad button or stick."
+
+[enums.MouseBehavior]
+summary = "How the pointer moves."
+[enums.MouseBehavior.items]
+Default = "Moves freely."
+LockCenter = "Stays in the centre of the window and is hidden."
+LockCurrentPosition = "Stays where it is and is hidden."
+
+[enums.PreferredInput]
+summary = "The kind of controls to show prompts for."
+
+[enums.SwipeDirection]
+summary = "The direction of a swipe."
+[enums.SwipeDirection.items]
+None = "No direction."
+
+[enums.UserCFrame]
+summary = "A tracked point of a headset rig."
+[enums.UserCFrame.items]
+Floor = "The floor point of the play space."
+
+[enums.UserInputState]
+summary = "The stage of an input."
+[enums.UserInputState.items]
+Begin = "The input started."
+Change = "The input moved or changed."
+End = "The input ended."
+
+[enums.UserInputType]
+summary = "The device or control an input came from."
+[enums.UserInputType.items]
+MouseButton1 = "The left mouse button."
+MouseButton2 = "The right mouse button."
+MouseButton3 = "The middle mouse button."
+
+[enums.VirtualDeviceDefinitions]
+summary = "How many devices of one type a local player can have."
+[enums.VirtualDeviceDefinitions.items]
+Singleton = "One."
+Multiple = "Several, each with its own name."
+
+[enums.VirtualDeviceStatus]
+summary = "The state of a virtual device."
+[enums.VirtualDeviceStatus.items]
+Created = "No good sample has come yet."
+Connected = "The last sample is recent."
+Stale = "No data came for `StaleAfterTicks` ticks."
+Disconnected = "Disconnected by a script, lost focus or a lost source."
+Destroyed = "Gone."
+
+[enums.VirtualDeviceValueType]
+summary = "The type of a virtual device field."
+[enums.VirtualDeviceValueType.items]
+Boolean = "True or false."
+Scalar = "A number."
+Vector2 = "A `Vector2`."
+Vector3 = "A `Vector3`."
+Pose = "A `CFrame` with validity flags for position and orientation."
+
+[types]
+InputValueType = "The type names of an opened control field."
+InputValue = "A value that `SetControl` takes."
+InputActionTransition = "The name of an action transition."
+InputProcessorDefinition = "One step that changes a binding's value."
+InputInteractionDefinition = "When a held control counts, such as a hold or a tap."
+InputBindingDefinition = "One way to ask for an action."
+InputContextDefinition = "A context with its priority and flags."
+InputActionDefinition = "An action with its type, contexts and bindings."
+InputJoinDefinition = "How a second local player joins."
+InputTouchPlacement = "Where a touch control is and how large it is."
+InputTouchControlDefinition = "A touch button or stick of a map."
+InputMapDefinition = "A whole input action map."
+InputActionInfo = "A summary of one action."
+InputActionState = "The phase, value and source of an action."
+InputBindingInfo = "A binding as the player has it."
+InputActiveContext = "A live context with priority, owner and token."
+InputDevice = "A connected device and its abilities."
+InputBindingConflict = "Two bindings that use one control."
+InputRebind = "The state of a rebind."
+InputAccessibility = "A player's accessibility settings."
+InputTouchControl = "A touch control as it is on screen now."
+InputRumble = "A rumble effect: motor levels and seconds."
+VirtualDeviceFieldValue = "A value of a device field."
+VirtualDevicePose = "A frame with validity flags."
+VirtualDeviceFieldSchema = "The declaration of one field."
+VirtualDeviceFieldInfo = "A declared field as the definition reports it."
+VirtualDeviceFieldProfile = "The correction of one field."
+VirtualDeviceProfile = "Named corrections for a device's fields."
+VirtualDeviceSource = "Facts about where a sample came from."
+VirtualDeviceCreateOptions = "The options of `CreateDevice`."
+VirtualDeviceEventInfo = "When an event happened, to which device and from where."
+VirtualDeviceStatusSnapshot = "The status of a device at one time."
+VirtualDeviceDiagnostics = "A device's counters and ranges."
+VirtualDeviceError = "Why a sample was refused."
+GuiQuery = "What `FindGui` and its siblings match."
+AutomationStatus = "Whether automation takes requests, and its counts."
+HeldInput = "What is held now."
+CharacterReport = "The state of the local player's character."

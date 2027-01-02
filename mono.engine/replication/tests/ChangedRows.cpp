@@ -275,3 +275,55 @@ TEST_CASE("fields that flip the same bits together still cross", "[replication][
 		}
 	}
 }
+
+TEST_CASE("signed rows cross while others come and go and after they rest", "[replication][signature]") {
+	engine::ecs::Components::Register<Eight>("changed_rows_test.Eight");
+	Store server("restless_rows_server");
+	Store client("restless_rows_client");
+	AuthoritySettings settings;
+	settings.Audit.Enabled = false;
+	Authority source(settings);
+	source.Replicate(Name("changed_rows_test.Eight"), engine::replication::ChangeDetection::Signature);
+	const ClientId handle = source.Admit();
+	Replica receiver;
+	uint64_t now = 0;
+
+	std::vector<Entity> made;
+	const auto make = [&] {
+		made.push_back(server.Create());
+		server.Set<Eight>(made.back(), Eight{});
+	};
+	for (size_t row = 0; row < 100; row++)
+		make();
+
+	// What an authority keeps of the rows depends on how long they stood, so each
+	// stretch is longer than it waits: rows that come and go, rest, and one change at rest.
+	for (const bool churns : {true, false, true, false}) {
+		for (int step = 0; step < 150; step++) {
+			if (churns) {
+				server.Destroy(made.front());
+				made.erase(made.begin());
+				make();
+			}
+			Eight value;
+			value.Values[step % 8] = static_cast<float>(now + 1);
+			const Entity written = made[static_cast<size_t>(step * 7 % 90)];
+			server.Set<Eight>(written, value);
+
+			source.Publish(server, ++now);
+			server.ClearChanges();
+			for (const std::vector<std::byte> &message : source.Outgoing(handle))
+				receiver.Receive(client, message);
+			if (const auto heard = receiver.Acknowledge(); !heard.empty()) source.Receive(handle, heard);
+			// The join takes a few publications.
+			if (now < 10) continue;
+			size_t held = 0;
+			for (const Entity entity : made) {
+				const Eight *const there = client.Get<Eight>(entity);
+				held += there != nullptr && there->Values == server.Get<Eight>(entity)->Values ? 1 : 0;
+			}
+			INFO("publication " << now);
+			CHECK(held == made.size());
+		}
+	}
+}

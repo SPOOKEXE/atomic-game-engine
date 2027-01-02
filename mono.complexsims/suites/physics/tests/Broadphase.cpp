@@ -16,6 +16,7 @@
 #include <engine/scene/Enums.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/LayerMask.hpp>
+#include <engine/testing/CountedWork.hpp>
 #include <engine/testing/Suite.hpp>
 
 // Private: the pair list's retained capacity and the two indexes' rebuild
@@ -617,6 +618,42 @@ TEST_CASE("still colliders come, move and go one at a time", "[physics][broadpha
 	CHECK(WorldOf(store).StaticRebuilds() == built);
 }
 
+TEST_CASE("still colliders that stay cost the static index no work", "[physics][broadphase]") {
+	Store store("broadphase.stillwork");
+	PreparePhysicsWorld(store, UNIT_CELL);
+	std::vector<Entity> walls;
+	for (int index = 0; index < 40; ++index)
+		walls.push_back(Place(store, Placed{"", Vector3{float(index) * 3.0f, 0.0f, 0.0f}, false}));
+	Step(store);
+	store.ClearChanges();
+	Step(store);
+
+	const auto still = engine::testing::CountWork([&] { Step(store); });
+	for (const char *mark :
+		 {"physics.broadphase.still.grid",
+		  "physics.broadphase.still.gather",
+		  "physics.broadphase.still.members",
+		  "physics.broadphase.still.edit",
+		  "physics.broadphase.moving.index"}) {
+		INFO(mark);
+		CHECK(still[mark].Hits == 0);
+	}
+
+	store.Set<Transform>(walls[7], Transform{CFrame{Vector3{0.0f, 9.0f, 0.0f}}});
+	const auto moved = engine::testing::CountWork([&] { Step(store); });
+	CHECK(moved["physics.broadphase.still.edit"].Visited == 1);
+	CHECK(moved["physics.broadphase.still.edit"].Changed == 1);
+	CHECK(moved["physics.broadphase.still.gather"].Hits == 0);
+
+	// One that is written as it was is looked at, and nothing of it is new.
+	store.ClearChanges();
+	Step(store);
+	store.Set<Transform>(walls[7], Transform{CFrame{Vector3{0.0f, 9.0f, 0.0f}}});
+	const auto same = engine::testing::CountWork([&] { Step(store); });
+	CHECK(same["physics.broadphase.still.edit"].Visited == 1);
+	CHECK(same["physics.broadphase.still.edit"].Changed == 0);
+}
+
 TEST_CASE("a collider that gains a motion leaves the static index", "[physics][broadphase]") {
 	// The case that would otherwise pair a body with itself: for one tick the
 	// entity is in the freshly built dynamic index and still in the stale
@@ -893,6 +930,94 @@ TEST_CASE("static colliders edited one at a time pair as ones gathered afresh", 
 	CHECK(loose > 500);
 	CHECK(settled > 1);
 	CHECK(settled < 20);
+}
+
+TEST_CASE("a blast through still colliders leaves what a fresh gather finds", "[physics][broadphase]") {
+	// A crater rewrites a share of the ground in one tick, between ticks that
+	// touch a few parts of it. One world follows the edits on workers, the other
+	// reads all of its colliders every tick on one thread.
+	struct Side {
+		explicit Side(const char *name) : World(name) {
+			PreparePhysicsWorld(World, UNIT_CELL);
+		}
+
+		Store World;
+		std::vector<Entity> Ground;
+	};
+	Side kept("broadphase.blast.kept"), gathered("broadphase.blast.gathered");
+	constexpr size_t SPAN = 60;
+	const auto spot = [](size_t at) {
+		return Vector3{static_cast<float>(at % SPAN) * 1.25f, 0.0f, static_cast<float>(at / SPAN) * 1.25f};
+	};
+	for (Side *side : {&kept, &gathered}) {
+		for (size_t at = 0; at < SPAN * SPAN; at++)
+			side->Ground.push_back(Place(side->World, Placed{"", spot(at), false}));
+		for (size_t at = 0; at < 200; at++)
+			Place(side->World, Placed{"", spot(at * 17) + Vector3{0.3f, 0.7f, 0.2f}});
+	}
+	const auto step = [&] {
+		{
+			ScopedJobs jobs{3};
+			Step(kept.World);
+		}
+		PipelineInternals::StaticStale(*gathered.World.ResourceMutable<PhysicsWorld>()) = true;
+		ScopedJobs jobs{0};
+		Step(gathered.World);
+	};
+	const auto same = [&] {
+		const auto a = WorldOf(kept.World).Pairs();
+		const auto b = WorldOf(gathered.World).Pairs();
+		if (!std::equal(a.begin(), a.end(), b.begin(), b.end())) return false;
+		for (size_t at = 0; at < SPAN * SPAN; at += 29) {
+			const engine::core::Ray ray{spot(at) + Vector3{0.0f, 9.0f, 0.0f}, Vector3{0.0f, -1.0f, 0.0f}};
+			const auto first = engine::physics::Raycast(kept.World, ray, 20.0f);
+			const auto second = engine::physics::Raycast(gathered.World, ray, 20.0f);
+			if (first.has_value() != second.has_value()) return false;
+			if (first.has_value() && (first->Owner != second->Owner || first->Distance != second->Distance))
+				return false;
+		}
+		return true;
+	};
+	step();
+	REQUIRE(same());
+
+	uint32_t noise = 0x2F6E2B1u;
+	const auto below = [&](size_t count) {
+		noise = noise * 1664525u + 1013904223u;
+		return static_cast<size_t>(noise >> 8) % count;
+	};
+	for (int tick = 0; tick < 24; tick++) {
+		INFO("tick " << tick);
+		const bool blast = tick % 3 == 0;
+		const size_t from = below(SPAN * SPAN), edits = blast ? SPAN * SPAN / 3 : 12;
+		std::vector<std::pair<size_t, size_t>> script;
+		for (size_t edit = 0; edit < edits; edit++)
+			script.emplace_back((from + edit) % (SPAN * SPAN), below(8));
+		for (Side *side : {&kept, &gathered}) {
+			side->World.ClearChanges();
+			for (const auto [at, action] : script) {
+				Entity &part = side->Ground[at];
+				if (action == 0) {
+					side->World.Destroy(part);
+					part = Place(side->World, Placed{"", spot(at), false});
+				} else if (action == 1 && side->World.Has<Motion>(part)) {
+					side->World.Remove<Motion>(part);
+				} else if (action == 1) {
+					side->World.Set<Motion>(part, Motion{});
+				} else {
+					const Vector3 sunk{0.0f, static_cast<float>(action) * -0.6f, 0.0f};
+					side->World.Set<Transform>(part, Transform{CFrame{spot(at) + sunk}});
+				}
+			}
+		}
+		const uint64_t built = WorldOf(kept.World).StaticRebuilds();
+		step();
+		REQUIRE(WorldOf(kept.World).StaticColliders() == WorldOf(gathered.World).StaticColliders());
+		REQUIRE(same());
+		// Many at once are one new grid. A few go beside the one there is.
+		CHECK(WorldOf(kept.World).StaticRebuilds() == built + (blast ? 1 : 0));
+		if (blast) CHECK(WorldOf(kept.World).LooseColliders() == 0);
+	}
 }
 
 TEST_CASE(

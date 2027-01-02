@@ -1,4 +1,5 @@
 #include "BusRouter.hpp"
+#include "ProfiledWorld.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
@@ -6,12 +7,17 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WallClock.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <tuple>
 
 namespace engine::world {
+	// What `ExchangeParticipants` holds for a world that sent something to the
+	// fixed-step barrier. Any other in the round is a one.
+	static constexpr uint8_t SPOKE = 2;
+
 	namespace {
 		auto Key(const TickExchangeStamp &stamp) {
 			return std::tie(stamp.SourceWorld, stamp.Channel, stamp.SourceTick, stamp.Sequence);
@@ -42,7 +48,7 @@ namespace engine::world {
 	bool Universe::TickExchangeFrameOpen() const {
 		return ExchangeStage != ExchangePhase::Closed;
 	}
-	int Universe::BeginTickExchangeFrame(float frameSeconds) {
+	int Universe::BeginTickExchangeFrame(float frameSeconds, std::optional<double> clockSeconds) {
 		RequireDriverThread("BeginTickExchangeFrame");
 		NoteGlobalMutation();
 		if (!RetainedWorlds.empty()) {
@@ -52,6 +58,12 @@ namespace engine::world {
 		ENGINE_PROFILE("begin tick exchange frame");
 		if (Ticking || !std::isfinite(frameSeconds) || frameSeconds < 0) return -1;
 		ExchangeStarted = core::Clock::Nanoseconds();
+		// One `os.clock()` for the whole frame, as in `Tick`.
+		if (!clockSeconds && Settings_.WallClockEpoch >= 0.0)
+			clockSeconds = PinnedClockSeconds += static_cast<double>(frameSeconds);
+		LastClockSample = clockSeconds ? *clockSeconds : SampleClockSeconds();
+		for (const auto &world : Registry)
+			if (world != nullptr) world->ClockSample = LastClockSample;
 		DrainControls();
 		RouteBarrier();
 		RefreshLanes(parallel::Jobs::PinnedWorkerCount());
@@ -89,7 +101,9 @@ namespace engine::world {
 		const auto run = [&](size_t begin, size_t end) {
 			for (size_t at = begin; at < end; ++at) {
 				ActiveList[at]->Storage().BindToCallingThread();
-				const core::FrameGraph::TraceRecording recording(ActiveList[at]->Profile);
+				const core::FrameGraph::Scope named(
+					ProfiledName(*ActiveList[at]), core::ProfileCategory::ECS
+				);
 				const uint64_t started = core::Clock::Nanoseconds();
 				body(at);
 				ExchangeWorldMilliseconds[at] =
@@ -98,7 +112,6 @@ namespace engine::world {
 		};
 		if (workers) {
 			parallel::Jobs::ForWorkers(ActiveLanes, run);
-			SpliceWorkerTraces("exchange worlds (pinned workers)", ExchangeWorldMilliseconds);
 		} else {
 			run(0, ActiveList.size());
 		}
@@ -259,6 +272,7 @@ namespace engine::world {
 		records.clear();
 		for (size_t at = 0; at < payloads.size(); ++at) {
 			if (payloads[at].empty() || !ExchangeParticipants[at]) continue;
+			ExchangeParticipants[at] = SPOKE;
 			records.push_back({std::string(ActiveList[at]->Name().Text()), std::move(payloads[at])});
 		}
 		std::sort(records.begin(), records.end(), [](const auto &left, const auto &right) {
@@ -322,10 +336,25 @@ namespace engine::world {
 	void Universe::CancelTickExchangeFrame() {
 		RequireDriverThread("CancelTickExchangeFrame");
 		if (ExchangeStage == ExchangePhase::Closed) return;
-		ENGINE_ERROR("universe: cancelling incomplete phase exchange before physics integration");
+		// A world that gave nobody anything and waits for nobody ends its tick alone,
+		// one ahead of the others. One with half an answer cannot go on, unless it asks
+		// for all of it again.
 		DispatchExchangeWorlds(ExchangeWork::Cancel, [&](size_t at) {
-			if (ExchangeParticipants[at] && ActiveList[at]->State() != WorldState::Faulted)
-				ActiveList[at]->CancelExchangeRound();
+			World &world = *ActiveList[at];
+			if (!ExchangeParticipants[at] || world.State() == WorldState::Faulted) return;
+			const bool answered =
+				ExchangeStage == ExchangePhase::BarrierCollected && ExchangeParticipants[at] == SPOKE;
+			if (answered || NeedsTickExchangeAnswer(world.Storage())) {
+				ENGINE_ERROR(
+					"world '{}' stops, because the exchange it was in was cancelled", world.Name().Text()
+				);
+				world.CancelExchangeRound();
+				return;
+			}
+			const bool simulated = ExchangeStage == ExchangePhase::Simulated ||
+								   ExchangeStage == ExchangePhase::BarrierCollected ||
+								   ExchangeStage == ExchangePhase::BarrierApplied;
+			if (simulated || world.AdvanceExchangeRoundToPhysics()) (void)world.FinishExchangeRound();
 		});
 		CompleteExchangeFrame();
 	}

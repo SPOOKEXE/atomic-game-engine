@@ -5,6 +5,7 @@
 //
 // @tier L11 · shared
 
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Signature.hpp>
 
 #include <cstdint>
@@ -174,11 +175,32 @@ namespace engine::delivery {
 		// What the cache may hold before it starts evicting.
 		uint64_t CacheCapacityBytes = 1024ull * 1024ull * 1024ull;
 
+		// Hands videos over as `Asset::Stream`, read from the cache a range at a
+		// time, instead of as bytes. Off for a caller that wants `Asset::Bytes`
+		// whatever the kind, and without effect when there is no cache.
+		//
+		// @since v0.28
+		bool StreamVideos = false;
+
 		// Publisher key for manifest verification. Required for valid settings.
 		assets::PublicKey Publisher;
 
 		// Allowed HTTP hosts. Empty allows all hosts.
 		std::vector<std::string> AllowedHosts;
+
+		// Which copies of an asset this machine prefers. A request names the plain
+		// asset and is answered under that name, with the variant's bytes when the
+		// manifest has one. `Base` always takes the plain asset.
+		//
+		// @since v0.28
+		assets::DeliveryProfile Profile = assets::DeliveryProfile::Base;
+
+		// The directory that holds `demoassets/`, from `assets::PackagedRoot`. Empty
+		// when this caller has none, and then every packaged name fails: no source is
+		// ever asked for one.
+		//
+		// @since v0.28
+		std::filesystem::path Packaged;
 
 		// Polls without progress before the client tries the next source.
 		uint32_t IdlePolls = 6000;

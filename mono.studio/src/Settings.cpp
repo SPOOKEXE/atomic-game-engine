@@ -1,4 +1,5 @@
 #include "ExternalEditor.hpp"
+#include "UpscaleWidgets.hpp"
 
 #include <engine/render/Renderer.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -305,6 +306,16 @@ namespace studio {
 		if (ImGui::IsItemHovered()) {
 			ImGui::SetTooltip("How far the edit viewport draws before clipping.");
 		}
+		ImGui::PushItemWidth(engine::ui::Scaled(260.0f));
+		ImGui::PushID("upscale");
+		(void)DrawUpscaleSettings(
+			Prefs.Upscale,
+			client::UpscalerChoicesOf(Renderer),
+			{WorldTarget.Width, WorldTarget.Height},
+			"the world"
+		);
+		ImGui::PopID();
+		ImGui::PopItemWidth();
 	}
 
 	void Editor::DrawAppearanceSettings() {

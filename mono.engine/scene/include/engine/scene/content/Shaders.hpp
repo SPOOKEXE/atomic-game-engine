@@ -52,6 +52,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,6 +64,14 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	struct MaterialLayout;
+
+	// The `.ashader` a graph's shaders were baked into, on a `MaterialGraph` that
+	// was baked. A machine with the asset installs its words instead of compiling;
+	// text the bake does not hold compiles as it always did.
+	struct BakedShader {
+		core::Name Asset;
+	};
 
 	// One shader script's text and how many times it has been written.
 	//
@@ -93,6 +102,13 @@ namespace engine::scene {
 		// the same as no script: the first says "compile nothing and say why",
 		// the second says "look for a built-in of that name".
 		bool Found = false;
+
+		// Why a material graph's present document does not compile, or empty. Code is
+		// then the last one that did, so what is drawn stays drawn.
+		std::string Error{};
+
+		// The asset its source was baked into (`BakedShader`), or invalid.
+		core::Name Baked = {};
 
 		// Whether the text is the engine's own (`StockSurfaceShader`), which a
 		// shader installed for the world under the same name comes before.
@@ -125,10 +141,12 @@ namespace engine::scene {
 	std::optional<std::string_view> StockShaderModule(std::string_view name);
 
 	// The text of the module with that instance name, found as `ShaderScriptNamed`
-	// finds a script, or a stock module of that name when the world has none.
+	// finds a script; else the functions of a `MaterialGraph` of that name; else a
+	// stock module's.
 	ShaderText ShaderModuleTextOf(ecs::Store &store, const core::Name &name);
 
-	// A value that changes when any module is added, removed, renamed or edited,
+	// A value that changes when any module, or graph whose functions make it one,
+	// is added, removed, renamed or edited,
 	// so a library knows to assemble again.
 	uint64_t ShaderModuleStamp(ecs::Store &store);
 
@@ -142,7 +160,8 @@ namespace engine::scene {
 	// this process: it is never saved or replicated.
 	void SetShaderError(ecs::Store &store, ecs::Entity script, std::string_view error);
 
-	// The recorded reason, or empty.
+	// Why a script's latest text did not compile, or empty. A material graph's own
+	// mistakes come before what the GLSL compiler said.
 	std::string ShaderErrorOf(const ecs::Store &store, ecs::Entity script);
 
 	// The shader script in this world with that instance name.
@@ -180,6 +199,23 @@ namespace engine::scene {
 	// @param name  The script's instance name.
 	// @return The text, with `Found` false when this world holds no such script.
 	ShaderText ShaderTextOf(ecs::Store &store, const core::Name &name);
+
+	// The same without the text: `Code` is left empty. Says for nothing but a
+	// lookup whether a text somebody holds is still the one the world has.
+	//
+	// @param store The world.
+	// @param name  The script's instance name.
+	// @return What `ShaderTextOf` returns, without `Code`.
+	// @since v0.28
+	ShaderText ShaderHeadOf(ecs::Store &store, const core::Name &name);
+
+	// What that shader's text declares, read once for each revision of it.
+	//
+	// @param store The world.
+	// @param name  The script's instance name.
+	// @return The layout, or null when this world holds no such script.
+	// @since v0.28
+	std::shared_ptr<const MaterialLayout> ShaderLayoutOf(ecs::Store &store, const core::Name &name);
 
 	// The GLSL a world holds on a `LensShader` under a name, and its revision.
 	//
@@ -221,6 +257,12 @@ namespace engine::scene {
 	// @param out   Filled with the names, sorted by id. Cleared first.
 	// @return How many distinct shaders are named.
 	size_t DemandedShaders(ecs::Store &store, std::vector<core::Name> &out);
+
+	// Those of `DemandedShaders` that nothing is drawn with yet, so nobody has to wait for
+	// them: a material names them and no row wears it, or their pass is switched off.
+	//
+	// Walks every surface, so it is for a frame that brings a shader and not for each one.
+	size_t IdleShaders(ecs::Store &store, std::vector<core::Name> &out);
 
 	// Which fragment shader draws the final frame, replacing the engine's
 	// own tonemap.

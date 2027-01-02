@@ -38,17 +38,16 @@
 // a caller re-runs it and picks up where it left off with no queue of its own to
 // keep in step.
 //
-// **Idempotent is not free, and the caller decides when to spend it.** This is
-// several walks of a store, so a client that ran it on every world on every
-// frame spent all of them to learn nothing on every frame but the ones where an asset
-// reference changed - `docs/retired/ARCH_REVIEW.md` F1. `WantedContentRevision` is the
-// component-specific gate shared by the client and Studio.
+// `WantedContentRevision` says when there is something new to collect, and both the
+// client and Studio ask it on every frame.
 //
 // @tier L13 · client
 
 #include <engine/core/Name.hpp>
 
 #include <cstdint>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -56,13 +55,28 @@ namespace engine::ecs {
 }
 
 namespace client {
-	// A cheap fingerprint of every ECS column that can name content.
+	// Registers what a world keeps of its names. `RegisterClientComponents` calls it,
+	// because the component table is closed before the first world is drawn.
+	void RegisterContentDemand();
+
+	// A number that moves when the names a world mentions do, and only then.
 	//
-	// The first call starts the ECS's component-specific change channels. Later
-	// calls read mutation and membership epochs per component, without counting rows.
-	// This is what lets a host avoid rediscovering identical texture names just
-	// because particles advanced or another viewport asked to draw the world.
+	// The names of every row are kept with the world and brought up to date from the
+	// rows that moved, so a material whose parameter is animated, a graph whose input
+	// moves and a part that comes or goes with a mesh others wear leave it alone. No
+	// two worlds of a process ever answer the same number.
 	uint64_t WantedContentRevision(engine::ecs::Store &store);
+
+	// How many rows were read for that since the world was made. For tests and
+	// benchmarks.
+	uint64_t ContentRowsRead(const engine::ecs::Store &store);
+
+	// Whether a name is of something this process or one of its worlds makes itself: a
+	// built-in, an editable mesh or image, a render camera's picture.
+	//
+	// No source has one, so asking for it is a request that fails and a place in the
+	// queue that real content waits behind. A world with vegetation names thousands.
+	bool IsMadeHere(std::string_view name);
 
 	// Appends every content name the world currently mentions.
 	//
@@ -96,13 +110,19 @@ namespace client {
 	// is actually made of. Asking on arrival instead is requesting by kind again
 	// one step later, which is how it was written the first time.
 	//
-	// **A mutable store for a read-only walk**, because `Store::Each` is not
-	// `const` - it builds a query. Taking a `const&` here would mean a
-	// `const_cast` inside, which hides the same fact one layer further from
-	// anybody who has to trust it.
+	// **A mutable store**, because the names are brought up to date first and are
+	// kept with the world.
 	//
 	// @param store The world to read.
 	// @param out   Appended to. A name already present is not appended again, so
 	//              every emitter and every viewport reuses one asset request.
 	void CollectWantedContent(engine::ecs::Store &store, std::vector<engine::core::Name> &out);
+
+	// Tells a world which of the maps that its planets wait for will never come, so that they
+	// become what they are without one. A world that follows a server waits all the same.
+	//
+	// @param never   Names no source had, or whose file could not be read.
+	// @param sources Whether there is a source, or may be one, for what does not ship with the
+	//                program.
+	void RefusePlanetMaps(engine::ecs::Store &store, std::span<const engine::core::Name> never, bool sources);
 }

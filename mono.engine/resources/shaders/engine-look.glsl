@@ -34,7 +34,7 @@ Look ReadLook(SurfaceInput i, float size) {
 	k.N = LookToPart(k.Turn, i.Normal);
 	k.V = LookToPart(k.Turn, i.View);
 	k.Eye = k.P + LookToPart(k.Turn, lighting.Eye.xyz - i.WorldPosition) / k.Size;
-	k.Up = LookToPart(k.Turn, vec3(0.0, 1.0, 0.0));
+	k.Up = LookToPart(k.Turn, PlaceUp(i.WorldPosition));
 	float bend = length(dFdx(i.Normal)) + length(dFdy(i.Normal));
 	float moved = length(dFdx(i.WorldPosition)) + length(dFdy(i.WorldPosition));
 	k.Bend = clamp(bend / max(moved, 1e-6) * k.Size, 0.0, 8.0);

@@ -1,0 +1,104 @@
+#version 450
+
+// Writes each point of an `InstanceGroup` as the instance row the mesh shaders draw,
+// and which of the group's meshes it is.
+#extension GL_GOOGLE_include_directive : require
+#include "group-common.glsl"
+layout(local_size_x = 64) in;
+
+// `scene::InstancePoint`.
+struct Point {
+	float X, Y, Z;
+	float TurnX, TurnY, TurnZ;
+	float ScaleX, ScaleY, ScaleZ;
+	uint Colour, Mesh;
+	float Value;
+};
+layout(set = 0, binding = 0, std430) readonly buffer Points { Point rows[]; } points;
+
+// `GpuInstance` in InstancePacking.hpp. The last word has the point's `Value` in bits
+// 16 to 30 and a random number that is never nought below, or is nought for a point
+// that is not drawn; `engine-vertex.glsl` and `motion-rows.glsl` read it.
+struct GroupRow {
+	vec3 Position;
+	uint Colour;
+	vec4 Rotation;
+	vec3 Scale;
+	uint Appearance;
+	uint SurfaceColour, Emission, FeatureEnable, FeatureDisable;
+	uint ObjectLabel, SemanticLabel, PartLabel, Own;
+};
+layout(set = 1, binding = 0, std430) buffer Rows { GroupRow rows[]; } rows;
+layout(set = 1, binding = 1, std430) buffer Kinds { uint words[]; } kinds;
+
+// `GroupKind` in InstanceGroups.hpp.
+struct Kind {
+	// What fits the mesh into the template's size, and where the mesh's middle is.
+	vec3 Fit;
+	uint Index;
+	vec3 Centre;
+	float Ends;
+	vec4 Tint;
+	uint Appearance, SurfaceColour, Emission, FeatureEnable;
+	uint FeatureDisable, ObjectLabel, SemanticLabel, PartLabel;
+	float MinimumScale, MaximumScale, Shade, Unused;
+};
+layout(set = 2, binding = 0, std140) uniform GroupUniforms {
+	vec4 Origin;
+	vec4 Turn;
+	// Points, meshes, seed and the first point of this pass.
+	uvec4 Counts;
+	// The group's first row and its first point among those of every group.
+	uvec4 Place;
+	Kind Kinds[GROUP_MESHES];
+} group;
+
+uint PickKind(uint wanted, uint at) {
+	if (wanted == GROUP_NOBODY) return GROUP_NOBODY;
+	float share = GroupShare(GroupRandom(at, group.Counts.z, CHANCE_MESH));
+	for (uint index = 0u; index < group.Counts.y; index++) {
+		if (wanted != 0u ? group.Kinds[index].Index == wanted : share < group.Kinds[index].Ends) return index;
+	}
+	return GROUP_NOBODY;
+}
+
+void main() {
+	uint at = gl_GlobalInvocationID.x + group.Counts.w;
+	uint index = GROUP_NOBODY;
+	if (at < group.Counts.x) index = PickKind(points.rows[group.Place.y + at].Mesh, at);
+	uint to = group.Place.x + at;
+	kinds.words[to] = index;
+	if (index == GROUP_NOBODY) {
+		rows.rows[to].Own = 0u;
+		return;
+	}
+	Point point = points.rows[group.Place.y + at];
+	Kind kind = group.Kinds[index];
+	vec3 size = vec3(point.ScaleX, point.ScaleY, point.ScaleZ);
+	if (size == vec3(0.0)) size = vec3(1.0);
+	size *= mix(
+		kind.MinimumScale, kind.MaximumScale, GroupShare(GroupRandom(at, group.Counts.z, CHANCE_SCALE))
+	);
+	vec3 turn = vec3(point.TurnX, point.TurnY, point.TurnZ);
+	vec4 rotation = normalize(GroupMultiply(group.Turn, vec4(turn, sqrt(max(1.0 - dot(turn, turn), 0.0)))));
+
+	GroupRow row;
+	row.Scale = kind.Fit * size;
+	row.Rotation = rotation;
+	row.Position = group.Origin.xyz + GroupRotate(group.Turn, vec3(point.X, point.Y, point.Z)) -
+		GroupRotate(rotation, row.Scale * kind.Centre);
+	vec3 tint = point.Colour == 0u ? vec3(1.0) : unpackUnorm4x8(point.Colour).rgb;
+	tint *= 1.0 - kind.Shade * GroupShare(GroupRandom(at, group.Counts.z, CHANCE_SHADE));
+	row.Colour = packUnorm4x8(vec4(kind.Tint.rgb * tint, kind.Tint.a));
+	row.Appearance = kind.Appearance;
+	row.SurfaceColour = kind.SurfaceColour;
+	row.Emission = kind.Emission;
+	row.FeatureEnable = kind.FeatureEnable;
+	row.FeatureDisable = kind.FeatureDisable;
+	row.ObjectLabel = kind.ObjectLabel;
+	row.SemanticLabel = kind.SemanticLabel;
+	row.PartLabel = kind.PartLabel;
+	uint own = max(GroupRandom(at, group.Counts.z, CHANCE_OWN) >> 16u, 1u);
+	row.Own = own | uint(round(clamp(point.Value, 0.0, 1.0) * 32767.0)) << 16u;
+	rows.rows[to] = row;
+}

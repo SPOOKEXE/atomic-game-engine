@@ -68,6 +68,8 @@ namespace {
 	struct Listening {
 		Renderer &Render;
 		uint64_t Seen = 0;
+		// Where the bodies are after the last step.
+		std::vector<GpuBodyPose> Bodies{};
 
 		std::vector<GpuBodyPose> Poses(const GpuBodyFieldView &view) {
 			return ReadGpuBodies(Render, EVENT_WORLD, view.Source);
@@ -76,7 +78,7 @@ namespace {
 		Step(const GpuBodyFieldView &view, const GpuBodyObstacles *obstacles = nullptr) {
 			REQUIRE(StepGpuBodies(Render, EVENT_WORLD, {&view, 1}, GPU_BODY_STEP_SECONDS, obstacles));
 			// Waiting for the bodies waits for the events before them too.
-			Poses(view);
+			Bodies = Poses(view);
 			std::vector<GpuBodyEvent> fresh;
 			for (const GpuBodyEvent &event : GpuBodyEventsOf(Render, EVENT_WORLD, view.Source))
 				if (event.Sequence > Seen) fresh.push_back(event);
@@ -97,19 +99,30 @@ namespace {
 		return {event.Body, WALL | axis * 2 | (n[int(axis)] > 0.0f ? 1u : 0u)};
 	}
 
-	// The core of a ball or a capsule, and its radius.
+	// The core of a ball or a capsule, and its radius. All of it lies within `Reach` of the middle.
 	struct Round {
-		glm::vec3 From, To;
-		float Radius;
+		glm::vec3 From, To, Middle;
+		float Radius, Reach;
 	};
 
 	Round RoundOf(const GpuBodyPose &pose, const BodyShapeRow &row) {
 		const glm::vec3 at = Glm(pose.Frame.Position);
 		const glm::vec3 half = pose.Frame.Rotation() * glm::vec3(0.0f, row.Size.y * pose.Scale, 0.0f);
-		return {at - half, at + half, row.Size.x * pose.Scale};
+		const float radius = row.Size.x * pose.Scale;
+		return {at - half, at + half, at, radius, glm::length(half) + radius};
 	}
 
-	// How far apart two are, or a tenth of a metre for more than that. The
+	// What `Gap` says of two that are further apart than that.
+	constexpr float APART = 0.1f;
+
+	// Whether two may be nearer than `APART`. Most pairs are not, by one axis alone.
+	bool Near(const Round &a, const Round &b) {
+		const float reach = a.Reach + b.Reach + APART;
+		return std::abs(a.Middle.x - b.Middle.x) <= reach && std::abs(a.Middle.y - b.Middle.y) <= reach &&
+			   std::abs(a.Middle.z - b.Middle.z) <= reach;
+	}
+
+	// How far apart two are, or `APART` for more than that. The
 	// distance between two segments, by alternating between them from a
 	// spread of starts. The distance is convex along both, so this converges.
 	float Gap(const Round &a, const Round &b) {
@@ -120,9 +133,7 @@ namespace {
 				square > 1e-9f ? glm::clamp(glm::dot(to - on.From, along) / square, 0.0f, 1.0f) : 0.0f;
 			return on.From + along * share;
 		};
-		const float reach = glm::distance(a.From, a.To) + glm::distance(b.From, b.To);
-		const float apart = glm::distance(a.From + a.To, b.From + b.To) * 0.5f;
-		if (apart > reach * 0.5f + a.Radius + b.Radius + 0.1f) return 0.1f;
+		if (glm::distance(a.Middle, b.Middle) > a.Reach + b.Reach + APART) return APART;
 		float least = 1e9f;
 		for (const float start : {0.0f, 0.5f, 1.0f}) {
 			glm::vec3 p = glm::mix(a.From, a.To, start), q = p;
@@ -173,7 +184,7 @@ TEST_CASE("a burst reports the contacts its poses have", "[render][bodies][gpu]"
 			// Nothing was there to look at before the burst.
 			for (const auto &[pair, kind] : told)
 				touching.insert(pair);
-			before = listening.Poses(view);
+			before = listening.Bodies;
 			continue;
 		}
 		// What the poses the step started from say, for each pair in reach.
@@ -184,7 +195,7 @@ TEST_CASE("a burst reports the contacts its poses have", "[render][bodies][gpu]"
 		for (size_t one = 0; one < before.size(); ++one) {
 			const bool box = before[one].Shape == 2;
 			for (size_t two = one + 1; two < before.size() && !box; ++two)
-				if (before[two].Shape != 2)
+				if (before[two].Shape != 2 && Near(rounds[one], rounds[two]))
 					gaps[{before[one].Slot, before[two].Slot}] = Gap(rounds[one], rounds[two]);
 			const glm::vec3 walls(HALF, 8.0f, HALF);
 			for (uint32_t side = 0; side < 6; ++side) {
@@ -204,6 +215,18 @@ TEST_CASE("a burst reports the contacts its poses have", "[render][bodies][gpu]"
 				gaps[{before[one].Slot, WALL | side}] = walls[axis] - furthest;
 			}
 		}
+		// Two that are far apart matter only if they touched or are said to.
+		std::set<uint32_t> boxes;
+		for (const GpuBodyPose &pose : before)
+			if (pose.Shape == 2) boxes.insert(pose.Slot);
+		const auto judge = [&](const Pair &pair) {
+			if ((pair.second & WALL) == 0 && !boxes.contains(pair.first) && !boxes.contains(pair.second))
+				gaps.try_emplace(pair, APART);
+		};
+		for (const Pair &pair : touching)
+			judge(pair);
+		for (const auto &[pair, kind] : told)
+			judge(pair);
 		std::set<Pair> now;
 		for (const auto &[pair, gap] : gaps) {
 			const bool was = touching.contains(pair);
@@ -238,7 +261,7 @@ TEST_CASE("a burst reports the contacts its poses have", "[render][bodies][gpu]"
 		CHECK(wrong == 0);
 		if (wrong > 8) break;
 		touching = std::move(now);
-		before = listening.Poses(view);
+		before = listening.Bodies;
 	}
 	CHECK(before.size() == 160);
 	CHECK(counts[0] > 800);
@@ -294,7 +317,7 @@ TEST_CASE("contact events keep to their layers, their threshold and their list",
 	std::vector<GpuBodyEvent> all;
 	float falling = 0.0f;
 	for (uint32_t step = 0; step < 90; ++step) {
-		for (const GpuBodyPose &pose : listening.Poses(view))
+		for (const GpuBodyPose &pose : listening.Bodies)
 			if (pose.Shape == 1 && all.empty()) falling = std::max(falling, pose.Velocity.Magnitude());
 		const std::vector<GpuBodyEvent> events = listening.Step(view);
 		all.insert(all.end(), events.begin(), events.end());

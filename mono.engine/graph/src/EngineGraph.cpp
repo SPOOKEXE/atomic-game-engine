@@ -654,7 +654,7 @@ namespace engine::graph {
 	}
 
 	// A plain loop, not an ang Runner: this runs per view per frame and needs none
-	// of the runner's caching. `just enginegraph-bench` (bench preset, unity off,
+	// of the runner's caching. `just bench suite.engine.graph.bench.enginegraph` (bench preset, unity off,
 	// 2026-11-25), prepared 64-node schedules with no observer: 0.19 us independent
 	// and 1.4 us chained, against 9.6 us and 18.3 us through a Runner.
 	bool ExecuteEngineGraph(

@@ -43,9 +43,20 @@ replicates it.
   fold that row into the stamp of the reader. Rows that are in no collector go
   into every stamp. `tests/CompileCollectors.cpp` compares the kept list with a
   full compile.
+- The stamp of `SpatialCanvas` is apart from the rest, since a camera that moves
+  changes it on each frame. Add a pass that reads something else to `SCAN_PASSES`,
+  not to `AddCanvases`. Rows are added to a stamp as a sum, so that their order in a
+  table does not count.
+- The stamps of the whole world, of the collectors and of the layout keep the sum of
+  each pass while the components in its `Written` have no new write. A pass that reads one more component names it
+  there also, or its edits are not seen.
+- `FoldLayout` leaves out the properties that move no rectangle, such as a name or an outline colour. A layout
+  that starts to read one of them folds it there. `tests/Compile.cpp` compares both for every property.
 - A production caller sets `CompileRequest::ScreenGuis`. The default admits
   templates and live copies together. `PlayerGui` also needs `Viewer`, and a null
   viewer admits nothing.
+- `CompileSemantics` with `SemanticCanvases::Screen` leaves out what hangs in the world. Only a reader that
+  has no use for signs asks for it: a test or a tool that looks for a control still wants `All`.
 - Hover is an input to the compile, so it is one frame late on purpose. Never write
   the lit colour into `Background::Color`, where scripts would read it.
 
@@ -90,6 +101,13 @@ replicates it.
 - `ShapeGeometry.hpp` says where a rounded fill's or an outline's edge is. The GPU
   mesh, Studio's painter and the reference raster all ask it. Never work out a
   corner in a painter.
+
+- A `ParticleLayer` child leaves one `Particles` command: the parent's rectangle, clip,
+  tint and turn, and no particles. `effects` has those. The pointer goes through it.
+- The dots of a `NodeCanvas` are a few `Marks` commands, each a whole raster of equal
+  squares. A command for each dot made every later walk of the list slow: pick, route,
+  mesh and upload. `MarksOf` and `MarkAt` in `ShapeGeometry.hpp` say where they are, and
+  `TakesPointer` which kinds the pointer goes through.
 
 ## Input
 
@@ -145,6 +163,10 @@ Hosts call `script::ResetPlayerGui`, which remaps image graph keys around
 `gui::ResetPlayerGui`. It keeps survivors of `ResetOnSpawn`, so it is not
 `scene::CloneChildrenInto`. Keep the three-spawn, two-player test: two spawns
 cannot see a reset that works only every other time.
+
+`RefreshPlayerGuiProjection` skips a collector while its tree, names, classes, component
+kinds and attributes all repeat from a refresh that copied nothing. A refresh that comes to
+read anything else must add it to `Settle` and to the test in `RebindCollector`.
 
 ## Video, images and names
 

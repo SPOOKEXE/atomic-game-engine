@@ -43,12 +43,6 @@ namespace engine::replication {
 		Refuse,
 	};
 
-	// Returns a stable, human-readable name for an admission message kind.
-	//
-	// @param kind The kind to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(AdmissionKind kind);
-
 	// A client asking to connect.
 	//
 	// @since v0.3

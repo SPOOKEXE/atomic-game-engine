@@ -1,6 +1,8 @@
 #include "fixtures/ConcaveMeshes.hpp"
 
 #include <engine/collision/CompoundHull.hpp>
+#include <engine/collision/TriangleMesh.hpp>
+#include <engine/core/Random.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <vector>
 
 TEST_SUITE_ID("engine.collision.compoundhull")
@@ -282,5 +285,66 @@ TEST_CASE("a hostile mesh decomposes to something bounded", "[compoundhull]") {
 	CHECK(dish.Hulls.size() > 4);
 	for (const ConvexHull &hull : dish.Hulls) {
 		CHECK(OutsideHull(hull, {0.0f, -0.4f, 0.0f}) > 0.1f);
+	}
+}
+
+TEST_CASE("a refitted shape is the one built from the moved points", "[compoundhull]") {
+	// Off its origin and stretched differently on each axis, one of them hard.
+	const Vector3 centre{3.0f, -2.0f, 7.0f}, stretch{2.0f, 0.25f, 30.0f};
+	concave_fixture::Mesh mesh, moved;
+	mesh.Append(concave_fixture::Torus(1.0f, 0.3f, 24, 8), {4.0f, -1.0f, 6.0f});
+	moved = mesh;
+	for (Vector3 &point : moved.Vertices)
+		point = (point - centre) * stretch;
+
+	const auto soup = engine::collision::BuildTriangleMesh(mesh.Vertices, mesh.Indices);
+	const auto fitted = engine::collision::RefitMesh(soup, centre, stretch);
+	const auto built = engine::collision::BuildTriangleMesh(moved.Vertices, moved.Indices);
+	CHECK(fitted.Vertices == built.Vertices);
+	CHECK(fitted.Indices == built.Indices);
+	CHECK(fitted.Bounds.Minimum == built.Bounds.Minimum);
+	CHECK(fitted.Bounds.Maximum == built.Bounds.Maximum);
+	// The tree was split for other proportions and still finds the same triangles.
+	size_t met = 0;
+	for (uint32_t draw = 0; draw < 200; draw++) {
+		const auto unit = [&](uint32_t axis) { return engine::core::Random::Float(draw * 6 + axis, 0x51CE); };
+		const Vector3 size = built.Bounds.Size();
+		const Vector3 at = built.Bounds.Minimum + size * Vector3{unit(0), unit(1), unit(2)};
+		const Vector3 half = size * Vector3{unit(3), unit(4), unit(5)} * 0.2f;
+		std::vector<uint32_t> a, b;
+		engine::collision::CollectOverlaps(fitted, {at - half, at + half}, a);
+		engine::collision::CollectOverlaps(built, {at - half, at + half}, b);
+		CHECK(a == b);
+		met += a.size();
+	}
+	CHECK(met > 200);
+
+	// Every face still has its own corners on it and no point outside it.
+	const auto hull =
+		engine::collision::RefitHull(engine::collision::BuildConvexHull(mesh.Vertices), centre, stretch);
+	REQUIRE(hull.Solid());
+	for (const auto &face : hull.Faces) {
+		CHECK(face.Normal.Magnitude() == Catch::Approx(1.0f).margin(1e-5));
+		for (const Vector3 &point : hull.Points)
+			CHECK(face.Normal.Dot(point) <= face.Offset + 1e-3f);
+		for (uint32_t at = 0; at < face.IndexCount; at++)
+			CHECK(face.Normal.Dot(hull.Points[hull.Loops[face.FirstIndex + at]]) > face.Offset - 2e-3f);
+	}
+
+	// A compound keeps the numbers of its hulls and weighs what they now hold.
+	const auto compound = engine::collision::BuildCompoundHull(mesh.Vertices, mesh.Indices);
+	const auto placed = engine::collision::RefitCompound(compound, centre, stretch);
+	REQUIRE(placed.Hulls.size() == compound.Hulls.size());
+	REQUIRE(placed.Hulls.size() > 1);
+	CHECK(placed.Mass.Volume == Catch::Approx(compound.Mass.Volume * 15.0f).epsilon(1e-3));
+	const Vector3 middle = (compound.Mass.Centre - centre) * stretch;
+	CHECK((placed.Mass.Centre - middle).Magnitude() < 1e-2f);
+	CHECK(placed.Mass.Squared.Z == Catch::Approx(compound.Mass.Squared.Z * 900.0f).epsilon(1e-2));
+	std::vector<uint32_t> found(placed.Hulls.size());
+	for (uint32_t at = 0; at < placed.Hulls.size(); at++) {
+		CHECK(placed.Hulls[at].Points.size() == compound.Hulls[at].Points.size());
+		const size_t count = engine::collision::OverlapHulls(placed, placed.Hulls[at].Bounds, found);
+		const std::span<const uint32_t> met(found.data(), count);
+		CHECK(std::ranges::count(met, at) == 1);
 	}
 }

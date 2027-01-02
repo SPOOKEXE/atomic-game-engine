@@ -25,6 +25,8 @@ The client program: `Mono::client`, a `client`-tier library, and a thin main ove
   `physics::StepOwned` and sends their rows.
 - Interpolated and dead-reckoned poses go into a `DrawInstance` and never into a component. Otherwise the world would
   depend on the frame rate. `replication::SnapshotBuffer` picks the two received ticks, not `PreviousTransform`.
+- A picture makes again only the draw rows that may have changed (`RetainedRows` in `src/Replicated.cpp`). A new input of
+  a row goes into `RowWrites`, or its change is not drawn. A test compares against `RebuildReplicatedRows`.
 - Only a row with `scene::Motion` and no `scene::NetworkOwner` is dead-reckoned, bounded in time by
   `InterpolationSettings::ExtrapolateSeconds` and in distance by `RECKON_HALF_EXTENTS`, because no broad phase runs.
 - The replica's camera comes from `AimReplicaViewer`, in the predicted-entity range, so it never takes an index the
@@ -37,7 +39,8 @@ after it. When you add a system to `InstallPresentation` or `InstallClientWorldS
 needs it too. These stay out of a replica:
 
 - `capture-previous`, `snap-portal-transit`, `sync-rendered`, `move-camera`: the replica draws from received ticks.
-- `character-control`, `character.link`: the host submits and predicts the move, and the character arrives linked.
+- `character-control`, `controller-taps`, `character.link`: the host submits and predicts the move and clears the
+  latched taps with it, and the character arrives linked.
   Reclaiming an orphan would destroy an authority row.
 - Physics simulation and contacts, gravity, world membership, ownership, terrain, wormhole riding and frames, and
   transfers: their results are authority rows that arrive.
@@ -77,6 +80,12 @@ needs it too. These stay out of a replica:
   `input::KeyOf`. Do not branch on `event.key.key` elsewhere. Escape releasing a focused text box is the exception.
   `tests/Actions.cpp` checks that every action has a name and a binding.
 
+- The controls page (`ControlsMenu`) edits the interface world's `InputActions` and nothing else, and
+  `ProfileKeeper` saves what changed. `Input.ReleaseAll()` runs while the menu is open, but not while the page
+  listens for a control: the capture has to hear the press.
+- A run with `--headless`, `--frames` or `--profile-seconds` reads no profile, so a capture or a benchmark does not
+  depend on whose machine it runs on.
+
 ## Order in the frame
 
 1. The swapchain wait comes before input is read, or every frame is drawn from input one frame old.
@@ -102,9 +111,13 @@ needs it too. These stay out of a replica:
 - `CollectWantedContent` runs only when a component that names content changed. The gate also counts rows, because
   removing the last reference leaves no changed row.
 - Delivery resolves and decompresses synchronously. `delivery::IntakeBudget` holds a late arrival, it never drops one.
+- A mesh, a texture or a sound is decoded by `ContentDecoder` on the background lane, and the frame only registers what
+  is ready, by a budget of decoded bytes. Count what it holds as waiting, or a capture is taken too early.
 - Ask for a mesh's own textures and a material's colour map when they become readable. The walk does not find them.
 - One request and one GPU texture per content name, whatever the number of users. Rebuilding the delivery client
   clears the request memo and the revision baselines together.
+- A session with no content source still gets a delivery client, for `demoassets/` names only
+  (`ContentSession::PackagedOnly`). Code that asks "is there a source" must ask for that flag too.
 - `ContentResidency` releases names only in a world that streams.
 
 ## Sound and video
@@ -115,11 +128,26 @@ needs it too. These stay out of a replica:
 - Write a last-posted value only after `Post` returned true. Build a voice all at once after `CommandQueue::Free`, or
   not at all. Keep a teardown in `PendingCloses()` until it lands. A dropped command taken as sent is a fault for the
   life of the world.
+- A headless run opens no sound device unless `--sound` names a file. SDL waits without a limit for a sound server that
+  does not answer.
 - Schedule a start against the sample clock. Decode and resample once, at delivery. `DecodeAudio` picks the decoder
   from the bytes, not the name.
 - Videos decode on `VideoWorker`, and a late picture is dropped. The audio clock corrects the picture, never the
   reverse, and a device clock that stands still is ignored. Only elements the layout drew are played. A data factory
   decodes inline so its runs repeat.
+- A game names videos and sounds without a limit, so each has one byte budget for the client: `MAXIMUM_VIDEO_HELD_BYTES`
+  and `MAXIMUM_SOUND_HELD_BYTES`. What no world uses goes first, and what still does not fit is refused. Only so many
+  pixels decode at once. A new way to load either must count against the same budget.
+
+## Update counts
+
+`Client::FollowUpdates` is the only place that switches `core::DeltaProfile`. A new reader of it adds its wish there. A
+frame of it closes only when a picture was drawn, because most turns of the loop only wait for the next one.
+
+## A split world
+
+`ClientShards.cpp` changes the host that serves this client and keeps the replica, its scripts and its content.
+Anything new that holds on to `Connection` or `Socket` has to be handed over in `Client::AdoptShard` too.
 
 ## Rooms seen through a portal
 

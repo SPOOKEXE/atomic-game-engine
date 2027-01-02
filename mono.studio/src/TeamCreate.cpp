@@ -177,11 +177,7 @@ namespace studio {
 	}
 
 	TeamTestPrograms StagedTeamTestPrograms() {
-		const std::filesystem::path stage = engine::core::Paths::Base().parent_path();
-		return {
-			stage / "server" / engine::core::Paths::Program("server"),
-			stage / "client" / engine::core::Paths::Program("client"),
-		};
+		return {engine::core::Paths::Sibling("server"), engine::core::Paths::Sibling("client")};
 	}
 
 	std::vector<std::string> TeamTestServerArguments(

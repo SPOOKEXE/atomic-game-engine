@@ -2,14 +2,22 @@
 #include "portal/SurfaceCapturePlan.hpp"
 #include "resources/ResourceImageQueue.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/core/FrameGraph.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/ResourceImage.hpp>
+#include <engine/scene/Attachments.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/testing/Suite.hpp>
@@ -17,6 +25,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <glm/packing.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -299,6 +308,55 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		CHECK(std::to_integer<uint8_t>(centre[1]) < 32);
 	}
 
+	SECTION("parts a mirror cannot see split no draw of those it can") {
+		constexpr int SEEN = 12;
+		renderer.SetSurfaceBounces(1);
+		const auto picture = [&](bool unseen) {
+			std::vector<scene::DrawInstance> rows{instances[0]};
+			for (int index = 0; index < SEEN; ++index)
+				for (int hidden = 0; hidden < (unseen ? 2 : 1); ++hidden) {
+					auto &row = rows.emplace_back(instances[1]);
+					row.Source = uint32_t(rows.size());
+					row.HalfExtent = {.2f, 1, .01f};
+					row.Frame.Position = {
+						(float(index) - SEEN / 2) * .5f + float(hidden) * .25f, float(hidden) * 60, 2
+					};
+				}
+			view.Instances = rows;
+			BuildSurfaces(renderer, view);
+			render::OverlayImage overlay;
+			const auto frame = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			REQUIRE(frame.SurfacePasses == 1);
+			return std::pair(
+				frame.DrawCalls,
+				render::test::CaptureResource(
+					renderer,
+					core::Name("scene-image"),
+					view.Slot,
+					target.Width,
+					target.Height,
+					render::test::ImageFormat::Bgra8Unorm
+				)
+			);
+		};
+		const auto [alone, expected] = picture(false);
+		const auto [among, image] = picture(true);
+		CHECK(among == alone);
+		CHECK(image.Bytes == expected.Bytes);
+		// The red of a part shows, and the gaps beside it.
+		const auto red = [&](uint32_t x) {
+			const size_t row = size_t(target.Height / 2) * expected.RowStrideBytes;
+			return std::to_integer<uint8_t>(expected.Bytes[row + size_t(x) * 4 + 2]);
+		};
+		uint8_t least = 255, most = 0;
+		for (uint32_t x = 0; x < target.Width; ++x) {
+			least = std::min(least, red(x));
+			most = std::max(most, red(x));
+		}
+		CHECK(most > 128);
+		CHECK(least < 64);
+	}
+
 	SECTION("wide mirror slots preserve the reflected screen image") {
 		renderer.SetSurfaceLimit(scene::MAX_SURFACES);
 		renderer.SetSurfaceBounces(1);
@@ -430,7 +488,14 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		view.Surfaces = surfaces;
 		renderer.SetSurfaceBounces(1);
 		render::OverlayImage overlay;
+		// The indices of face images go up with the first ribbon of all, once.
+		view.RibbonVertices = ribbon;
+		view.RibbonRuns = runs;
 		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		view.RibbonVertices = {};
+		view.RibbonRuns = {};
+		for (int settle = 0; settle < 3; ++settle)
+			(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		const auto withoutRibbon = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
 		view.RibbonVertices = ribbon;
 		view.RibbonRuns = runs;
@@ -449,6 +514,11 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 				target.Height,
 				render::test::ImageFormat::Bgra8Unorm
 			);
+			// Another light, so that the retry has a picture to draw.
+			const auto ambient = view.Lighting.Ambient;
+			view.Lighting.Ambient = ambient * .5f;
+			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == captures);
+			view.Lighting.Ambient = ambient;
 			// A refused capture must not leave a dirty ribbon restoration flag for the retry.
 			runs[0].Count = static_cast<uint32_t>(ribbon.size() + 2);
 			const auto refused = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
@@ -664,19 +734,15 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		CHECK(bounded.SurfacePasses < captures);
 	}
 
-	SECTION("HDR lighting edits invalidate retained mirrors") {
-
+	SECTION("HDR lighting edits, projected decals and mesh particles redraw retained mirrors") {
 		uint64_t token = 0;
-		for (const float ambient : {2.0f, 0.25f}) {
+		render::OverlayImage overlay;
+		const auto capture = [&]() {
 			++token;
-			view.Lighting.Ambient = {ambient, ambient, ambient};
-			view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
 			REQUIRE(
 				render::RequestResourceImage(renderer, {token, pipelineName, core::Name("mirror-export"), 0})
 			);
-			render::OverlayImage overlay;
-			const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-			CHECK(result.SurfacePasses > 0);
+			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses > 0);
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			std::optional<render::ResourceImage> image;
 			while (!image && std::chrono::steady_clock::now() < deadline) {
@@ -686,12 +752,103 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			REQUIRE(image.has_value());
 			REQUIRE(image->Status == render::ResourceImageStatus::Ok);
 			REQUIRE(image->Pixels.size() == size_t(image->Width) * image->Height * 8);
+			return std::move(*image);
+		};
+		for (const float ambient : {2.0f, 0.25f}) {
+			view.Lighting.Ambient = {ambient, ambient, ambient};
+			view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
+			const render::ResourceImage image = capture();
 			// RGBA16F preserves the declared magnitude within one half-float step.
 			// A lighting-only edit must invalidate the retained capture without changed geometry.
-			if (ambient > 1.0f) CHECK(HalfChannel(image->Pixels, 0) > 1.0f);
-			CHECK(MatchesHalfPixels(image->Pixels, {ambient, 0.0f, 0.0f, 1.0f}));
+			if (ambient > 1.0f) CHECK(HalfChannel(image.Pixels, 0) > 1.0f);
+			CHECK(MatchesHalfPixels(image.Pixels, {ambient, 0.0f, 0.0f, 1.0f}));
 			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == 0);
 		}
+
+		// Green over the half of the wall right of the middle: the mirror shows the
+		// paint lit like the wall, on that half and nowhere else.
+		effects::DecalFrame decals;
+		effects::DecalInstance &paint = decals.Instances.emplace_back();
+		paint.Frame = core::CFrame({100, 0, 2});
+		paint.HalfExtent = {100, 100, 1};
+		paint.Colour = {0, 1, 0};
+		decals.Revision = 1;
+		view.Decals = &decals;
+		const render::ResourceImage painted = capture();
+		const auto channel = [&](uint32_t x, size_t which) {
+			return HalfChannel(
+				painted.Pixels, (size_t(painted.Height / 2) * painted.Width + x) * 8 + which * 2
+			);
+		};
+		const uint32_t left = painted.Width / 8, right = painted.Width - 1 - left;
+		const bool greenLeft = channel(left, 1) > channel(left, 0);
+		const uint32_t green = greenLeft ? left : right, red = greenLeft ? right : left;
+		CHECK(channel(green, 0) < 0.01f);
+		CHECK(channel(green, 1) > 0.2f);
+		CHECK(channel(green, 1) < 0.3f);
+		CHECK(channel(red, 0) > 0.2f);
+		CHECK(channel(red, 1) < 0.01f);
+
+		// Unchanged paint keeps the picture, and changed paint draws it again.
+		CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == 0);
+		decals.Instances.clear();
+		++decals.Revision;
+		CHECK(MatchesHalfPixels(capture().Pixels, {0.25f, 0.0f, 0.0f, 1.0f}));
+
+		// A mesh particle in front of the same half is lit as the wall is too.
+		assets::MeshData slab = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		for (auto &vertex : slab.Vertices)
+			vertex.Position[2] *= 0.001f;
+		const core::Name slabName("mirror.slab");
+		REQUIRE(renderer.AddMesh(slabName, slab));
+		ecs::Store store("mirror-mesh-particle");
+		effects::RegisterEffectClasses();
+		effects::InstallParticles(store, 64, 64);
+		store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = true;
+		scene::PartDesc place;
+		place.Simulated = false;
+		place.Size = {0.001f, 0.001f, 0.001f};
+		place.Frame.Position = {30, 0, 1.5f};
+		const ecs::Entity emitter = store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter")));
+		REQUIRE(store.SetParent(emitter, scene::MakePart(store, place)));
+		auto &settings = *store.GetMutable<effects::ParticleEmitter>(emitter);
+		settings.Rate = 0;
+		settings.Lifetime = core::NumberRange{1000, 1000};
+		settings.Speed = core::NumberRange{0, 0};
+		settings.Size = core::NumberSequence{60};
+		settings.Colour = core::ColorSequence{core::Color3{0, 1, 0}};
+		effects::ParticleMesh solid;
+		solid.Mesh = slabName;
+		solid.SpinAxis = {0, 1, 0};
+		solid.Roughness = 1;
+		store.Set(emitter, solid);
+		scene::ResolveAttachments(store);
+		effects::RefreshEmitters(store);
+		REQUIRE(effects::EmitParticles(store, emitter, 1));
+		effects::RefreshEmitters(store);
+		(void)effects::StepParticles(store, 1.0f / 60.0f);
+		render::ParticleFrame particles;
+		render::CollectParticleBatches(store, particles);
+		view.Particles = particles.Batches;
+		view.ParticleRevision = particles.Revision;
+		view.ParticleLayoutRevision = particles.LayoutRevision;
+		view.ParticleResidentRevision = particles.ResidentRevision;
+		view.ParticleBlocks = particles.BlockCount;
+		view.ParticlePool = particles.Pool;
+		view.ParticleDelta = 1.0f / 60.0f;
+		(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+		const render::ResourceImage solidPicture = capture();
+		const auto shown = [&](uint32_t x, size_t which) {
+			return HalfChannel(
+				solidPicture.Pixels,
+				(size_t(solidPicture.Height / 2) * solidPicture.Width + x) * 8 + which * 2
+			);
+		};
+		CHECK(shown(green, 0) < 0.02f);
+		CHECK(shown(green, 1) > 0.15f);
+		CHECK(shown(green, 1) < 0.3f);
+		CHECK(shown(red, 0) > 0.2f);
+		CHECK(shown(red, 1) < 0.01f);
 	}
 }
 

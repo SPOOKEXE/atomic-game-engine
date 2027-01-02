@@ -1,10 +1,12 @@
 #include "AssetPipeline.hpp"
+#include "DockLayout.hpp"
 #include "FrameGraphSnapshot.hpp"
 #include "ImageComposer.hpp"
 #include "ProceduralPanel.hpp"
 #include "StartupWindow.hpp"
 #include "StreamedWorlds.hpp"
 
+#include <engine/assets/Bundle.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/GpuTraffic.hpp>
@@ -19,12 +21,13 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/examples/DemosLoader.hpp>
-#include <engine/examples/PackagedAssets.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/game/WeatherGround.hpp>
-#include <engine/graph/Cull.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -41,7 +44,9 @@
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Animation.hpp>
+#include <engine/render/presentation/DeviceLoss.hpp>
 #include <engine/render/presentation/WorldView.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
@@ -71,8 +76,10 @@
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
+#include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -82,7 +89,10 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Theme.hpp>
+#include <engine/vegetation/Streaming.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/RenderingProfile.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -95,6 +105,7 @@
 #include "DataFactoryHost.hpp"
 #include "EditorState.hpp"
 #include "ExternalEditor.hpp"
+#include "InterfacePreview.hpp"
 #include "PlayedInput.hpp"
 #include "SourceEditor.hpp"
 #include "WeatherAudio.hpp"
@@ -356,8 +367,8 @@ namespace studio {
 	// The keys are what land in `studio.json` and they never change. A row may
 	// be renamed for the interface freely; renaming its key silently unticks it
 	// for everybody who had it on.
-	const std::array<Editor::DefaultWorldEntry, 21> &DefaultWorldCatalogue() {
-		static const std::array<Editor::DefaultWorldEntry, 21> catalogue{{
+	const std::array<Editor::DefaultWorldEntry, 24> &DefaultWorldCatalogue() {
+		static const std::array<Editor::DefaultWorldEntry, 24> catalogue{{
 			{"rings",
 			 "Rings",
 			 "Rings.luau",
@@ -477,6 +488,27 @@ namespace studio {
 			 "in front of a firefly emitter grid. Off by default: the grid is not "
 			 "cheap.",
 			 false},
+			{"decals",
+			 "Decals",
+			 "Decals.luau",
+			 "",
+			 "A firing range of projected decals: bullet holes on curved and swinging "
+			 "targets, scorches, footprints, a puddle and an area marker.",
+			 false},
+			{"effects",
+			 "Effects",
+			 "Effects.luau",
+			 "",
+			 "A quarry yard of mesh particles, with a blast, a firework and a sparking "
+			 "coil that each play their parts in time.",
+			 false},
+			{"interface-effects",
+			 "Interface Effects",
+			 "InterfaceEffects.luau",
+			 "",
+			 "A reward screen whose motion is particles in the interface: a glittering "
+			 "card, confetti, a fuse, snow, ink and a coin with a trail.",
+			 false},
 			{"magic",
 			 "Magic",
 			 "Magic.luau",
@@ -540,7 +572,7 @@ namespace studio {
 
 		store.SetInstanceName(baseplate, "Baseplate");
 		// Roblox's "Dark stone grey", the colour of its Baseplate template.
-		if (auto *visual = store.GetMutable<engine::scene::Visual>(baseplate)) {
+		if (auto *visual = store.GetMutableImmediate<engine::scene::Visual>(baseplate)) {
 			visual->Tint = engine::core::Color3::FromRGB(99, 95, 98);
 		}
 		store.SetParent(baseplate, workspace);
@@ -633,7 +665,7 @@ namespace studio {
 		: State(std::make_unique<EditorState>()), ScriptEdits(State->ScriptEdits),
 		  PreviewMeshBounds(State->PreviewMeshBounds), ContentTextureFacts(State->ContentTextureFacts),
 		  ContentShapes(State->ContentShapes), ImageGraphContent(State->ImageGraphContent),
-		  AppliedImageGraphs(State->AppliedImageGraphs), Renderer(State->Renderer), Shaders(State->Shaders),
+		  LiveGraphs(State->LiveGraphs), Renderer(State->Renderer), Shaders(State->Shaders),
 		  ShaderInspector(State->ShaderInspector), InspectedShader(State->InspectedShader),
 		  EditableMeshes(State->EditableMeshes), EditableImages(State->EditableImages),
 		  ImageGraphMeshes(State->ImageGraphMeshes), GameInterface(State->GameInterface),
@@ -642,10 +674,10 @@ namespace studio {
 		  ParticleFrames(State->ParticleFrames), AnimationPreviews(State->AnimationPreviews),
 		  FrozenVisibleInstances(State->FrozenVisibleInstances), FreeEyes(State->FreeEyes),
 		  LightPathProbes(State->LightPathProbes), PreparedWorld(State->PreparedWorld),
-		  PendingUniverseOpenInfo(State->PendingUniverseOpenInfo),
-		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
+		  PendingUniverseOpenInfo(State->PendingUniverseOpenInfo) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		PlayedInput->Translator.EnablePresentationInput();
+		PlayedInput->Scripted.EnablePresentationInput();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
 	}
 
@@ -670,10 +702,13 @@ namespace studio {
 		Viewers.resize(1 + extras);
 		Overlays.resize(1 + extras);
 		State->Adornments.resize(1 + extras);
+		State->Probes.resize(1 + extras);
 		GuiLists.resize(1 + extras);
+		GuiParticles.resize(1 + extras);
 		GuiRouterStoreIdentities.resize(1 + extras);
 		GuiRouterRuntimeIdentities.resize(1 + extras);
 		ViewportPresentations.resize(1 + extras);
+		ViewportSignedBesideRows.resize(1 + extras);
 		ViewportParticleVisibility.resize(1 + extras);
 		GuiRouters.resize(1 + extras);
 		AdornmentRouters.resize(1 + extras);
@@ -764,15 +799,7 @@ namespace studio {
 	bool Editor::Initialise(const Options &options) {
 		Settings = options;
 
-		// The panels the command line asked for. Held as editor state rather
-		// than read from `Settings` each frame, because F7 and F8 toggle them
-		// and a flag that could be turned on from two places and off from one
-		// is a flag that gets stuck.
-		ShowStatistics = Settings.ShowStatistics;
-		ShowFrameGraph = Settings.ShowFrameGraph;
 		FocusFrameGraphFrames = Settings.FocusFrameGraph ? 4 : 0;
-		ShowAssets = Settings.ShowAssetsPanel;
-		if (Settings.ShowEveryPanel) SetEveryPanel(true);
 		IdleCloseSeconds = Settings.IdleCloseSeconds;
 
 		// **Counted from the main panel, so `--viewports 1` is the default and
@@ -794,6 +821,8 @@ namespace studio {
 		if (!Settings.Assets.empty()) {
 			engine::core::Paths::SetAssetsOverride(Settings.Assets);
 			ENGINE_INFO("assets from {}", Settings.Assets.string());
+		} else {
+			(void)engine::assets::OpenBundle(engine::assets::LinkedBundle());
 		}
 
 		if (!SDL_SetAppMetadata("Atomic Studio", nullptr, "io.github.spookexe.atomicgameengine.studio")) {
@@ -808,7 +837,7 @@ namespace studio {
 		StartupWindow startup;
 		engine::render::StartupProgressCallback startupProgress;
 		if (!Settings.Headless) {
-			if (startup.Open(engine::core::Paths::Base() / "icon.png")) {
+			if (startup.Open(engine::core::Paths::Assets() / "icon.png")) {
 				startupProgress = [&](const engine::render::StartupProgress &progress) {
 					return startup.Update(progress.Completed, progress.Total, progress.ShaderName);
 				};
@@ -825,7 +854,7 @@ namespace studio {
 			}
 			NativeAccessibility = std::make_unique<client::AccessibilityAdapter>(Window);
 
-			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Base() / "icon.png").string().c_str());
+			SDL_Surface *icon = SDL_LoadPNG((engine::core::Paths::Assets() / "icon.png").string().c_str());
 			if (icon == nullptr) {
 				ENGINE_WARN("SDL_LoadPNG icon: {}", SDL_GetError());
 			} else {
@@ -835,6 +864,12 @@ namespace studio {
 				SDL_DestroySurface(icon);
 			}
 		}
+
+		// Before the renderer, whose pipelines the pool builds side by side. The
+		// configured count wins, and zero means work it out - see
+		// `parallel::ConfiguredWorkers`.
+		const unsigned configured = engine::parallel::ConfiguredWorkers();
+		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
 
 		// Null when headless, which is what puts the renderer in that mode.
 		// Plugin dock widgets paint CanvasGroups through Dear ImGui's CPU target.
@@ -897,6 +932,9 @@ namespace studio {
 		// are the whole interface until somebody says otherwise. See
 		// `Keybinds::Load`.
 		LoadConfiguration();
+		State->InputProfiles =
+			std::make_unique<engine::inputactions::ProfileKeeper>(studio::InputProfileFolder());
+		PlayedInput->Translator.SaltDevices(State->InputProfiles->Salt());
 
 		// **After the configuration, because the scale lives in it.** The
 		// preferences page writes an interface scale and this is the only place
@@ -926,18 +964,13 @@ namespace studio {
 		// Dear ImGui interface is only the host overlay, so a rendering profile can
 		// enable, disable, preview, or replace the `interface` graph node without
 		// taking the editor chrome with it.
-		const engine::render::BackendHandles backend = Renderer.Backend();
-		if (!GameInterface.Initialise(
-				backend.Device, backend.ColourFormat, 16.0f * interfaceSettings.Scale
-			)) {
+		if (!Renderer.OpenInterface(GameInterface, 16.0f * interfaceSettings.Scale)) {
 			ENGINE_WARN(
 				"no game interface pass; viewport ScreenGui elements will not "
 				"be drawn"
 			);
 		}
 		GameInterface.SetFontPackage(engine::ui::GuiFontPackage());
-		State->Sounds.Packaged.Index();
-		State->Videos.IndexPackaged();
 		GameInterface.SetImageSource([this](const engine::core::Name &name) {
 			engine::render::InterfaceImage image;
 			const engine::core::Name owner =
@@ -964,18 +997,12 @@ namespace studio {
 		Sink = std::make_shared<PanelSink>();
 		engine::core::Log::Logger().sinks().push_back(Sink);
 
-		// The configured count wins, and zero means work it out - see
-		// `parallel::ConfiguredWorkers`.
-		const unsigned configured = engine::parallel::ConfiguredWorkers();
-		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
-
 		// **Every class a game file can name, registered before one is read.**
 		// A loader that depended on somebody else having registered `Part`
 		// first would fail with "no class named Part" on a perfectly good file.
 		engine::scene::RegisterSceneClasses();
 		engine::gui::RegisterGuiClasses();
 		engine::script::ScriptClass();
-		LoadPackagedExampleAssets();
 
 		// **Before any world is built, which is what the header asks for.** A
 		// resource is keyed by a component id too, so one registered lazily by
@@ -986,6 +1013,8 @@ namespace studio {
 		// `PreparePhysicsWorld` calls this itself, and that is exactly why it
 		// cannot be the only caller: by then a world exists.
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
+		engine::game::RegisterWaterSpray();
 
 		engine::world::UniverseSettings interactiveWorlds;
 		interactiveWorlds.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
@@ -1103,11 +1132,9 @@ namespace studio {
 			if (wanted.IsValid()) {
 				Active = wanted;
 				SelectionWorld = Active;
-			} else {
-				ENGINE_WARN(
-					"capture: no world called '{}' - capturing the active one", Settings.CaptureWorld
-				);
 			}
+			// A name that is missing here may be a client that Play has yet to make.
+			// The frame that asks for the picture looks again, and warns.
 		}
 
 		// Back and up, looking at the origin - where a new scene's first part
@@ -1164,15 +1191,28 @@ namespace studio {
 			DecoupledDisplay = Renderer.SetDecoupledDisplay(true);
 		if (Settings.StartIn != RunMode::Edit) {
 			for (const WorldId id : Universe->Worlds()) {
-				if (!Universe->IsRemote(id)) {
+				// One that is running already came with the demo it is a part of.
+				if (!Universe->IsRemote(id) && !IsRunning(id)) {
 					SetRunMode(id, Settings.StartIn);
 				}
 			}
+			if (WorldImportActive) DemoRunMode = Settings.StartIn;
 		}
 
 		// **After the game is loaded**, so the first thing a client can ask
 		// about is a universe that has its worlds rather than an empty one.
 		if (!StartControl() && Settings.DataFactory) return false;
+		if (Settings.DashboardPort >= 0) StartDashboard(static_cast<uint16_t>(Settings.DashboardPort));
+		if (Settings.DeviceBridgePort >= 0) {
+			std::string failure;
+			if (PlayedInput->Devices.Start(
+					{static_cast<uint16_t>(Settings.DeviceBridgePort), Settings.DeviceBridgeToken}, failure
+				))
+				Say("devices: listening on 127.0.0.1:" + std::to_string(PlayedInput->Devices.Port()) +
+					", token in " + PlayedInput->Devices.TokenFile().string());
+			else
+				Say("devices: " + failure, LogLevel::Error);
+		}
 
 		// **After the universe exists and before the first frame**, because a
 		// plugin holds a `Store &` and there has to be one. Reloaded whenever
@@ -1180,6 +1220,8 @@ namespace studio {
 		// a runtime outliving the world it was started against is a reference
 		// into a store that has gone.
 		LoadPlugins();
+		// After the plugins, whose widgets are panels too.
+		if (Settings.ShowEveryPanel) SetEveryPanel(true);
 
 		Running = true;
 		return true;
@@ -1224,14 +1266,21 @@ namespace studio {
 		// to this editor and must outlive the task writing them.
 		if (State->WorldImport) State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 		State->WorldImport.reset();
+		State->RobloxImport = std::make_unique<RobloxImportJob>();
+		State->Vegetation.Plant.Stop();
+		State->Planets.End();
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 		State->CellWait.reset();
+		State->ThumbnailWork.reset();
+		State->Imports.Cancel();
 
 		// **First, and before the universe goes.** A socket thread parked on a
 		// request the frame loop will never pump again would keep the process
 		// alive; Stop wakes it and joins.
 		ControlServer.Stop();
+		PlayedInput->Devices.Stop();
+		State->Web.Stop();
 		// Product rows capture editor and renderer services, so their guards must
 		// drain while those services still exist.
 		StudioInputControlHook.Close();
@@ -1337,6 +1386,9 @@ namespace studio {
 		for (const engine::core::Name texture : remainingPreviewTextures)
 			ReleaseRetiredProceduralPreviewTexture(texture);
 		Renderer.Shutdown();
+		// After the renderer, which writes them.
+		State->Screenshots.Clear();
+		PlayedInput->Rumble.Stop();
 		for (SDL_Gamepad *gamepad : PlayedInput->Gamepads)
 			SDL_CloseGamepad(gamepad);
 		PlayedInput->Gamepads.clear();
@@ -1372,6 +1424,7 @@ namespace studio {
 		// How long `Present` takes, as a slowly falling peak, so an image due
 		// just before a tick waits for it (`ImageWaitsForTick`).
 		std::chrono::nanoseconds imageCost{};
+		int result = 0;
 		while (Running) {
 			// **Acquisition comes first, and that is the whole of the input-latency
 			// fix.** `Renderer::Render` blocks the better part of a frame waiting
@@ -1474,6 +1527,11 @@ namespace studio {
 				}
 
 				PumpEvents(waitedEvent ? &*waitedEvent : nullptr);
+				DriveScriptInput();
+				if (Universe != nullptr)
+					PlayedInput->Devices.Serve(
+						*Universe, PlayedInput->AutomatedWorld, engine::core::Clock::Seconds()
+					);
 
 				// **Between input and simulation**, which is where a person's click
 				// would have landed. A tool that starts a world or writes a property
@@ -1561,7 +1619,10 @@ namespace studio {
 				// reading CPU and GPU memory still belongs to this cycle.
 				{
 					ENGINE_PROFILE_CAT("memory sample", engine::core::ProfileCategory::Engine);
+					SampleFrameRows();
 					SampleHeaps();
+					SampleMemoryGraphs();
+					if (State->Web.Due()) SampleDashboard();
 				}
 
 				{
@@ -1573,10 +1634,15 @@ namespace studio {
 			}
 
 			engine::core::FrameGraph::EndFrame();
+
+			if (!engine::render::DeviceLossOf(Renderer).empty()) {
+				CloseAfterDeviceLoss();
+				result = 1;
+			}
 		}
 
 		if (ShutdownPending) Shutdown();
-		return 0;
+		return result;
 	}
 
 	// The SDL event kinds worth telling apart in a frame graph.
@@ -1912,6 +1978,10 @@ namespace studio {
 			for (const auto &link : run.Links)
 				if (link) ActivePlayLinks.push_back(link.get());
 		}
+		// A paused world still settles what was on its way, as the frame's other
+		// clocks still run.
+		for (PlayLink *link : ActivePlayLinks)
+			link->AdvanceNetwork(frameSeconds);
 		(void)PlayLink::FlushPausedMany(*Universe, ActivePlayLinks);
 		for (WorldRun &run : Runs) {
 			if (!effectivelyPaused(run)) continue;
@@ -1986,6 +2056,22 @@ namespace studio {
 						engine::deform::WithholdPresentation(store, withheld);
 					});
 				}
+			// A panel on the server looks through the editor's own camera, which its world
+			// knows nothing of. Plants stand round that camera, and none are grown for a
+			// server no panel shows. The surf of a long coast goes along with it too.
+			for (const WorldRun &run : Runs) {
+				if (Universe->IsRemote(run.World)) continue;
+				engine::vegetation::VegetationOnlookers onlookers;
+				for (size_t panel = 0; panel <= Extras.size(); ++panel)
+					if (ViewportOpen(panel) && ViewportWorld(panel) == run.World)
+						onlookers.Eyes.push_back(
+							(panel == 0 ? CameraFrame : Extras[panel - 1].Frame).Position
+						);
+				Universe->Enter(run.World, [&](Store &store) {
+					engine::water::SetShoreOnlookers(store, onlookers.Eyes);
+					engine::vegetation::SetVegetationOnlookers(store, std::move(onlookers));
+				});
+			}
 			ActivePlayLinks.clear();
 			for (WorldRun &run : Runs) {
 				if (effectivelyPaused(run)) {
@@ -1993,6 +2079,7 @@ namespace studio {
 				}
 				for (const std::unique_ptr<PlayLink> &link : run.Links) {
 					if (link != nullptr) {
+						link->AdvanceNetwork(frameSeconds);
 						ActivePlayLinks.push_back(link.get());
 					}
 				}
@@ -2006,7 +2093,9 @@ namespace studio {
 		}
 
 		Advancing = true;
+		PlayLink::TellEyes(*Universe, ActivePlayLinks);
 		Universe->Tick(frameSeconds);
+		PlayLink::AlignOrigins(*Universe, ActivePlayLinks);
 		// Camera arms that left last frame through a mouth into another world
 		// are cast there now, between ticks, for this frame's camera to read.
 		client::ServeWormholeFarCasts(*Universe);
@@ -2136,14 +2225,15 @@ namespace studio {
 
 		// **Located with `DemosLoader` and filed under a relative name**, and
 		// the two are different on purpose. The scenes stage into
-		// `<stage>/assets/examples/scripts` while `Paths::Assets()` is each program's
+		// `<stage>/assets/examples` while `Paths::Assets()` is each program's
 		// own directory - a layout mismatch `DemosLoader` already knows how to
 		// bridge - so finding the file needs its fallback. What goes *into* the
 		// world is the short name, because an absolute path from this machine
 		// would be written into the save file.
-		const Name PATH(std::string("examples/scripts/") + std::string(file));
 		const engine::examples::DemosLoader demos;
-		const Name located(demos.Resolve(engine::examples::DemoKind::Script, file).string());
+		const std::filesystem::path found = demos.Resolve(engine::examples::DemoKind::Script, file);
+		const Name PATH("examples/" + found.parent_path().filename().string() + "/" + std::string(file));
+		const Name located(found.string());
 
 		// **Read now and filed into the world**, rather than left as a path for
 		// the runtime to resolve later. `ReadSource` looks in the cache before
@@ -2187,10 +2277,12 @@ namespace studio {
 		// has no trace of `MagicCore` in it, and a brand-new game's tree is
 		// empty rather than carrying a demo's modules.
 		(void)engine::examples::MountSceneLibraries(store, script, file);
+		(void)engine::examples::SetDemoAttributes(store, script);
 		(void)engine::examples::MountDemoCamera(store, Label(located));
 	}
 
 	bool Editor::AddExampleWorld(const engine::examples::DemoEntry &demo) {
+		ENGINE_PROFILE_CAT("add demo", engine::core::ProfileCategory::Assets);
 		if (demo.Kind == engine::examples::DemoKind::World) {
 			return ImportWorldFile(demo.Path);
 		}
@@ -2205,11 +2297,6 @@ namespace studio {
 			stem.erase(dot);
 		}
 
-		// **Suffixed rather than refused when the name is taken.** Somebody
-		// asking for a second copy of a scene is asking for a second world, and
-		// `Universe::Create` answers `NameTaken` rather than picking for them -
-		// which as an error message reads as the menu being broken. This is the
-		// rule `ImportUniverseFile` already applies to an imported world.
 		const auto taken = [this](const std::string &candidate) {
 			const Name wanted(candidate);
 			for (const WorldId id : Universe->Worlds()) {
@@ -2220,37 +2307,59 @@ namespace studio {
 			return false;
 		};
 
-		std::string name = stem;
-		for (int suffix = 2; suffix < 1000 && taken(name); suffix++) {
-			name = stem + " " + std::to_string(suffix);
-		}
-
-		const WorldId created = AddWorld(Name(name));
-		if (!created.IsValid()) {
+		// **Suffixed rather than refused when the name is taken.** Somebody
+		// asking for a second copy of a scene is asking for a second world, and
+		// `Universe::Create` answers `NameTaken` rather than picking for them -
+		// which as an error message reads as the menu being broken. This is the
+		// rule `ImportUniverseFile` already applies to an imported world.
+		//
+		// A demo of several worlds is refused instead: its script finds its place
+		// and the way to the next world by these names, so a suffix breaks both.
+		std::vector<std::string> names = demo.Worlds;
+		if (const auto held = std::find_if(names.begin(), names.end(), taken); held != names.end()) {
+			Say(std::string(file) + " needs the name '" + *held + "', and a world has it");
 			return false;
 		}
+		if (names.empty()) {
+			std::string name = stem;
+			for (int suffix = 2; suffix < 1000 && taken(name); suffix++) {
+				name = stem + " " + std::to_string(suffix);
+			}
+			names.push_back(std::move(name));
+		}
 
-		// **A script in the tree rather than a scene built here**, for the whole
-		// of `InstallExampleScript`'s reason: the world is empty until Play runs
-		// the script, and Stop takes its work away again. That matters more for
-		// these than for the template's, because the scenes a person reaches for
-		// through this menu are the ones that build a hundred thousand parts -
-		// running one at edit time would put all of them in the save file.
-		Universe->Enter(created, [this, file, &stem](Store &store) {
-			InstallExampleScript(store, file, stem + "Scene");
-		});
+		WorldId first;
+		for (const std::string &name : names) {
+			const WorldId created = AddWorld(Name(name));
+			if (!created.IsValid()) {
+				return false;
+			}
+			if (!first.IsValid()) {
+				first = created;
+			}
 
-		Active = created;
-		SelectionWorld = created;
+			// **A script in the tree rather than a scene built here**, for the whole
+			// of `InstallExampleScript`'s reason: the world is empty until Play runs
+			// the script, and Stop takes its work away again. That matters more for
+			// these than for the template's, because the scenes a person reaches for
+			// through this menu are the ones that build a hundred thousand parts -
+			// running one at edit time would put all of them in the save file.
+			ENGINE_PROFILE_CAT("install demo script", engine::core::ProfileCategory::Script);
+			Universe->Enter(created, [this, file, &stem](Store &store) {
+				InstallExampleScript(store, file, stem + "Scene");
+			});
+
+			// **Framed once the script has built something** - see
+			// `FrameWorldContents` for the scene that made this necessary. Queued
+			// rather than done here, because right now the world holds one `Script`
+			// and no geometry at all.
+			PendingFrame.push_back(created);
+			Say("added world '" + name + "' from " + std::string(file));
+		}
+
+		Active = first;
+		SelectionWorld = first;
 		ClearSelection();
-
-		// **Framed once the script has built something** - see
-		// `FrameWorldContents` for the scene that made this necessary. Queued
-		// rather than done here, because right now the world holds one `Script`
-		// and no geometry at all.
-		PendingFrame.push_back(created);
-
-		Say("added world '" + name + "' from " + std::string(file));
 		return true;
 	}
 
@@ -2406,14 +2515,7 @@ namespace studio {
 			// needs the lens supplied by another world's viewport.
 			if (temporary) {
 				const auto *currentLens = store.Get<engine::scene::Camera>(viewer.Instance);
-				if (currentLens == nullptr || currentLens->FieldOfViewRadians != lens.FieldOfViewRadians ||
-					currentLens->NearPlane != lens.NearPlane || currentLens->FarPlane != lens.FarPlane ||
-					currentLens->MaxImageWidth != lens.MaxImageWidth ||
-					currentLens->MaxImageHeight != lens.MaxImageHeight ||
-					currentLens->ImageWidth != lens.ImageWidth ||
-					currentLens->ImageHeight != lens.ImageHeight ||
-					currentLens->RenderFeatures.Enable != lens.RenderFeatures.Enable ||
-					currentLens->RenderFeatures.Disable != lens.RenderFeatures.Disable)
+				if (currentLens == nullptr || !engine::scene::SameLens(*currentLens, lens))
 					store.Set(viewer.Instance, lens);
 			}
 		});
@@ -2465,7 +2567,7 @@ namespace studio {
 				FrameGraphVisible,
 				FrameGraphState.Paused,
 				ShowScriptProfile || ShowScripting || ShowPhysicsSolver || ShowNetwork ||
-					ControlWantsProfile || !Settings.ProfileSnapshot.empty() ||
+					ControlWantsProfile || State->Web.IsRunning() || !Settings.ProfileSnapshot.empty() ||
 					!Settings.ProfileFolded.empty()
 			)
 		);
@@ -2477,43 +2579,44 @@ namespace studio {
 		// The source profiler is opt-in at the VM boundary. It uses Luau's step
 		// callback while visible, so enabling it anywhere else would make an
 		// ordinary game tick pay for a panel nobody is reading.
-		for (WorldRun &run : Runs) {
-			if (run.Runtime != nullptr) {
-				run.Runtime->SetScriptProfiling(ShowScriptProfile);
-			}
-		}
+		SampleScripts(ShowScriptProfile);
 
 		// **Not turned off with the panel when a report was asked for.** Closing
 		// F5 mid-run would otherwise throw away the window the report is fitted
 		// over, and the panel is the natural thing to close once you have seen
 		// the shape you were looking for.
 		engine::core::HeapProfile::SetSamplingEnabled(
-			(HeapVisible && HeapEnabled && HeapPrecise) || !Settings.HeapReport.empty()
+			(HeapVisible && HeapEnabled && HeapPrecise) || FrameGraphVisible || GpuFrameGraphVisible ||
+			State->Web.IsRunning() || !Settings.HeapReport.empty()
 		);
 
 		// **The GPU frame graph records only while its panel is drawn (open and
 		// not a hidden dock tab), enabled and not paused.** Off, the renderer writes no timestamps at all.
-		// The pipeline profile panel's own timing choice wins while it is open, and the render pipeline
-		// editor keeps full timing for its pass times.
-		const bool gpuGraph = GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused;
+		// The pipeline profile panel's own timing choice raises that while the panel is on screen, and
+		// the render pipeline editor keeps full timing for its pass times.
+		// The dashboard in the browser reads it as long as it runs.
+		const bool gpuGraph = State->Web.IsRunning() ||
+							  (GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused);
 		engine::core::GpuFrameGraph::SetEnabled(gpuGraph);
 		engine::core::GpuFrameGraph::SetPrecise(GpuFrameGraphPrecise);
+		if (State->GpuGraphWants.Next(gpuGraph, GpuFrameGraphPrecise, FocusedViewport))
+			VisualResourceRevision++;
 
 		// **GPU traffic records only while its panel is drawn**, and one editor
 		// frame is one traffic frame: what the renderer moved since the last
 		// call closes here. Pausing the panel holds its reading, not this.
-		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible);
+		engine::core::GpuTraffic::SetEnabled(GpuTrafficVisible || State->Web.IsRunning());
 		engine::core::GpuTraffic::EndFrame();
-		if (!ShowPipelineProfile) {
-			Renderer.SetProfiling(
-				gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full
-				: engine::core::FrameGraph::IsEnabled() ? engine::render::ProfilingTier::Cpu
-														: engine::render::ProfilingTier::Off
-			);
-		}
+		State->Updates.WantedByGraph = FrameGraphVisible || GpuFrameGraphVisible || State->Web.IsRunning();
+		CountUpdates(State->Updates);
+		const engine::render::ProfilingTier others =
+			gpuGraph || ShowRenderPipeline			? engine::render::ProfilingTier::Full
+			: engine::core::FrameGraph::IsEnabled() ? engine::render::ProfilingTier::Cpu
+													: engine::render::ProfilingTier::Off;
+		Renderer.SetProfiling(std::max(others, State->PipelineProfile.Wanted()));
 	}
 
-	void Editor::PresentPortalDestinations(WorldId shown, float frameSeconds) {
+	void Editor::PresentPortalDestinations(WorldId shown) {
 		if (!shown.IsValid() || Universe == nullptr) {
 			return;
 		}
@@ -2573,7 +2676,7 @@ namespace studio {
 			demand.push_back(
 				engine::world::Presentation{
 					candidate,
-					frameSeconds,
+					State->PresentedTime.Take(candidate),
 					PresentationAlpha(Advancing, Universe->StateOf(candidate), Universe->AlphaOf(candidate)),
 				}
 			);
@@ -2586,6 +2689,7 @@ namespace studio {
 		for (const engine::world::Presentation &request : demand)
 			destinations.push_back(request.World);
 		PresentWithAnimationPreview(destinations, [&] { (void)Universe->PresentMany(demand); });
+		if (!destinations.empty()) (void)RefreshLiveImageGraphs(destinations);
 	}
 
 	float Editor::DisplayRefreshHz() const {
@@ -2629,22 +2733,29 @@ namespace studio {
 		);
 	}
 
-	void Editor::PresentWorld(float frameSeconds) {
-		// The scheduler chooses a slot once, then hands that immutable identity to
-		// the presentation path. Window focus only affects input routing, never
-		// which target or camera a render call owns.
+	void Editor::GatherOpenPanels() {
 		Candidates.clear();
 
 		if (ShowViewport && WorldTarget.IsValid()) {
 			Candidates.push_back(0);
 		}
 		for (size_t index = 0; index < Extras.size(); index++) {
-			if (Extras[index].Open && Extras[index].Target.IsValid()) {
+			const bool waits = std::exchange(Extras[index].FirstPictureWaits, false);
+			if (!waits && Extras[index].Open && Extras[index].Target.IsValid()) {
 				Candidates.push_back(index + 1);
 			}
 		}
+	}
 
-		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted) {
+	void Editor::PresentWorld(float frameSeconds) {
+		// The scheduler chooses a slot once, then hands that immutable identity to
+		// the presentation path. Window focus only affects input routing, never
+		// which target or camera a render call owns.
+		State->PresentedTime.Begin(frameSeconds);
+		GatherOpenPanels();
+
+		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
+			State->Vegetation.PictureWanted || State->Strands.PictureWanted || State->Biomes.PictureWanted) {
 			Candidates.push_back(PreviewSlot());
 		}
 
@@ -2664,6 +2775,14 @@ namespace studio {
 			if (!live) {
 				ReleaseViewerCamera(index);
 			}
+			const bool shown = std::find(Candidates.begin(), Candidates.end(), index) != Candidates.end();
+			if (!State->PanelImages.IsIdle(index, shown, ImGui::GetTime())) continue;
+			const bool eyeGave = engine::render::ReleaseSceneImages(Renderer, RightEyeSlot(index));
+			if (!engine::render::ReleaseSceneImages(Renderer, index) || !eyeGave) continue;
+			State->PanelImages.Gave(index);
+			// Nothing of its last picture is left to add to.
+			ViewportPresentations[index].Reset();
+			ViewportParticleVisibility[index] = {};
 		}
 
 		CollectScreenshot();
@@ -2702,8 +2821,13 @@ namespace studio {
 		PrepareControlScreenshot();
 
 		if (viewport == PreviewSlot()) {
+			// A preview may wear the graphs of a world that no panel shows.
+			(void)RefreshLiveImageGraphs(Universe->Worlds());
 			if (ProceduralPreviewWanted && RenderProceduralPreviewSlot()) return;
 			if (MaterialPreviewWanted && RenderMaterialPreviewSlot()) return;
+			if (RenderVegetationPreviewSlot()) return;
+			if (RenderStrandPreviewSlot()) return;
+			if (RenderBiomePreviewSlot()) return;
 			if (RenderPreviewSlot()) {
 				PreviewWanted.clear();
 				return;
@@ -2737,6 +2861,33 @@ namespace studio {
 		} else {
 			Say("screenshot not saved: " + failure, LogLevel::Error);
 		}
+	}
+
+	void Editor::TakeWorldLens(const Store &store, engine::scene::Camera &lens) {
+		const auto *active = store.Resource<engine::scene::ActiveCamera>();
+		TakeWorldLens(
+			store,
+			active != nullptr && store.Alive(active->Entity) &&
+					store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
+				? active->Entity
+				: engine::scene::WorldCameraOf(store),
+			lens
+		);
+	}
+
+	void Editor::TakeWorldLens(const Store &store, Entity camera, engine::scene::Camera &lens) {
+		const auto *component = store.Get<engine::scene::Camera>(camera);
+		float far = lens.FarPlane;
+		if (engine::scene::HasSmoothTerrain(store))
+			far = std::max(far, engine::scene::SmoothTerrainSettings(store).Horizon);
+		// Bodies are seen across space, from anywhere. What lies past the far plane gets no light.
+		constexpr float ACROSS_SPACE = 1.0e9f;
+		if (engine::scene::PlanetsOf(store).Any()) far = std::max(far, ACROSS_SPACE);
+		if (component != nullptr) {
+			lens = *component;
+			if (component->FarPlane != engine::scene::Camera{}.FarPlane) return;
+		}
+		lens.FarPlane = far;
 	}
 
 	void Editor::PresentViewport(size_t viewport, float frameSeconds) {
@@ -2843,18 +2994,13 @@ namespace studio {
 			});
 		}
 		if (!IsReplicaWorld(shown) && (runtimeWorld || follow == NULL_ENTITY) && shown.IsValid()) {
-			Universe->Enter(shown, [&](Store &store) {
-				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				const Entity camera =
-					active != nullptr && store.Alive(active->Entity) &&
-							store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
-						? active->Entity
-						: engine::scene::WorldCameraOf(store);
-				if (const auto *component = store.Get<engine::scene::Camera>(camera)) {
-					lens = *component;
-				}
-			});
+			Universe->Enter(shown, [&](Store &store) { TakeWorldLens(store, lens); });
 		}
+
+		// A flat view is this panel's way of looking, laid over the camera it looks
+		// through. That camera keeps the lens it was authored with. A client's camera
+		// moves while its world presents, so that one is flattened after it.
+		if (!IsReplicaWorld(shown)) FlattenView(viewport, eye, lens);
 
 		// A replica owns its own camera, while the server panel keeps its free
 		// camera. The latter is editor session state, so it must survive a window
@@ -2909,6 +3055,8 @@ namespace studio {
 		std::optional<engine::scene::ActiveCamera> restoreRuntimeCamera;
 		std::optional<engine::scene::ViewEye> previousViewEye;
 		bool clearViewEye = false;
+		// Its other panels may have been drawn since, or this one last many frames ago.
+		const float visualSeconds = State->PresentedTime.Take(visual);
 		engine::core::CFrame behaviourEye;
 		{
 			ENGINE_PROFILE_CAT("present views", engine::core::ProfileCategory::ECS);
@@ -2926,7 +3074,7 @@ namespace studio {
 			if (shown.IsValid() && shown != visual) {
 				Universe->Present(
 					shown,
-					frameSeconds,
+					State->PresentedTime.Take(shown),
 					PresentationAlpha(Advancing, Universe->StateOf(shown), Universe->AlphaOf(shown))
 				);
 
@@ -2965,6 +3113,8 @@ namespace studio {
 					lens.FieldOfViewRadians = fieldOfView;
 				}
 			}
+
+			if (IsReplicaWorld(shown)) FlattenView(viewport, eye, lens);
 
 			behaviourEye = diagnostics.ResolveBehaviourFrame(eye, [](engine::core::CFrame &) {});
 			if (visual.IsValid() && Universe->IsRemote(visual)) {
@@ -3011,7 +3161,9 @@ namespace studio {
 									existing != nullptr && existing->Camera != NULL_ENTITY) {
 									previousViewEye = *existing;
 								}
-								store.SetResource(engine::scene::ViewEye{viewer.Instance, behaviourEye});
+								store.SetResource(
+									engine::scene::ViewEye{viewer.Instance, behaviourEye, lens}
+								);
 								clearViewEye = true;
 							});
 						}
@@ -3032,11 +3184,9 @@ namespace studio {
 								if (!runtimeWorld && follow != NULL_ENTITY && follow != viewer.Instance) {
 									return;
 								}
-								if (const auto *component =
-										store.Get<engine::scene::Camera>(viewer.Instance)) {
-									lens = *component;
-								}
+								TakeWorldLens(store, viewer.Instance, lens);
 							});
+							FlatnessOf(viewport).Apply(lens, Prefs.ViewDistance);
 						}
 					}
 
@@ -3092,7 +3242,7 @@ namespace studio {
 				PresentWithAnimationPreview(std::span(&visual, 1), [&] {
 					Universe->Present(
 						visual,
-						frameSeconds,
+						visualSeconds,
 						PresentationAlpha(Advancing, Universe->StateOf(visual), Universe->AlphaOf(visual))
 					);
 				});
@@ -3120,9 +3270,7 @@ namespace studio {
 		if (viewport < Overlays.size()) {
 			OverlaySlot &slot = Overlays[viewport];
 			slot.PresentedFrame = eye;
-			slot.PresentedFieldOfView = lens.FieldOfViewRadians;
-			slot.PresentedNearPlane = lens.NearPlane;
-			slot.PresentedFarPlane = lens.FarPlane;
+			slot.PresentedLens = lens;
 			// `visual` can be a replica's authority while this viewport's camera
 			// belongs to the replica. Match `ViewportWorld` in ProjectionFor.
 			slot.PresentedWorld = shown;
@@ -3131,7 +3279,31 @@ namespace studio {
 
 		const std::vector<engine::scene::DrawInstance> *instances = nullptr;
 		std::vector<engine::core::CFrame> jointFrames;
-		DrawnInstances.clear();
+		// Copies the rows of a list, unless they are the ones copied last. `revision` is
+		// what the copy will be, or zero when nothing promises that. Says whether it did.
+		const auto copyRows = [&](const engine::render::DrawList &list, uint64_t revision) {
+			if (revision != 0 && State->DrawnCopy == revision) return false;
+			DrawnInstances = list.Instances;
+			State->DrawnCopy = revision;
+			engine::core::Metrics::Count(
+				"studio.viewport.instance_copy_bytes",
+				static_cast<double>(list.Instances.size() * sizeof(engine::scene::DrawInstance))
+			);
+			return true;
+		};
+		const auto forgetRows = [&] {
+			DrawnInstances.clear();
+			State->DrawnCopy = 0;
+		};
+		if (!visual.IsValid() || remoteEye) forgetRows();
+		// Whether the rows drawn are those of a client's own copy of the world, and not the
+		// authority's.
+		bool clientRows = false;
+		if (visual.IsValid() && !remoteEye && shown != visual && IsReplicaWorld(shown) &&
+			visual == VisualWorldOf(shown))
+			Universe->Enter(shown, [&](Store &store) {
+				clientRows = store.Resource<engine::render::DrawList>() != nullptr;
+			});
 		// `DrawList::RowsRevision` of the copy below, or zero once the copy is
 		// edited in a way no revision describes.
 		uint64_t drawnRevision = 0;
@@ -3149,13 +3321,18 @@ namespace studio {
 			engine::scene::CollectMeshDeformers(store, deformRows);
 			deformWorld = Universe->NameOf(world);
 			deformSeconds = store.Time().Elapsed;
+			engine::effects::CollectDecals(store, State->Decals);
+			State->Decals.World = deformWorld;
 			wetnessPresent = false;
 			store.Each<const engine::scene::SurfaceWetness>([&](Entity, const auto &wetness) {
 				wetnessPresent = wetnessPresent || wetness.Enabled;
 			});
 			if (deformRows.Rows.empty()) return;
+			State->DrawnCopy = 0;
 			const uint64_t changed = engine::render::ApplyMeshDeformers(DrawnInstances, deformRows);
-			if (drawnRevision != 0) drawnRevision = engine::scene::MixSignature(drawnRevision, changed) | 1;
+			if (drawnRevision != 0)
+				drawnRevision =
+					engine::scene::NonzeroSignature(engine::scene::MixSignature(drawnRevision, changed));
 		};
 
 		// **Cleared before the world is asked, not inside the ask.** A viewport
@@ -3165,9 +3342,17 @@ namespace studio {
 		// panel is empty.
 		Surfaces.clear();
 		bool particleFrameCollected = false;
-		bool editableImagesChanged = false;
-		RibbonVertices.clear();
-		RibbonRuns.clear();
+		// Who works in the editor sees a script-built mesh some frames after it was made, and
+		// the editor goes on. A picture somebody asked for has every mesh in it. A played
+		// world and its replica hold the same ones, so what one of them made is kept for the
+		// other.
+		std::optional<engine::render::EditableMeshPacing> meshPacing;
+		if (!Settings.Headless && FactoryHost == nullptr && Settings.Capture.empty())
+			meshPacing.emplace(
+				engine::render::EditableMeshPacing{.KeptBytes = size_t{64} << 20, .Eye = eye.Position}
+			);
+		State->DrawnRibbons = nullptr;
+		State->Decals = {};
 		Lights.clear();
 
 		engine::scene::WorldLighting visualLighting;
@@ -3178,10 +3363,11 @@ namespace studio {
 		const bool clientPresentation = visual.IsValid() && ModeOf(visual) == RunMode::Play;
 		const bool particlesEnabled =
 			ShowParticleEmitters && (!clientPresentation || ClientSettings.EnableParticles);
+		bool interfaceParticlesMoved = false;
 		if (visual.IsValid() && !remoteEye) {
 			ENGINE_PROFILE_CAT("viewport collect scene", engine::core::ProfileCategory::Render);
-			const Name selectedProfile = Universe->SettingsOf(visual).RenderingProfile;
-			Universe->Enter(visual, [&, selectedProfile](Store &store) {
+			const Name worldProfile = Universe->SettingsOf(visual).RenderingProfile;
+			Universe->Enter(visual, [&](Store &store) {
 				{
 					ENGINE_PROFILE_CAT("viewport world sources", engine::core::ProfileCategory::Render);
 					// Lighting is authored per world and Studio presents worlds without
@@ -3200,6 +3386,7 @@ namespace studio {
 							visualLighting.WormholeEye
 						);
 					}
+					FlatnessOf(viewport).ClearFog(visualLighting, Prefs.ViewDistance);
 					Renderer.SetLighting(visualLighting);
 					// sample definitions remain authority-owned; device state never enters
 					// the replica.
@@ -3220,7 +3407,9 @@ namespace studio {
 								};
 						});
 
-					if (const auto *list = store.Resource<engine::render::DrawList>()) {
+					if (clientRows) {
+						// Taken from the client's world below.
+					} else if (const auto *list = store.Resource<engine::render::DrawList>()) {
 						// Copied out rather than borrowed. The renderer's call
 						// happens outside `Enter`, and a span into a store nobody
 						// is inside is a pointer across a boundary that rule 3
@@ -3229,14 +3418,8 @@ namespace studio {
 							ENGINE_PROFILE_CAT(
 								"viewport copy instances", engine::core::ProfileCategory::Render
 							);
-							DrawnInstances = list->Instances;
+							(void)copyRows(*list, list->RowsRevision);
 							drawnRevision = list->RowsRevision;
-							engine::core::Metrics::Count(
-								"studio.viewport.instance_copy_bytes",
-								static_cast<double>(
-									list->Instances.size() * sizeof(engine::scene::DrawInstance)
-								)
-							);
 						}
 						{
 							ENGINE_PROFILE_CAT("viewport copy joints", engine::core::ProfileCategory::Render);
@@ -3247,6 +3430,8 @@ namespace studio {
 							);
 						}
 						collectDrawnWorld(store, visual);
+					} else {
+						forgetRows();
 					}
 				}
 
@@ -3289,8 +3474,15 @@ namespace studio {
 						// here.
 						{
 							ENGINE_PROFILE_CAT("preview particles", engine::core::ProfileCategory::Particles);
+							const engine::game::SprayView sprayView{
+								eye,
+								lens,
+								static_cast<float>(target.Width) /
+									static_cast<float>(std::max(target.Height, 1u)),
+								true
+							};
 							(void)AdvanceStudioParticlePreview(
-								store, frameSeconds, particleWorldRunning, particlesEnabled
+								store, visualSeconds, particleWorldRunning, particlesEnabled, &sprayView
 							);
 						}
 					}
@@ -3318,13 +3510,11 @@ namespace studio {
 
 					{
 						ENGINE_PROFILE_CAT("effect ribbons", engine::core::ProfileCategory::Particles);
-						const std::span<const engine::effects::RibbonVertex> vertices =
-							engine::effects::RibbonStream(store);
-						RibbonVertices.assign(vertices.begin(), vertices.end());
-
-						const std::span<const engine::effects::RibbonRun> runs =
-							engine::effects::RibbonRuns(store);
-						RibbonRuns.assign(runs.begin(), runs.end());
+						auto &ribbons = State->Ribbons[Universe->NameOf(visual)];
+						(void)engine::effects::BuildRibbons(
+							store, eye.Position, float(store.Time().Elapsed), ribbons
+						);
+						State->DrawnRibbons = &ribbons;
 					}
 				}
 
@@ -3374,13 +3564,18 @@ namespace studio {
 				const engine::core::Name shaderOwner = Universe->NameOf(visual);
 				{
 					ENGINE_PROFILE_CAT("shaders", engine::core::ProfileCategory::Render);
+					const engine::render::ShaderEdits edits = ShaderEditsNow();
+					// Panels take turns with one interface pass. Whose shaders it draws with belongs to
+					// this panel's interface signature, and is no change of what every panel shows.
+					GameInterface.SetContentOwner(shaderOwner);
 					if (engine::render::PrepareWorldShaders(
 							store,
 							shaderOwner,
 							Shaders,
 							Renderer,
 							&GameInterface,
-							!clientPresentation || ClientSettings.EnablePostProcessing
+							!clientPresentation || ClientSettings.EnablePostProcessing,
+							edits
 						))
 						VisualResourceRevision++;
 					// A Play client view draws the replica's rows, which name
@@ -3388,17 +3583,21 @@ namespace studio {
 					// under that name too. Same text, so no second compile.
 					if (shown.IsValid() && shown != visual && !Universe->IsRemote(shown))
 						Universe->Enter(shown, [&](Store &replica) {
+							GameInterface.SetContentOwner(Universe->NameOf(shown));
 							if (engine::render::PrepareWorldShaders(
 									replica,
 									Universe->NameOf(shown),
 									Shaders,
 									Renderer,
 									&GameInterface,
-									!clientPresentation || ClientSettings.EnablePostProcessing
+									!clientPresentation || ClientSettings.EnablePostProcessing,
+									edits
 								))
 								VisualResourceRevision++;
 						});
-					LastPostProcessShader = Renderer.PostProcessShaderName(shaderOwner);
+					LastPostProcessShader = Renderer.PostProcessShaderName(
+						IsReplicaWorld(shown) ? Universe->NameOf(shown) : shaderOwner
+					);
 				}
 
 				// **The geometry and the pictures a script built, uploaded
@@ -3424,9 +3623,14 @@ namespace studio {
 					{
 						ENGINE_PROFILE_CAT("editable meshes", engine::core::ProfileCategory::Assets);
 						if (!clientPresentation || ClientSettings.EnableEditableMeshes) {
-							VisualResourceRevision +=
-								EditableMeshes.Refresh(store, Renderer, Universe->NameOf(visual)) > 0 ? 1u
-																									  : 0u;
+							VisualResourceRevision += EditableMeshes.Refresh(
+														  store,
+														  Renderer,
+														  Universe->NameOf(visual),
+														  meshPacing ? &*meshPacing : nullptr
+													  ) > 0
+														  ? 1u
+														  : 0u;
 						} else {
 							VisualResourceRevision +=
 								EditableMeshes.RefreshLods(store, Renderer, Universe->NameOf(visual)) > 0
@@ -3439,34 +3643,41 @@ namespace studio {
 						if (!clientPresentation || ClientSettings.EnableEditableImages) {
 							const auto uploaded =
 								EditableImages.Refresh(store, Renderer, Universe->NameOf(visual));
-							editableImagesChanged = uploaded > 0;
 							VisualResourceRevision += uploaded > 0 ? 1u : 0u;
 						}
 					}
 					engine::render::SyncSurfaceWetness(Renderer, store, Universe->NameOf(visual));
+					engine::render::SyncWater(Renderer, store, Universe->NameOf(visual));
 					engine::render::PublishMeshDeformReadbacks(Renderer, store, Universe->NameOf(visual));
 
 					// **And the collision shapes, which the editor needs on a
-					// world that is not ticking.** `physics::
-					// RegisterPhysicsSystems` bakes them in `PreSimulation`, so
-					// Play and a server get them from the tick - but an edited
-					// world never ticks, and the collider view is exactly the
-					// thing somebody opens to ask what a script-built mesh
-					// collides as. The revision check makes the second caller a
-					// walk and an integer compare. A bake moves the shape table
-					// that a playing world's static colliders point into, so
-					// physics is told to resolve them again before it steps.
-					{
+					// world that is not ticking.** An edited or paused world never
+					// ticks, and the collider view is exactly the thing somebody
+					// opens to ask what a script-built mesh collides as. One that
+					// runs is left alone: its tick bakes them, a share at a time,
+					// and a bake from a drawn frame would make the simulation follow
+					// the frame rate. A bake moves the shape table that static
+					// colliders point into, so physics is told to resolve them again
+					// before it steps.
+					if (!IsActivelyRunning(visual)) {
 						ENGINE_PROFILE_CAT("editable collision", engine::core::ProfileCategory::Assets);
 						const size_t baked = engine::scene::RefreshEditableMeshCollision(store) +
 											 engine::scene::RefreshCompoundShapes(store);
 						if (baked != 0) engine::physics::MarkCollisionShapesChanged(store);
+						(void)engine::physics::SyncFittedCollision(store);
 					}
 				}
 
-				if (PipelineSelected.find(visual.Index) == PipelineSelected.end()) {
-					PipelineSelected[visual.Index] = engine::render::InstallWorldPipeline(
-						RenderingProfiles, Renderer, visual.Index, selectedProfile
+				// One frame is installed for a world, so every panel on a world in Play shows it as
+				// the client would.
+				const engine::render::WorldFrame selected = engine::render::WorldFrameOf(
+					store, worldProfile, clientPresentation ? ClientSettings.Upscale : Prefs.Upscale
+				);
+				engine::render::WorldFrame &installed = PipelineRequested[visual.Index];
+				if (PipelineSelected.find(visual.Index) == PipelineSelected.end() || installed != selected) {
+					installed = selected;
+					PipelineSelected[visual.Index] = engine::render::InstallWorldFrame(
+						RenderingProfiles, Renderer, visual.Index, selected
 					);
 					VisualResourceRevision++;
 				}
@@ -3476,17 +3687,24 @@ namespace studio {
 		// local parts draw meshes and images from the displayed client world. Upload
 		// that store under its own residency name, which is where they are looked up.
 		if (shown.IsValid() && shown != visual && IsReplicaWorld(shown)) {
+			ENGINE_PROFILE_CAT("client editable upload", engine::core::ProfileCategory::Assets);
 			Universe->Enter(shown, [&](Store &store) {
 				const engine::core::Name owner = Universe->NameOf(shown);
-				if (ClientSettings.EnableEditableMeshes)
-					VisualResourceRevision += EditableMeshes.Refresh(store, Renderer, owner) > 0 ? 1u : 0u;
+				if (ClientSettings.EnableEditableMeshes) {
+					ENGINE_PROFILE_CAT("editable meshes", engine::core::ProfileCategory::Assets);
+					const size_t meshes =
+						EditableMeshes.Refresh(store, Renderer, owner, meshPacing ? &*meshPacing : nullptr);
+					VisualResourceRevision += meshes > 0 ? 1u : 0u;
+				}
 				if (!ClientSettings.EnableEditableImages) return;
+				ENGINE_PROFILE_CAT("editable images", engine::core::ProfileCategory::Images);
 				const auto uploaded = EditableImages.Refresh(store, Renderer, owner);
-				editableImagesChanged = uploaded > 0 || editableImagesChanged;
 				VisualResourceRevision += uploaded > 0 ? 1u : 0u;
 			});
 		}
-		if (editableImagesChanged) (void)RefreshLiveImageGraphs();
+		// After the scripts of a frame have run, so its inputs are drawn in that frame. A client's
+		// panel looks graphs up in the client's world, whichever world its parts come from.
+		if (shown.IsValid()) (void)RefreshLiveImageGraphs(std::array{shown});
 		if (!particleFrameCollected) {
 			DrawnParticles = nullptr;
 		}
@@ -3503,6 +3721,7 @@ namespace studio {
 					// Lighting and skybox bindings are properties of the displayed
 					// client world, even when its geometry comes from authority.
 					visualLighting = engine::scene::LightingOf(store);
+					FlatnessOf(viewport).ClearFog(visualLighting, Prefs.ViewDistance);
 					Renderer.SetLighting(visualLighting);
 				}
 				// The interface is client-local even when its scene is authority-backed.
@@ -3530,6 +3749,20 @@ namespace studio {
 						GuiLists[viewport].DamageValid(),
 						GuiLists[viewport].Damage()
 					);
+					engine::effects::InterfaceParticleFrame &particles = GuiParticles[viewport];
+					interfaceParticlesMoved = PreviewInterfaceParticles(
+						store,
+						GuiLists[viewport].Commands(),
+						GuiLists[viewport].Signature(),
+						engine::core::Clock::Seconds(),
+						InterfacePreviewOf(
+							particlesEnabled,
+							IsRunning(shown) || IsReplicaWorld(shown),
+							IsActivelyRunning(shown)
+						),
+						particles
+					);
+					GameInterface.SubmitParticles(particles);
 				}
 
 				if (shown != visual && !remoteEye) {
@@ -3538,19 +3771,22 @@ namespace studio {
 						if (IsReplicaWorld(shown) && visual == VisualWorldOf(shown)) {
 							// a client draws its interpolated scene and local effects. the
 							// authority still supplies authored programs and GPU sample tables.
-							DrawnInstances = list->Instances;
-							for (auto &instance : DrawnInstances)
-								if (!instance.SourceWorld.IsValid())
-									instance.SourceWorld = Universe->NameOf(shown);
 							drawnRevision = list->RowsRevision == 0
 												? 0
-												: engine::scene::MixSignature(
-													  list->RowsRevision, Universe->NameOf(shown).Id()
-												  ) | 1;
+												: engine::scene::NonzeroSignature(
+													  engine::scene::MixSignature(
+														  list->RowsRevision, Universe->NameOf(shown).Id()
+													  )
+												  );
+							if (copyRows(*list, drawnRevision))
+								for (auto &instance : DrawnInstances)
+									if (!instance.SourceWorld.IsValid())
+										instance.SourceWorld = Universe->NameOf(shown);
 							// The replica's rows deform and wet from its own
 							// instances, and read back into them, as in a client.
 							collectDrawnWorld(store, shown);
 							engine::render::SyncSurfaceWetness(Renderer, store, Universe->NameOf(shown));
+							engine::render::SyncWater(Renderer, store, Universe->NameOf(shown));
 							engine::render::PublishMeshDeformReadbacks(
 								Renderer, store, Universe->NameOf(shown)
 							);
@@ -3585,12 +3821,14 @@ namespace studio {
 										localFieldCollected = true;
 									}
 								});
-							const auto vertices = engine::effects::RibbonStream(store);
-							RibbonVertices.assign(vertices.begin(), vertices.end());
-							const auto runs = engine::effects::RibbonRuns(store);
-							RibbonRuns.assign(runs.begin(), runs.end());
+							auto &ribbons = State->Ribbons[Universe->NameOf(shown)];
+							(void)engine::effects::BuildRibbons(
+								store, eye.Position, float(store.Time().Elapsed), ribbons
+							);
+							State->DrawnRibbons = &ribbons;
 						} else {
 							drawnRevision = 0;
+							State->DrawnCopy = 0;
 							AppendReplicaVisualInstances(
 								Universe->NameOf(shown),
 								list->Instances,
@@ -3607,7 +3845,7 @@ namespace studio {
 		if (visual.IsValid() && !remoteEye) {
 			// The image host reuses these completed destination presentations.
 			ENGINE_PROFILE_CAT("viewport portal destinations", engine::core::ProfileCategory::Portals);
-			PresentPortalDestinations(visual, frameSeconds);
+			PresentPortalDestinations(visual);
 
 			instances = &DrawnInstances;
 		}
@@ -3682,16 +3920,24 @@ namespace studio {
 				view.ParticlePool = DrawnParticles->Pool;
 				view.ParticleBlocks = DrawnParticles->BlockCount;
 				view.ParticleOrigin = DrawnParticles->Origin;
+				view.ParticleBirths = DrawnParticles->Births;
 			}
 			// Every surface and nested camera in this render reads the same prepared
 			// displayed pool. `Renderer::PrepareParticles` consumes the delta on the
 			// first view for this logical world and reuses that result for the rest.
-			view.ParticleDelta = frameSeconds;
-			view.RibbonVertices = RibbonVertices;
-			view.RibbonRuns = RibbonRuns;
+			view.ParticleDelta = visualSeconds;
+			if (State->DrawnRibbons != nullptr) {
+				view.RibbonVertices = State->DrawnRibbons->Vertices;
+				view.RibbonRuns = State->DrawnRibbons->Runs;
+				view.RibbonFaces = &State->DrawnRibbons->Faces;
+			}
 			view.Target = drawingWorld && target.IsValid() ? &target : nullptr;
 			view.Slot = viewport;
 			view.Pipeline = selectedPipeline;
+			if (const auto asked =
+					visual.IsValid() ? PipelineRequested.find(visual.Index) : PipelineRequested.end();
+				asked != PipelineRequested.end() && asked->second.Upscale)
+				view.UpscaledLines = static_cast<uint32_t>(asked->second.Upscale->TargetLines);
 			view.World = visual.IsValid() ? visual.Index : 0;
 			view.WorldName = visual.IsValid() ? Universe->NameOf(visual) : engine::core::Name{};
 			view.ImageGraphWorldName = IsReplicaWorld(shown) ? Universe->NameOf(shown) : view.WorldName;
@@ -3710,6 +3956,7 @@ namespace studio {
 			}
 			view.Highlights = State->Highlights.Styles;
 			view.HighlightSources = State->Highlights.Sources;
+			view.Decals = &State->Decals;
 			if (IsReplicaWorld(shown)) {
 				Universe->Enter(shown, [&](const Store &store) {
 					engine::render::SelectFirstPersonBody(store, view);
@@ -3739,39 +3986,76 @@ namespace studio {
 					auto &bodies = State->BodyFields[view.ParticleWorldName];
 					engine::render::CollectGpuBodyFields(store, bodies);
 					view.Bodies = bodies;
+					auto &groups = State->Groups[view.ParticleWorldName];
+					engine::render::CollectInstanceGroups(store, groups);
+					view.Groups = groups;
 					auto &obstacles = State->BodyObstacles[view.ParticleWorldName];
 					engine::render::CollectGpuBodyObstacles(store, bodies, obstacles);
 					view.BodyObstacles = &obstacles;
+					auto &foliage = State->Foliage[view.ParticleWorldName];
+					engine::render::CollectFoliage(store, foliage);
+					view.Foliage = foliage;
+					auto &ground = State->Ground[view.ParticleWorldName];
+					engine::render::CollectTerrain(store, ground);
+					view.Terrain = ground ? &*ground : nullptr;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
-					static thread_local std::vector<uint32_t> visible;
-					static thread_local std::vector<engine::core::AABB> receivers;
-					receivers.clear();
+					std::span<const engine::core::AABB> receivers;
+					engine::render::LightReceivers *seen = nullptr;
+					static thread_local std::vector<engine::render::SceneLight> restOfLights;
 					if (target.IsValid() && target.Width > 0 && target.Height > 0) {
 						ENGINE_PROFILE_CAT(
 							"effect lights and volumes.receivers", engine::core::ProfileCategory::Render
 						);
-						(void)engine::render::CullForCamera(
+						seen = &State->LightReceivers[viewport];
+						receivers = seen->Collect(
+							store,
 							DrawnInstances,
-							cullingEye,
-							lens,
-							static_cast<float>(target.Width) / static_cast<float>(target.Height),
-							visible
+							engine::graph::Frustum::FromViewProjection(
+								engine::scene::ResolveCamera(
+									cullingEye,
+									lens,
+									static_cast<float>(target.Width) / static_cast<float>(target.Height)
+								)
+									.ViewProjection
+							),
+							drawnRevision
 						);
-						receivers.reserve(visible.size());
-						for (const uint32_t row : visible)
-							receivers.push_back(engine::graph::BoundsOf(DrawnInstances[row]));
+					}
+					{
+						ENGINE_PROFILE_CAT(
+							"effect lights and volumes.volumes", engine::core::ProfileCategory::Render
+						);
+						visualLighting.VolumeCount = engine::scene::ResolveVolumes(
+							store,
+							engine::render::VolumeSightOf(
+								cullingEye,
+								lens,
+								target.Height > 0
+									? static_cast<float>(target.Width) / static_cast<float>(target.Height)
+									: 0.0f
+							),
+							visualLighting.Volumes
+						);
 					}
 					{
 						ENGINE_PROFILE_CAT(
 							"effect lights and volumes.lights", engine::core::ProfileCategory::Render
 						);
-						(void)engine::render::CollectLights(store, cullingEye.Position, receivers, Lights);
+						// Only fog asks for the lamps that do not fit.
+						restOfLights.clear();
+						(void)engine::render::CollectLights(
+							store,
+							cullingEye.Position,
+							receivers,
+							Lights,
+							visualLighting.VolumeCount > 0 ? &restOfLights : nullptr,
+							seen
+						);
 					}
-					ENGINE_PROFILE_CAT(
-						"effect lights and volumes.volumes", engine::core::ProfileCategory::Render
-					);
-					visualLighting.VolumeCount = engine::scene::ResolveVolumes(
-						store, cullingEye.Position, receivers, visualLighting.Volumes
+					view.Glow = State->Glows[viewport].Update(
+						restOfLights,
+						std::span(visualLighting.Volumes).first(visualLighting.VolumeCount),
+						cullingEye.Position
 					);
 				});
 			}
@@ -3800,6 +4084,7 @@ namespace studio {
 			// renderer's state and the renderer is shared: a preview render or
 			// another panel would otherwise inherit whatever the last click left.
 			Renderer.SetUntextured(ShowColliders && ColliderHideTextures);
+			Renderer.SetImpostorView(TintImpostors, ForceImpostors);
 		}
 
 		// Before the panel's own frame, which shows the pictures. An authority
@@ -3827,6 +4112,8 @@ namespace studio {
 				);
 			});
 		}
+
+		if (drawingWorld && !remoteEye && !IsReplicaWorld(shown)) StepLightProbes(visual, view);
 
 		if (PortalImages && drawingWorld && remoteEye && shown.IsValid() && target.IsValid()) {
 			ENGINE_PROFILE_CAT("viewport portal images", engine::core::ProfileCategory::Portals);
@@ -3876,7 +4163,10 @@ namespace studio {
 		const uint64_t gameInterfaceSignature =
 			gameInterfacePresent
 				? engine::scene::MixSignature(
-					  engine::scene::MixSignature(GuiLists[viewport].Signature(), animationSignature),
+					  engine::scene::MixSignature(
+						  engine::scene::MixSignature(GuiLists[viewport].Signature(), animationSignature),
+						  GameInterface.SelectedContentOwner().Id()
+					  ),
 					  Renderer.ResourceRevision()
 				  )
 				: 0;
@@ -3895,6 +4185,7 @@ namespace studio {
 					.PostProcess = LastPostProcessShader,
 					.Untextured = ShowColliders && ColliderHideTextures,
 					.Wireframe = Renderer.Wireframe(),
+					.LastBesideRows = &ViewportSignedBesideRows[viewport],
 				}
 			);
 		}
@@ -3914,11 +4205,19 @@ namespace studio {
 		const uint64_t particleVisibilitySignature = engine::render::ParticleVisibilitySignature(view);
 		auto &particleVisibility = ViewportParticleVisibility[viewport];
 		particleVisibility.Refine(
-			damage, particleLayerPresent, ribbonLayerPresent, particleVisibilitySignature
+			damage,
+			particleLayerPresent,
+			ribbonLayerPresent,
+			engine::render::RibbonsFollowClock(view),
+			particleVisibilitySignature
 		);
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
-		damage.Environment = damage.Environment || weatherWorkPending;
-		damage.Scene = damage.Scene || weatherWorkPending;
+		const bool waterMoving = engine::render::WaterMoving(
+			Renderer, view.ParticleWorldName.IsValid() ? view.ParticleWorldName : view.WorldName, viewport
+		);
+		damage.Environment = damage.Environment || weatherWorkPending || waterMoving;
+		damage.Scene = damage.Scene || weatherWorkPending || waterMoving;
+		damage.GameInterface = damage.GameInterface || interfaceParticlesMoved;
 		damage.Overlay = Overlay.IsDirty();
 		const engine::render::PresentationCacheApplicability cacheApplicability{
 			.Objects = !view.Instances.empty() || view.Grid.Enabled,
@@ -3934,10 +4233,11 @@ namespace studio {
 			Settings.Headless || Settings.MaximumFrames >= 0 || !Settings.Capture.empty();
 		const bool graphSourceChanged = !LastGraphViewport.has_value() || *LastGraphViewport != viewport ||
 										LastGraphRenderGeneration != Renderer.RenderGeneration();
-		if (graphSourceChanged) {
-			// Graph image resources are frame-scoped while Studio records one panel
-			// per render call. A host-only update must not copy the prior panel's
-			// composed image into this slot.
+		if (graphSourceChanged && damage.SceneImage()) {
+			// The graph's images hold what was drawn last, and Studio draws one panel per
+			// render call. A part of this panel's picture cannot be laid over the prior
+			// panel's, so all of it is drawn. Host chrome alone writes no such image, and
+			// counting it here would have two still panels redraw each other for ever.
 			damage.Scene = true;
 			damage.GameInterface = true;
 		}
@@ -3954,7 +4254,7 @@ namespace studio {
 		}
 		view.Damage = damage;
 		const bool visualChanged = damage.Any();
-		const bool particleDeviceStep = particleLayerPresent && frameSeconds > 0.0f;
+		const bool particleDeviceStep = particleLayerPresent && visualSeconds > 0.0f;
 		if (!visualChanged) {
 			// Reusing retained images is a cache decision even when it avoids a
 			// renderer call. Collection never depends on which diagnostic page is
@@ -4020,7 +4320,8 @@ namespace studio {
 			UpdateSceneTriangleCount(ViewportResults[viewport].Triangles, LastFrame, damage.Scene);
 		ViewportResults[viewport] = LastFrame;
 		ViewportResults[viewport].Triangles = retainedTriangles;
-		if (LastFrame.Submitted) {
+		// A frame that drew no scene left the images as they were, whosever they are.
+		if (LastFrame.Submitted && (damage.Scene || !graphSourceChanged)) {
 			LastGraphViewport = viewport;
 			LastGraphRenderGeneration = Renderer.RenderGeneration();
 		}
@@ -4030,9 +4331,7 @@ namespace studio {
 			);
 			ViewportPresentations[viewport].Commit(presentationSignatures);
 			if (damage.Scene) {
-				particleVisibility.Commit(
-					particleVisibilitySignature, LastFrame.ParticlesDrawn > 0 || ribbonLayerPresent
-				);
+				particleVisibility.Commit(particleVisibilitySignature, LastFrame.ParticlesDrawn > 0);
 			}
 		}
 		{
@@ -4076,11 +4375,17 @@ namespace studio {
 
 				if (!Settings.CaptureWorld.empty()) {
 					const WorldId wanted = Universe->Find(Name(Settings.CaptureWorld));
-					for (size_t index = 0; index <= Extras.size(); index++) {
+					for (size_t index = 0; wanted.IsValid() && index <= Extras.size(); index++) {
 						if (ViewportWorld(index) == wanted) {
 							slot = index;
 							break;
 						}
+					}
+					if (slot == engine::render::Renderer::ANY_VIEWPORT) {
+						ENGINE_WARN(
+							"capture: no panel shows a world called '{}' - capturing the next one drawn",
+							Settings.CaptureWorld
+						);
 					}
 				}
 
@@ -4288,7 +4593,9 @@ namespace studio {
 		engine::physics::PreparePhysicsWorld(store);
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
-		engine::scene::RegisterTerrainSystem(systems);
+		const auto files = std::make_shared<engine::world::CellSpill>();
+		engine::scene::RegisterTerrainSystem(systems, files);
+		engine::vegetation::RegisterVegetationSystem(systems, engine::vegetation::VegetationRole::Presented);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);
 
@@ -4311,6 +4618,7 @@ namespace studio {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
 		engine::scene::RegisterFallHeightSystem(systems);
+		engine::water::RegisterWaterSystem(systems);
 		// The studio both simulates and draws, so it presents.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);
@@ -4322,9 +4630,7 @@ namespace studio {
 		// replicated in. A body handed to a player who then leaves would
 		// otherwise be owned by a dead entity for the rest of the session.
 		engine::scene::RegisterOwnershipSystem(systems);
-		engine::scene::RegisterCellSimulationSystem(
-			systems, {.Viewed = true, .Spill = std::make_shared<engine::world::CellSpill>()}
-		);
+		engine::scene::RegisterCellSimulationSystem(systems, {.Viewed = true, .Spill = files});
 
 		// **The teleport admitter is not registered here, and that is the
 		// correction.** It belongs to every world whether or not scripts run -
@@ -4368,6 +4674,7 @@ namespace studio {
 	}
 
 	void Editor::PrepareWorldIn(WorldId id) {
+		ENGINE_PROFILE_CAT("prepare world", engine::core::ProfileCategory::ECS);
 		// Read outside the borrow, because the settings belong to the universe
 		// and the store being prepared cannot answer for them.
 		const double physicsTickRate = Universe->SettingsOf(id).PhysicsTickRate;
@@ -4425,34 +4732,15 @@ namespace studio {
 		// restored, or created for a Play client afterwards. Keep the renderer's
 		// pixels and each world's runtime facts in the same session state.
 		engine::game::MergeCollisionShapes(store, ContentShapes);
+		engine::scene::MergePlanetMaps(store, State->ContentPlanetMaps);
 		for (const auto &[name, mesh] : ContentMeshFacts) {
-			engine::scene::RecordMesh(store, engine::core::Name::FromId(name), mesh.Triangles, mesh.Sheets);
-			if (mesh.Source != nullptr)
-				engine::scene::RecordMeshSource(store, engine::core::Name::FromId(name), mesh.Source);
+			engine::script::RecordMeshFacts(store, engine::core::Name::FromId(name), mesh);
 		}
 		for (const auto &[name, animation] : ContentAnimationFacts) {
 			(void)engine::render::RecordAnimation(store, engine::core::Name::FromId(name), animation);
 		}
 		for (const auto &[name, facts] : ContentTextureFacts) {
 			(void)engine::scene::RecordTexture(store, engine::core::Name::FromId(name), facts);
-		}
-	}
-
-	void Editor::LoadPackagedExampleAssets() {
-		for (const engine::examples::PackagedAsset &asset : engine::examples::PackagedAssets()) {
-			const engine::assets::AssetKind kind = engine::assets::KindOfName(asset.Name);
-			if (kind != engine::assets::AssetKind::Texture && kind != engine::assets::AssetKind::Mesh)
-				continue;
-
-			std::ifstream input(asset.Path, std::ios::binary);
-			const std::vector<char> raw(
-				(std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>()
-			);
-			if (!input.good() && !input.eof()) {
-				ENGINE_WARN("examples: packaged asset '{}' could not be read", asset.Path.string());
-				continue;
-			}
-			RegisterBakedAsset({reinterpret_cast<const std::byte *>(raw.data()), raw.size()}, asset.Name);
 		}
 	}
 
@@ -4468,6 +4756,7 @@ namespace studio {
 				world,
 				[&prepared, &settings](Store &store, Scheduler &systems) {
 					engine::physics::RegisterPhysicsComponents();
+					engine::water::RegisterWaterTypes();
 					std::optional<engine::physics::PhysicsClock> physics;
 					if (const auto *clock = engine::physics::PhysicsClockOf(store)) physics = *clock;
 					engine::script::RegisterScriptComponents();
@@ -4844,11 +5133,8 @@ namespace studio {
 								CommandHost.Surface.reset();
 								CommandWorld = {};
 							}
+							DetachStudioPlugins(world);
 							if (Active == world) {
-								StudioPluginBindings.OnChanged({});
-								Plugins.clear();
-								UnloadPlugins(ScriptPlugins);
-								StopCppPlugins(CppPlugins);
 								PublishedSelection.clear();
 								InvalidateToolbarLayout();
 							}
@@ -4908,12 +5194,7 @@ namespace studio {
 										CommandHost.Surface.reset();
 										CommandWorld = {};
 									}
-									if (Active == world) {
-										StudioPluginBindings.OnChanged({});
-										Plugins.clear();
-										UnloadPlugins(ScriptPlugins);
-										StopCppPlugins(CppPlugins);
-									}
+									DetachStudioPlugins(world);
 								},
 							.MakeRuntime =
 								[](Store &store, const engine::script::RuntimeLimits &limits) {
@@ -5029,6 +5310,8 @@ namespace studio {
 		FollowCamera = NULL_ENTITY;
 		CameraMemory = {};
 		PendingFrame.clear();
+		// A place being built belongs to the game that was open. One being read does not.
+		if (State->RobloxImport->Stage() >= RobloxImportStage::Build) CancelRobloxImport();
 		PendingPick = {};
 		PendingGuiEdit = {};
 		GuiDragging = {};
@@ -5110,11 +5393,10 @@ namespace studio {
 		ClearSelection();
 		Trees.clear();
 		if (Commands != nullptr) Commands->Clear();
+		State->Planets.Forget({});
 
 		for (const WorldId existing : Universe->Worlds()) {
-			const Name owner = Universe->NameOf(existing);
 			ReleaseWorldResidency(existing);
-			if (owner.IsValid()) Renderer.DropContentOwner(owner);
 			Universe->Destroy(existing);
 		}
 
@@ -5126,7 +5408,10 @@ namespace studio {
 		SavedChangesFor.clear();
 		Modified = false;
 		RenderingProfiles.Clear();
-		RenderingProfiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument());
+		RenderingProfiles.Set(
+			engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+			engine::graph::DefaultPbrDocument()
+		);
 		PipelineSelected.clear();
 
 		const engine::world::UniverseSettings defaults;
@@ -5426,15 +5711,14 @@ namespace studio {
 			PortalImages->Clear();
 		}
 		for (const WorldId world : Universe->Worlds()) {
-			const Name owner = Universe->NameOf(world);
 			ReleaseWorldResidency(world);
-			if (owner.IsValid()) Renderer.DropContentOwner(owner);
 		}
 
 		ClearScriptTabs();
 		ClearSelection();
 		Trees.clear();
 		if (Commands != nullptr) Commands->Clear();
+		State->Planets.Forget({});
 		Universe->ReplaceWith(candidate);
 
 		GameName = info.Name;
@@ -5454,7 +5738,10 @@ namespace studio {
 		Content.SetUniverseAssets(info.Assets);
 		RebuildContentClients();
 		if (RenderingProfiles.Count() == 0) {
-			RenderingProfiles.Set(Name("Default PBR"), engine::graph::DefaultPbrDocument());
+			RenderingProfiles.Set(
+				engine::world::FrameName(engine::world::RenderingProfile::DefaultPBR),
+				engine::graph::DefaultPbrDocument()
+			);
 		}
 		PipelineSelected.clear();
 		UniverseNameDraft = std::string(GameName.Text());
@@ -5473,10 +5760,8 @@ namespace studio {
 
 		Active = Universe->Worlds().empty() ? WorldId{} : Universe->Worlds().front();
 		SelectionWorld = Active;
-		// An open game returns to authoring. Live Instances may still have a
-		// pending focus from Play, and it draws after Worlds in the shared dock.
-		FocusInstances = 0;
-		ShowWorlds = true;
+		// An open game returns to authoring, where its scenes are. A closed Worlds
+		// panel stays closed: see `OpenPanels`.
 		FocusWorlds = 4;
 
 		// **Remembered on a successful open rather than on the attempt.** A path
@@ -5566,6 +5851,7 @@ namespace studio {
 					SelectionWorld = kept;
 					ClearSelection();
 					if (Commands != nullptr) Commands->Clear();
+					State->Planets.Forget({});
 					GamePath.clear();
 					Modified = false;
 					Say("opened '" + std::string(Label(scope)) + "' alone; Save As writes it to a new file");
@@ -5790,6 +6076,14 @@ namespace studio {
 									  : GamePath.string();
 	}
 
+	bool Editor::WriteGameFile(const std::filesystem::path &path, std::string &error) const {
+		if (path.extension() == engine::game::UNIVERSE_EXTENSION)
+			return engine::game::SaveUniverse(
+				*Universe, GameName, RenderingProfiles, path, UniverseOptions(true), error
+			);
+		return engine::game::SaveGame(*Universe, GameName, RenderingProfiles, path, error);
+	}
+
 	bool Editor::SaveGame(const std::filesystem::path &path) {
 		// **Not while a scene runs.** Play runs on the authored world, so the
 		// file would get the play state, and Stop would then restore an
@@ -5821,14 +6115,7 @@ namespace studio {
 		}
 
 		std::string error;
-		bool saved = false;
-		if (path.extension() == engine::game::UNIVERSE_EXTENSION) {
-			const engine::game::UniverseFileOptions options = UniverseOptions(true);
-			saved = engine::game::SaveUniverse(*Universe, GameName, RenderingProfiles, path, options, error);
-		} else {
-			saved = engine::game::SaveGame(*Universe, GameName, RenderingProfiles, path, error);
-		}
-		if (!saved) {
+		if (!WriteGameFile(path, error)) {
 			Say("save failed: " + error, LogLevel::Error);
 			return false;
 		}
@@ -5857,23 +6144,6 @@ namespace studio {
 		Recent.Remember(path);
 
 		Say("saved " + path.string());
-		return true;
-	}
-
-	bool Editor::ExportWorldFile(WorldId world, const std::filesystem::path &path) {
-		if (!world.IsValid()) {
-			Say("no world to export", LogLevel::Warning);
-			return false;
-		}
-
-		if (!FlushExportBuffers()) return false;
-		std::string error;
-		if (!engine::game::ExportWorld(*Universe, world, path, error)) {
-			Say("export failed: " + error, LogLevel::Error);
-			return false;
-		}
-
-		Say("exported '" + std::string(Label(Universe->NameOf(world))) + "' to " + path.string());
 		return true;
 	}
 
@@ -5935,7 +6205,7 @@ namespace studio {
 			return false;
 		}
 		const ExportPreflight preflight =
-			PreflightExport(request, *Universe, Content, ContentClient.get(), Active);
+			PreflightExport(request, *Universe, Content, SourcedContentClient(), Active);
 		if (!preflight.Validation.Passed()) {
 			Say("export preflight has blocking findings", LogLevel::Error);
 			return false;
@@ -6080,33 +6350,6 @@ namespace studio {
 		}
 	}
 
-	void
-	Editor::BeginWorldExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets) {
-		ExportOptions options;
-		options.Product = engine::game::ExportProduct::WorldFile;
-		options.IncludeProcessedAssets = groundAssets;
-		options.IncludeRawAuthoring = includeRawAssets;
-		engine::game::ProjectValidationReport report;
-		const auto request = BuildExportRequest(path, options, report);
-		if (!request || !BeginExport(*request)) {
-			Say("world export could not start", LogLevel::Warning);
-		}
-	}
-
-	void
-	Editor::BeginUniverseExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets) {
-		ExportOptions options;
-		options.Product = engine::game::ExportProduct::UniverseFolder;
-		options.IncludeProcessedAssets = groundAssets;
-		options.IncludeRawAuthoring = includeRawAssets;
-		options.IncludePublicCdns = true;
-		engine::game::ProjectValidationReport report;
-		const auto request = BuildExportRequest(path, options, report);
-		if (!request || !BeginExport(*request)) {
-			Say("universe export could not start", LogLevel::Warning);
-		}
-	}
-
 	bool Editor::ImportWorldFile(const std::filesystem::path &path) {
 		if (WorldImportActive) {
 			Say("another world import is already running", LogLevel::Warning);
@@ -6198,6 +6441,7 @@ namespace studio {
 			}
 			if (!prepared) {
 				WorldImportActive = false;
+				DemoRunMode = RunMode::Edit;
 				Say("import failed: " + WorldImportError, LogLevel::Error);
 				return;
 			}
@@ -6216,6 +6460,7 @@ namespace studio {
 			}
 			if (!WorldImportDestination.IsValid()) {
 				WorldImportActive = false;
+				DemoRunMode = RunMode::Edit;
 				Say("import failed: could not find a free world name", LogLevel::Error);
 				return;
 			}
@@ -6230,6 +6475,7 @@ namespace studio {
 		);
 		WorldImportActive = false;
 		WorldImportCommitPending = false;
+		const RunMode start = std::exchange(DemoRunMode, RunMode::Edit);
 		if (!imported.IsValid()) {
 			Say("import failed: " + WorldImportError, LogLevel::Error);
 			return;
@@ -6250,6 +6496,7 @@ namespace studio {
 		SelectionWorld = imported;
 		ClearSelection();
 		MarkModified();
+		if (start != RunMode::Edit) QueueRunOnce(imported, start);
 
 		Say("imported '" + std::string(Label(Universe->NameOf(imported))) + "'");
 	}
@@ -6430,12 +6677,7 @@ namespace studio {
 		}
 		const bool wasActive = Active == world;
 		const bool reloadStudioPlugins = wasActive && (!ScriptPlugins.empty() || !CppPlugins.empty());
-		if (reloadStudioPlugins) {
-			StudioPluginBindings.OnChanged({});
-			Plugins.clear();
-			UnloadPlugins(ScriptPlugins);
-			StopCppPlugins(CppPlugins);
-		}
+		DetachStudioPlugins(world);
 
 		// Tabs first. A script tab holding an entity in a world that no longer
 		// exists is a save that writes into freed storage.
@@ -6446,11 +6688,9 @@ namespace studio {
 		}
 
 		const std::string name(Label(Universe->NameOf(world)));
-		const Name owner = Universe->NameOf(world);
 		ReleaseWorldResidency(world);
-		// Content uploaded under the world's name; nothing else frees it.
-		if (owner.IsValid()) Renderer.DropContentOwner(owner);
 		if (Commands != nullptr) Commands->Forget(world);
+		State->Planets.Forget(world);
 		for (ViewportState &viewport : Extras) {
 			if (viewport.World == world) viewport.World = {};
 		}
@@ -7289,6 +7529,12 @@ namespace studio {
 		}
 
 		if (mode == RunMode::Edit) {
+			// Collected first, because ending a run takes it out of the list.
+			std::vector<WorldId> partners;
+			for (const WorldRun &run : Runs)
+				if (run.With == world) partners.push_back(run.World);
+			for (const WorldId partner : partners)
+				SetRunMode(partner, RunMode::Edit);
 			Say("stopped '" + label + "' - the scene is back as it was");
 			SyncWorldStates();
 			return;
@@ -7306,17 +7552,38 @@ namespace studio {
 		// had happened.
 		//
 		// `ShowWorldInViewport` is the same call the Live Instances "View"
-		// button makes: it reuses an open panel showing this world, reopens the
-		// main one, or takes a free panel, and only makes a new one when every
-		// panel is spoken for. So this brings the run forward without ever
-		// stealing a scene somebody was watching.
+		// button makes: it reopens the main panel or takes a free one, and only
+		// makes a new one when every panel is spoken for.
+		//
+		// **A panel that is open already is not brought forward.** Its tab may be
+		// behind a tool somebody is reading, and starting a run may not take that
+		// place. One in view gets the keyboard back from the toolbar.
 		//
 		// After `BeginRun` rather than before, because a run that would not
 		// snapshot returns above and should not rearrange anybody's panels on
 		// its way out.
-		(void)ShowWorldInViewport(world);
+		size_t showing = NO_VIEWPORT;
+		for (size_t index = 0; index <= Extras.size() && showing == NO_VIEWPORT; index++)
+			if (ViewportOpen(index) && ViewportWorld(index) == world) showing = index;
+		if (showing == NO_VIEWPORT) {
+			(void)ShowWorldInViewport(world);
+		} else if (detail::PanelInFront(ImGui::FindWindowByName(ViewportIdentity(showing)))) {
+			ImGui::SetWindowFocus(ViewportIdentity(showing));
+		}
 
 		Say(std::string(Describe(mode)) + " started in '" + label + "'");
+		RunDemoPartners(world);
+	}
+
+	void Editor::RunDemoPartners(WorldId world) {
+		if (const WorldRun *run = RunOf(world); run == nullptr || run->With.IsValid()) return;
+		for (const std::string &name : engine::examples::DemoWorldsBeside(Label(Universe->NameOf(world)))) {
+			const WorldId partner = Universe->Find(Name(name));
+			if (!partner.IsValid() || IsRunning(partner) || !BeginRun(partner, RunMode::Server)) continue;
+			RunOf(partner)->With = world;
+			SyncWorldStates();
+			Say("'" + name + "' runs with it");
+		}
 	}
 
 	bool Editor::BeginRun(WorldId world, RunMode mode) {
@@ -7328,6 +7595,9 @@ namespace studio {
 		if (IsReplicaWorld(world)) {
 			return false;
 		}
+		ENGINE_PROFILE_CAT("start run", engine::core::ProfileCategory::Simulation);
+		// Undo names what the stroke changed in the store the run replaces.
+		EndMaskStroke(true);
 
 		// **Script buffers first, and the order is the whole point.** What is
 		// on screen has to be in the world before the snapshot is taken -
@@ -7358,7 +7628,11 @@ namespace studio {
 
 		std::string error;
 		std::vector<engine::game::InstanceDocumentIdentity> snapshotIdentities;
-		std::string document = engine::game::WriteWorldDocument(*Universe, world, error, &snapshotIdentities);
+		std::string document;
+		{
+			ENGINE_PROFILE_CAT("snapshot world", engine::core::ProfileCategory::ECS);
+			document = engine::game::WriteWorldDocument(*Universe, world, error, &snapshotIdentities);
+		}
 		if (document.empty()) {
 			// A world holding a component with no serialisation cannot be
 			// written, and starting anyway would mean a Stop that cannot put the
@@ -7376,6 +7650,8 @@ namespace studio {
 		engine::script::RuntimeLimits limits;
 		limits.Compute = Renderer.ComputeForWorld(std::string(Universe->NameOf(world).Text()));
 		limits.NodeGraphs = client::PipelineGraphHost(RenderingProfiles);
+		limits.ProfileSources = ShowScriptProfile;
+		Settings.ScriptAccess.Allow(limits);
 		// **The authority is a server and nothing else, in Play as in Run.**
 		// Play's clients are replicas with runtimes of their own
 		// (`SpawnPlayer`), which run every `LocalScript` a client should; a
@@ -7435,11 +7711,14 @@ namespace studio {
 		// function or the studio's Play and the server's hosting drift - and the
 		// first thing to drift would be the heartbeat's delta.
 		const double scriptTickRate = Universe->SettingsOf(world).ScriptTickRate;
-		Universe->Enter(world, [&](Store &store, Scheduler &systems) {
-			run.Runtime = engine::game::StartWorldScripts(
-				store, systems, limits, failure, &Breakpoints, scriptTickRate
-			);
-		});
+		{
+			ENGINE_PROFILE_CAT("start world scripts", engine::core::ProfileCategory::Script);
+			Universe->Enter(world, [&](Store &store, Scheduler &systems) {
+				run.Runtime = engine::game::StartWorldScripts(
+					store, systems, limits, failure, &Breakpoints, scriptTickRate
+				);
+			});
+		}
 
 		if (!failure.empty()) {
 			Say("script error: " + failure, LogLevel::Error);
@@ -7497,6 +7776,8 @@ namespace studio {
 					break;
 				}
 			}
+			if (const WorldRun *started = RunOf(world); started != nullptr && !started->Links.empty())
+				State->PlayedWorldToFocus = started->Links.front()->ReplicaWorld();
 		}
 
 		// **The player goes to the first world started.** A run whose player was
@@ -7508,16 +7789,14 @@ namespace studio {
 			Lives.clear();
 		}
 
-		// **The panel that lists what is running, opened when something starts
-		// running.** It is the only way back to a view that has been closed -
-		// the server's especially, which is not a world of its own and therefore
-		// appears in no other list - and a way back nobody has found is not one.
-		// Enough frames to outlast a first-run layout rebuild, as `FocusWorlds`.
-		ShowLiveInstances = true;
-		FocusInstances = 4;
-
 		SyncWorldStates();
 		return true;
+	}
+
+	engine::render::ShaderEdits Editor::ShaderEditsNow() const {
+		return Settings.Headless || FactoryHost != nullptr || !Settings.Capture.empty()
+				   ? engine::render::ShaderEdits::Finish
+				   : engine::render::ShaderEdits::Behind;
 	}
 
 	void Editor::ReleaseWorldPresentation(WorldId world) {
@@ -7542,6 +7821,7 @@ namespace studio {
 		GalleryScanned = false;
 		if (Dragging.Axis >= 0 && Dragging.World == world) CancelGizmoDrag();
 		if (SurfaceDragging.Active && SurfaceDragging.World == world) CancelSurfaceDrag();
+		if (State->SurfaceMasks.Stroke.World == world) State->SurfaceMasks.Stroke = {};
 		if (GuiDragging.World == world || PendingGuiEdit.World == world) CancelGuiDrag();
 		if (CommandWorld == world) {
 			CommandHost.Vm.reset();
@@ -7556,6 +7836,9 @@ namespace studio {
 			identity = store.Identity();
 		});
 		ForgetEditableUploads(identity);
+		// Meshes, pictures, graphs and shaders filed under the world's name. Nothing else
+		// frees them, and a Play client's world is a new one on every Play.
+		Renderer.DropContentOwner(Universe->NameOf(world));
 	}
 
 	void Editor::ForgetEditableUploads(uint64_t identity) {
@@ -7695,25 +7978,39 @@ namespace studio {
 		}
 
 		const WorldId replica = link.ReplicaWorld();
+		KeepHistory(replica, link.ReplicaRuntime().get());
 		RetireWorldGuiInput(replica);
 		CloseClientViewports(replica);
 		StopPlaytestPlugins(replica);
+		DetachStudioPlugins(replica);
 		ReleaseWorldResidency(replica);
 		link.Stop(*Universe);
 		if (!Universe->NameOf(replica).IsValid()) ForgetWorldViewportCameras(replica);
 	}
 
 	void Editor::CloseClientViewports(WorldId replica) {
+		bool closed = false;
 		for (ViewportState &view : Extras) {
 			if (view.World != replica) {
 				continue;
 			}
 
+			closed = closed || view.Open;
 			view.Open = false;
 			view.HiddenByViewMenu = false;
 			view.World = WorldId{};
 			view.Follow = engine::ecs::NULL_ENTITY;
 			view.SplitBeside = 0;
+			view.TabBeside = 0;
+			// The next world shown here has not been asked to be flat.
+			view.Flatness = {};
+		}
+
+		// Whoever closed the main panel to watch the client is left with no view of
+		// anything, and the tool beside it grows over the whole window.
+		if (closed &&
+			std::none_of(Extras.begin(), Extras.end(), [](const ViewportState &view) { return view.Open; })) {
+			ShowViewport = true;
 		}
 	}
 
@@ -7731,6 +8028,7 @@ namespace studio {
 		if (record == nullptr) {
 			return;
 		}
+		ENGINE_PROFILE_CAT("stop run", engine::core::ProfileCategory::Simulation);
 
 		RetireWorldGuiInput(world);
 		for (const WorldRun &candidate : Runs)
@@ -7804,6 +8102,7 @@ namespace studio {
 		const auto snapshotScripts = std::move(record->SnapshotScripts);
 		const auto snapshotTabs = std::move(record->SnapshotTabs);
 		const auto snapshotHandles = std::move(record->SnapshotHandles);
+		KeepHistory(world, record->Runtime.get());
 		record->Runtime.reset();
 
 		Runs.erase(
@@ -7812,14 +8111,6 @@ namespace studio {
 			),
 			Runs.end()
 		);
-		if (Runs.empty()) {
-			// Live Instances shares a dock with Worlds and draws later. After the
-			// last Stop, return that dock to the scenes the author can edit.
-			FocusInstances = 0;
-			ShowWorlds = true;
-			FocusWorlds = 4;
-		}
-
 		// **The player leaves with the run that admitted them.** A stopped world
 		// has no clients, so keeping the token there would label it "(player)"
 		// with nobody in it. With nothing left running there is no player at
@@ -7887,12 +8178,7 @@ namespace studio {
 		// Studio plugin VMs borrow the active Store, and their Unloading
 		// handlers read it. Unload them while that Store is still alive; the
 		// LoadPlugins calls below start them again against the restored world.
-		if (wasActive) {
-			StudioPluginBindings.OnChanged({});
-			Plugins.clear();
-			UnloadPlugins(ScriptPlugins);
-			StopCppPlugins(CppPlugins);
-		}
+		DetachStudioPlugins(world);
 
 		// **Every instance alive now gets its own handle back.** A handle held
 		// from before Play, by a tool or an MCP client, then names the same

@@ -13,7 +13,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
 #include <string>
 
 TEST_SUITE_ID("engine.script.instanceshim")
@@ -33,7 +32,6 @@ using engine::script::InstanceParentOf;
 using engine::script::LocalScriptClass;
 using engine::script::ModuleScriptClass;
 using engine::script::ReadInstanceProperty;
-using engine::script::ScriptableProperties;
 using engine::script::ScriptableProperty;
 using engine::script::ScriptClass;
 using engine::script::WriteInstanceProperty;
@@ -141,11 +139,7 @@ TEST_CASE("the instance shim is the only scriptable property door", "[script][in
 	const auto script = CreateScriptInstance(store, "Script");
 	REQUIRE(script);
 	CHECK(ScriptableProperty(store, script.Instance, "LuaSource") == nullptr);
-
-	const auto visible = ScriptableProperties(store, script.Instance);
-	CHECK(std::none_of(visible.begin(), visible.end(), [](const auto *property) {
-		return property->Spelling == "LuaSource" || property->Spelling == "JavaScriptSource";
-	}));
+	CHECK(ScriptableProperty(store, script.Instance, "JavaScriptSource") == nullptr);
 }
 
 TEST_CASE(
@@ -296,6 +290,59 @@ TEST_CASE(
 	CHECK_FALSE(script::InstanceVisibleToScript(store, part));
 	store.Set(holder, ecs::InstanceProjection{ecs::NULL_ENTITY, false});
 	CHECK(script::InstanceVisibleToScript(store, part));
+}
+
+TEST_CASE(
+	"client script visibility follows names, markers and parents changed after a read",
+	"[script][instance-shim][playergui]"
+) {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiClasses();
+	Store store("instance_shim_client_visibility_changes");
+	scene::InstallServices(store);
+	const auto workspace = scene::WorkspaceOf(store);
+	const ecs::ClassId folderClass = Classes::Find(core::Name("Folder"));
+	const auto folder = store.CreateInstance(folderClass, "Holder");
+	const auto part = store.CreateInstance(Classes::Find(core::Name("Part")), "Probe");
+	REQUIRE(store.SetParent(folder, workspace));
+	REQUIRE(store.SetParent(part, folder));
+	// Answers are reused only while these types have not escaped.
+	REQUIRE_FALSE(store.ComponentMutationEscaped(ecs::Components::Of<ecs::InstanceName>()));
+	REQUIRE_FALSE(store.ComponentMutationEscaped(ecs::Components::Of<ecs::Hierarchy>()));
+	const auto seen = [&] { return script::InstanceVisibleToScript(store, part, true); };
+	const auto found = [&] { return FindInstanceChild(store, folder, "Probe", false, true); };
+	CHECK(seen());
+	CHECK(found() == part);
+
+	// A row of a `PlayerGui` waits for its copy, and what the client made does not.
+	REQUIRE(store.SetInstanceName(folder, "PlayerGui"));
+	CHECK_FALSE(seen());
+	CHECK(found() == ecs::NULL_ENTITY);
+	store.Set(part, ecs::ClientLocal{});
+	CHECK(seen());
+	CHECK(found() == part);
+	store.Remove<ecs::ClientLocal>(part);
+	CHECK_FALSE(seen());
+	REQUIRE(store.SetInstanceName(folder, "Holder"));
+	CHECK(seen());
+
+	store.Set(folder, gui::PlayerGuiSource{true, {}});
+	CHECK_FALSE(seen());
+	REQUIRE(store.SetParent(part, workspace));
+	CHECK(seen());
+	REQUIRE(store.SetParent(part, folder));
+	CHECK_FALSE(seen());
+	store.Remove<gui::PlayerGuiSource>(folder);
+	CHECK(seen());
+
+	// A hidden first match does not end the search for one that may be seen.
+	const auto twin = store.CreateInstance(Classes::Find(core::Name("Part")), "Probe");
+	REQUIRE(store.SetParent(twin, folder));
+	store.Set(part, gui::PlayerGuiSource{true, {}});
+	CHECK(found() == twin);
+	CHECK(FindInstanceChild(store, workspace, "Probe", true, true) == twin);
+	CHECK(FindInstanceChild(store, workspace, "Probe", true, false) == part);
 }
 
 TEST_CASE("shared host child waits retain their originating GUI view", "[script][instance-shim][playergui]") {

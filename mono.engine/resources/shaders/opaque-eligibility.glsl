@@ -1,6 +1,7 @@
 // Shared eligibility and UV policy for built-in opaque geometry passes.
 // Callers declare the interpolants, material samplers, and `lighting` block.
 
+#include "reveal.glsl"
 #include "udim.glsl"
 
 const uint FEATURE_EMISSION = 1u << 2u;
@@ -28,13 +29,15 @@ mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
 	vec2 uvY = dFdy(uv);
 	vec3 tangent = positionX * uvY.y - positionY * uvX.y;
 	vec3 bitangent = -positionX * uvY.x + positionY * uvX.x;
-	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-8));
+	// Both are metres times UV across one pixel, squared: far under a millionth close by. Only zero is kept out.
+	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-36));
 	return mat3(tangent * scale, bitangent * scale, normal);
 }
 
 OpaqueSurfaceSample SampleEligibleOpaqueSurface() {
 	OpaqueSurfaceSample result;
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	result.features = ResolvedSurfaceFeatures();
 	result.localUv = fract(inTexCoord);
 	result.cellUv = result.localUv * lighting.Flipbook.x + lighting.Flipbook.yz;

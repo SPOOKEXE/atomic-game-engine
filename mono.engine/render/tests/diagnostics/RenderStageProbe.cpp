@@ -2,12 +2,64 @@
 
 #include "../RenderFixture.hpp"
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/render/Settings.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <array>
+#include <filesystem>
+#include <initializer_list>
+#include <string>
+#include <utility>
 
 TEST_SUITE_ID("engine.render.stageprobe")
+
+TEST_CASE("the probe takes its frames, view and worlds from the settings", "[render][stage-probe]") {
+	using engine::core::Flags;
+	using engine::core::FlagSource;
+	using engine::core::FlagStatus;
+	const auto configure = [](std::initializer_list<std::pair<const char *, std::string>> given) {
+		Flags::Reset();
+		REQUIRE(engine::render::DeclareFlags());
+		for (const auto &[name, value] : given) {
+			INFO(name);
+			REQUIRE(Flags::Set(name, value, FlagSource::CommandLine) == FlagStatus::Applied);
+		}
+		engine::render::RenderStageProbe probe;
+		probe.Configure();
+		Flags::Reset();
+		return probe;
+	};
+	const std::filesystem::path folder = std::filesystem::temp_directory_path() / "stage-probe-settings";
+
+	CHECK(configure({{"render.probe.first", "2"}}).Directory.empty());
+	const auto ranged = configure(
+		{{"render.probe.dir", folder.string()},
+		 {"render.probe.first", "2"},
+		 {"render.probe.last", "4"},
+		 {"render.probe.view", "1"}}
+	);
+	CHECK(ranged.Enabled(2, 1));
+	CHECK_FALSE(ranged.Enabled(1, 1));
+	CHECK_FALSE(ranged.Enabled(5, 1));
+	CHECK_FALSE(ranged.Enabled(2, 0));
+	const auto every = configure({{"render.probe.dir", folder.string()}});
+	CHECK(every.Enabled(8, 0));
+	CHECK(every.Enabled(8, 5));
+	CHECK_FALSE(every.TransitionMode());
+
+	// What makes no sense leaves the probe off.
+	CHECK(configure({{"render.probe.dir", folder.string()}, {"render.probe.last", "-1"}}).Directory.empty());
+	CHECK(configure({{"render.probe.dir", folder.string()}, {"render.probe.first", "9"}}).Directory.empty());
+	CHECK(configure({{"render.probe.dir", folder.string()}, {"render.probe.transition-to", "far"}})
+			  .Directory.empty());
+	CHECK(configure({{"render.probe.dir", folder.string()},
+					 {"render.probe.transition-from", "near"},
+					 {"render.probe.transition-to", "far"}})
+			  .TransitionMode());
+	std::filesystem::remove_all(folder);
+}
 
 TEST_CASE("stage probe arms once on the named display transition", "[render][stage-probe]") {
 	engine::render::RenderStageProbe probe;
@@ -33,6 +85,24 @@ TEST_CASE("stage probe arms once on the named display transition", "[render][sta
 	probe.ObserveDisplay("client.portal.approach.1", 0);
 	probe.ActivateView(20, "client.portal.approach.1", 0, true);
 	CHECK_FALSE(probe.Enabled(20, 0));
+}
+
+TEST_CASE("a stage snapshot of a depth says which plane is which", "[render][stage-probe]") {
+	engine::render::RenderStageProbe probe;
+	probe.Directory = engine::core::Paths::Base() / "stage-probe-depth";
+	std::filesystem::remove_all(probe.Directory);
+	std::filesystem::create_directories(probe.Directory);
+	for (const SDL_GPUTextureFormat format :
+		 {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT})
+		probe.Record(nullptr, nullptr, 1, "\"stage\":0", nullptr, 3, 2, format);
+	const auto said = [&](int index) {
+		std::ifstream file(probe.Directory / ("1-" + std::to_string(index) + ".json"));
+		return std::string(std::istreambuf_iterator<char>(file), {});
+	};
+	CHECK(said(0).find("\"near_plane_is\":1,\"far_plane_is\":0") != std::string::npos);
+	CHECK(said(1).find("\"width\":3") != std::string::npos);
+	CHECK(said(1).find("plane") == std::string::npos);
+	std::filesystem::remove_all(probe.Directory);
 }
 
 TEST_CASE(

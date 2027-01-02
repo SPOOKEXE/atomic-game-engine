@@ -15,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <client/Videos.hpp>
 #include <cmath>
@@ -469,4 +470,94 @@ TEST_CASE("bytes that are not a video are refused with a reason", "[videos]") {
 	VideoCatalogue catalogue;
 	CHECK_FALSE(catalogue.Add(Name("clip.mpg"), LoadedVideo{}));
 	CHECK(catalogue.Find(Name("clip.mpg")) == nullptr);
+}
+
+TEST_CASE("open videos stay inside one memory budget", "[videos]") {
+	client::VideoLibrary library;
+	library.DecodeInline();
+	const std::span<const std::byte> file = std::as_bytes(std::span(engine::video::fixtures::RAMP));
+	const auto bytes = [&] { return std::vector<std::byte>(file.begin(), file.end()); };
+
+	// Read from where it lies, a video costs its sound and nothing else.
+	library.Open(
+		Name("disk.mpg"),
+		engine::video::VideoFile{
+			.Bytes = file.size(),
+			.Read =
+				[file](uint64_t offset, std::span<std::byte> into) {
+					std::ranges::copy(file.subspan(offset, into.size()), into.begin());
+					return true;
+				},
+		},
+		{}
+	);
+	const LoadedVideo *disk = library.Catalogue().Find(Name("disk.mpg"));
+	REQUIRE(disk != nullptr);
+	REQUIRE(disk->Sound != nullptr);
+	CHECK(disk->FileBytes == 0);
+	CHECK(library.Catalogue().HeldBytes() == disk->Sound->Data().size_bytes());
+
+	library.Open(Name("memory.mpg"), bytes(), {});
+	const LoadedVideo kept = *library.Catalogue().Find(Name("memory.mpg"));
+	CHECK(kept.FileBytes == file.size());
+
+	// A file padded to just under the budget pushes out what nobody plays and
+	// leaves what is playing.
+	std::vector<std::byte> padded = bytes();
+	padded.resize(engine::video::MAXIMUM_VIDEO_BYTES, std::byte{0xFF});
+	library.Open(Name("first.mpg"), padded, {});
+	const LoadedVideo first = *library.Catalogue().Find(Name("first.mpg"));
+	library.Open(Name("second.mpg"), padded, {});
+	CHECK(library.Catalogue().Find(Name("disk.mpg")) == nullptr);
+	CHECK(library.Catalogue().Find(Name("memory.mpg")) != nullptr);
+	CHECK(library.Catalogue().Find(Name("first.mpg")) != nullptr);
+	CHECK(library.TakeReleased() == std::vector<Name>{Name("disk.mpg")});
+
+	// Nothing left to give back, so the next one is refused.
+	CHECK(library.Catalogue().Find(Name("second.mpg")) == nullptr);
+	CHECK(library.Catalogue().HeldBytes() <= client::MAXIMUM_VIDEO_HELD_BYTES);
+}
+
+TEST_CASE("a game that names videos without end keeps only so many open", "[videos]") {
+	client::VideoLibrary library;
+	library.DecodeInline();
+	const auto bytes = std::as_bytes(std::span(engine::video::fixtures::RAMP));
+	const std::vector<std::byte> file(bytes.begin(), bytes.end());
+	std::vector<LoadedVideo> playing;
+	for (size_t index = 0; index < client::MAXIMUM_OPEN_VIDEOS; ++index) {
+		const Name name("wall-" + std::to_string(index) + ".mpg");
+		library.Open(name, file, {});
+		REQUIRE(library.Catalogue().Find(name) != nullptr);
+		playing.push_back(*library.Catalogue().Find(name));
+	}
+	library.Open(Name("late.mpg"), file, {});
+	CHECK(library.Catalogue().Find(Name("late.mpg")) == nullptr);
+	CHECK(library.Catalogue().Count() == client::MAXIMUM_OPEN_VIDEOS);
+
+	// The ones nobody plays any more make room.
+	playing.resize(1);
+	library.Open(Name("late.mpg"), file, {});
+	CHECK(library.Catalogue().Find(Name("late.mpg")) != nullptr);
+	CHECK(library.Catalogue().Count() == 2);
+}
+
+TEST_CASE("a wall of videos decodes only so many pictures at once", "[videos]") {
+	Screen screen;
+	screen.Arrive();
+	// The fixture is small, so the wall is wide.
+	const auto &info = screen.Catalogue.Find(Name("clip.mpg"))->Clip->Info();
+	const size_t fits = client::MAXIMUM_VIDEO_LIVE_PIXELS / (size_t{info.Width} * info.Height);
+	const auto klass = engine::ecs::Classes::Find(Name("VideoFrame"));
+	engine::gui::Resolved resolved;
+	resolved.Rendered = true;
+	for (size_t extra = 0; extra < fits + 8; ++extra) {
+		const Entity frame = screen.World.CreateInstance(klass);
+		REQUIRE(frame != engine::ecs::NULL_ENTITY);
+		screen.World.GetMutable<VideoSource>(frame)->Video = Name("clip.mpg");
+		screen.World.Set(frame, resolved);
+	}
+	screen.Stage.Advance(screen.World, screen.Catalogue, 0.0, VideoAuthority::Run);
+	const size_t shown =
+		screen.Stage.TakePictures([](Name, uint32_t, uint32_t, std::span<const std::byte>) {}, [](Name) {});
+	CHECK(shown == fits);
 }

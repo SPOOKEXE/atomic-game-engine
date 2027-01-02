@@ -297,6 +297,7 @@ namespace engine::scene {
 				if (field == nullptr) return false;
 				GpuBodyField updated = *field;
 				if (!Write(updated, *static_cast<const Value *>(value))) return false;
+				if (Read(updated) == Read(*field)) return true;
 				store.Set(instance, std::move(updated));
 				return true;
 			};

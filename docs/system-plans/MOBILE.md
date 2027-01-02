@@ -1,473 +1,217 @@
-# Mobile client support
+# Android and iOS plan
 
-This document defines the work required to ship the game client on Android and
-iOS. It is an implementation plan, not a claim that either platform is already
-supported.
+**Status: proposed, nothing is built.** Branch: harden, from the plan of v0.26.1 that this file held before. Checked
+against `ab85f3c2a` on 2026-12-30.
 
-The mobile product is the player client. The studio, launcher, server, CDN and
-developer tools remain desktop products unless they are scheduled separately.
-Mobile must reuse `Mono::client`, the engine modules and SDL3. The production
-implementation should reuse the render graph where mobile hardware supports it,
-but the first prototype deliberately does not depend on that renderer. Separate
-mobile render paths remain possible when physical-device evidence shows they are
-needed. Mobile must not grow a second input model, content format or simulation
-loop.
+Sources: `[M]` measured here, `[C]` read in the code, `[W]` read on the web, `[U]` asked for, `[G]` a guess with a probe
+under Unknown.
 
----
+## Goal
 
-## 1. What already exists
+A game made in Studio becomes an app for Android and for iPhone `[U]`. A player installs it, plays with their thumbs,
+and joins the same servers as desktop players.
 
-The repository has useful platform-neutral foundations, but no mobile product
-build or runtime yet.
+| budget (proposed) | limit | scene, size, machine, build | today |
+|---|---|---|---|
+| frame, middle phone | 16.6 ms, still so after 20 minutes | Island demo, 1600 by 720 drawn, release | never run on a phone |
+| frame, oldest phone we accept | 33.3 ms, still so after 20 minutes | the same, 1066 by 480 drawn | the same |
+| memory of the app | 1.5 GB | Island demo | not measured |
+| first picture, second start | 4 s | Cube demo, middle phone | not measured |
+| first download | 150 MB | engine, fonts, shaders and one game | client code is 64 MB and shaders 9.6 MB, both before compression `[M]` |
 
-| Area | Current state | Remaining gap |
+Real uses: a small studio puts its one game in both stores, a developer tries their game on the phone beside the
+keyboard, a phone player joins a friend's desktop server.
+
+## Decisions for you
+
+| # | question | recommended | if not |
+|---|---|---|---|
+| D1 | what is the app? | **one game, one app.** Scripts, worlds and assets are in the package, and it joins only that game's servers | an app that opens any game, like Roblox. Apple 2.5.2 forbids downloaded code that changes features, 4.7 names HTML5 and JavaScript only, and 1.2 asks for filtering, reporting and blocking `[W]`. That is a moderation service first and an app second |
+| D2 | which first? | **Android.** Its emulator and tools run on this Linux PC. iOS starts when the macOS client has drawn a frame, which nobody has seen yet (`D00001`) `[C]` | both at once: iOS faults and Mac faults arrive mixed |
+| D3 | oldest phones? | Android with the Vulkan Profile 2022, which is 86.5 % of Android devices with Vulkan `[W]`, and iOS 15, which is MoltenVK's own floor `[C]` | older Android costs a second renderer |
+| D4 | the look on a phone? | raster light with upscaling, no traced light. The game's own picture stays the same on desktop | traced light on phones: S3 can measure it, and I expect it to miss the budget `[G]` |
+| D5 | hardware and accounts? | one middle and one old Android phone, one iPhone, a paid Apple developer account, a verified Google developer account | without an iPhone, S6 cannot be finished. CI has a Mac but no phone |
+| D6 | when? | S1 and S2 beside the browser client in v0.30, since both need the same split of `main.cpp`. The rest in v0.33 as the roadmap says | all in v0.33: the split is designed twice |
+
+Assumed, say if wrong: Studio, server, launcher and CDN stay on desktop. No purchases, ads, push messages or accounts are
+added. Landscape is the default, and a game may ask for portrait. A phone never hosts a server for others.
+
+## Known
+
+| # | part | where | gives | must change |
+|---|---|---|---|---|
+| K1 | platform folders | `mono.build/MonoLibrary.cmake` knows `android` and `ios`, both in the `posix` family | the place for all phone code | only `parallel` has files for them. Missing for both: `LinkedBundle` in `assets`; `DriverShaders`, `Executable` and `UserCache` in `core`; an empty `Accessibility.cpp` in `mono.client`, as `web` has |
+| K2 | the GPU driver | `mono.engine/render/src/Renderer.cpp:714` asks SDL for `vulkan` on every system, MoltenVK on Apple | one path, one shader form (SPIR-V) | nothing to add for Metal. Line 693 names a `libMoltenVK.dylib`; on iOS the hint must be unset, because SDL looks for a linked-in MoltenVK only without it `[C]` |
+| K3 | Vulkan features SDL asks for | SDL's Vulkan driver, at line 12684 of the pinned release | independent blend and cube arrays 100 %, sample rate shading 99.93 % of Android reports `[W]` | clip distance is asked for by default and only 57 % have it `[W]`. No shader of ours uses it `[M]`, so switch it off. Depth clamp 90.9 %: shadow pipelines use it and need a way without |
+| K4 | what our shaders need | 284 staged `.spv` files `[M]` | at most 13 storage buffers, 16 textures, 8 storage images a stage. No 64-bit numbers, no subgroups, no clip distance | 2,248 of 2,251 Android reports have 16 buffers or more, and 2,222 have 8 images or more `[W]`. The profile itself promises only 4 of each, so ask the device at the start |
+| K5 | block textures | `DeliveryProfile::Mobile`, and `ChosenContentProfile` in `mono.client/src/ClientContent.cpp:73` already picks it on phones | ASTC at a smaller size. 99.93 % of Android reports have ASTC, 36.7 % have BC `[W]` | cooking for `Mobile` has never been read back on a phone |
+| K6 | one frame a call | `Client::Step`; `Client::Run` loops round it | what both systems want | 787 lines of start-up live in `mono.client/app/main.cpp` `[M]`. `browser-client.md` S2 needs the same split |
+| K7 | app life events | searched `mono.client`, `mono.engine`, `mono.studio` | nothing listens for background, foreground, low memory or terminate `[C]` | all of it |
+| K8 | files | a `MONO_SINGLE_FILE` program carries its files and unpacks the small ones once a version (`mono.engine/assets/src/Bundle.cpp`) | every reader of `Paths::Assets()` goes on using plain files | say where to unpack on Android. An iOS bundle is a normal folder and needs no unpacking |
+| K9 | touch | `mono.engine/input/src/Translate.cpp`, `docs/engine/INPUT_ACTIONS.md` | fingers, gestures, and a thumbstick and jump button drawn on a touch screen | nothing known. Never tried with a real finger |
+| K10 | typing | the client calls `SDL_StartTextInput` for a focused text box, and `Translate.cpp` keeps composed text | the keyboard comes up, accents and Asian input have a path | the keyboard covers the box: SDL is never told where the box is `[C]` |
+| K11 | safe areas | `DisplayInsets` in `mono.engine/gui/include/engine/gui/Layout.hpp` | layout round a notch | only `--device` fills it. The window's real insets are never asked for |
+| K12 | scripts | Luau and QuickJS interpreters | run anywhere. A joined client never makes native code | `luau_codegen_supported` says yes on every arm64 chip `[C]`, and iOS refuses made code to normal apps `[G]`, S6 shows it. `MayRunNative` must say no on iOS |
+| K13 | child processes | `ConfigureComputeWorkerProgram` in `mono.client/app/main.cpp` | with no worker program, processed compute answers with an error `[C]` | phones configure none. Threads do that work |
+| K14 | frame pace | `Options::Uncapped` is true | low delay on a desktop | on a phone it empties the battery: VSync is the default there |
+| K15 | build tools | `glslc`, `shadercross` and the asset cooker run during a build | the browser build takes these from the native build already | use the same way for phones. `MONO_ACCESSKIT_RUST_TARGET` stays unused |
+| K16 | Mac machines | `.github/workflows/build.yml` runs `macos-15` as optional | compiles for iOS without owning a Mac | store uploads need Xcode 26 `[W]`; `macos-26` has it `[W]` |
+
+## Unknown
+
+| # | question | matters because | probe | settles | answer |
+|---|---|---|---|---|---|
+| U1 | does one frame draw right on Adreno and on Mali? | everything stands on it | S1, Cube and Island on a real phone, picture beside desktop | wrong on one maker: a fix at the one node, named with its driver | open |
+| U2 | what does the raster frame cost on a phone? | the budgets | S3, GPU ms for each pass | over twice the budget: S3 becomes a new, shorter frame | open |
+| U3 | how long do 284 shaders take to become pipelines on a phone? | first start | S1, time to first picture, cold and warm | over 20 s cold: make only what the first world needs | open |
+| U4 | do the seven compute shaders with groups of 256 run? | Vulkan promises 128 | S1, print the device's limit for one group | under 256: those systems use their CPU path, or groups of 128 | open |
+| U5 | does the client compile for arm64 Android? | S1's size | S1, first day | the client already compiles for the browser, another C++ library and a 32-bit target, so I expect few errors `[G]` | open |
+| U6 | does physics give the same bits on a phone? | prediction and shared worlds | run the determinism suites as an arm64 program over `adb` | differences: the server corrects as today, and shared solo replays are refused | open |
+| U7 | does MoltenVK draw our frame at all? | S5 and S6 | S5, on a Mac, before any iPhone | no: SDL's Metal driver, and all seven Vulkan patches in `mono.vendor/patches/sdl` need an answer | open |
+| U8 | which Android version is the floor in numbers? | the store page | the profile's own check at the start, on phones we own | Android 12 is my guess for the manifest `[G]` | open |
+
+## Joins
+
+| kind | from | to | what crosses | owner | when | if missing or stale |
+|---|---|---|---|---|---|---|
+| join | Android or iOS | client | pause, resume, low memory, terminate | the phone host in `mono.mobile` (new) | in SDL's callback, never at the next poll | the system kills the app |
+| join | client | GPU | the window's surface | `render` | pause gives it back, resume takes a new one | no surface: tick nothing, draw nothing |
+| join | client | server | a session that was silent while paused | `replication` | resume | resume the session, else rejoin, else say why |
+| map | game project | app | worlds, scripts, cooked `Mobile` assets, name, icon, orientation | the export recipe | build | the export fails and names what is missing |
+| map | built-in GLSL | SPIR-V in the package | words of the native build | `resources` | build | the build fails |
+| join | keyboard | text box | the box's rectangle, the part of the screen covered | `gui` | on focus | the box is moved into view |
+| join | device | frame choice | GPU name, limits, memory | `render` | start | under the floor: a page with the missing feature's name |
+| link | saved data | next version | settings, game saves | app storage | update | read as on desktop. Cache is separate and may vanish |
+
+Not touched: `ecs`, `physics`, `scene`, wire messages, world format, Studio, server, CDN.
+
+## Model
+
+**Rule:** a phone is one more platform of the same client, and the app is a single-file program with one game in it.
+
+```
+Android: Gradle, SDL's Activity  \
+                                  mono.mobile (new): start, step, pause, resume, stop
+iOS: Xcode bundle, static library /        |
+                                   Mono::client, unchanged
+                                           |
+                    SDL Vulkan -> driver on Android, MoltenVK linked in on iOS
+```
+
+New cases: a difference between phones goes into a module's `platform/` folder, or into the capability check. It never
+goes into a second client, a second input path or a second renderer.
+
+| rival | why it loses |
+|---|---|
+| the browser client in a web view | no store advantage, slower CPU and GPU, WebGPU still marked experimental in SDL. It stays the free way to try a game on a phone |
+| SDL's Metal driver on iOS | the old plan's choice. The engine draws through patched Vulkan on every system, so Metal would be a second driver with its own faults. Reopen with U7 |
+| a separate small mobile renderer | two pictures for each game. Reopen only for one node, with a phone, a driver and a number |
+
+### Use and avoid
+
+| use | pays when | avoid | because |
+|---|---|---|---|
+| NDK r28 or later | always | an older NDK | Play refuses updates without 16 KB pages from 2027-02-01, and r28 lines up by default `[W]` |
+| the Android emulator | life cycle, input, packaging, on this PC | trusting its picture or its speed | it draws with the desktop's GPU |
+| MoltenVK as a static library | iOS | a dynamic one | its guide says static for iOS `[W]` |
+| SDL's own Java and iOS hosts | always | a fork of them | each SDL update would be merged by hand |
+
+## Placement
+
+| data | lives | who marks change | crosses, bytes a frame | decides or only shown |
+|---|---|---|---|---|
+| world replica | app memory | the server | as on the desktop | server decides |
+| textures | GPU, 128 MB on a phone instead of 512 (proposed) | `render` | streaming cap of 2 MB instead of 8 (proposed) | only shown |
+| compiled pipelines | cache folder | driver and `KeepShaderPrograms` | 0 in a steady frame | only shown |
+
+| stage | thread or queue | may wait for | grain |
+|---|---|---|---|
+| step and GPU calls | SDL's main thread | the display | frame |
+| jobs | big cores only, count found at the start | jobs | as today |
+| pause | the system's callback | the frame in flight, at most 100 ms | event |
+
+## Instruments
+
+| counter or span | at which dispatch point | unit | proves |
+|---|---|---|---|
+| frame graph and `GpuFrameGraph` | as today, saved in app storage and pulled by a recipe | ms | frame budgets, U2 |
+| start marks | process, device, pipelines, first picture | ms | U3 |
+| heat and battery | the system's own calls, once a second | state, % | "still so after 20 minutes" |
+| app memory | the system's own count, once a second | MB | memory budget |
+
+## Goes away
+
+| old part | keep, modernise, replace, delete | proof | in slice |
+|---|---|---|---|
+| start-up in `mono.client/app/main.cpp` | modernise: start, step, pause, resume, stop, shared with the browser | desktop runs and `just client-exit` pass as before | S1 |
+| SDL's clip distance request | delete, on every system | render suites pass | S1 |
+| the clear-colour prototype of the old plan | delete | the client draws in S1 itself, and a cleared screen proves little that Cube does not | none |
+| "Android, IOS" under Multi-Platform in `README.md` | wrong today. True after S7; until then it should say "planned" | your word is needed to edit that file | S1 |
+
+## Slices
+
+Each slice leaves `dev`, `server` and `ci` building.
+
+| id | what | done when | command | cost limit | stop when |
+|---|---|---|---|---|---|
+| S1 | the client compiles for Android and draws. Presets for arm64 and for the emulator, K1, K3, the split of `main.cpp`, Gradle package | P1: a clean checkout gives an APK. P2: Cube and Island draw on one real phone, 0 Vulkan validation errors. P3: U3, U4 and U5 have answers | `just android` (new), `just android-run` (new) | 80 MB APK | U1 fails on both phones for a reason inside the driver |
+| S2 | it behaves like an app. Pause, resume, rotate, low memory, terminate, safe areas, keyboard, VSync | P4: 100 rounds of pause, resume and rotate with 0 crashes and under 10 MB growth. P5: 0 ticks and 0 frames while paused. P6: the focused box is above the keyboard, and Japanese text can be composed | `just android-lifecycle` (new) | pause in 100 ms | none |
+| S3 | the phone frame: picked by capability, drawn at a lower size and upscaled, phone texture limits, fewer shadows | P7: the two frame budgets hold for 20 minutes on two phones. P8: every pass that is off is named in the log | `just android-bench` (new) | the budgets | U2 says over 2 times the budget after the passes are cut |
+| S4 | one game becomes an app: name, icon, orientation, worlds, scripts, `Mobile` assets, saves, joining over mobile data | P9: Arena and Rally exported, each played by thumb from start to end. P10: a phone and a desktop on one server for 30 minutes with Wi-Fi switched to mobile data once. P11: works on a network with IPv6 only | `just app-export` (new) | 150 MB | none |
+| S5 | Apple ground work. The macOS client draws, closing `D00001`. The same sources compile for iOS in CI | P12: Island on a Mac, picture beside Linux. P13: CI makes an unsigned iOS app | the `macos-arm64` job, `just ios` (new) | 30 minutes of CI | U7 fails: ask before a Metal driver |
+| S6 | iPhone: static MoltenVK, no native Luau, Xcode bundle, then all of S2, S3 and S4 again | P14: P4 to P11 on an iPhone | `just ios-run` (new) | the budgets | none |
+| S7 | stores: signed app bundle and archive, crash symbols kept, privacy forms, CI for both, a guide | P15: both stores' automatic checks accept an upload to the test track. P16: a forced crash reads back as function names | `just android-release` (new), `just ios-release` (new) | 20 more minutes of CI | none |
+| S8 | three rounds against the budgets, then prune this file | every budget is met, or its row has the number and why | `just android-bench` (new) | the budgets | a round gains under 5 % |
+
+Rules for S2, kept from the old plan. Held keys and fingers are let go on pause. Resume treats size, insets, orientation,
+sound output and surface as changed, and never reloads the world. Low memory frees caches, never saves. Shutdown happens
+once, also after a start that failed half way.
+
+Settings of S4: orientation is landscape, portrait or both, and anything else is refused at export. The package name must
+be valid for both stores. The version comes from the project.
+
+The walk for S4 and later: tap the icon, see the game, play with thumbs, take a phone call, come back to the same place,
+lose the network, read why, join again.
+
+Store facts to check again at S7, since they move: new apps must target Android 16 (API 36) `[W]`, apps from outside Play
+need a verified developer, in four countries since September 2026 and wider in 2027 `[W]`, and Play's base module limit is
+500 MB `[W]`.
+
+## Not doing
+
+- An app that opens any game (D1), purchases, ads, push messages, accounts.
+- Studio, server or CDN on a phone, consoles, Android TV, 32-bit phones, OpenGL ES.
+- Downloading new scripts into an iOS app. New scripts mean a new version there.
+
+## Changed from the note
+
+| old plan | now | why |
 |---|---|---|
-| Platform source selection | `mono.build/MonoLibrary.cmake` recognises `android` and `ios` platform directories, with `posix` as their shared family | There are no Android or iOS product presets, packages or platform hosts |
-| Rendering | SDL3 GPU is the renderer boundary. Built-in shaders are staged as SPIR-V and MSL | Android Vulkan capabilities need a defined floor, iOS must be exercised on Metal, and device suspension must be handled |
-| Client structure | `Mono::client` is a library with a thin `mono.client/app/main.cpp` executable | The startup and frame loop are still owned by a desktop `main` function |
-| Input | `engine::input::Translator` handles keyboard, committed text, mouse, focus and gamepad events | Touch contacts, gestures and safe areas exist and `--device` emulates them; there is no on-screen keyboard or app lifecycle state |
-| Paths | `engine::core::Paths` centralises the executable-relative asset root | Mobile resources are read-only packaged data, while saves, preferences and caches require writable sandbox locations |
-| Networking | Endpoints and transports already represent IPv4 and IPv6 | Hostname resolution, IPv6-only networks, suspend and resume, and local-network permissions need device validation |
-
-The first mobile change should preserve these seams. Platform details belong in
-private platform sources or thin product hosts, not in public headers.
-
----
-
-## 2. Supported product and device floor
-
-Before implementation, record the support policy in one place and enforce it in
-the package metadata and renderer startup:
-
-- Android ships as an arm64 game client. Add emulator ABIs only for development
-  if they do not complicate the shipped package.
-- iOS ships as an arm64 game client built on macOS with Xcode. SDL3 GPU does not
-  support the iOS Simulator, so rendering acceptance requires physical devices.
-- Vulkan through SDL3 GPU is the Android rendering path. Metal through SDL3 GPU
-  is the iOS rendering path.
-- Pick minimum operating-system versions from the oldest physical devices in the
-  test matrix, not from the oldest value accepted by a toolchain.
-- Landscape, portrait or both must be a game setting. The package manifest and
-  runtime window policy must agree.
-
-The minimum GPU feature set is a product decision. SDL3 allows optional Vulkan
-features such as clip distance, depth clamping, indirect first instance and
-anisotropy to be disabled for wider Android coverage. Audit every render pass
-before choosing which features are required. A device that lacks the declared
-floor must fail at startup with the missing capability named.
-
----
-
-## 3. Early prototype without engine shaders
-
-The first milestone is a mobile host, not a mobile rendering port. It proves the
-parts that every later renderer depends on while keeping shader translation,
-pipeline compatibility and render-graph debugging out of the first bring-up.
-
-### 3.1 Prototype rendering boundary
-
-Create a temporary minimal presentation implementation with no engine-authored
-shaders, materials, scene passes or render graph. Its visual work is limited to:
-
-1. Create the SDL window and mobile drawable.
-2. Acquire a drawable or swapchain image.
-3. Clear it to a solid colour.
-4. Present it.
-
-A changing clear colour may acknowledge touch, focus and lifecycle state. Keep
-detailed state in device logs so the prototype does not need text, fonts or a UI
-shader. The prototype does not render game geometry and is never a release
-renderer.
-
-Prefer a clear-only SDL GPU path because it exercises the same Vulkan and Metal
-device and swapchain boundary the production renderer will use. If device
-bring-up is blocked before SDL GPU can present, an SDL simple-renderer fallback
-may be used to isolate packaging and lifecycle problems. Delete that fallback
-when SDL GPU clear and present work on both platforms.
-
-### 3.2 Essentials proved by the prototype
-
-The prototype is complete when both a physical Android device and a physical
-iOS device can:
-
-- Install and launch from a clean build.
-- Create a window at the correct drawable size and report display scale and safe
-  area.
-- Receive touch, text, gamepad and orientation events.
-- Enter the background without presenting or ticking, then resume cleanly.
-- Handle low-memory and termination callbacks without double shutdown.
-- Read one packaged resource and write one preference and one disposable cache
-  file to the correct locations.
-- Open audio, make a direct network connection and report permission refusal as
-  a normal result.
-- Run repeated launch, suspend, resume and rotation cycles without leaking
-  unbounded memory.
-
-Keep this host runnable while production rendering is introduced. It is the
-smallest reproduction for mobile lifecycle, package, input and swapchain bugs.
-
-### 3.3 Reintroducing rendering
-
-After the essentials work, bring rendering back in increasing slices:
-
-1. Load and create one staged shader in the native format for the device.
-2. Draw one untextured triangle through one production pipeline.
-3. Draw one textured GUI element and verify safe-area hit testing.
-4. Render the simplest built-in scene without post-processing, particles or
-   shadows.
-5. Enable production passes one at a time, recording unsupported capabilities,
-   visual differences, frame time and memory.
-6. Select mobile quality defaults only after sustained physical-device runs.
-
-The default outcome is one render graph with capability-selected nodes and
-mobile quality settings. Add a separate Android or iOS path only when a physical
-device demonstrates one of these reasons:
-
-- The platform cannot express a required pass or resource layout.
-- A shared pass has a measured cost that misses the device budget and a
-  platform-specific algorithm fixes it.
-- A confirmed driver defect needs a contained workaround.
-- Metal and Vulkan require materially different resource or synchronisation
-  strategies that cannot be hidden behind the existing renderer boundary.
-
-A separate path belongs at the narrowest render node or backend boundary that
-contains the difference. It consumes the same ECS visual state and produces the
-same graph output as the shared path. Do not fork scene extraction, simulation,
-assets or the whole client. Record the device, driver, measurement and removal
-condition beside every platform-specific path.
-
----
-
-## 4. Build and package
-
-### 4.1 Cross-compilation presets
-
-Add checked-in configure and build presets for:
-
-- Android arm64 release and development builds using the NDK CMake toolchain.
-- iOS device release and development builds using the Xcode generator or an
-  equivalent CMake toolchain on macOS.
-- An optional Android emulator build for fast lifecycle and input checks. It is
-  not a rendering acceptance target.
-
-Each preset builds only the client and the shared modules it needs. It must not
-try to build desktop-only programs such as the studio, launcher, server or CDN.
-Tests that can run on the build host remain host builds. Mobile-specific tests
-that require SDL, packaging or a device become device test targets.
-
-### 4.2 Host build tools
-
-`glslc` and `mono.tools/shadercross` run during the build. A cross build cannot
-execute copies compiled for Android or iOS.
-
-Make host tools an explicit build input:
-
-1. Build or locate native-host `glslc` and `shadercross` executables.
-2. Pass their absolute paths into the mobile configure.
-3. Keep target shader libraries separate from those executable tools.
-4. Make configuration fail early if either tool is a target binary or cannot be
-   executed by the host.
-5. Continue staging SPIR-V and MSL from the same source shaders so desktop and
-   mobile do not acquire different shader pipelines.
-
-The Windows cross build already demonstrates the `glslc` half of this split.
-Mobile should generalise that mechanism for every build-time executable.
-
-### 4.3 Android package
-
-Add an Android application project that owns only product packaging and the SDL
-Activity seam. It should contain:
-
-- A package identifier, version code, application label and icons.
-- A manifest with the SDL Activity, orientation policy and only the permissions
-  required by enabled features.
-- Gradle configuration that invokes the repository's CMake build and packages
-  its assets.
-- A native shared-library target in the form expected by SDL's Android host.
-- Debug APK install and launch targets for development.
-- Release Android App Bundle output, signing inputs supplied outside the
-  repository, and symbol files retained for crash decoding.
-
-Do not fork SDL's Java host unless the engine needs behaviour that cannot be
-expressed by subclassing it. Any local Java or Kotlin code should stay a thin
-bridge from platform services to copied engine messages.
-
-### 4.4 iOS package
-
-Add an iOS application bundle target that contains:
-
-- Bundle identifier, version, icons, launch screen and supported orientations.
-- `Info.plist` usage descriptions for every enabled protected capability.
-- The SDL entry-point integration and linked Apple frameworks selected by SDL.
-- Packaged bootstrap assets and both MSL source or metallib output, according to
-  the shader packaging decision.
-- Development signing selected locally or in CI, with credentials kept outside
-  the repository.
-- An archive path that produces an installable build and retains dSYM files.
-
-The unsigned or development-signed build must be reproducible from a clean
-checkout before store automation is added.
-
----
-
-## 5. Application lifecycle
-
-Mobile operating systems own the process lifecycle. The current client owns a
-continuous polling loop, so its host must be split into lifecycle-sized calls.
-
-Refactor the product boundary into these operations:
-
-- Initialise configuration, logging, jobs, SDL and `client::Client` once.
-- Handle one SDL event immediately.
-- Advance at most one frame when the app is active.
-- Suspend presentation, simulation, audio and input without destroying saved
-  state.
-- Resume the window, swapchain, audio device and network-facing services.
-- Release memory on a low-memory notification.
-- Shut down exactly once after partial or complete initialisation.
-
-Use SDL main callbacks, or an equally thin SDL-supported host, for Android and
-iOS. Keep the ordinary desktop entry point as an adapter over the same
-operations. The client library must not learn Android Activity or iOS delegate
-types.
-
-Application events for backgrounding, foregrounding, low memory and termination
-must be handled in the callback path where SDL delivers them. They cannot wait
-for a later event poll. Once backgrounding begins:
-
-- Stop acquiring swapchain textures and submitting presentation work.
-- Stop simulation ticks and clear held input so resume cannot leave an action
-  stuck down.
-- Pause or close audio according to what the platform permits.
-- Stop LAN discovery and suspend connection timers without advancing simulated
-  time.
-- Persist the small amount of local state needed to recover from process death.
-
-On resume, treat the drawable size, safe area, orientation, audio route and GPU
-surface as changed. Recreate only the resources the platform invalidated. A
-resume must not reload the world or redownload verified content unless the
-process was actually terminated.
-
----
-
-## 6. Packaged resources and writable data
-
-`Paths::Base()` currently derives everything from the executable directory.
-That model does not describe either mobile sandbox.
-
-Introduce platform-neutral locations with distinct contracts:
-
-| Location | Contract | Examples |
-|---|---|---|
-| Packaged resources | Read-only and installed with the application | Built-in shaders, fonts, default textures, bootstrap game data |
-| Persistent data | Writable and backed up according to product policy | Settings, saves, account-independent local state |
-| Cache | Writable, disposable and bounded | Verified CDN content, compiled or decoded derivatives, temporary downloads |
-
-The public API names the contract, never the operating system. Its Android and
-iOS implementations may use SDL's platform paths and packaged-resource APIs.
-
-Audit every `Paths::Assets()` consumer. Code that needs bytes must read through
-one engine resource source rather than assuming a `std::filesystem::path` can
-open an APK asset. Libraries that require memory input should receive the bytes
-from that source. Keep a path adapter only where the platform truly provides a
-normal file.
-
-Content downloaded after installation belongs in the verified content cache,
-not in the application bundle. Cache writes must be atomic, size-bounded and
-recoverable after termination during a download. Clear-cache behaviour must not
-remove saves or preferences.
-
----
-
-## 7. Touch, text and display state
-
-### 7.1 Touch contacts
-
-Extend the shared input state with a fixed-capacity or otherwise bounded set of
-touch contacts. Each contact needs a stable contact id, phase, logical position,
-frame delta and pressure where available. Cancellation is distinct from release.
-Several contacts in one frame must remain several contacts.
-
-Do not globally turn touch into mouse input. The GUI hit-test layer may expose a
-primary pointer compatibility path for existing buttons, but gameplay and
-scripts need the original contacts for gestures and multi-touch controls.
-Mouse, keyboard and gamepad input must continue to work on tablets and connected
-controllers.
-
-Add deterministic translator tests for:
-
-- Press, move, release and cancel.
-- Two contacts whose events interleave.
-- Contact-id reuse after release.
-- Focus loss or backgrounding while contacts are held.
-- Primary-pointer compatibility without duplicate GUI activation.
-
-### 7.2 Text input
-
-Committed `SDL_EVENT_TEXT_INPUT` already reaches focused text boxes. Mobile also
-needs composition state from text-editing events, on-screen keyboard show and
-hide control, selection updates, return-key policy and keyboard occlusion.
-
-The focused text control owns whether text input is active. The platform IME
-owns composition. Do not manufacture key presses from committed text or store a
-composition as final document text before it commits.
-
-### 7.3 Safe area, scale and orientation
-
-Expose logical window size, drawable pixel size, content scale, safe-area insets
-and orientation as presentation state. GUI layout uses logical units and safe
-areas. Render targets use drawable pixels.
-
-Rotation and resize are normal runtime changes. They must update camera aspect,
-GUI layout, touch coordinates and swapchain-dependent targets in one frame. A
-notch or home indicator must not silently move gameplay coordinates; only UI
-that opts into safe-area layout is inset.
-
----
-
-## 8. Rendering on mobile GPUs
-
-Start from one render graph and add a capability profile. Use the evidence gate
-in section 3 before introducing a platform-specific render path.
-
-The mobile profile must define:
-
-- Required SDL GPU features and the fallback for each optional feature.
-- Supported texture formats, dimensions, sampler modes and render-target counts.
-- Limits for lights, shadows, particles, resident instances and transient
-  attachments.
-- A default frame rate and quality tier for low, medium and high device classes.
-- Dynamic resolution inputs and hysteresis so resolution does not oscillate.
-- Memory-pressure behaviour for transient pools, texture residency and decoded
-  asset caches.
-
-Android uses the staged SPIR-V. iOS uses the staged MSL or precompiled metallib.
-Run shader validation for both formats in the host build. Physical device tests
-must still create every production pipeline because offline translation cannot
-prove device feature support or binding correctness.
-
-The renderer must tolerate a temporarily unavailable swapchain and a changed
-drawable size. Backgrounding cannot leave command buffers or presentation work
-in flight indefinitely. GPU startup errors must report the backend, device and
-missing capability in logs that can be collected from a device.
-
-Measure sustained performance, not only a short launch capture. Record frame
-time, GPU time, memory, battery state and thermal state over a representative
-scene long enough for throttling to appear. Choose mobile defaults from those
-measurements.
-
----
-
-## 9. Networking and platform permissions
-
-Mobile networking keeps the existing protocol and endpoint types. Add platform
-behaviour around them:
-
-- Resolve hostnames asynchronously so DNS cannot stall the frame callback.
-- Test direct connections and content delivery on IPv4, dual-stack and
-  IPv6-only networks with NAT64.
-- Re-establish or clearly fail sessions after the operating system changes
-  networks while the app is suspended.
-- Stop LAN discovery while backgrounded.
-- Request and explain local-network access only when the user chooses browsing.
-- Keep Internet, local-network, Bluetooth controller, microphone and other
-  permissions conditional on features that actually use them.
-
-Permission refusal is a normal result. It must disable the relevant feature and
-explain why without preventing offline or direct-connect play when those paths
-remain valid.
-
----
-
-## 10. Diagnostics, testing and release gates
-
-### 10.1 Automated checks
-
-Add host tests for lifecycle state transitions, path contracts, touch
-translation, composition state, capability-profile selection and cache recovery.
-They must use copied messages and explicit time so the existing determinism rule
-still holds.
-
-CI gates are:
-
-- Android arm64 configures and builds from a clean checkout.
-- The debug APK packages, installs and launches on a device job.
-- iOS device configuration and archive build pass on a macOS worker.
-- Every staged SPIR-V and MSL shader passes the existing shader checks.
-- Desktop `dev`, `server` and `ci` gates remain green.
-
-### 10.2 Physical device matrix
-
-Keep a small named matrix instead of testing whatever phone happens to be near
-the developer:
-
-- Oldest supported Android OS and lowest supported GPU class.
-- Current mid-range Android device.
-- Current high-end Android device.
-- Oldest supported iPhone or iPad GPU class.
-- Current iPhone or iPad.
-
-Each release candidate runs the same smoke scene and records device model, OS,
-GPU backend, driver, quality tier, drawable size and result. The matrix may grow
-when a real defect demonstrates a missing class.
-
-### 10.3 Definition of done
-
-Android and iOS support is complete only when all of these are true:
-
-- A documented clean-checkout command produces an installable development
-  package for each platform.
-- The app launches into a real game, loads packaged and downloaded assets, and
-  renders through the same graph as desktop.
-- Touch can drive gameplay and every standard GUI control without duplicate
-  activation.
-- A user can enter, compose, select and delete non-ASCII text with the native
-  keyboard.
-- Rotation, safe areas and high-density displays produce correct rendering and
-  hit testing.
-- Backgrounding and resuming during rendering, audio playback, content download
-  and a network session do not hang, corrupt data or advance simulation time.
-- Low-memory handling releases disposable data and either recovers or exits with
-  a useful diagnostic.
-- Direct connect and content delivery work on IPv6-only mobile networks.
-- A sustained representative scene meets the recorded frame-time, memory and
-  thermal budgets on the lowest supported devices.
-- Release packages retain symbols, use external signing credentials and pass
-  the platform store's automated validation.
-
----
-
-## 11. Implementation order
-
-Build this in vertical slices so every stage leaves a runnable product:
-
-1. Cross-compile the minimal mobile host and only the dependencies it needs.
-2. Package and launch the clear-only prototype on one Android device and one iOS
-   device.
-3. Prove lifecycle, paths, touch, text, orientation, audio and networking with
-   the minimal presentation implementation.
-4. Cross-compile `Mono::client` and its dependencies with native-host shader
-   tools.
-5. Reintroduce one shader, one pipeline and then the simplest built-in scene.
-6. Replace executable-relative resource assumptions and load packaged shaders,
-   fonts and bootstrap content.
-7. Enable production render passes individually and decide whether any need a
-   separate mobile path from physical-device evidence.
-8. Establish mobile GPU capability and quality profiles from sustained device
-   measurements.
-9. Validate permissions, cache recovery and network changes with the full
-   client.
-10. Add CI packaging, device smoke tests, crash symbols and release automation.
-
-Do not begin store submission while the physical-device rendering, lifecycle and
-data-recovery gates are still open. Packaging can hide an engine defect, but it
-cannot repair one.
-
----
-
-## References
-
-- [SDL Android integration](https://wiki.libsdl.org/SDL3/README-android)
-- [SDL iOS integration and lifecycle](https://wiki.libsdl.org/SDL3/README-ios)
-- [SDL main callbacks](https://wiki.libsdl.org/SDL3/SDL_MAIN_USE_CALLBACKS)
-- [SDL GPU platform requirements](https://wiki.libsdl.org/SDL3/CategoryGPU)
+| Metal through SDL on iOS | MoltenVK | the engine draws through Vulkan on every system (K2) |
+| first a cleared screen without engine shaders, then one triangle, then passes one by one | the real client from S1 | the browser port shows that the client moves over as it is, and K4 says the shaders fit |
+| a new source for packaged files, and a check of each reader | unpack once, plain files after that | single-file programs brought this on 2026-12-29 (K8) |
+| touch contacts and composition to be written | done, needs a real device | K9, K10 |
+| "audit every pass" for GPU features | done for the 284 shaders | K3, K4 |
+| Android and iOS side by side | Android, then Mac, then iPhone | D2 |
+| nothing on store rules for downloaded scripts | D1 | it decides what the product is |
+
+## Tried and rejected
+
+| idea | number | why | reopen when |
+|---|---|---|---|
+| none yet | | | |
+
+## How the numbers were made
+
+K4: `spirv-dis` on each `.spv` under the dev build's `shaderstage`, counting capabilities and variables by storage class,
+on 2026-12-30. Report shares are counts of uploaded reports, not of phones in use.
+
+## Web sources
+
+- [Android feature share](https://vulkan.gpuinfo.org/listfeaturescore10.php?platform=android), [storage buffers](https://vulkan.gpuinfo.org/displaydevicelimit.php?name=maxPerStageDescriptorStorageBuffers&platform=android), [storage images](https://vulkan.gpuinfo.org/displaydevicelimit.php?name=maxPerStageDescriptorStorageImages&platform=android)
+- [Android Vulkan Profiles](https://developer.android.com/ndk/guides/graphics/android-baseline-profile)
+- [16 KB pages](https://developer.android.com/guide/practices/page-sizes), [target API level](https://support.google.com/googleplay/android-developer/answer/11926878), [Play size limits](https://support.google.com/googleplay/android-developer/answer/9859372)
+- [Developer verification on Android](https://android-developers.googleblog.com/2026/03/android-developer-verification-rolling-out-to-all-developers.html)
+- [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), [Apple's SDK floor](https://developer.apple.com/news/upcoming-requirements/)
+- [macOS 26 runners](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/)
+- [SDL on Android](https://wiki.libsdl.org/SDL3/README-android), [SDL on iOS](https://wiki.libsdl.org/SDL3/README-ios)

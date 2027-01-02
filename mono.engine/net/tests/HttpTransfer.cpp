@@ -130,6 +130,20 @@ TEST_CASE("a request crosses a real socket and the response comes back", "[http]
 	CHECK(Text(answer->Body) == "ready");
 }
 
+TEST_CASE("a listener for this machine alone binds loopback and still answers", "[http]") {
+	ServerSettings settings;
+	settings.LoopbackOnly = true;
+	std::optional<Wire> wire = Wire::Open(settings);
+	REQUIRE(wire.has_value());
+	CHECK(wire->Listener->Local() == Endpoint::LoopbackIPv4(wire->Listener->Local().Port));
+	const FetchId id = wire->Fetcher->Submit(wire->Address, Get("/health"), "origin");
+	REQUIRE(wire->Settle(id, Answering("ready")) == FetchState::Ready);
+
+	std::optional<Wire> open = Wire::Open();
+	REQUIRE(open.has_value());
+	CHECK_FALSE(open->Listener->Local() == Endpoint::LoopbackIPv4(open->Listener->Local().Port));
+}
+
 TEST_CASE("the handler sees the target and the headers that were sent", "[http]") {
 	std::optional<Wire> wire = Wire::Open();
 	REQUIRE(wire.has_value());

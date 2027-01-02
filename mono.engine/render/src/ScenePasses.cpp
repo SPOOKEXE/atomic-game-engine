@@ -12,21 +12,28 @@
 // before v0.15, so every bug in one was available to the other.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
+#include "SceneDepth.hpp"
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherFallback.hpp"
 #include "weather/WeatherShadows.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -35,7 +42,29 @@ namespace engine::render {
 		return Prepared.Pipeline->NodeLookup.Enabled(Prepared.Pipeline->Graph, kind);
 	}
 
+	namespace {
+		// The feature a kind of node exists for, and which a view may refuse, or none.
+		uint32_t FeatureOf(core::Name kind) {
+			using enum scene::RenderFeature;
+			static const std::array<std::pair<core::Name, scene::RenderFeature>, 9> OWNED{{
+				{core::Name("shadow"), Shadows},
+				{core::Name("local-shadows"), Shadows},
+				{core::Name("weather-shadow-map"), Shadows},
+				{core::Name("screen-space-reflections"), Reflections},
+				{core::Name("bloom"), PostProcessing},
+				{core::Name("dof"), PostProcessing},
+				{core::Name("god-rays"), PostProcessing},
+				{core::Name("shader-lenses"), PostProcessing},
+				{core::Name("authored-passes"), PostProcessing},
+			}};
+			for (const auto &[owned, feature] : OWNED)
+				if (owned == kind) return scene::FeatureBit(feature);
+			return 0;
+		}
+	}
+
 	bool ViewRecording::GraphEnabled(core::Name kind) const {
+		if (Prepared.RefusedFeatures != 0 && (FeatureOf(kind) & Prepared.RefusedFeatures) != 0) return false;
 		return GraphNode(kind) != nullptr;
 	}
 
@@ -127,6 +156,7 @@ namespace engine::render {
 				State->ClearSubmittedGraphHistoryWrites();
 			}
 			State->CompleteResidentUploads(submitted);
+			if (!submitted) State->ForgetSunMaps();
 			// The submission has no fence here; retain these reservations until teardown.
 			State->QuarantineSpatialDepths();
 			State->DropDownloads();
@@ -254,6 +284,8 @@ namespace engine::render {
 									State->EnsureInstancePrefixCapacity(prefixBytes);
 		if (dirtyRows > 0) {
 			ENGINE_PROFILE_CAT("stage resident instances", core::ProfileCategory::Render);
+			// arch-waiver delta-name: only rows written since the last upload are walked
+			ENGINE_DELTA_ROWS("render.instances.rows.upload", dirtyRows, dirtyRows);
 			void *mapped = SDL_MapGPUTransferBuffer(State->Device, State->InstanceTransfer, true);
 			if (mapped == nullptr) {
 				ENGINE_ERROR("resident instances: SDL_MapGPUTransferBuffer: {}", SDL_GetError());
@@ -289,7 +321,6 @@ namespace engine::render {
 
 		uint64_t uploadedBytes = 0;
 		if (uploadInstances) {
-			Impl::InstanceWorld *const world = State->ActiveInstanceWorld;
 			if (world == nullptr) {
 				SDL_EndGPUCopyPass(copy);
 				return false;
@@ -520,16 +551,7 @@ namespace engine::render {
 			stage(State->Occlusion.Counts, occlusionPlan.RunCount * sizeof(uint32_t));
 		}
 
-		if (Prepared.RibbonCount > 0) {
-			const SDL_GPUTransferBufferLocation source{State->RibbonTransfer, 0};
-			const SDL_GPUBufferRegion destination{
-				State->RibbonBuffer,
-				0,
-				Prepared.RibbonCount * static_cast<uint32_t>(sizeof(effects::RibbonVertex)),
-			};
-			gpu::UploadBuffer(copy, &source, &destination, true, "ribbon vertices");
-			uploadedBytes += destination.size;
-		}
+		if (Prepared.RibbonCount > 0) uploadedBytes += State->UploadRibbons(copy, "ribbon vertices");
 
 		// **No particle instance upload here.** The instance stream is not host
 		// data that has to cross: `PrepareParticles` recorded changed block data
@@ -591,7 +613,7 @@ namespace engine::render {
 
 	LightingUniforms ViewRecording::LightingFrom(
 		const scene::WorldLighting &worldLighting,
-		const core::Vector3 &eye,
+		const scene::Viewer &viewer,
 		float surfaceMode,
 		float imageOpacity
 	) const {
@@ -635,8 +657,12 @@ namespace engine::render {
 			WorkingFromDisplay(worldLighting.FogColor.B),
 			1.0f,
 		};
-		lighting.Fog = glm::vec4{worldLighting.FogStart, worldLighting.FogEnd, 0.0f, 0.0f};
-		lighting.Eye = glm::vec4{eye.X, eye.Y, eye.Z, 0.0f};
+		lighting.Fog = glm::vec4{
+			FogRangeOf(worldLighting.FogStart, worldLighting.FogEnd, worldLighting.HazeDistance, viewer.Back),
+			0.0f,
+			0.0f
+		};
+		lighting.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 0.0f};
 		lighting.RenderFeatures = glm::uvec4{
 			SupportedRenderFeatures(State->Caps),
 			scene::ApplyRenderFeaturePolicy(scene::ALL_RENDER_FEATURES, worldLighting.RenderFeatures),
@@ -656,8 +682,8 @@ namespace engine::render {
 	}
 
 	LightingUniforms
-	ViewRecording::LightingAt(const core::Vector3 &eye, float surfaceMode, float imageOpacity) const {
-		return LightingFrom(Prepared.CurrentLighting, eye, surfaceMode, imageOpacity);
+	ViewRecording::LightingAt(const scene::Viewer &viewer, float surfaceMode, float imageOpacity) const {
+		return LightingFrom(Prepared.CurrentLighting, viewer, surfaceMode, imageOpacity);
 	}
 
 	ShadowBinding ViewRecording::ShadowBindings() const {
@@ -678,7 +704,8 @@ namespace engine::render {
 		const SDL_FColor *clearColour,
 		WorldColourTarget target,
 		bool storeDepth,
-		bool loadColour
+		bool loadColour,
+		bool loadDepth
 	) {
 
 		SDL_GPUColorTargetInfo colourInfo{};
@@ -696,8 +723,8 @@ namespace engine::render {
 
 		SDL_GPUDepthStencilTargetInfo depthInfo{};
 		depthInfo.texture = depth;
-		depthInfo.clear_depth = 1.0f;
-		depthInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+		depthInfo.clear_depth = SceneDepth::EMPTY;
+		depthInfo.load_op = loadDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		depthInfo.store_op = storeDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
 		depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		depthInfo.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
@@ -755,6 +782,29 @@ namespace engine::render {
 		SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 	}
 
+	namespace {
+		// Where the ground grid fades from, and how far it must reach. A picture with
+		// parallel rays has no near and far on the ground, so the grid fades from the
+		// middle of the picture and reaches past its corners.
+		std::pair<core::Vector3, float>
+		GridFade(const glm::mat4 &viewProjection, const core::CFrame &camera) {
+			if (viewProjection[0][3] != 0.0f || viewProjection[1][3] != 0.0f || viewProjection[2][3] != 0.0f)
+				return {camera.Position, 0.0f};
+			const glm::mat4 inverse = glm::inverse(viewProjection);
+			const auto ground = [&](float x, float y) {
+				const glm::vec4 from = inverse * glm::vec4(x, y, 0.0f, 1.0f);
+				const glm::vec4 along = inverse[2];
+				const float step = std::abs(along.y) > 1e-6f ? -from.y / along.y : 0.0f;
+				return core::Vector3{from.x + along.x * step, 0.0f, from.z + along.z * step};
+			};
+			const core::Vector3 centre = ground(0.0f, 0.0f);
+			const float corner = std::max(
+				(ground(1.0f, 1.0f) - centre).Magnitude(), (ground(1.0f, -1.0f) - centre).Magnitude()
+			);
+			return {centre, corner * 2.0f};
+		}
+	}
+
 	bool ViewRecording::ComposeGroundGrid(
 		core::Name name, const Impl::NamedTexture &source, const Impl::NamedTexture &target
 	) {
@@ -770,11 +820,11 @@ namespace engine::render {
 		const auto &grid = Input.Source->Grid;
 		if (!grid.Enabled || grid.Strength == 0.0f) return false;
 		GridUniforms uniforms;
-		uniforms.ViewProjection = Prepared.Matrices.ViewProjection;
-		uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
-		const auto &eye = Input.VisibilityCameraFrame.Position;
-		uniforms.Eye = {eye.X, eye.Y, eye.Z, 0};
-		uniforms.Params = {grid.Step, grid.Major, grid.Reach, grid.Strength};
+		uniforms.ViewProjection = PassClip::OfScene(Prepared.Matrices.ViewProjection);
+		uniforms.InverseViewProjection = PassUnclip::OfScene(Prepared.Matrices.ViewProjection);
+		const auto [centre, reach] = GridFade(Prepared.Matrices.ViewProjection, Input.VisibilityCameraFrame);
+		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
+		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
 		uniforms.Colour = {grid.Colour.R, grid.Colour.G, grid.Colour.B, grid.Alpha};
 		uniforms.AxisX = {grid.AxisX.R, grid.AxisX.G, grid.AxisX.B, grid.AxisAlpha};
@@ -787,7 +837,7 @@ namespace engine::render {
 		attachment.texture = target.Texture;
 		attachment.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
-		attachment.cycle = true;
+		attachment.cycle = State->CyclesTargets();
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, &attachment, 1, nullptr);
 		if (pass == nullptr) return false;
 		State->Graphics.Bind(pass, pipeline, PackTargetFormats(target.Format));
@@ -828,10 +878,11 @@ namespace engine::render {
 		if (pipeline == nullptr) return;
 		ENGINE_PROFILE_CAT("ground grid", core::ProfileCategory::Render);
 		GridUniforms uniforms;
-		uniforms.ViewProjection = viewProjection;
-		uniforms.InverseViewProjection = glm::inverse(viewProjection);
-		uniforms.Eye = {cameraFrame.Position.X, cameraFrame.Position.Y, cameraFrame.Position.Z, 0};
-		uniforms.Params = {grid.Step, grid.Major, grid.Reach, grid.Strength};
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
+		uniforms.InverseViewProjection = PassUnclip::OfScene(viewProjection);
+		const auto [centre, reach] = GridFade(viewProjection, cameraFrame);
+		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
+		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
 		uniforms.Colour = {grid.Colour.R, grid.Colour.G, grid.Colour.B, grid.Alpha};
 		uniforms.AxisX = {grid.AxisX.R, grid.AxisX.G, grid.AxisX.B, grid.AxisAlpha};
@@ -845,7 +896,7 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawWorldInto(
-		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint32_t filter
+		SDL_GPURenderPass *pass, const LightingUniforms &plainLighting, uint64_t filter
 	) {
 
 		if (Prepared.SceneReflected > 0) {
@@ -882,7 +933,8 @@ namespace engine::render {
 		size_t rawUniformBytes,
 		const BeamUniforms *passBeams,
 		SDL_GPUBuffer *fragmentStorage,
-		const WeatherShadowLightingUniforms *weatherShadows
+		const WeatherShadowLightingUniforms *weatherShadows,
+		float depth
 	) {
 
 		EnterNamedPass(name);
@@ -891,7 +943,7 @@ namespace engine::render {
 		colour.clear_color = clear;
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		colour.cycle = true;
+		colour.cycle = State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		State->Graphics.Bind(pass, pipeline, PackTargetFormats(target.Format));
 		if (fragmentStorage != nullptr) SDL_BindGPUFragmentStorageBuffers(pass, 0, &fragmentStorage, 1);
@@ -915,7 +967,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, weatherShadows, sizeof(*weatherShadows));
 		}
 		const SDL_GPUViewport viewport{
-			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), 0.0f, 1.0f
+			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), depth, 1.0f
 		};
 		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
@@ -960,7 +1012,7 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::Scene) {
 			if (slot == Input.TargetSlot) {
 				return Impl::NamedTexture{
-					Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()
+					Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()
 				};
 			}
 			if (slot < State->SceneSlots.size()) {
@@ -991,13 +1043,14 @@ namespace engine::render {
 			};
 		}
 		if (role == Impl::ResourceRole::LocalShadows) return State->LocalShadowAtlas;
-		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
-			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
+		if (const Impl::SurfaceBank *bank = State->FindSurfaces(slot);
+			role == Impl::ResourceRole::Surface && bank != nullptr) {
+			const Impl::SurfaceSlotState &surface = bank->Surfaces[0];
 			return Impl::NamedTexture{
 				surface.Ready ? surface.Texture : nullptr,
 				surface.Width,
 				surface.Height,
-				State->SurfaceBanks[slot].Format,
+				bank->Format,
 			};
 		}
 		if (slot >= State->PbrSlots.size()) {
@@ -1052,7 +1105,10 @@ namespace engine::render {
 				scope,
 				owner,
 				GraphHistorySignature(
-					Prepared.ContentSignature, Prepared.Matrices, Prepared.SceneWidth, Prepared.SceneHeight
+					Prepared.ContentSignature,
+					Prepared.OutputMatrices,
+					Prepared.OutputWidth,
+					Prepared.OutputHeight
 				)
 			);
 		}
@@ -1072,9 +1128,8 @@ namespace engine::render {
 			// Graph images ultimately feed this view's output target. Using the
 			// Studio swapchain here makes an offscreen interface draw in one
 			// coordinate space while its pixel scissors are applied in another.
-			return State->EnsureGraphTarget(
-				*Prepared.Pipeline, resource, owner, Prepared.SceneWidth, Prepared.SceneHeight
-			);
+			const glm::uvec2 whole = Prepared.ExtentFor(*desc);
+			return State->EnsureGraphTarget(*Prepared.Pipeline, resource, owner, whole.x, whole.y);
 		}
 		return State->FindGraphTarget(*Prepared.Pipeline, desc->Name, scope, owner);
 	}
@@ -1096,13 +1151,9 @@ namespace engine::render {
 		if (make && scope == graph::NodeScope::World) {
 			State->GraphResources.WorldNames[owner] = Input.Source->WorldName;
 		}
+		const glm::uvec2 whole = Prepared.ExtentFor(*desc);
 		return make ? State->EnsureGraphBuffer(
-						  *Prepared.Pipeline,
-						  resource,
-						  owner,
-						  Prepared.SceneWidth,
-						  Prepared.SceneHeight,
-						  actualBytes
+						  *Prepared.Pipeline, resource, owner, whole.x, whole.y, actualBytes
 					  )
 					: State->FindGraphBuffer(*Prepared.Pipeline, desc->Name, scope, owner);
 	}
@@ -1162,7 +1213,10 @@ namespace engine::render {
 				scope,
 				GraphHistoryOwner(scope, GraphTextureSlot(context), Input.World),
 				GraphHistorySignature(
-					Prepared.ContentSignature, Prepared.Matrices, Prepared.SceneWidth, Prepared.SceneHeight
+					Prepared.ContentSignature,
+					Prepared.OutputMatrices,
+					Prepared.OutputWidth,
+					Prepared.OutputHeight
 				)
 			);
 		}
@@ -1174,10 +1228,49 @@ namespace engine::render {
 		return ResourceBuffer(resource, GraphTextureSlot(context), make, actualBytes);
 	}
 
+	bool ViewRecording::IsSceneDepth(const graph::ResourceDesc &desc, const Impl::NamedTexture &image) const {
+		return image.IsValid() && desc.Kind == graph::ResourceKind::Depth &&
+			   image.Texture != State->ShadowTexture && image.Texture != State->LocalShadowAtlas.Texture;
+	}
+
+	Renderer::Impl::NamedTexture
+	ViewRecording::AuthorDepth(const Impl::NamedTexture &depth, size_t index, SDL_GPUCommandBuffer *command) {
+		constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		// All of the image and not only the picture in it, so that a place in one is the same
+		// place in the other.
+		const Impl::NamedTexture &own =
+			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+		const Impl::NamedTexture &whole = own.Texture == depth.Texture ? own : depth;
+		auto &images = Prepared.Pbr->AuthorDepths;
+		if (images.size() <= index) images.resize(index + 1);
+		Impl::NamedTexture &image = images[index];
+		if (!State->EnsureFullscreen(
+				State->AuthorDepthPipeline, "author-depth.frag", 1, 0, std::array{FORMAT}
+			) ||
+			!State->EnsureNodeImage(image, whole.Width, whole.Height, FORMAT))
+			return {};
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = image.Texture;
+		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		// The node before may have been given the same image.
+		colour.cycle = true;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &colour, 1, nullptr);
+		if (pass == nullptr) return {};
+		State->Graphics.Bind(pass, State->AuthorDepthPipeline, PackTargetFormats(FORMAT));
+		const SDL_GPUTextureSamplerBinding binding{depth.Texture, State->Textures.PixelSampler()};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		++Result.DrawCalls;
+		return {image.Texture, depth.Width, depth.Height, FORMAT};
+	}
+
 	std::vector<SDL_GPUTextureSamplerBinding>
 	ViewRecording::TextureBindings(const graph::RunContext &context, SDL_GPUCommandBuffer *readCommand) {
 
 		std::vector<SDL_GPUTextureSamplerBinding> bindings;
+		size_t depths = 0;
 		for (const graph::ResourceId resource : context.Reads) {
 			const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 			if (desc == nullptr || desc->Kind == graph::ResourceKind::Buffer ||
@@ -1189,6 +1282,8 @@ namespace engine::render {
 				return bindings;
 			}
 			Impl::NamedTexture source = GraphTexture(resource, context, false, readCommand);
+			if (IsSceneDepth(*desc, source))
+				source = AuthorDepth(source, depths++, readCommand != nullptr ? readCommand : Live.Command);
 			bindings.push_back(
 				SDL_GPUTextureSamplerBinding{
 					source.IsValid() ? source.Texture : State->FallbackTexture,
@@ -1231,7 +1326,12 @@ namespace engine::render {
 		static const core::Name HIGHLIGHTS("highlights");
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES;
+		static const core::Name WATER("water-surface");
+		static const core::Name UNDERWATER("water-underwater");
+		static const core::Name DECALS("decals");
+		static const core::Name BOUNCED("bounced-light");
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == BOUNCED || kind == PASSES ||
+			   kind == WATER || kind == UNDERWATER || kind == DECALS;
 	}
 
 	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
@@ -1243,8 +1343,23 @@ namespace engine::render {
 	bool ViewRecording::OverpaintIdle(const graph::Node &node) {
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
+		static const core::Name WATER("water-surface");
+		static const core::Name UNDERWATER("water-underwater");
+		static const core::Name FOLIAGE("foliage");
+		if (node.Kind == FOLIAGE)
+			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
+		static const core::Name TERRAIN("terrain");
+		if (node.Kind == TERRAIN)
+			return State->Terrain == nullptr || !State->Terrain->Draws(TerrainEye::Camera);
+		static const core::Name IMPOSTORS("impostors");
+		if (node.Kind == IMPOSTORS) return ImpostorsIdle();
+		static const core::Name PARTICLE_MESHES("particle-meshes");
+		if (node.Kind == PARTICLE_MESHES)
+			return Prepared.ParticleCount == 0 || !State->HasMeshParticles(false);
+		static const core::Name DECALS("decals");
 		if (!DrawsOverInput(node.Kind)) return false;
 		if (node.Kind == PASSES) {
+			if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return true;
 			const scene::PassStage stage = StageOf(node);
 			const auto &lighting = Prepared.CurrentLighting;
 			const size_t count = std::min(lighting.PassCount, lighting.Passes.size());
@@ -1256,13 +1371,21 @@ namespace engine::render {
 				   (stage == scene::PassStage::Lighting && OverEmptyScene(node));
 		}
 		if (node.Kind == REFLECTIONS)
-			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
-				   !State->Caps.HasCompute || OverEmptyScene(node);
+			return Prepared.Refuses(scene::RenderFeature::Reflections) || ReflectionsIdle() ||
+				   OverEmptyScene(node);
+		static const core::Name BOUNCED("bounced-light");
+		if (node.Kind == BOUNCED) return BouncedLightIdle() || OverEmptyScene(node);
+		if (node.Kind == WATER) return !WaterInSight();
+		if (node.Kind == UNDERWATER) return !EyeInWater();
+		if (node.Kind == DECALS) return !Live.Activity.Decals || OverEmptyScene(node);
 		return !Live.Activity.Highlights;
 	}
 
 	bool ViewRecording::OverEmptyScene(const graph::Node &node) {
-		const auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
+		// `decals` takes the hardware depth as well, and names the linear one apart.
+		auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("linear-depth"));
+		if (depth == node.ReadPorts.end())
+			depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
 		return Live.FarLinearDepth != nullptr && depth != node.ReadPorts.end() &&
 			   ResourceTexture(node.Reads[depth - node.ReadPorts.begin()], Input.TargetSlot, false).Texture ==
 				   Live.FarLinearDepth;
@@ -1312,7 +1435,8 @@ namespace engine::render {
 		if (!image.IsValid()) return false;
 		const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
-		desc->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, width, height);
+		const glm::uvec2 whole = Prepared.ExtentFor(*desc);
+		desc->Resolve(whole.x, whole.y, width, height);
 		const SDL_GPUTextureFormat declared = DeviceFormat(desc->Format, State->DepthFormat);
 		if (image.Width != width || image.Height != height ||
 			(image.Format != declared && !(HoldsLight(image.Format) && HoldsLight(declared))))
@@ -1412,7 +1536,7 @@ namespace engine::render {
 				blit.destination.h = output.Height;
 				blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
 				blit.filter = SDL_GPU_FILTER_NEAREST;
-				blit.cycle = true;
+				blit.cycle = State->CyclesTargets();
 				SDL_BlitGPUTexture(Live.Command, &blit);
 				Count(RenderCounter::IdentityBlitCommands, 1);
 				published = true;
@@ -1442,7 +1566,7 @@ namespace engine::render {
 		SDL_GPUTextureLocation from{}, to{};
 		from.texture = source.Texture;
 		to.texture = target.Texture;
-		SDL_CopyGPUTextureToTexture(copy, &from, &to, target.Width, target.Height, 1, true);
+		SDL_CopyGPUTextureToTexture(copy, &from, &to, target.Width, target.Height, 1, State->CyclesTargets());
 		SDL_EndGPUCopyPass(copy);
 		Count(RenderCounter::IdentityCopyCommands, 1);
 		Count(RenderCounter::IdentityCopyBytes, target.Bytes());
@@ -1457,7 +1581,7 @@ namespace engine::render {
 		attachment.clear_color = colour;
 		attachment.load_op = SDL_GPU_LOADOP_CLEAR;
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
-		attachment.cycle = true;
+		attachment.cycle = State->CyclesTargets();
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, &attachment, 1, nullptr);
 		if (pass == nullptr) return false;
 		SDL_EndGPURenderPass(pass);
@@ -1470,7 +1594,8 @@ namespace engine::render {
 		const Impl::NamedTexture &source,
 		const Impl::NamedTexture &target,
 		SDL_GPULoadOp load,
-		bool reverseSpectrum
+		bool reverseSpectrum,
+		float depthShare
 	) {
 
 		if (!source.IsValid() || !target.IsValid()) {
@@ -1482,7 +1607,7 @@ namespace engine::render {
 		colour.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f};
 		colour.load_op = load;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
-		colour.cycle = load == SDL_GPU_LOADOP_CLEAR;
+		colour.cycle = load == SDL_GPU_LOADOP_CLEAR && State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
 		State->BindPipeline(
@@ -1491,7 +1616,7 @@ namespace engine::render {
 		SetImageTargetArea(pass, target);
 		const SDL_GPUTextureSamplerBinding binding{source.Texture, State->SurfaceSampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum);
+		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum, depthShare);
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &mode, sizeof(mode));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
@@ -1531,7 +1656,7 @@ namespace engine::render {
 		clearAo.clear_color = SDL_FColor{1.0f, 1.0f, 1.0f, 1.0f};
 		clearAo.load_op = SDL_GPU_LOADOP_CLEAR;
 		clearAo.store_op = SDL_GPU_STOREOP_STORE;
-		clearAo.cycle = true;
+		clearAo.cycle = State->CyclesTargets();
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &clearAo, 1, nullptr);
 		SDL_EndGPURenderPass(pass);
 		Count(RenderCounter::OcclusionClearCommands, 1);

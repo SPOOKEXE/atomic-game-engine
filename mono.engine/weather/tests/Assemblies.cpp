@@ -59,11 +59,6 @@ TEST_CASE("assembly summaries retain exact signed totals and conservative extrem
 	CHECK(summary.ChildWind[7][1] == -7);
 	CHECK(summary.Tick == 100);
 	CHECK(summary.Revision == 2);
-	const AssemblyStorage storage;
-	CHECK(storage.DenseBytes == 64);
-	CHECK(storage.RetainedWindBytes == 24);
-	CHECK(storage.SummaryBytes >= storage.RetainedWindBytes);
-	CHECK(storage.DenseToSummaryRatio == Catch::Approx(64.0f / static_cast<float>(sizeof(AssemblySummary))));
 }
 
 TEST_CASE(

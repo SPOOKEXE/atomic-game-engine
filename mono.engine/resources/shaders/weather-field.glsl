@@ -2,13 +2,9 @@
 #define WEATHER_FIELD_GLSL
 
 // Read access to a resident weather field, shared by every pass that consumes
-// one. Before including this, a shader declares the field's storage and names
-// it with two macros:
-//
-//   WEATHER_FIELD_CELLS  the packed `uvec2` cell array
-//   WEATHER_FIELD_PAGES  the sorted `ivec4` page key array
-//
-// and declares a global `WeatherField effectiveField`, set from the clock.
+// one. Before including this, a shader names its sorted `ivec4` page key array
+// with the macro `WEATHER_FIELD_PAGES` and declares a global
+// `WeatherField effectiveField`, set from the clock.
 
 // The packed bytes of one cell. Signed channels are biased by 127.
 const uint WEATHER_CHANNEL_DENSITY = 0u;

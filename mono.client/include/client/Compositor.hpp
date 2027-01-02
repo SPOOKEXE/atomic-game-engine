@@ -30,14 +30,17 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
+#include <engine/render/presentation/WrittenRows.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/world/ViewChannel.hpp>
 #include <engine/world/World.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -106,6 +109,7 @@ namespace client {
 		// @param joints  Joint transforms referenced by skinned rows.
 		// @param rows    The list's `DrawList::RowsRevision`, or zero when the
 		//                publisher cannot vouch for unchanged rows.
+		// @param written What was written since an earlier `rows`, or null.
 		// @return `false` only for an untracked world. A list larger than the
 		//         channel grows it rather than being refused.
 		bool Publish(
@@ -116,7 +120,8 @@ namespace client {
 			uint64_t tick,
 			float alpha,
 			std::span<const engine::core::CFrame> joints = {},
-			uint64_t rows = 0
+			uint64_t rows = 0,
+			const engine::render::WrittenRows *written = nullptr
 		);
 
 		// Opens a world's free channel slot so a collector copies its rows
@@ -135,6 +140,14 @@ namespace client {
 		std::span<engine::scene::DrawInstance>
 		OpenRows(engine::world::WorldId id, size_t rows, size_t joints);
 
+		// What was written since the rows that still stand in the slot `OpenRows` opened, up
+		// to those published last, for `render::DrawRowSink::Missed`. A world's channel hands
+		// its slots out in turn, so an opened one holds the rows of a frame or two ago.
+		//
+		// @return It, good until `CloseRows`, or null when the slot holds nothing that
+		//         as many rows and joints could be made from.
+		const engine::render::WrittenRows *MissedRows(engine::world::WorldId id) const;
+
 		// Publishes the rows `OpenRows` opened, with `Publish`'s other fields.
 		// Joints past the count `OpenRows` was given are left out.
 		//
@@ -146,7 +159,27 @@ namespace client {
 			uint64_t tick,
 			float alpha,
 			std::span<const engine::core::CFrame> joints,
-			uint64_t rows
+			uint64_t rows,
+			const engine::render::WrittenRows *written = nullptr
+		);
+
+		// The rows published last for a world, when they are these: a nonzero `rows`
+		// revision, as many rows and as many joints. They stay where they are, so what the
+		// renderer made of them holds. `RepeatRows` publishes them again.
+		//
+		// @return The rows, or empty when the last ones are others or carried no revision.
+		std::span<engine::scene::DrawInstance>
+		HeldRows(engine::world::WorldId id, uint64_t rows, size_t count, size_t joints);
+
+		// Publishes the rows `HeldRows` returned, seen from another place or at another tick.
+		//
+		// @return `false` for an untracked world, or one with nothing published.
+		bool RepeatRows(
+			engine::world::WorldId id,
+			const engine::core::CFrame &frame,
+			const engine::scene::Camera &camera,
+			uint64_t tick,
+			float alpha
 		);
 
 		// The name a tracked world's rows are stamped with, or invalid.
@@ -174,6 +207,13 @@ namespace client {
 		// channel published without a revision.
 		uint64_t InstanceRevision() const {
 			return CombinedRevision;
+		}
+
+		// What was written since an earlier `InstanceRevision`, for `View::Written`.
+		//
+		// @return It, good until the next `Compose`.
+		const engine::render::WrittenRows &Written() const {
+			return DrawnWritten;
 		}
 
 		// The flat skinning palette referenced by the combined instances.
@@ -256,7 +296,40 @@ namespace client {
 			std::span<std::byte> Opened;
 			size_t OpenedRows = 0;
 			size_t OpenedJoints = 0;
+			engine::render::WrittenRows OpenedMissed;
+
+			// What each slot of the channel was closed with by `CloseRows`, by its rows and
+			// joints, and what was written since. `Missed.From` is zero for a slot of which
+			// nothing is known.
+			struct Standing {
+				engine::render::WrittenRows Missed;
+				size_t Rows = 0;
+				size_t Joints = 0;
+			};
+			std::array<Standing, engine::world::ViewChannel::SLOTS> Stand;
+
+			// The rows of the last publish, with their revision and how many joints follow.
+			// They stay readable until the publish after the next.
+			std::span<engine::scene::DrawInstance> Last;
+			uint64_t LastRevision = 0;
+			size_t LastJoints = 0;
+
+			// Where the last rows were seen from since, if they were published again. `Told`
+			// once a `Compose` has taken it.
+			struct Repeat {
+				engine::core::CFrame Frame;
+				// arch-waiver ecs-copy: the camera of one publish, as in the slot's prefix.
+				engine::scene::Camera Camera;
+				uint64_t Tick = 0;
+				float Alpha = 0.0f;
+				bool Told = false;
+			};
+			std::optional<Repeat> Again;
 		};
+
+		// Notes what a slot was just filled with.
+		static void
+		Keep(Slot &slot, std::span<std::byte> payload, uint64_t rows, size_t count, size_t joints);
 
 		// One composed view's rows and joints, borrowed from its slot.
 		struct Part {
@@ -280,6 +353,7 @@ namespace client {
 		std::span<const engine::core::CFrame> DrawnJoints;
 		std::vector<engine::scene::DrawInstance> Combined;
 		uint64_t CombinedRevision = 0;
+		engine::render::WrittenRows DrawnWritten;
 		std::vector<engine::core::CFrame> CombinedJoints;
 		engine::core::CFrame ViewFrame;
 		// arch-waiver ecs-copy: the camera one publish is being built with, beside

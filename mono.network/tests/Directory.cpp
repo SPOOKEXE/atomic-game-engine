@@ -163,7 +163,7 @@ TEST_CASE("a session that stops announcing is forgotten", "[network][directory]"
 }
 
 TEST_CASE("a private or full session is listed and not joinable", "[network][directory]") {
-	std::vector<std::unique_ptr<Transport>> ends = Subnet();
+	std::vector<std::unique_ptr<Transport>> ends = Subnet(3);
 
 	Advert advert = Sample();
 	advert.Admits = Access::Private;
@@ -191,6 +191,23 @@ TEST_CASE("a private or full session is listed and not joinable", "[network][dir
 	CHECK(holding.Listings()[0].Authenticated);
 	CHECK(holding.Listings()[0].Joinable());
 	CHECK(holding.Counters().Locked == 0);
+
+	// The same id from somebody without the key. It is broadcast in the clear,
+	// so it must not move the row a key vouched for.
+	Beacon thief(*ends[2], Sample());
+	Advert copied = advert;
+	copied.Admits = Access::Public;
+	copied.At.Port = 6666;
+	thief.SetAdvert(copied);
+	thief.Pump(1.0);
+	CHECK(holding.Observe(*ends[1], 1.0) == 0);
+	REQUIRE(holding.Listings().size() == 1);
+	CHECK(holding.Listings()[0].Authenticated);
+	CHECK(holding.Listings()[0].Dial() == [&] {
+		Endpoint home = ends[0]->Local();
+		home.Port = advert.At.Port;
+		return home;
+	}());
 
 	// A full session is shown rather than hidden too: somebody waiting for a
 	// slot wants to see the session is there and full.

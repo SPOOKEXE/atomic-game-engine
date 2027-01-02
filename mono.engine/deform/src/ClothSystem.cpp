@@ -14,6 +14,7 @@
 #include "StepEnergy.hpp"
 #include "WorldLease.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -34,6 +35,7 @@
 #include <engine/scene/deform/DeviceCloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/editable/EditableMeshMotion.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -61,7 +63,7 @@ namespace engine::deform {
 		constexpr float SHOVE_REACH = 4.0f;
 
 		// Seconds a free piece of torn cloth lies under `STILL_SPEED` before
-		// it sleeps (cloth-pieces.md PS13).
+		// it sleeps.
 		constexpr float CLOTH_SLEEP_AFTER = 0.5f;
 
 		// Off only while a test compares a world against one that sleeps
@@ -152,7 +154,7 @@ namespace engine::deform {
 
 		// The device's solve costs the host about half a millisecond however
 		// little cloth there is, which is what this many particles cost here
-		// (`just device-cloth-bench`). Cloth already there stays until the
+		// (`just bench suite.engine.render.bench.device-cloth`). Cloth already there stays until the
 		// world has half as much.
 		constexpr size_t DEVICE_PARTICLES = 1024;
 
@@ -586,10 +588,10 @@ namespace engine::deform {
 		}
 
 		// Puts a dashpot of damping ratio `ratio` on each link of the group's
-		// Spring lattices (cloth-remake.md S14, VBD only), or none at 0: its seconds
-		// twice the ratio times the root of the link's mass (its ends'
-		// reduced) over its stiffness, so a stiff sheet or a light one is as
-		// dead as a soft heavy one at the same Bounciness.
+		// Spring lattices (VBD only), or none at 0: its seconds twice the ratio
+		// times the root of the link's mass (its ends' reduced) over its stiffness,
+		// so a stiff sheet or a light one is as dead as a soft heavy one at the
+		// same Bounciness.
 		void DampSpringLinks(GroupState &state, float ratio) {
 			ParticleSystem &system = state.System;
 			system.LinkDampings.clear();
@@ -606,20 +608,26 @@ namespace engine::deform {
 			}
 		}
 
-		// The drawable sits at the particles' centre with the particles' own
-		// extent and `margin` more, so the renderer's fit-to-bounds is the
-		// identity.
-		void
-		PlaceDrawable(ecs::Store &store, const LatticeSlot &slot, const Vector3 *positions, float margin) {
-			const uint32_t count = slot.Grid.Columns * slot.Grid.Rows;
+		// The corners of the box round a lattice's particles.
+		struct Extent {
+			Vector3 Low, High;
+		};
+
+		Extent ExtentOf(std::span<const Vector3> positions) {
 			Vector3 low = positions[0], high = low;
-			for (uint32_t i = 0; i < count; ++i) {
-				const Vector3 &p = positions[i];
+			for (const Vector3 &p : positions) {
 				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
 				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
 			}
-			low = low - Vector3(margin, margin, margin);
-			high = high + Vector3(margin, margin, margin);
+			return {low, high};
+		}
+
+		// The drawable sits at the particles' centre with the particles' own
+		// extent and `margin` more, so the renderer's fit-to-bounds is the
+		// identity.
+		void PlaceDrawable(ecs::Store &store, const LatticeSlot &slot, const Extent &extent, float margin) {
+			const Vector3 low = extent.Low - Vector3(margin, margin, margin);
+			const Vector3 high = extent.High + Vector3(margin, margin, margin);
 			const Vector3 half = (high - low) * 0.5f;
 			if (auto *transform = store.GetMutable<scene::Transform>(slot.Entity)) {
 				if (auto *previous = store.GetMutable<scene::PreviousTransform>(slot.Entity))
@@ -704,30 +712,108 @@ namespace engine::deform {
 			return {rest + red.R * t, rest + red.G * t, rest + red.B * t, 0.0f};
 		}
 
+		// How each particle of `system` is drawn as a sphere.
+		std::vector<detail::ParticleLook> LooksOf(const ParticleSystem &system) {
+			std::vector<detail::ParticleLook> looks(system.Count(), detail::ParticleLook::Free);
+			for (size_t p = 0; p < system.Count(); ++p) {
+				// A dropped particle's inverse mass is 0 too, but it is no pin.
+				if (!system.Dropped.empty() && system.Dropped[p])
+					looks[p] = detail::ParticleLook::Gone;
+				else if (system.InverseMasses[p] == 0.0f)
+					looks[p] = detail::ParticleLook::Pinned;
+				else if (p < system.Touching.size() && system.Touching[p])
+					looks[p] = detail::ParticleLook::Touching;
+			}
+			for (const Anchor &anchor : system.Anchors)
+				if (anchor.Strength >= 1.0f && anchor.Particle < looks.size())
+					looks[anchor.Particle] = detail::ParticleLook::Pinned;
+			return looks;
+		}
+
+		// A lattice's next drawing, worked out where its group is solved.
+		// `Publish` takes it when the lattice was only moved, and else, or when
+		// something wrote the mesh meanwhile, draws from the start.
+		struct Picture {
+			scene::EditableMeshMotion Motion;
+			// The colours the mesh wears, which a pin or its release changes.
+			core::SharedArray<core::Color3> Colours;
+			Extent Box;
+		};
+
+		// Shares with a picture for each lattice what drawing it reads. On the
+		// thread that owns the store.
+		std::vector<Picture> BeginPictures(const ecs::Store &store, const GroupState &state) {
+			std::vector<Picture> pictures(state.Lattices.size());
+			for (size_t l = 0; l < pictures.size(); ++l) {
+				const ecs::Entity entity = state.Lattices[l].Entity;
+				if (!state.Lattices[l].MeshBuilt || !store.Alive(entity)) continue;
+				if (scene::BeginEditableMeshMotion(store, entity, pictures[l].Motion))
+					pictures[l].Colours = store.Get<scene::EditableMesh>(entity)->Colours;
+			}
+			return pictures;
+		}
+
+		// Works out the pictures of a group just solved: both sheets of each
+		// lattice moved to its particles, the spheres with `particles`, the
+		// sheets' normals and the box. Reads no store.
+		void
+		WorkPictures(const GroupState &state, std::span<Picture> pictures, bool particles, float thickness) {
+			std::vector<detail::ParticleLook> looks;
+			if (particles) looks = LooksOf(state.System);
+			for (size_t l = 0; l < pictures.size(); ++l) {
+				Picture &picture = pictures[l];
+				const deform::Lattice &grid = state.Lattices[l].Grid;
+				const uint32_t count = grid.Columns * grid.Rows;
+				const std::span<const Vector3> positions =
+					std::span(state.System.Positions).subspan(grid.First, count);
+				const size_t drawn = picture.Motion.OldPositions.size();
+				if (drawn == 0) continue;
+				std::vector<Vector3> next;
+				next.reserve(drawn);
+				next.insert(next.end(), positions.begin(), positions.end());
+				next.insert(next.end(), positions.begin(), positions.end());
+				if (particles && !detail::SpherePositions(
+									 next,
+									 drawn,
+									 picture.Colours.Read(),
+									 positions,
+									 std::span(looks).subspan(grid.First, count),
+									 thickness
+								 ))
+					continue;
+				if (scene::WorkEditableMeshMotion(picture.Motion, std::move(next), count * 2))
+					picture.Box = ExtentOf(positions);
+			}
+		}
+
 		// Draws each lattice; with `particles`, each particle as a sphere of
 		// `thickness` too, and with `stress` its sheets tinted by each
 		// particle's strain share (`StressTint`). Off, no colour is written
-		// but the one white write that clears a tint drawn before.
-		void Publish(ecs::Store &store, GroupState &state, bool particles, float thickness, bool stress) {
+		// but the one white write that clears a tint drawn before. A lattice
+		// with a worked picture in `pictures` takes that.
+		void Publish(
+			ecs::Store &store,
+			GroupState &state,
+			bool particles,
+			float thickness,
+			bool stress,
+			std::span<Picture> pictures = {}
+		) {
 			std::vector<float> shares;
 			if (stress) (void)ParticleStretches(store, state, &shares);
 			std::vector<detail::ParticleLook> looks;
-			if (particles) {
-				const ParticleSystem &system = state.System;
-				looks.assign(system.Count(), detail::ParticleLook::Free);
-				for (size_t p = 0; p < system.Count(); ++p) {
-					// A dropped particle's inverse mass is 0 too, but it is no pin.
-					if (!system.Dropped.empty() && system.Dropped[p])
-						looks[p] = detail::ParticleLook::Gone;
-					else if (system.InverseMasses[p] == 0.0f)
-						looks[p] = detail::ParticleLook::Pinned;
-					else if (p < system.Touching.size() && system.Touching[p])
-						looks[p] = detail::ParticleLook::Touching;
+			// Every lattice of the group may take its picture and need none.
+			const auto look = [&]() -> const std::vector<detail::ParticleLook> & {
+				if (looks.empty()) looks = LooksOf(state.System);
+				return looks;
+			};
+			const auto show = [&](const LatticeSlot &slot, const Extent &extent) {
+				PlaceDrawable(store, slot, extent, particles ? thickness : 0.0f);
+				if (auto *visual = store.GetMutable<scene::Visual>(slot.Entity)) {
+					const core::Name name = scene::EditableMeshContentName(store, slot.Entity);
+					if (visual->Mesh != name) visual->Mesh = name;
 				}
-				for (const Anchor &anchor : system.Anchors)
-					if (anchor.Strength >= 1.0f && anchor.Particle < looks.size())
-						looks[anchor.Particle] = detail::ParticleLook::Pinned;
-			}
+			};
 			for (LatticeSlot &slot : state.Lattices) {
 				if (!store.Alive(slot.Entity)) continue;
 				const deform::Lattice &grid = slot.Grid;
@@ -754,10 +840,6 @@ namespace engine::deform {
 					indicesChanged = true;
 				}
 
-				// Two sheets of vertices, front and back, so both faces draw.
-				std::vector<Vector3> doubled(size_t(count) * 2);
-				for (uint32_t i = 0; i < count; ++i)
-					doubled[i] = doubled[i + count] = positions[i];
 				const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
 				const LatticeUVLayout layout = tuning && tuning->UVMode == scene::ClothUVMode::Unrolled
 												   ? LatticeUVLayout::Unrolled
@@ -766,6 +848,16 @@ namespace engine::deform {
 				// writes them; Unrolled ones follow the cloth every draw.
 				const bool writeUVs =
 					indicesChanged || layout == LatticeUVLayout::Unrolled || layout != slot.DrawnUVs;
+				if (const size_t at = size_t(&slot - state.Lattices.data());
+					at < pictures.size() && !writeUVs && !stress && !slot.DrewStress &&
+					scene::CommitEditableMeshMotion(store, slot.Entity, pictures[at].Motion)) {
+					show(slot, pictures[at].Box);
+					continue;
+				}
+				// Two sheets of vertices, front and back, so both faces draw.
+				std::vector<Vector3> doubled(size_t(count) * 2);
+				for (uint32_t i = 0; i < count; ++i)
+					doubled[i] = doubled[i + count] = positions[i];
 				std::vector<core::Vector2> uvs;
 				if (writeUVs) {
 					const std::vector<core::Vector2> sheet = LatticeUVs(
@@ -809,7 +901,7 @@ namespace engine::deform {
 						detail::AppendParticleSpheres(
 							geometry,
 							std::span(positions, count),
-							std::span(looks.data() + grid.First, count),
+							std::span(look().data() + grid.First, count),
 							thickness
 						);
 					(void)scene::ReplaceEditableMesh(store, slot.Entity, std::move(geometry));
@@ -822,7 +914,7 @@ namespace engine::deform {
 							slot.Entity,
 							doubled,
 							std::span(positions, count),
-							std::span(looks.data() + grid.First, count),
+							std::span(look().data() + grid.First, count),
 							thickness
 						);
 					else
@@ -857,11 +949,7 @@ namespace engine::deform {
 				// The spheres keep the normals they were made with.
 				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity, 0, count * 2);
 
-				PlaceDrawable(store, slot, positions, particles ? thickness : 0.0f);
-				if (auto *visual = store.GetMutable<scene::Visual>(slot.Entity)) {
-					const core::Name name = scene::EditableMeshContentName(store, slot.Entity);
-					if (visual->Mesh != name) visual->Mesh = name;
-				}
+				show(slot, ExtentOf(std::span(positions, count)));
 			}
 		}
 
@@ -878,6 +966,8 @@ namespace engine::deform {
 			bool ShowParticles = false;
 			bool ShowStress = false;
 			float Thickness = 0.0f;
+			// One for each lattice when the step is drawn, else none.
+			std::vector<Picture> Pictures;
 			size_t Torn = 0;
 			// Its island in this step's list, and with `test.cloth-islands`
 			// armed, how long its solve took.
@@ -898,11 +988,18 @@ namespace engine::deform {
 			pending.Torn = system.Step(dt, pending.Solve, pending.Colliders, damp);
 		}
 
-		// `Solve`, timed while `test.cloth-islands` is armed, to say which
-		// island the step's time goes to.
+		// `Solve` and then the group's pictures. The solve is timed while
+		// `test.cloth-islands` is armed, to say which island the step's time
+		// goes to.
 		void SolveWatched(PendingStep &pending, float dt) {
+			const auto draw = [&] {
+				// A tear changes the triangles, which only `Publish` does.
+				if (pending.Torn == 0)
+					WorkPictures(*pending.State, pending.Pictures, pending.ShowParticles, pending.Thickness);
+			};
 			if (!detail::IslandHook.Armed()) [[likely]] {
 				Solve(pending, dt);
+				draw();
 				return;
 			}
 			const auto start = std::chrono::steady_clock::now();
@@ -911,6 +1008,7 @@ namespace engine::deform {
 				std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
 					.count()
 			);
+			draw();
 		}
 
 		// A part a group left to the soft body step may push, as a sphere round it.
@@ -984,7 +1082,16 @@ namespace engine::deform {
 					state.Ways[pending.Parts[c].Id] = {
 						state.System.Approaches[c], state.System.Leavings[c] != 0
 					};
-			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness, pending.ShowStress);
+			if (present)
+				Publish(
+					store,
+					state,
+					pending.ShowParticles,
+					pending.Thickness,
+					pending.ShowStress,
+					pending.Pictures
+				);
+			pending.Pictures.clear();
 		}
 
 		// Whether a shape can pass between the group's particles where only the
@@ -1090,7 +1197,10 @@ namespace engine::deform {
 				PlaceDrawable(
 					store,
 					slot,
-					state.System.Positions.data() + slot.Grid.First,
+					ExtentOf(
+						std::span(state.System.Positions)
+							.subspan(slot.Grid.First, size_t(slot.Grid.Columns) * slot.Grid.Rows)
+					),
 					detail::DEVICE_MARGIN + radius
 				);
 				parts[slot.Entity.Id] = {
@@ -1173,16 +1283,16 @@ namespace engine::deform {
 	}
 
 	namespace {
-		// Substeps for a group that carries what it pushes, under XPBD
-		// (cloth-remake.md S19): enough that its fastest carried part under
-		// four Stretch links across goes at most a fifth of the shortest link
-		// along its path a substep, at most 64 a 1/60 s and never fewer than
-		// `substeps`. Three iterations of a stiff sheet against a brick of its
-		// own mass do not converge: the links drag a stretched cell into the
-		// brick, and a cut a substep leaves stays, so a cell stretched to 3.5
-		// times its rest slides over it. A wider part needs wider stretch. More
-		// substeps for a ball on an elastic sheet make energy, and for the
-		// sheet's own fast particles too (Tried and rejected).
+		// Substeps for a group that carries what it pushes, under XPBD: enough that
+		// its fastest carried part under four Stretch links across goes at most a
+		// fifth of the shortest link along its path a substep, at most 64 a 1/60 s
+		// and never fewer than `substeps`. Three iterations of a stiff sheet
+		// against a brick of its own mass do not converge: the links drag a
+		// stretched cell into the brick, and a cut a substep leaves stays, so a
+		// cell stretched to 3.5 times its rest slides over it. A wider part needs
+		// wider stretch. More substeps for a ball on an elastic sheet make energy,
+		// and for the sheet's own fast particles too (docs/engine/CLOTH.md, "Tried
+		// and refused").
 		int CarriedSubsteps(
 			const ParticleSystem &system, std::span<const Collider> colliders, int substeps, float dt
 		) {
@@ -1417,7 +1527,9 @@ namespace engine::deform {
 				energy->Nanoseconds = 0;
 				placed[step.Island] = placed[step.Island] + step.Placed;
 			}
-			const scene::Gravity *gravity = store.Resource<scene::Gravity>();
+			// Round a planet no one vector gives a height, so none is claimed.
+			const scene::Gravity *gravity =
+				scene::WorldGravityOf(store).Round() ? nullptr : store.Resource<scene::Gravity>();
 			ClothEnergyRecord record;
 			record.Tick = store.Time().Tick;
 			for (size_t i = 0; i < run.Meters.size(); ++i) {
@@ -1454,6 +1566,8 @@ namespace engine::deform {
 				run.PieceFinds += step.State->System.PieceFinds;
 				step.State->System.PieceFinds = 0;
 			}
+			if (particles != 0)
+				ENGINE_DELTA_ROWS("deform.cloth.particles.solve", particles, particles - sleeping);
 			core::FrameGraph::Count(
 				"cloth groups", core::ProfileCategory::Cloth, static_cast<double>(run.Pending.size())
 			);
@@ -1629,6 +1743,13 @@ namespace engine::deform {
 		// A cloth step left last tick, with no soft body step to take it.
 		detail::FinishLeftCloth(store.Identity());
 		WorldState &world = *WorldOf(store, true);
+		// No cloth, and none at the last step, whose leavings that step cleared. An offer
+		// still counts down, or an old one would meet the first cloth to come.
+		if (store.CountMatching<scene::ClothGroup>() == 0 && world.Groups.empty() && world.Solvable == 0 &&
+			world.LeftSpeeds.empty() && world.Islands.Count() == 0) {
+			(void)scene::TakeDeviceClothOffer(store);
+			return 0;
+		}
 		std::vector<ecs::Entity> groups;
 		store.Query<const scene::ClothGroup>().Each([&](ecs::Entity e, const scene::ClothGroup &) {
 			groups.push_back(e);
@@ -1692,6 +1813,7 @@ namespace engine::deform {
 			bool built = false;
 			if (signature != state.Signature) {
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
+				ENGINE_DELTA("deform.cloth.groups.build");
 				Build(store, state, rows.Lattices, rows.Seams, rows.Anchors);
 				state.Signature = signature;
 				built = true;
@@ -1718,6 +1840,7 @@ namespace engine::deform {
 			entry.Built = built;
 		}
 
+		ENGINE_DELTA_ROWS("deform.cloth.groups.step", groups.size(), active.size());
 		// Each group's parts, before any group moves them, and the moving
 		// ones that tie it to others.
 		std::vector<detail::IslandTies> ties(active.size());
@@ -1819,15 +1942,21 @@ namespace engine::deform {
 			};
 			const bool fixedLattice = anyLattice(scene::ClothStretchMode::Fixed),
 					   springLattice = anyLattice(scene::ClothStretchMode::Spring);
-			// Unset (below 0, or NaN written from C++), Bounciness changes
-			// nothing. Set, it replaces Damping where a Fixed lattice is, by
-			// the table for the step's rate (S10, S15), and under VBD puts a
-			// dashpot on each Spring lattice's links (cloth-remake.md S14),
-			// the row's Damping then as typed.
+			// Unset (below 0, or NaN written from C++), Bounciness changes nothing.
+			// Set, it replaces Damping where a Fixed lattice is, by the table for
+			// the step's rate, and under VBD puts a dashpot on each Spring
+			// lattice's links, the row's Damping then as typed.
 			const float bounciness = BouncinessOf(store, state, settingsRow);
 			const bool bouncy = bounciness >= 0.0f;
 			Settings settings;
-			settings.Gravity = settingsRow.Gravity;
+			settings.Gravity = state.System.Positions.empty() ? settingsRow.Gravity
+															  : scene::TurnedGravity(
+																	store,
+																	scene::WorldGravityOf(store),
+																	group,
+																	state.System.Positions.front(),
+																	settingsRow.Gravity
+																);
 			settings.Wind = settingsRow.Wind;
 			settings.WindDrag = settingsRow.WindDrag;
 			settings.Damping = bouncy && fixedLattice
@@ -1840,9 +1969,9 @@ namespace engine::deform {
 			DampSpringLinks(state, springDamped ? detail::BouncinessDampingRatio(bounciness) : 0.0f);
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;
-			// VBD's step damps an elastic sheet by its length (U20), so a set
-			// Bounciness on one of only Spring lattices takes half as many
-			// substeps again, for Bounciness 1 to come back at 0.7 (D12).
+			// VBD's step damps an elastic sheet by its length, so a set Bounciness
+			// on one of only Spring lattices takes half as many substeps again, for
+			// Bounciness 1 to come back at 0.7.
 			const bool finer =
 				bouncy && springLattice && !fixedLattice && settingsRow.Solver == scene::ClothSolver::VBD;
 			settings.Substeps =
@@ -1893,7 +2022,7 @@ namespace engine::deform {
 			}
 			// A group whose lattices are all Spring carries what it pushes
 			// through its substeps, so its springs give back what a ball puts
-			// in (cloth-remake.md D11); a Fixed lattice is a stopping net, its
+			// in; a Fixed lattice is a stopping net, its
 			// coupling as it was. A carried part is told what the scene gave
 			// it since a cloth last finished with it, this step or the last.
 			const bool springs =
@@ -1907,11 +2036,10 @@ namespace engine::deform {
 				colliders[c].Carried = true;
 				colliders[c].MeetsHeld = heldStill;
 				const uint64_t id = colliderParts[c].Id;
-				// Its contact loss under XPBD: Bounciness set is the share of
-				// its way in the sheet gives back (P15). Under VBD the loss
-				// threw cups off the Spring tablecloth, in the substeps or on
-				// the speed told alone (cloth-remake.md S19), so VBD keeps its
-				// dashpot's floor.
+				// Its contact loss under XPBD: Bounciness set is the share of its
+				// way in the sheet gives back. Under VBD the loss threw cups off
+				// the Spring tablecloth, in the substeps or on the speed told
+				// alone, so VBD keeps its dashpot's floor.
 				if (bouncy && settings.Solver == SolverKind::XPBD) {
 					colliders[c].Bounce = std::clamp(bounciness, 0.0f, 1.0f);
 					if (const auto way = state.Ways.find(id); way != state.Ways.end()) {
@@ -1995,9 +2123,9 @@ namespace engine::deform {
 #if ENGINE_TEST_HOOKS
 			if (metered != nullptr && !state.Energy) state.Energy = std::make_unique<detail::StepEnergy>();
 			if (metered != nullptr && written) state.Energy->Fresh = true;
-			// Scaled to this step's substep, the particles keep their speeds:
-			// the meter reads the start afresh at it and judges the step
-			// (cloth-remake.md S22), where a new substep alone is unjudged.
+			// Scaled to this step's substep, the particles keep their speeds: the
+			// meter reads the start afresh at it and judges the step, where a new
+			// substep alone is unjudged.
 			if (metered != nullptr && rescaled) {
 				state.Energy->Fresh = true;
 				state.Energy->LastSubstep = dt / float(settings.Substeps);
@@ -2025,6 +2153,7 @@ namespace engine::deform {
 			step.ShowParticles = settingsRow.ShowParticles;
 			step.ShowStress = settingsRow.ShowStress;
 			step.Thickness = settingsRow.Thickness;
+			if (present && !step.ShowStress) step.Pictures = BeginPictures(store, state);
 			step.Island = island;
 			step.Active = index;
 		};
@@ -2277,7 +2406,7 @@ namespace engine::deform {
 		slot->TornSeen = SIZE_MAX;
 		++group->Edits;
 		// The scraps it joined to a held piece are tethered as they were
-		// before they tore (cloth-pieces.md U5).
+		// before they tore.
 		Retether(store, *group);
 		return torn - TornLinks(store, lattice);
 	}

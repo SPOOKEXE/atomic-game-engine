@@ -7,8 +7,8 @@
 // live and lands as one undo entry when the button is let go.
 
 #include "PhysicsInspection.hpp"
+#include "RecordedWrite.hpp"
 
-#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
@@ -32,15 +32,6 @@ namespace studio {
 
 		// How near the pointer must be to take a handle, in pixels.
 		constexpr float GRAB_PIXELS = 8.0f;
-
-		// A component's registered bytes, as `RecordComponent` takes them.
-		template <class T> std::vector<std::byte> BytesOf(const T &value) {
-			const engine::ecs::TypeDescriptor &type =
-				engine::ecs::Components::Describe(engine::ecs::Components::Of<T>());
-			engine::core::ByteWriter writer;
-			type.Write(writer, &value, 1);
-			return writer.TakeBytes();
-		}
 
 		// How a handle is drawn: by what it edits.
 		uint32_t HandleColour(const ConstraintHandle &handle) {
@@ -83,8 +74,8 @@ namespace studio {
 		std::vector<OverlayLine> lines;
 		std::vector<OverlayLabel> labels;
 		Universe->Enter(ViewportWorld(viewport), [&](engine::ecs::Store &store) {
-			lines = PhysicsOverlayLines(store, wants, panel.Eye, OVERLAY_REACH, OVERLAY_LINES);
-			labels = PhysicsOverlayLabels(store, wants, panel.Eye, OVERLAY_REACH, OVERLAY_LABELS);
+			lines = PhysicsOverlayLines(store, wants, panel.Around(), OVERLAY_REACH, OVERLAY_LINES);
+			labels = PhysicsOverlayLabels(store, wants, panel.Around(), OVERLAY_REACH, OVERLAY_LABELS);
 		});
 		for (const OverlayLine &line : lines) {
 			glm::vec2 a{}, b{};
@@ -108,9 +99,9 @@ namespace studio {
 			if (!store.Alive(drag.Target)) return;
 			if (drag.Point) {
 				if (const auto *point = store.Get<engine::scene::Attachment>(drag.Target))
-					after = BytesOf(*point);
+					after = ComponentBytes(*point);
 			} else if (const auto *joint = store.Get<engine::scene::Constraint>(drag.Target)) {
-				after = BytesOf(*joint);
+				after = ComponentBytes(*joint);
 			}
 		});
 		if (after.empty() || after == drag.Before) return;
@@ -216,7 +207,7 @@ namespace studio {
 						drag.Position = joints[at].Position;
 						drag.Direction = joints[at].Direction;
 						drag.From = joints[at].Value;
-						drag.Before = BytesOf(*held);
+						drag.Before = ComponentBytes(*held);
 					} else {
 						const Attachment &placed = *store.Get<Attachment>(point);
 						drag.Target = point;
@@ -224,7 +215,7 @@ namespace studio {
 						drag.Position = points[at - joints.size()].Position;
 						drag.Direction = points[at - joints.size()].Direction;
 						drag.Start = placed.Frame;
-						drag.Before = BytesOf(placed);
+						drag.Before = ComponentBytes(placed);
 					}
 					HandleDrag = std::move(drag);
 					// The press is the handle's, so it neither drags the part behind it

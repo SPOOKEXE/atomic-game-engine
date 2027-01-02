@@ -5,6 +5,7 @@
 #include <engine/world/WallClock.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
+#include <algorithm>
 #include <utility>
 
 namespace engine::world {
@@ -126,8 +127,8 @@ namespace engine::world {
 		 "many it has spent since the last barrier.",
 		 true},
 		{"world.AuthorityTick",
-		 "On a replica, the authority tick it last applied and its own simulated time then, which carry the "
-		 "server clock forward between messages.",
+		 "On a replica, the authority tick it last applied, its own simulated time then, and how far the "
+		 "server's Unix clock is ahead of that time, drawn to each message rather than set.",
 		 true},
 		{"world.FarPlace",
 		 "Where a row the origin left far behind is from the true zero, in double, so it is back to the bit "
@@ -175,6 +176,14 @@ namespace engine::world {
 		// loads and is wrong rather than one that fails. `scene/Registration.cpp`
 		// states the rule and this is the same answer.
 		ecs::Components::Register<Replica>("world.Replica", WriteReplicas, ReadReplicas);
+	}
+
+	bool IsArriving(const ecs::Store &store, ecs::Entity instance) {
+		const Replica *replica = store.Resource<Replica>();
+		if (replica == nullptr || replica->Arriving.empty()) return false;
+		for (; store.Alive(instance); instance = store.ParentOf(instance))
+			if (std::ranges::binary_search(replica->Arriving, instance.Id)) return true;
+		return false;
 	}
 
 	std::span<const Delivery> Postbox::Deliveries() const {

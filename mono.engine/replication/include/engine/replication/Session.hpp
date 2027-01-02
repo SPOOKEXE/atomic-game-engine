@@ -209,6 +209,11 @@ namespace engine::replication {
 		// @since v0.19
 		float RoundTripMilliseconds() const override;
 
+		// The link's own counters.
+		//
+		// @since v0.28
+		net::ConnectionStats LinkStats() const override;
+
 		// How many bytes this session will carry this tick.
 		//
 		// @return `net::Link`'s allowance, which is Copa's window under

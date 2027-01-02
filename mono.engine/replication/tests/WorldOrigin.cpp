@@ -95,7 +95,7 @@ TEST_CASE("a position and the origin it is relative to arrive together", "[repli
 	narrow.BytesPerTick = 800;
 	narrow.ChunksPerTick = 1;
 	net::LossSettings lossy;
-	lossy.LossChance = 0.3f;
+	lossy.Inbound.LossChance = 0.3f;
 	replication_wire::Wire wire({}, narrow, lossy);
 	wire.Authority_.Replicate(Name("scene.Transform"), replication::ChangeDetection::Observed);
 	wire.Authority_.Replicate(Name("world.WorldOrigin"), replication::ChangeDetection::Observed, true);
@@ -147,7 +147,7 @@ TEST_CASE("what is far from the origin arrives where it is", "[replication][worl
 	const bool poses = GENERATE(true, false);
 	CAPTURE(loss, poses);
 	net::LossSettings lossy;
-	lossy.LossChance = loss;
+	lossy.Inbound.LossChance = loss;
 	replication_wire::Wire wire({}, {}, lossy);
 	wire.Replica_.SetAcceptPoses(poses);
 	wire.Authority_.Replicate(Name("scene.Transform"), replication::ChangeDetection::Observed);

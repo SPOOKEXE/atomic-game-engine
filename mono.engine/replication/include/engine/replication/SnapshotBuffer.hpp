@@ -266,6 +266,33 @@ namespace engine::replication {
 			const std::optional<Chart> &chart = std::nullopt
 		);
 
+		// For a host that knows which bodies moved. Called once every body of the
+		// newest tick has been recorded, it lets later ticks record only the bodies
+		// that changed: the rest stand at their newest pose, and are sampled as if
+		// each tick had recorded it again. A body that is gone has to be named to
+		// `Forget`, since no silence tells of it any more.
+		//
+		// @since v0.28
+		void KeepStanding() {
+			StandFrom_ = Newest_;
+			LetGo_ = false;
+		}
+
+		// Whether the next tick may leave out the bodies that did not change. False
+		// before `KeepStanding`, and again after `Clear` or when `Predict` lets go of
+		// a body, which was not recorded while it was predicted.
+		//
+		// @since v0.28
+		bool KeepsStanding() const {
+			return StandFrom_ != 0 && !LetGo_;
+		}
+
+		// The newest pose recorded for an entity, wherever the render position is.
+		//
+		// @return The pose, or nothing for an entity this buffer does not hold.
+		// @since v0.28
+		std::optional<core::CFrame> Latest(ecs::Entity entity) const;
+
 		// Moves the render position on by one frame.
 		//
 		// Called once per frame, with the frame's own elapsed seconds. The clock
@@ -327,6 +354,18 @@ namespace engine::replication {
 		//         in that case**, which for a predicted entity is the whole
 		//         point and for an unknown one is the only thing there is.
 		std::optional<core::CFrame> Sample(ecs::Entity entity);
+
+		// Lists the entities `Sample` may place elsewhere than at the last call, for
+		// a host that keeps what it drew: those that move between two poses now,
+		// and those that came to a stand or were dropped since. An entity may be
+		// listed more than once.
+		//
+		// One host asks. A buffer nobody asks keeps no list.
+		//
+		// @param moved Receives the entities, replacing what it held.
+		// @return `false` when any entity may have moved: on a first call, and
+		//         after `Clear` or `Translate`. `moved` is then empty.
+		bool TakeMoved(std::vector<ecs::Entity> &moved);
 
 		// Names the one entity that is predicted and must never be delayed.
 		//
@@ -495,6 +534,8 @@ namespace engine::replication {
 			uint64_t Prior = 0;
 			size_t Head = 0;  ///< Where the next pose goes.
 			size_t Count = 0; ///< How many of the ring are filled.
+			// Whether `Moving` names this entity.
+			bool Listed = false;
 		};
 
 		// The `index`th oldest pose in a track.
@@ -505,6 +546,13 @@ namespace engine::replication {
 		// entity; `Record` starts a track that went stale in between afresh.
 		void Prune();
 
+		// The last tick a track's newest pose is known to hold for: the newest of all
+		// while it stands.
+		uint64_t LastOf(const Track &track) const;
+
+		// Adds an entity to `Moving` once, when a host asks for it.
+		void List(ecs::Entity entity, Track &track);
+
 		InterpolationSettings Settings_;
 
 		// Point lookups only, and never iterated in an order anything observes:
@@ -512,6 +560,12 @@ namespace engine::replication {
 		// and every other access is by key. `replication/AGENTS.md` bars an
 		// unordered container from deciding an *ordering*, which this is not.
 		std::unordered_map<ecs::Entity, Track> Tracks;
+
+		// Every entity whose newest pose is still ahead of the render position, and
+		// those dropped since `TakeMoved` was called. `MovingLost` says that the
+		// list is not kept, and has to be made from `Tracks` first.
+		std::vector<ecs::Entity> Moving;
+		bool MovingLost = true;
 
 		ecs::Entity Predicted_;
 
@@ -522,6 +576,13 @@ namespace engine::replication {
 
 		uint64_t Newest_ = 0;
 		uint64_t Publication_ = 0;
+
+		// The tick recorded before `Newest_`, and the tick `KeepStanding` was called
+		// on, or zero. A pose recorded since then holds until it is replaced.
+		uint64_t Before_ = 0;
+		uint64_t StandFrom_ = 0;
+		// Whether `Predict` let go of a body since. The others stand on.
+		bool LetGo_ = false;
 		bool Started = false;
 
 		// Seconds of dead reckoning currently in force. See

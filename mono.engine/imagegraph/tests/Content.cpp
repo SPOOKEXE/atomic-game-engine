@@ -145,6 +145,68 @@ TEST_CASE(
 	CHECK(content.Find("panel.aimagegraph")->Root == "signed-root");
 }
 
+TEST_CASE("a graph a game runs is held to a game's image size and memory", "[imagegraph][content]") {
+	Document document{
+		.Nodes = {{"fill", Solid{4096, 4096}, {}, {}}},
+		.Outputs = {{"image", "fill"}},
+		.Parameters = {{"size", 4096.0}},
+		.Bindings = {{"fill", "width", "size"}}
+	};
+	Diagnostic diagnostic;
+	std::string encoded;
+	Document admitted, resolved;
+	REQUIRE(Write(document, encoded, diagnostic));
+	REQUIRE(AdmitRuntimeDocument(encoded, admitted, diagnostic));
+
+	// A live input arrives after admission, so the gate each host runs then has to see it.
+	const InputOverride wide{"size", 4097.0};
+	Plan plan;
+	std::vector<std::string> sources;
+	REQUIRE(ResolveInputs(admitted, std::span(&wide, 1), resolved, plan, diagnostic));
+	CHECK_FALSE(FitsRuntime(resolved, plan, diagnostic));
+	CHECK(diagnostic.Node == "fill");
+	CHECK_FALSE(RuntimeSources(resolved, plan, sources, diagnostic));
+
+	// The bake's own limit admits this one; a script and signed content do not.
+	document.Parameters.clear();
+	document.Bindings.clear();
+	document.Nodes[0].Value = Solid{8192, 16};
+	REQUIRE(Write(document, encoded, diagnostic));
+	CHECK_FALSE(AdmitRuntimeDocument(encoded, admitted, diagnostic));
+	Content content;
+	CHECK_FALSE(content.Admit("wide.aimagegraph", "root", encoded, diagnostic));
+
+	// Images that are each legal and all live at once: a blend tree over many fills.
+	Document tree{.Nodes = {}, .Outputs = {{"image", "b0"}}, .Parameters = {}, .Bindings = {}};
+	tree.Storage = Precision::Wide;
+	const int depth = 9;
+	for (int level = 0; level < depth; ++level)
+		tree.Nodes.push_back(
+			{"b" + std::to_string(level),
+			 Blend{},
+			 {"f" + std::to_string(level),
+			  level + 1 < depth ? "b" + std::to_string(level + 1) : "f" + std::to_string(depth)},
+			 {}}
+		);
+	for (int leaf = 0; leaf <= depth; ++leaf)
+		tree.Nodes.push_back({"f" + std::to_string(leaf), Solid{4096, 4096}, {}, {}});
+	REQUIRE(Compile(tree, plan, diagnostic));
+	// Run deepest first, a chain keeps three images however long it is.
+	CHECK(FitsRuntime(tree, plan, diagnostic));
+	// Every fill read again at the far end stays live from its first reader to its last.
+	for (int leaf = 0; leaf <= depth; ++leaf)
+		tree.Nodes.push_back(
+			{"r" + std::to_string(leaf),
+			 Blend{},
+			 {leaf == 0 ? "b0" : "r" + std::to_string(leaf - 1), "f" + std::to_string(leaf)},
+			 {}}
+		);
+	tree.Outputs[0].Node = "r" + std::to_string(depth);
+	REQUIRE(Compile(tree, plan, diagnostic));
+	CHECK_FALSE(FitsRuntime(tree, plan, diagnostic));
+	CHECK(diagnostic.Message.find("live image budget") != std::string::npos);
+}
+
 TEST_CASE(
 	"script documents may read another graph instance; signed content may not", "[imagegraph][content]"
 ) {

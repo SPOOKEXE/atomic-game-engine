@@ -1,0 +1,239 @@
+# The documentation site's sidebar. `scripts/docs-site/build.py` reads it.
+#
+# A tab is a sidebar of its own. A page is a Markdown file; its title is its first
+# heading unless `title` says otherwise. `glob` takes every file that no page names.
+# `just docs-pages-check` fails when a file under docs/ or skills/ is in no group.
+# The Reference tab and the module list are made from the engine and are not here.
+
+[[tab]]
+id = "learn"
+title = "Learn"
+
+[[tab.group]]
+title = "Get started"
+pages = [
+	{ file = "docs/learn/introduction.md" },
+	{ file = "RUNNING.md", title = "Build and run" },
+	{ file = "docs/learn/first-game.md" },
+	{ file = "docs/learn/from-roblox.md" },
+	{ file = "docs/DEMOS.md" },
+	{ file = "docs/learn/whats-new.md" },
+]
+
+[[tab.group]]
+title = "How the engine works"
+pages = [
+	{ file = "docs/learn/architecture.md" },
+	{ file = "docs/learn/data-model.md" },
+	{ file = "docs/learn/frame-and-tick.md" },
+	{ file = "docs/learn/networking.md" },
+	{ file = "docs/learn/rendering.md" },
+]
+
+[[tab.group]]
+title = "Feature map"
+pages = [
+	{ file = "skills/atomic-engine/SKILL.md", title = "Everything the engine can do" },
+	{ file = "skills/atomic-scripting/SKILL.md", title = "Scripting" },
+	{ file = "skills/atomic-math/SKILL.md", title = "Math" },
+	{ file = "skills/atomic-parts-meshes-materials/SKILL.md", title = "Parts, meshes and materials" },
+	{ file = "skills/atomic-physics/SKILL.md", title = "Physics" },
+	{ file = "skills/atomic-characters-animation/SKILL.md", title = "Characters and animation" },
+	{ file = "skills/atomic-input-devices/SKILL.md", title = "Input and devices" },
+	{ file = "skills/atomic-ui/SKILL.md", title = "Interface" },
+	{ file = "skills/atomic-audio-video/SKILL.md", title = "Sound and video" },
+	{ file = "skills/atomic-rendering/SKILL.md", title = "Rendering, cameras and light" },
+	{ file = "skills/atomic-weather-sky/SKILL.md", title = "Sky and weather" },
+	{ file = "skills/atomic-terrain-water/SKILL.md", title = "Terrain and water" },
+	{ file = "skills/atomic-vegetation-scatter/SKILL.md", title = "Vegetation and scatter" },
+	{ file = "skills/atomic-effects/SKILL.md", title = "Effects and particles" },
+	{ file = "skills/atomic-cloth-soft-bodies/SKILL.md", title = "Cloth and soft bodies" },
+	{ file = "skills/atomic-multiplayer/SKILL.md", title = "Multiplayer and data" },
+	{ file = "skills/atomic-worlds-streaming/SKILL.md", title = "Worlds and streaming" },
+	{ file = "skills/atomic-compute-procedural/SKILL.md", title = "Compute and procedural" },
+	{ file = "skills/atomic-studio-plugins/SKILL.md", title = "Studio and plugins" },
+	{ file = "skills/atomic-assets-pipeline/SKILL.md", title = "Assets and delivery" },
+	{ file = "skills/atomic-build-test-profile/SKILL.md", title = "Build, test and profile" },
+	{ file = "skills/atomic-cpp-engine/SKILL.md", title = "The C++ engine" },
+]
+
+[[tab.group]]
+title = "Feature map: details"
+glob = "skills/*/references/*.md"
+
+[[tab]]
+id = "guides"
+title = "Guides"
+
+[[tab.group]]
+title = "Scripting"
+pages = [
+	{ file = "docs/engine/SCRIPT_COMPONENTS.md" },
+	{ file = "docs/engine/SCRIPT_TIME.md" },
+	{ file = "docs/engine/SCRIPT_TRACEBACKS.md" },
+	{ file = "docs/engine/BREAKPOINTS.md" },
+	{ file = "docs/engine/SCRIPTCHECK.md", title = "Check types with scriptcheck" },
+	{ file = "docs/engine/MATH.md" },
+	{ file = "docs/engine/LOCALIZATION.md" },
+]
+
+[[tab.group]]
+title = "Input and characters"
+pages = [
+	{ file = "docs/engine/INPUT.md" },
+	{ file = "docs/engine/INPUT_ACTIONS.md" },
+	{ file = "docs/engine/VIRTUAL_DEVICES.md" },
+	{ file = "docs/engine/AUTOMATION.md" },
+	{ file = "docs/engine/DEVICE_EMULATOR.md" },
+	{ file = "docs/engine/CHARACTERS.md" },
+	{ file = "docs/engine/MOTION.md" },
+	{ file = "docs/engine/GRAVITY.md" },
+	{ file = "docs/engine/PHYSICS.md" },
+	{ file = "docs/engine/CLOTH.md" },
+]
+
+[[tab.group]]
+title = "Light and rendering"
+pages = [
+	{ file = "docs/engine/RENDERING_PRESETS.md" },
+	{ file = "docs/engine/BOUNCED_LIGHT.md" },
+	{ file = "docs/engine/SUN_SHADOWS.md" },
+	{ file = "docs/engine/LIGHT_SCATTERING.md" },
+	{ file = "docs/engine/FOG.md" },
+	{ file = "docs/engine/LIGHT_THROUGH_THINGS.md" },
+	{ file = "docs/engine/SKY_FROM_SPACE.md" },
+	{ file = "docs/engine/RENDER_CAMERAS.md" },
+	{ file = "docs/engine/VIEW_MODES.md" },
+	{ file = "docs/engine/RENDER_GRAPH.md" },
+	{ file = "docs/engine/HLOD.md" },
+	{ file = "docs/engine/IMPOSTORS.md" },
+	{ file = "docs/engine/TEXTURE_LOD.md" },
+]
+
+[[tab.group]]
+title = "Meshes, materials and effects"
+pages = [
+	{ file = "docs/engine/MATERIAL_GRAPHS.md" },
+	{ file = "docs/engine/MESH_PROJECTION.md" },
+	{ file = "docs/engine/SKINNED_EDITABLE_MESH.md" },
+	{ file = "docs/engine/PROJECTED_DECALS.md" },
+	{ file = "docs/engine/TEXTURE_PACKS.md" },
+	{ file = "docs/engine/SHELLS.md" },
+	{ file = "docs/engine/EFFECTS.md" },
+	{ file = "docs/engine/INTERFACE_PARTICLES.md" },
+	{ file = "mono.engine/scene/docs/InstanceGroup.md" },
+	{ file = "mono.engine/scene/docs/GpuParticleField.md" },
+	{ file = "mono.engine/scene/docs/GpuBodyField.md" },
+]
+
+[[tab.group]]
+title = "Terrain, water and plants"
+pages = [
+	{ file = "docs/engine/SMOOTH_TERRAIN.md" },
+	{ file = "docs/engine/WATER.md" },
+	{ file = "docs/engine/PLANETS.md" },
+	{ file = "docs/engine/SURFACE_MASKS.md" },
+	{ file = "docs/engine/VEGETATION.md" },
+	{ file = "docs/engine/SCATTER.md" },
+	{ file = "docs/engine/FOLIAGE.md" },
+	{ file = "docs/engine/WEATHER.md" },
+	{ file = "mono.engine/weather/docs/Design.md", title = "How the weather is simulated" },
+]
+
+[[tab.group]]
+title = "Networking and worlds"
+pages = [
+	{ file = "docs/engine/SCRIPT_REMOTE_EVENTS.md" },
+	{ file = "docs/engine/SCRIPT_HTTP.md" },
+	{ file = "docs/engine/SCRIPT_WEBSOCKETS.md" },
+	{ file = "docs/engine/SPLIT_WORLDS.md" },
+	{ file = "docs/engine/WORLD_STREAMING.md" },
+	{ file = "docs/engine/WORMHOLES.md" },
+	{ file = "docs/engine/TELEPORTS.md" },
+	{ file = "docs/engine/REPLICATION.md" },
+	{ file = "docs/engine/NETWORK_SIMULATION.md" },
+	{ file = "mono.cdn/docs/index.md", title = "The content origin" },
+]
+
+[[tab.group]]
+title = "Studio, tools and assets"
+pages = [
+	{ file = "docs/engine/STUDIO_PLUGINS.md" },
+	{ file = "mono.engine/control/docs/MCP.md", title = "MCP tools" },
+	{ file = "docs/engine/ASSET_PIPELINE.md" },
+	{ file = "docs/engine/DEMO_ASSETS.md" },
+	{ file = "builtin_demos/README.md", title = "Demo folders" },
+	{ glob = "builtin_demos/*/README.md" },
+	{ file = "mono.studio/docs/Properties.md" },
+	{ file = "mono.engine/examples/docs/UiLab.md" },
+]
+
+# Files under docs/engine that nobody has given a place yet.
+[[tab.group]]
+title = "More guides"
+glob = "docs/engine/*.md"
+
+[[tab]]
+id = "engine"
+title = "Engine"
+
+[[tab.group]]
+title = "Inside the engine"
+pages = [
+	{ file = "docs/CODE_ARCH.md", title = "Architecture rules" },
+	{ file = "docs/engine/ECS_COMPONENTS.md", row_ids = true },
+	{ file = "docs/engine/HOOKS.md" },
+	{ file = "docs/engine/ENGINE_HOOKS.md" },
+	{ file = "docs/engine/TASKS.md" },
+	{ file = "docs/PROFILING.md" },
+	{ file = "docs/TESTING.md" },
+	{ file = "mono.engine/testing/docs/SCENARIOS.md" },
+	{ file = "docs/SECURITY_SURFACE.md" },
+	{ file = "mono.client/docs/FramePacing.md" },
+	{ file = "mono.studio/docs/FramePacing.md" },
+	{ file = "mono.client/docs/Upscaling.md", title = "Upscaling in the client" },
+	{ file = "mono.engine/imagecodec/docs/ImageCodec.md", title = "Image codecs" },
+	{ file = "mono.engine/audiocodec/docs/index.md" },
+	{ file = "mono.engine/videocodec/docs/index.md" },
+	{ file = "mono.engine/ecs/docs/TODO.md", title = "ECS: not built yet" },
+]
+
+# One group for each layer of the module graph goes here, from the graph itself.
+[[tab.group]]
+modules = true
+
+[[tab.group]]
+title = "Contribute"
+pages = [
+	{ file = "CONTRIBUTING.md", title = "Workflow" },
+	{ file = "AGENTS.md", title = "Repository rules" },
+	{ file = "docs/CODE_FORMAT.md" },
+	{ file = "docs/CODE_DOCUMENTING.md" },
+	{ file = "docs/CODE_QUALITY.md", title = "Review checklist" },
+	{ file = "docs/CODE_BAD_PRACTICES.md", title = "Practices to avoid" },
+	{ file = ".claude/README.md", title = "Agent skills" },
+	{ file = "mono.complexsims/README.md" },
+]
+
+[[tab]]
+id = "project"
+title = "Project"
+
+[[tab.group]]
+title = "Project"
+pages = [
+	{ file = "README.md", title = "Overview" },
+	{ file = "ROADMAP.md" },
+	{ file = "docs/DEFERRED.md", title = "Deferred work" },
+	{ file = "docs/RELEASING.md" },
+	{ file = "SECURITY.md" },
+	{ file = "docs/THIRD_PARTY_NOTICES.md" },
+]
+
+[[tab.group]]
+title = "System plans"
+glob = "docs/system-plans/**/*.md"
+
+[[tab.group]]
+title = "Future work"
+glob = "docs/future-work/*.md"

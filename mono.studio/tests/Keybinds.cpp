@@ -198,7 +198,8 @@ TEST_CASE("the action table gives every command a unique id, row and default", "
 
 		// **The decision this suite exists to hold still.** Undo, redo, search and
 		// the palette own their editor conventions, and Studio Play owns the same
-		// Escape settings door and F2 screenshot key as the shipped client. A build
+		// Escape settings door, F2 screenshot and F11 script input keys as the shipped
+		// client. A build
 		// that adds another default without deciding to will fail here.
 		for (const Keybind &binding : Keybinds::All()) {
 			INFO(binding.Id);
@@ -217,6 +218,8 @@ TEST_CASE("the action table gives every command a unique id, row and default", "
 				CHECK(binding.Keys == Chord{ImGuiKey_Escape, false, false, false});
 			} else if (binding.Bound == Action::TakeScreenshot) {
 				CHECK(binding.Keys == Chord{ImGuiKey_F2, false, false, false});
+			} else if (binding.Bound == Action::ToggleScriptInput) {
+				CHECK(binding.Keys == Chord{ImGuiKey_F11, false, false, false});
 			} else {
 				CHECK_FALSE(binding.Keys.IsBound());
 			}

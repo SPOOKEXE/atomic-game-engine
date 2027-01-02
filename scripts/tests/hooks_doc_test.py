@@ -13,9 +13,9 @@ from io import StringIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = spec_from_file_location("hooks_doc", ROOT / "scripts" / "hooks-doc.py")
+SPEC = spec_from_file_location("hooks_doc", ROOT / "scripts" / "checks" / "hooks-doc.py")
 if SPEC is None or SPEC.loader is None:
-	raise RuntimeError("could not load scripts/hooks-doc.py")
+	raise RuntimeError("could not load scripts/checks/hooks-doc.py")
 MODULE = module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)

@@ -10,11 +10,15 @@
 // here is the *wiring*: that a world writes what it holds, reads back what it
 // wrote, and survives a file somebody corrupted.
 
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/RenderingProfile.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -117,6 +121,67 @@ TEST_CASE("universe rendering profiles survive a save and a load", "[game]") {
 	CHECK(Build(*main, graph, offender) == engine::graph::PipelineDocumentStatus::Ok);
 }
 
+TEST_CASE("a file from before frames were enum members opens with today's names", "[game]") {
+	engine::game::RegisterGameClasses();
+	const Name lighting("Lighting");
+
+	Universe source;
+	const WorldId start = AddWorld(source, "Start");
+	source.Enter(start, [&](Store &store) {
+		engine::scene::InstallServices(store);
+		const auto service = engine::scene::ServiceOf(store, engine::ecs::Classes::Find(lighting));
+		const Name frame("RayTracedQuality");
+		REQUIRE(store.SetProperty(service, Name("RenderingProfile"), &frame, sizeof(frame)));
+	});
+	PipelineSet profiles;
+	const Name own("SavedByAnOldBuild");
+	engine::graph::PipelineDocument document = DefaultPbrDocument();
+	document.Record({
+		.Kind = engine::graph::EditKind::Set,
+		.Key = Name("camera-graph"),
+		.Value = "RayTracedPerformance",
+	});
+	profiles.Set(own, document);
+	profiles.Set(Name("DefaultPBR"), DefaultPbrDocument());
+
+	// What the last build wrote: spaces in the names, and a string where the enum is now.
+	std::string text = engine::game::WriteGame(source, Name("Old"), profiles);
+	const auto swap = [&text](std::string_view from, std::string_view to) {
+		size_t found = 0;
+		for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+			text.replace(at, from.size(), to);
+			found++;
+		}
+		INFO(from);
+		REQUIRE(found > 0);
+	};
+	swap("renderingProfile=\"DefaultPBR\"", "renderingProfile=\"Default PBR\"");
+	swap("pipeline \"DefaultPBR\"", "pipeline \"Default PBR\"");
+	swap("\"RayTracedPerformance\"", "\"Ray Traced Performance\"");
+	swap("type=\"enum\">RayTracedQuality", "type=\"string\">Ray Traced Quality");
+	const auto path = ScratchFile("engine-game-old-frame-names.agame");
+	std::ofstream(path) << text;
+
+	Universe loaded;
+	GameInfo info;
+	std::string error;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	CHECK(error.empty());
+	const WorldId restored = loaded.Find(Name("Start"));
+	CHECK(loaded.SettingsOf(restored).RenderingProfile == Name("DefaultPBR"));
+	loaded.Enter(restored, [&](Store &store) {
+		CHECK(engine::scene::RenderingProfileOf(store) == Name("RayTracedQuality"));
+	});
+	CHECK(info.RenderingProfiles.Find(Name("DefaultPBR")) != nullptr);
+	CHECK(info.RenderingProfiles.Find(Name("Default PBR")) == nullptr);
+	const engine::graph::PipelineDocument *kept = info.RenderingProfiles.Find(own);
+	REQUIRE(kept != nullptr);
+	CHECK(engine::graph::Write(*kept).find("\"RayTracedPerformance\"") != std::string::npos);
+	// The game's own frame can be named by a script.
+	CHECK(engine::ecs::EnumTable::Has(engine::world::RenderingProfileEnum(), own));
+	std::filesystem::remove(path);
+}
+
 TEST_CASE("rendering profiles are written once outside every world", "[game]") {
 	Universe source;
 	AddWorld(source, "One");
@@ -214,7 +279,8 @@ TEST_CASE("a corrupted profile block loses the profiles and keeps every world", 
 TEST_CASE("format two world pipelines migrate into universe profiles", "[game]") {
 	const auto path = ScratchFile("engine-game-pipelines-legacy.agame");
 	const std::string legacy = "<Game format=\"2\" name=\"Legacy\">\n"
-							   "\t<Universe mode=\"WorldParallel\" catchUp=\"8\" busBudget=\"64\" />\n"
+							   "\t<Universe mode=\"WorldParallel\" catchUp=\"8\" busBudget=\"4294967295\" "
+							   "channelQueue=\"4294967295\" channelsPerWorld=\"4294967295\" />\n"
 							   "\t<World name=\"Start\">\n"
 							   "\t\t<WorldProperties tickRate=\"60\" idleTickRate=\"2\" faultLimit=\"3\" />\n"
 							   "\t\t<Pipelines><![CDATA[" +
@@ -236,5 +302,10 @@ TEST_CASE("format two world pipelines migrate into universe profiles", "[game]")
 	const WorldId restored = loaded.Find(Name("Start"));
 	REQUIRE(restored.IsValid());
 	CHECK(loaded.SettingsOf(restored).RenderingProfile == Name("main"));
+
+	// The file is a stranger's, so it cannot lift the limits on its own traffic.
+	CHECK(loaded.Settings().BusBudgetPerTick == 4096);
+	CHECK(loaded.Settings().ChannelQueueLimit == 4096);
+	CHECK(loaded.Settings().ChannelsPerWorld == 4096);
 	loaded.Enter(restored, [](Store &store) { CHECK(store.Resource<PipelineSet>() == nullptr); });
 }

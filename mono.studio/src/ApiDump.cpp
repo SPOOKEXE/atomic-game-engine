@@ -261,7 +261,6 @@ namespace studio {
 		enums.Kind = ApiTypeKind::Library;
 		for (const Json &entry : document.value("enums", Json::array())) {
 			const std::string name = Text(entry, "name");
-			dump.EnumNames.push_back(name);
 			enums.Members.push_back({ApiMemberKind::Constant, name, "@Enum." + name, {}, false});
 
 			ApiType set;

@@ -30,27 +30,6 @@
 
 namespace engine::net {
 
-	// Lives here, with the first implementation of the interface, rather than in
-	// a file of its own that would hold one switch.
-	const char *Describe(TransportStatus status) {
-		switch (status) {
-		case TransportStatus::Ok:
-			return "ok";
-		case TransportStatus::Empty:
-			return "empty";
-		case TransportStatus::Full:
-			return "full";
-		case TransportStatus::Closed:
-			return "closed";
-		case TransportStatus::TooLarge:
-			return "datagram too large";
-		case TransportStatus::Unreachable:
-			return "unreachable";
-		}
-		// No default label, so adding a status is a compiler warning here.
-		return "?";
-	}
-
 	namespace {
 		// A datagram waiting to be received, and who sent it.
 		struct Queued {
@@ -235,7 +214,7 @@ namespace engine::net {
 		auto network = std::make_shared<Network>();
 		network->Settings = settings;
 		network->Settings.MaximumDatagram =
-			std::min(network->Settings.MaximumDatagram, Transport::MAXIMUM_DATAGRAM_BYTES);
+			std::min(network->Settings.MaximumDatagram, Transport::MAXIMUM_WRAPPED_BYTES);
 		network->Mailboxes.reserve(peers);
 
 		for (size_t index = 0; index < peers; ++index) {

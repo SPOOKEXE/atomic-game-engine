@@ -95,6 +95,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -104,6 +105,14 @@
 #include <vector>
 
 namespace engine::bake {
+
+	// A colour in linear light from the numbers of a Roblox `Color3`.
+	//
+	// Those are sRGB from 0 to 1, whether a file, a script or a Rojo project gives
+	// them, and `core::Color3` is linear. One past 1 stays past it.
+	//
+	// @since v0.28
+	core::Color3 RobloxColour(float r, float g, float b);
 
 	// Which alternative a `RobloxValue` carries.
 	//
@@ -132,7 +141,8 @@ namespace engine::bake {
 		// `Vector2`.
 		Vector2,
 
-		// `Color3` - the format's `Color3` and `Color3uint8` both arrive here.
+		// `Color3` - the format's `Color3` and `Color3uint8` both arrive here,
+		// in linear light. See `RobloxColour`.
 		Color3,
 
 		// `CFrame`.
@@ -409,6 +419,18 @@ namespace engine::bake {
 	// too deep or a loop, and both answers are the same one.
 	constexpr uint32_t MAXIMUM_ROBLOX_DEPTH = 64;
 
+	// The failure `ReadRobloxFile` gives when its progress callback asked it to
+	// stop. Nothing else produces this text, so a caller may compare against it.
+	//
+	// @since v0.28
+	inline constexpr std::string_view ROBLOX_READ_STOPPED = "Reading the Roblox file was stopped";
+
+	// Told how far a read has come, from 0 to 1 and never backwards. Returning
+	// `false` stops the read.
+	//
+	// @since v0.28
+	using RobloxReadProgress = std::function<bool(float fraction)>;
+
 	// Reads any supported Roblox place or model container after sniffing it.
 	//
 	// This is the complete analyzer path used by Studio. It accepts `.rbxl`,
@@ -418,16 +440,29 @@ namespace engine::bake {
 	//
 	// Unlike the two readers below, this path names a short list of enum
 	// properties (`Material`, a part's `Shape`, `SpecialMesh.MeshType`, surfaces, GUI
-	// layout and particle enums)
+	// layout, particle enums and a script's `RunContext`)
 	// through Roblox's own numbering in `src/RobloxEnums.hpp` and hands them up
 	// as `Text` member names. An enum outside that table stays a lost property.
 	//
-	// @param bytes   The complete file contents.
-	// @param out     Filled on success, left alone on failure.
-	// @param failure Set to an actionable decoder failure. Untouched on success.
-	// @return `false` when the container is malformed or exceeds import bounds.
+	// It shares its work with `parallel::Jobs`, so it may run inside a background
+	// task as well as on the calling program's own thread.
+	//
+	// @param bytes    The complete file contents.
+	// @param out      Filled on success, left alone on failure.
+	// @param failure  Set to an actionable decoder failure. Untouched on success.
+	// @param progress Called on the calling thread every few hundredths of a
+	//                 second of work, and once with 1 before a successful return.
+	//                 May be empty. When it returns `false` the read stops, the
+	//                 call returns `false` and `failure` is `ROBLOX_READ_STOPPED`.
+	// @return `false` when the container is malformed, exceeds import bounds or
+	//         the read was stopped.
 	// @since v0.22
-	bool ReadRobloxFile(std::span<const std::byte> bytes, RobloxModel &out, std::string &failure);
+	bool ReadRobloxFile(
+		std::span<const std::byte> bytes,
+		RobloxModel &out,
+		std::string &failure,
+		const RobloxReadProgress &progress = {}
+	);
 
 	// Reads a `.rbxm`, the binary container.
 	//

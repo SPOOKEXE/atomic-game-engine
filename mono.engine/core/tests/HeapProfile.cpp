@@ -13,6 +13,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/HeapThreadCounters.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -145,6 +146,53 @@ TEST_CASE("nested tags make a path and a subtree", "[heap]") {
 
 	outer.reset();
 	inner.reset();
+}
+
+TEST_CASE("tree rows are the heavy subtrees, each under its parent and the largest first", "[heap]") {
+	if (!HeapProfile::IsCompiledIn()) {
+		SUCCEED("allocator hooks are not compiled in");
+		return;
+	}
+
+	constexpr int64_t FLOOR = 64 * 1024;
+	std::vector<std::unique_ptr<char[]>> blocks;
+	{
+		ENGINE_HEAP_SCOPE("heaptest-rows");
+		{
+			ENGINE_HEAP_SCOPE("smaller");
+			blocks.push_back(std::make_unique<char[]>(FLOOR * 2));
+		}
+		{
+			ENGINE_HEAP_SCOPE("larger");
+			blocks.push_back(std::make_unique<char[]>(FLOOR * 4));
+			ENGINE_HEAP_SCOPE("light");
+			blocks.push_back(std::make_unique<char[]>(FLOOR / 8));
+		}
+	}
+
+	const uint32_t parent = FindPath("heaptest-rows");
+	const uint32_t smaller = FindPath("heaptest-rows;smaller");
+	const uint32_t larger = FindPath("heaptest-rows;larger");
+	const uint32_t light = FindPath("heaptest-rows;larger;light");
+	const auto placeOf = [](const std::vector<engine::core::HeapTreeRow> &rows, uint32_t node) {
+		for (size_t at = 0; at < rows.size(); at++)
+			if (rows[at].Node == node) return at;
+		return rows.size();
+	};
+
+	const std::vector<engine::core::HeapTreeRow> heavy = HeapProfile::TreeRows(FLOOR);
+	const size_t first = placeOf(heavy, parent);
+	REQUIRE(first + 2 < heavy.size());
+	CHECK(heavy[first].InclusiveBytes >= FLOOR * 6);
+	CHECK(heavy[first + 1].Node == larger);
+	CHECK(heavy[first + 2].Node == smaller);
+	CHECK(placeOf(heavy, light) == heavy.size());
+	for (const engine::core::HeapTreeRow &row : heavy)
+		CHECK(row.InclusiveBytes >= FLOOR);
+
+	const std::vector<engine::core::HeapTreeRow> all = HeapProfile::TreeRows(1);
+	CHECK(placeOf(all, light) == placeOf(all, larger) + 1);
+	CHECK(placeOf(all, smaller) == placeOf(all, light) + 1);
 }
 
 TEST_CASE("a scope past the depth budget still balances", "[heap]") {
@@ -481,4 +529,68 @@ TEST_CASE("existing tags policy stays on its thread while prepared worker paths 
 		CHECK(workerChild == HeapProfile::ROOT);
 		CHECK(workerNew == HeapProfile::ROOT);
 	}
+}
+
+TEST_CASE("a thread goes on under another's tag and returns to its own", "[heap]") {
+	uint32_t work = HeapProfile::ROOT;
+	{
+		ENGINE_HEAP_SCOPE("heaptest-adopted");
+		work = HeapProfile::Current();
+	}
+	uint32_t before = HeapProfile::ROOT, inside = HeapProfile::ROOT, below = HeapProfile::ROOT,
+			 after = HeapProfile::ROOT, unknown = HeapProfile::ROOT;
+	std::thread helper([&] {
+		ENGINE_HEAP_SCOPE("heaptest-helper");
+		before = HeapProfile::Current();
+		{
+			const HeapProfile::AdoptedScope adopted(work);
+			inside = HeapProfile::Current();
+			ENGINE_HEAP_SCOPE("heaptest-part");
+			below = HeapProfile::Current();
+		}
+		after = HeapProfile::Current();
+		// An index nobody handed out changes nothing.
+		const HeapProfile::AdoptedScope nobody(HeapProfile::MAXIMUM_NODES + 1);
+		unknown = HeapProfile::Current();
+	});
+	helper.join();
+	CHECK(inside == work);
+	CHECK(after == before);
+	CHECK(unknown == before);
+	if (!HeapProfile::IsCompiledIn()) return;
+	CHECK(HeapProfile::Path(before) == "heaptest-helper");
+	CHECK(HeapProfile::Path(below) == "heaptest-adopted;heaptest-part");
+
+	// One name under two parents is one text.
+	uint32_t other = HeapProfile::ROOT;
+	{
+		ENGINE_HEAP_SCOPE("heaptest-elsewhere");
+		ENGINE_HEAP_SCOPE("heaptest-part");
+		other = HeapProfile::Current();
+	}
+	CHECK(other != below);
+	CHECK(HeapProfile::Node(other).Name.data() == HeapProfile::Node(below).Name.data());
+}
+
+TEST_CASE("a thread counts its own allocations", "[heap]") {
+	const auto before = engine::core::ReadHeapThreadCounters();
+	// Absent rather than zero where the profiler is compiled out.
+	REQUIRE(before.has_value() == HeapProfile::IsCompiledIn());
+	if (!before) return;
+
+	auto block = std::make_unique<std::array<char, 5000>>();
+	const auto held = engine::core::ReadHeapThreadCounters();
+	std::thread other([] {
+		std::vector<char> elsewhere(100000);
+		elsewhere[0] = 1;
+	});
+	other.join();
+	block.reset();
+	const auto after = engine::core::ReadHeapThreadCounters();
+
+	CHECK(held->Allocations == before->Allocations + 1);
+	CHECK(held->AllocatedBytes >= before->AllocatedBytes + 5000);
+	CHECK(after->ReleasedBytes >= held->ReleasedBytes + 5000);
+	// Starting the thread allocates here; its own block does not count here.
+	CHECK(after->AllocatedBytes < held->AllocatedBytes + 100000);
 }

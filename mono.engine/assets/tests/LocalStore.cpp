@@ -426,6 +426,14 @@ TEST_CASE(
 		CHECK(
 			engine::assets::FindInStore(paths, "materials/oak.amat") == paths.Baked / "materials" / "oak.amat"
 		);
+
+		// The names come from a game, so a file outside the store is absent even
+		// when it exists.
+		WriteFile(scratch.Path / "secret.txt", "private");
+		CHECK(engine::assets::FindInStore(paths, (scratch.Path / "secret.txt").string()).empty());
+		CHECK(engine::assets::FindInStore(paths, "../secret.txt").empty());
+		CHECK(engine::assets::FindInStore(paths, "materials/../../secret.txt").empty());
+		CHECK(engine::assets::FindInStore(paths, std::string_view("sheet.png\0.atex", 14)).empty());
 	}
 
 	// A model's texture is followed through the import log.

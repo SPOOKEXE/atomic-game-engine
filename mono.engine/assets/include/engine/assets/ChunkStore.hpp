@@ -99,6 +99,13 @@ namespace engine::assets {
 		// @return Whether a file is there.
 		bool Contains(const ContentHash &hash) const;
 
+		// Deletes one chunk, so a damaged one can be written again. `Write` skips
+		// a name that is already held and never reads it back.
+		//
+		// @return Whether nothing of that name is left.
+		// @since v0.28
+		bool Remove(const ContentHash &hash);
+
 		// Splits and writes one verified manifest entry's complete asset bytes.
 		//
 		// The entry supplies the chunk boundaries and hashes. A mismatch refuses

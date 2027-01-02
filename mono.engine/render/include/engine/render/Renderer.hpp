@@ -14,12 +14,11 @@
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Ribbon.hpp>
-#include <engine/graph/EngineGraph.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/graph/PipelineProfile.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
-#include <engine/imagegraph/Document.hpp>
 #include <engine/render/FrameResult.hpp>
 #include <engine/render/ImageGraphBinding.hpp>
 #include <engine/render/SceneLight.hpp>
@@ -46,6 +45,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/VectorField.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
 
 // `SurfaceView::Projection` is a matrix. glm has always arrived here through
@@ -84,10 +84,13 @@ namespace engine::render {
 	struct TextureBatchImage;
 	class DataFactoryHookBind;
 	struct PackedMeshData;
+	struct MeshPatchOrder;
 	struct MeshVertexPatch;
 	enum class MeshCopyStatus : uint8_t;
 	enum class TextureCopyStatus : uint8_t;
+	class InterfacePass;
 	class ShaderLibrary;
+	enum class ShaderEdits : uint8_t;
 	struct PortalImageBinding;
 	struct PortalImageCapture;
 
@@ -230,6 +233,9 @@ namespace engine::render {
 		// Rewrites part of one resident mesh's vertices in place, see
 		// `MeshTable::Patch`. Sent with the next frame's residency upload.
 		bool PatchMesh(const core::Name &name, const MeshVertexPatch &patch, core::Name owner = {});
+		// The same for many meshes of one owner at once, see `MeshTable::PatchAll`.
+		// @since v0.28
+		size_t PatchMeshes(std::span<MeshPatchOrder> orders, core::Name owner = {});
 		// Uploads validated, prepacked mesh streams under one content owner.
 		bool AddPackedMesh(const core::Name &name, const PackedMeshData &mesh, core::Name owner = {});
 		// Copies a bounded resident mesh for a host-owned export. This never reads
@@ -333,7 +339,8 @@ namespace engine::render {
 		// @since v0.10
 		void SetAnimationTime(double seconds);
 
-		// Large sequences preserve cell dimensions and durations in one bounded atlas.
+		// Packs a long sequence into one timed atlas. Frames shrink, aspect kept, when
+		// the atlas would pass `core::MAXIMUM_GAME_IMAGE_SIDE`.
 		bool AddTextureSequence(core::Name name, assets::TextureSequenceData sequence, core::Name owner);
 
 		// Compiles and installs a named render graph for a view to select.
@@ -387,6 +394,17 @@ namespace engine::render {
 
 		// Every installed graph key, sorted by text.
 		std::vector<core::Name> Pipelines() const;
+
+		// What an installed graph allows mirrors, portals, doorways and render
+		// cameras (`graph::RecursionOf`). A name nothing is installed under answers
+		// for the engine default graph, which is what a view naming it draws with.
+		//
+		// @param name The graph's key, as in `View::Pipeline`.
+		graph::FrameRecursion RecursionOf(core::Name name) const;
+
+		// The installed graph that the inner views of `name` draw with, or invalid
+		// when it names none or the one it names is not installed.
+		core::Name InnerPipeline(core::Name name, graph::RecursionSource source) const;
 
 		// Copies an installed graph, its compiled schedule, and its device-free
 		// dimensioned profile for a read-only host diagnostic.
@@ -455,8 +473,6 @@ namespace engine::render {
 		// Render-owned hook state. Script and world adapters use it through their
 		// implementation files; no hook type crosses those public boundaries.
 		DataFactoryHookBind &Hooks();
-		// Borrows render-owned hook state for inspection.
-		const DataFactoryHookBind &Hooks() const;
 
 		// Whether this backend can produce GPU timestamps.
 		bool Timed() const;
@@ -592,12 +608,13 @@ namespace engine::render {
 		// @since v0.19
 		void SetUntextured(bool enabled);
 
-		// Whether untextured drawing was asked for.
+		// Shows where impostors are, or what every mesh would look like as one,
+		// from here on. Both are off until asked for.
 		//
-		// @return The last value passed to `SetUntextured`, or `false` before
-		//         the renderer has a device.
-		// @since v0.19
-		bool Untextured() const;
+		// @param tinted     Whether what is drawn as an impostor is coloured.
+		// @param everywhere Whether every mesh that has one is drawn as it at any
+		//                   distance. A mesh an author keeps from having one stays.
+		void SetImpostorView(bool tinted, bool everywhere);
 
 		// Default mesh LOD distance floors and offscreen cluster culling for
 		// every view this renderer draws, including surface, portal and
@@ -662,14 +679,6 @@ namespace engine::render {
 			const core::Color3 &direct = core::Color3{1.0f, 1.0f, 1.0f}
 		);
 
-		// The current directional-light settings, for a temporary nested view
-		// that must restore the enclosing world's lighting.
-		//@{
-		core::Vector3 SunDirection() const;
-		core::Color3 SunAmbient() const;
-		core::Color3 SunColor() const;
-		//@}
-
 		// The backend handle for a registered texture, for an interface pass to
 		// sample.
 		//
@@ -703,6 +712,15 @@ namespace engine::render {
 		// Whether TextureHandle's RGB is decoded from sRGB during hardware sampling.
 		// Missing textures return false, with the same exact owner lookup as the handle.
 		bool TextureSamplesSRGB(const core::Name &name, core::Name owner = {}) const;
+
+		// All handles for which `TextureSamplesSRGB` holds, for a painter that has a handle
+		// and no name. Ask each frame: a texture that streams changes its handle.
+		//
+		// @param out  Filled anew, or left alone when nothing changed since `seen`.
+		// @param seen What the last call answered for this `out`, or zero.
+		// @return What to pass as `seen` next time.
+		// @since v0.28
+		uint64_t SRGBTextures(std::vector<const void *> &out, uint64_t seen = 0) const;
 
 		// Where a texture's current animation cell sits.
 		//
@@ -787,9 +805,6 @@ namespace engine::render {
 			bool compute = false
 		);
 
-		// Whether a pass of that name is ready.
-		bool HasPassShader(const core::Name &name, core::Name owner = {}) const;
-
 		// Registers a fragment shader under a name a draw instance can select.
 		//
 		// **The words are already SPIR-V.** Where they came from is the caller's
@@ -798,8 +813,8 @@ namespace engine::render {
 		// the build. Neither is this class's concern - it builds the pipelines a
 		// `scene::DrawInstance::Shader` naming this resolves to.
 		//
-		// **The module must declare what `opaque.frag` declares**: ten fragment
-		// samplers and three uniform buffers, in those slots. A shader object
+		// **The module may declare what `opaque.frag` declares**: sixteen fragment
+		// samplers, one storage buffer and three uniform buffers, in those slots. A shader object
 		// carries those counts rather than the pipeline doing so, so a module
 		// that declares different ones binds and silently samples nothing - the
 		// same trap the built-in pipeline's own comments record. That interface
@@ -828,13 +843,16 @@ namespace engine::render {
 		// Identical owner, name and words reuse the pipeline without a frame wait or invalidation.
 		// @param gbuffer The same surface for the G-buffer pass, or empty.
 		// @param vertex  The surface's `Vertex` hook in each engine vertex stage,
-		//                in `VertexStage` order, or empty for the engine's own.
+		//                in `VertexStage` order, or empty for the engine's own. The
+		//                motion stages may be empty words; see `ShaderAssembly::Vertex`.
+		// @param shells  How the surface is drawn in layers; see `ShaderAssembly::Shells`.
 		bool AddShader(
 			const core::Name &name,
 			std::span<const uint32_t> spirv,
 			core::Name owner = {},
 			std::span<const uint32_t> gbuffer = {},
-			std::span<const std::vector<uint32_t>> vertex = {}
+			std::span<const std::vector<uint32_t>> vertex = {},
+			const scene::SurfaceShells &shells = {}
 		);
 
 		// Reflects and admits a material fragment against the renderer's named
@@ -844,7 +862,8 @@ namespace engine::render {
 			std::span<const uint32_t> spirv,
 			core::Name owner = {},
 			std::span<const uint32_t> gbuffer = {},
-			std::span<const std::vector<uint32_t>> vertex = {}
+			std::span<const std::vector<uint32_t>> vertex = {},
+			const scene::SurfaceShells &shells = {}
 		);
 
 		// Forgets a registered shader and frees its pipelines.
@@ -865,6 +884,9 @@ namespace engine::render {
 		// @return `true` when a variant exists for it.
 		// @since v0.15
 		bool HasShader(const core::Name &name, core::Name owner = {}) const;
+
+		// Whether an authored pass is registered under this name.
+		bool HasPassShader(const core::Name &name, core::Name owner = {}) const;
 
 		// Registers a cooked shader asset for render graph nodes.
 		//
@@ -907,9 +929,6 @@ namespace engine::render {
 		// Removes a `Content` hook shader. @return `false` when none was held.
 		bool DropContentShader(const core::Name &name, core::Name owner = {});
 
-		// Whether a `Content` hook shader is held under this name.
-		bool HasContentShader(const core::Name &name, core::Name owner = {}) const;
-
 		// Registers one `LensShader` fragment module. Lens programs have exactly
 		// two sampler slots, HDR scene colour then linear depth, and one pushed
 		// `LensPassUniforms` block. They cannot choose targets or graph order.
@@ -941,13 +960,21 @@ namespace engine::render {
 		// Reconciles one owner's device programs against current accepted modules.
 		// Material and lens demand are separate; a missing grade restores engine tonemap.
 		// Returns whether visible resources changed. Unchanged refusals are not retried.
+		//
+		// `edits` says whether pipelines are waited for, as they are by default. Behind, none
+		// are: what the shader had draws until every new one is there, and the engine's own
+		// stands in for a shader that had none. So whoever draws goes on calling. Those of a
+		// surface that is baked again are waited for all the same, as a bake is drawn once.
+		// Names given first are made first. Owners that draw with the same words share the
+		// pipelines of their materials and passes.
 		bool PrepareShaders(
 			const ShaderLibrary &library,
 			std::span<const core::Name> materials,
 			std::span<const core::Name> lenses,
 			core::Name postProcess,
 			core::Name owner = {},
-			std::span<const core::Name> passes = {}
+			std::span<const core::Name> passes = {},
+			ShaderEdits edits = {}
 		);
 
 		// Selects this shader in place of the engine tonemap for one content owner.
@@ -1018,6 +1045,11 @@ namespace engine::render {
 		//         ticking. Headless always succeeds; it waits for nothing.
 		bool WaitForFrame();
 
+		// Ends a turn of the caller's loop that may have drawn nothing. A frame still held means that
+		// no present gave the display its wait, so this does. Without it a page's thread never returns
+		// to the browser, and no event or socket reaches the client while its picture stands still.
+		void EndTurn();
+
 		// `WaitForFrame` without the wait: claims this frame's image only if the
 		// swapchain has one free now. A miss returns `false` straight away, so a
 		// loop can keep simulating and poll again rather than sleep in the
@@ -1070,6 +1102,10 @@ namespace engine::render {
 		// Reports resident rows and the latest staged delta for each mesh the
 		// renderer has seen. The snapshot is for diagnostics, not a draw path.
 		std::vector<AssetResidencyStatistics> AssetResidencies() const;
+
+		// What the smooth ground of the view drawn last has streamed in.
+		// @since v0.28
+		GroundResidency DrawnGround() const;
 
 		// Appends the logical GPU section to an existing process heap report.
 		//
@@ -1163,6 +1199,18 @@ namespace engine::render {
 		//
 		// @return The handles, both empty before Initialise.
 		BackendHandles Backend() const;
+
+		// Readies a pass to draw an interface with this renderer.
+		//
+		// Its pipelines, samplers and glyph atlas are made for the first pass of a
+		// window format and glyph size and lent to every later one, so a pass for a
+		// world behind a doorway costs next to nothing. They go with the device, and
+		// a pass that outlives it draws nothing until it is opened again.
+		//
+		// @param pixelSize The em size to bake glyphs at.
+		// @return `false` without a device, or when a shader, a pipeline or the atlas
+		//         failed. The caller draws no interface rather than failing the frame.
+		bool OpenInterface(InterfacePass &pass, float pixelSize = 16.0f);
 		// Supplies fixed world/view ownership; Runtime adds its VM and storage identities.
 		script::ComputeBridgeFactory ComputeForWorld(std::string world, uint32_t view = UINT32_MAX);
 		// Pumps copied compute work even when presentation is skipped or minimized.

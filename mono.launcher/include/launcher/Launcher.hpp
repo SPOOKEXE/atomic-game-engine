@@ -28,6 +28,7 @@
 #include <engine/ui/Interface.hpp>
 
 #include <cstdint>
+#include <launcher/AddressBook.hpp>
 #include <launcher/Catalogue.hpp>
 #include <launcher/Description.hpp>
 #include <launcher/Plan.hpp>
@@ -37,6 +38,10 @@
 #include <string>
 
 struct SDL_Window;
+
+namespace network {
+	class Presence;
+}
 
 namespace launcher {
 
@@ -65,6 +70,11 @@ namespace launcher {
 
 		// The mode to open on, or empty for the front screen.
 		std::string StartMode;
+
+		// A `.agame` or `.aworld` opened on the command line. The Play form
+		// arrives with this already in its `game` row, so a game folder
+		// needs nothing but a launcher and the file beside it.
+		std::filesystem::path Game;
 
 		// Read shaders and data from here rather than beside the binary.
 		std::filesystem::path Assets;
@@ -106,6 +116,14 @@ namespace launcher {
 
 		// One mode's form: a heading, a search, and three tabs.
 		void DrawForm();
+
+		// The Join screen's server browser: sessions announcing on the local
+		// subnet, plus the saved address book. Picking a row fills the form's
+		// `connect` row; the book is persisted on every change.
+		void DrawServerBrowser();
+
+		// Puts an address into the open form's `connect` row and turns it on.
+		void SetConnect(const std::string &address);
 
 		// The pinned block - what this mode is, in five or six rows.
 		void DrawCommonTab(const Mode &mode, const Description &description);
@@ -161,7 +179,6 @@ namespace launcher {
 
 		std::vector<Mode> Catalogue;
 		Descriptions Programs;
-		std::filesystem::path Stage;
 
 		// Which mode is open, or empty on the front screen.
 		std::string Open_;
@@ -207,6 +224,16 @@ namespace launcher {
 		bool BrowseRequested = false;
 
 		Supervisor Child;
+
+		// Discover-only presence for the Join screen, opened lazily on first
+		// use. It announces nothing; it only listens for servers on the subnet.
+		std::unique_ptr<network::Presence> Browser;
+
+		// Saved addresses for the Join screen, and where they live on disk.
+		AddressBook Book;
+		std::filesystem::path BookPath;
+		std::string BookName;
+		std::string BookAddress;
 
 		// The last thing that went wrong, shown until something else happens.
 		std::string Failure;

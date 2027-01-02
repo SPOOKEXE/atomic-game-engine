@@ -1,6 +1,5 @@
-// P1 of docs/system-plans/cloth-pieces.md (PS1): the piece finder agrees with
-// itself under both link rules on every tear tick, repeats, runs only when
-// something tore, and costs what the plan's budget allows.
+// The piece finder agrees with itself under both link rules on every tear tick,
+// repeats, runs only when something tore, and costs what its budget allows.
 
 #include "Pieces.hpp"
 
@@ -134,7 +133,7 @@ TEST_CASE("a cloth that never tears is found once, as built, in one piece", "[pi
 }
 
 TEST_CASE("the piece finder costs at most twice the plan's scratch union-find", "[pieces][cost]") {
-	// The plan's scratch numbers (cloth-pieces.md budget row): a union-find
+	// Numbers of a scratch program: a union-find
 	// over a grid's row and column links with one ring torn, g++ -O2, best of
 	// 50, in us. This lattice also has Shear and Bend links to pass over, six
 	// links a particle of 20 bytes each. Only the kept rule (Stretch and

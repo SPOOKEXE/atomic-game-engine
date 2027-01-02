@@ -22,6 +22,28 @@ namespace engine::render {
 				   : DeviceFormat(pipeline.Graph.FindResourceDesc(resource)->Format, DepthFormat);
 	}
 
+	namespace {
+		// Whether a pass draws into the whole of the surface images.
+		bool SurfacePass(core::Name kind) {
+			static const std::array kinds{
+				core::Name("gbuffer"),
+				core::Name("terrain"),
+				core::Name("foliage"),
+				core::Name("impostors"),
+				core::Name("particle-meshes")
+			};
+			return std::ranges::find(kinds, kind) != kinds.end();
+		}
+
+		// Whether a pass draws materials lit, into light or display colour.
+		bool LitPass(core::Name kind) {
+			static const std::array kinds{
+				core::Name("forward"), core::Name("transparent"), core::Name("mirror-overlay")
+			};
+			return std::ranges::find(kinds, kind) != kinds.end();
+		}
+	}
+
 	std::vector<Renderer::Impl::PipelineTwin>
 	Renderer::Impl::TwinsOf(const InstalledPipeline &pipeline) const {
 		std::vector<PipelineTwin> twins;
@@ -35,7 +57,7 @@ namespace engine::render {
 				if (pipeline.Graph.FindResourceDesc(resource)->Kind == graph::ResourceKind::Depth)
 					depth = node.Kind == core::Name("shadow")		   ? pipeline.Formats.Shadow
 							: node.Kind == core::Name("local-shadows") ? pipeline.Formats.LocalShadows
-							: node.Kind == core::Name("gbuffer")	   ? pipeline.Formats.Depth
+							: SurfacePass(node.Kind)				   ? pipeline.Formats.Depth
 																	   : StoredFormat(pipeline, resource);
 			const auto add = [&](std::span<const SDL_GPUTextureFormat> kept,
 								 std::span<const SDL_GPUTextureFormat> stored) {
@@ -56,9 +78,9 @@ namespace engine::render {
 				add({}, {});
 				continue;
 			}
-			// The geometry pass always has every attachment, whether or not the
+			// The surface passes always have every attachment, whether or not the
 			// document names them all.
-			if (node.Kind == core::Name("gbuffer")) {
+			if (SurfacePass(node.Kind)) {
 				add(GBufferTargets({}), GBufferTargets(pipeline.Formats));
 				continue;
 			}
@@ -81,6 +103,13 @@ namespace engine::render {
 				stored.push_back(format);
 				// A node draws some of its outputs in passes of their own.
 				add(std::span(&kept.back(), 1), std::span(&format, 1));
+				if (!HoldsLight(format) && LitPass(node.Kind))
+					twins.push_back(
+						{.Node = node.Name,
+						 .Kept = PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, DepthFormat),
+						 .Stored = PackTargetFormats(format, depth),
+						 .Materials = true}
+					);
 			}
 			if (kept.size() > 1) add(kept, stored);
 		}
@@ -89,12 +118,27 @@ namespace engine::render {
 
 	bool Renderer::Impl::WarmPipeline(const InstalledPipeline &pipeline, core::Name &offender) {
 		ENGINE_PROFILE_CAT("renderer.warm pipelines", core::ProfileCategory::Render);
-		for (const PipelineTwin &twin : TwinsOf(pipeline))
-			if (!Graphics.WarmAll(twin.Kept, twin.Stored)) {
+		for (const PipelineTwin &twin : TwinsOf(pipeline)) {
+			bool warmed = true;
+			if (twin.Materials) {
+				for (auto &[key, variant] : ShaderVariants)
+					for (TargetPipeline *kept : variant.Pipelines())
+						if (kept->Formats == twin.Kept) warmed &= Graphics.Warm(*kept, twin.Stored);
+			} else {
+				warmed = Graphics.WarmAll(twin.Kept, twin.Stored);
+			}
+			if (!warmed) {
 				offender = twin.Node;
 				return false;
 			}
+		}
 		return true;
+	}
+
+	void Renderer::Impl::AddTwins(ShaderBuild &build) const {
+		for (const InstalledPipeline &pipeline : InstalledPipelines)
+			for (const PipelineTwin &twin : TwinsOf(pipeline))
+				build.AddTwins(twin.Kept, twin.Stored);
 	}
 
 	void Renderer::Impl::WarmInstalled() {

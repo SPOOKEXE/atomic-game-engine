@@ -187,18 +187,4 @@ namespace engine::script {
 		}
 		return false;
 	}
-
-	void TaskQueue::Clear(std::vector<CallbackRef> &released) {
-		for (const Wait &wait : Waiting) {
-			released.push_back(wait.Thread);
-		}
-		for (const Wait &wait : Held) {
-			released.push_back(wait.Thread);
-		}
-		released.insert(released.end(), Deferred.begin(), Deferred.end());
-
-		Waiting.clear();
-		Held.clear();
-		Deferred.clear();
-	}
 }

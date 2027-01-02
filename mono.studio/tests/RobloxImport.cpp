@@ -1,6 +1,7 @@
 // Roblox place analysis without an ImGui window.
 
 #include <engine/assets/Animation.hpp>
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -9,6 +10,8 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/imagecodec/Image.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -27,17 +30,20 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <span>
 #include <sstream>
 #include <string>
 #include <studio/Config.hpp>
 #include <studio/RobloxImport.hpp>
 #include <studio/RojoSync.hpp>
+#include <thread>
 #include <tuple>
 
 TEST_SUITE_ID("studio.robloximport")
@@ -77,33 +83,77 @@ namespace {
 		return script;
 	}
 
-	engine::bake::RobloxModel RojoSetupModel() {
-		engine::bake::RobloxModel model;
-		engine::bake::RobloxInstance service;
-		service.Name = "ServerScriptService";
-		service.ClassName = "ServerScriptService";
-		service.Children.push_back(ScriptNode("Boot", "Script", "print('boot')\n"));
+	engine::bake::RobloxInstance Holder(std::string name, std::string className) {
+		engine::bake::RobloxInstance holder;
+		holder.Name = std::move(name);
+		holder.ClassName = std::move(className);
+		return holder;
+	}
 
-		engine::bake::RobloxInstance shared;
-		shared.Name = "Shared";
-		shared.ClassName = "Folder";
+	void SetProperty(engine::bake::RobloxInstance &instance, std::string name, auto payload) {
+		engine::bake::RobloxValue value;
+		value.Set(std::move(payload));
+		instance.Properties.push_back({std::move(name), std::move(value)});
+	}
+
+	// Fills `Scripts` from the tree, in tree order, as the place reader does.
+	void CollectScripts(
+		engine::bake::RobloxModel &model,
+		const std::vector<engine::bake::RobloxInstance> &nodes,
+		const std::string &above = {}
+	) {
+		for (const engine::bake::RobloxInstance &node : nodes) {
+			const std::string path = above.empty() ? node.Name : above + "/" + node.Name;
+			for (const engine::bake::RobloxProperty &property : node.Properties) {
+				if (property.Name == "Source") {
+					model.Scripts.push_back({path, node.ClassName, property.Value.As<std::string>()});
+				}
+			}
+			CollectScripts(model, node.Children, path);
+		}
+	}
+
+	// A place with a script in every position a Rojo project can hold: loose,
+	// inside a folder, a model and a tool, inside other scripts, and under the
+	// names Rojo reads as something else in a plain file.
+	engine::bake::RobloxModel RojoSetupModel() {
+		engine::bake::RobloxInstance service = Holder("ServerScriptService", "ServerScriptService");
+		service.Children.push_back(ScriptNode("Boot", "Script", "print('boot')\n"));
+		engine::bake::RobloxInstance shared = Holder("Shared", "Folder");
 		shared.Children.push_back(ScriptNode("Util", "ModuleScript", "return { ready = true }\n"));
 		service.Children.push_back(std::move(shared));
 
-		engine::bake::RobloxInstance rig;
-		rig.Name = "Rig";
-		rig.ClassName = "Model";
-		rig.Children.push_back(ScriptNode("Move", "Script", "print('complex')\n"));
+		engine::bake::RobloxInstance rig = Holder("Rig", "Model");
+		engine::bake::RobloxInstance move = ScriptNode("Move", "Script", "print('complex')\n");
+		SetProperty(move, "RunContext", std::string("Client"));
+		rig.Children.push_back(std::move(move));
+		// A part named like the script beside it is no obstacle: Rojo tells
+		// them apart by class.
+		rig.Children.push_back(Holder("Move", "Part"));
 		service.Children.push_back(std::move(rig));
 		service.Children.push_back(ScriptNode("init", "ModuleScript", "return {}\n"));
-		model.Roots.push_back(std::move(service));
+		service.Children.push_back(ScriptNode("Tool.server", "ModuleScript", "return 'module'\n"));
 
-		model.Scripts.push_back({"ServerScriptService/Boot", "Script", "print('boot')\n"});
-		model.Scripts.push_back(
-			{"ServerScriptService/Shared/Util", "ModuleScript", "return { ready = true }\n"}
-		);
-		model.Scripts.push_back({"ServerScriptService/Rig/Move", "Script", "print('complex')\n"});
-		model.Scripts.push_back({"ServerScriptService/init", "ModuleScript", "return {}\n"});
+		// Main holds a script of its own name, a model that is no folder, and a
+		// module with a part that no file describes.
+		engine::bake::RobloxInstance main = ScriptNode("Main", "ModuleScript", "return 'main'\n");
+		engine::bake::RobloxInstance twin = ScriptNode("Main", "Script", "print('inner')\n");
+		SetProperty(twin, "Disabled", true);
+		main.Children.push_back(std::move(twin));
+		engine::bake::RobloxInstance kit = Holder("Kit", "Model");
+		engine::bake::RobloxInstance tuned = ScriptNode("v1.2", "LocalScript", "print('tuned')\n");
+		SetProperty(tuned, "Disabled", true);
+		SetProperty(tuned, "RunContext", std::string("Legacy"));
+		kit.Children.push_back(std::move(tuned));
+		engine::bake::RobloxInstance leaf = ScriptNode("Leaf", "ModuleScript", "return 'leaf'\n");
+		leaf.Children.push_back(Holder("Handle", "Part"));
+		kit.Children.push_back(std::move(leaf));
+		main.Children.push_back(std::move(kit));
+		service.Children.push_back(std::move(main));
+
+		engine::bake::RobloxModel model;
+		model.Roots.push_back(std::move(service));
+		CollectScripts(model, model.Roots);
 		return model;
 	}
 }
@@ -345,6 +395,268 @@ TEST_CASE("a roblox place merges service roots and stages mapped script source",
 	CHECK(visual->Transparency == 0.375f);
 }
 
+TEST_CASE("a roblox analysis and import tell how far they are and stop", "[studio][robloximport][progress]") {
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance workspace;
+	workspace.ClassName = workspace.Name = "Workspace";
+	for (int index = 0; index < 3000; index++) {
+		engine::bake::RobloxInstance part;
+		part.ClassName = part.Name = "Part";
+		workspace.Children.push_back(std::move(part));
+	}
+	model.Roots.push_back(std::move(workspace));
+	for (int index = 0; index < 20; index++)
+		model.Scripts.push_back(
+			{"Workspace/Script" + std::to_string(index), "Script", "game:GetService('NoSuchService')\n"}
+		);
+
+	// Every fraction told, and an answer that turns to "stop" at `Limit`.
+	struct Listener {
+		std::vector<float> Told;
+		float Limit = 2.0f;
+		studio::RobloxProgress Callback() {
+			return [this](float fraction) {
+				Told.push_back(fraction);
+				return fraction < Limit;
+			};
+		}
+	};
+	const auto complete = [](const Listener &listener) {
+		return listener.Told.size() > 20 && listener.Told.front() == 0.0f && listener.Told.back() == 1.0f &&
+			   std::is_sorted(listener.Told.begin(), listener.Told.end());
+	};
+	const auto import = [&model](Listener &listener, studio::RobloxImportResult &result, std::string &error) {
+		engine::ecs::Store store("roblox-progress");
+		studio::RobloxImportOptions options;
+		options.Progress = listener.Callback();
+		return studio::ImportRobloxPlace(store, model, {}, {}, result, error, options);
+	};
+
+	Listener analysed;
+	const auto analysis = studio::AnalyzeRobloxImport(model, {}, analysed.Callback());
+	CHECK(complete(analysed));
+	CHECK(analysis.Instances == 3001);
+	CHECK(analysis.ScriptFindings.size() == 20);
+
+	Listener imported;
+	studio::RobloxImportResult result;
+	std::string error;
+	REQUIRE(import(imported, result, error));
+	CHECK(complete(imported));
+	CHECK(result.Instances == 3001);
+
+	// A stop is final: the callback is not asked again. The last fractions are
+	// past the instances, where the scripts and the references are.
+	for (const float limit : {0.0f, 0.5f, 0.99f, 1.0f}) {
+		CAPTURE(limit);
+		Listener stopped{{}, limit};
+		(void)studio::AnalyzeRobloxImport(model, {}, stopped.Callback());
+		CHECK(std::count_if(stopped.Told.begin(), stopped.Told.end(), [&](float at) {
+				  return at >= limit;
+			  }) == 1);
+
+		Listener cancelled{{}, limit};
+		studio::RobloxImportResult untouched;
+		error.clear();
+		CHECK_FALSE(import(cancelled, untouched, error));
+		CHECK(error == studio::ROBLOX_IMPORT_CANCELLED);
+		CHECK(untouched.Instances == 0);
+		CHECK(std::count_if(cancelled.Told.begin(), cancelled.Told.end(), [&](float at) {
+				  return at >= limit;
+			  }) == 1);
+	}
+}
+
+// Every field of an analysis as lines, in the order it reports them.
+static std::vector<std::string> RowsOf(const studio::RobloxImportAnalysis &analysis) {
+	std::vector<std::string> rows{
+		std::to_string(analysis.Instances) + " in " + std::to_string(analysis.Classes)
+	};
+	for (const auto &gap : analysis.MissingClasses)
+		rows.push_back("class " + gap.ClassName + " " + std::to_string(gap.Instances));
+	for (const auto *gaps : {&analysis.MissingProperties, &analysis.ConflictingProperties})
+		for (const auto &gap : *gaps)
+			rows.push_back(
+				"gap " + gap.ClassName + "." + gap.PropertyName + " " + gap.SourceType + ">" +
+				gap.ExpectedType + " " + std::to_string(gap.Occurrences)
+			);
+	for (const auto &entry : analysis.Substitutions)
+		rows.push_back(
+			entry.SourceClass + ">" + entry.TargetClass + " " + entry.Note + " " +
+			std::to_string(entry.Instances)
+		);
+	return rows;
+}
+
+TEST_CASE(
+	"a large roblox place imports the same on any thread, whatever its instances share",
+	"[studio][robloximport][threads]"
+) {
+	using engine::core::Name;
+	// Four houses of forty floors of ten parts. Neighbouring parts differ in the
+	// order of their properties and in the values a remembered name could get
+	// wrong: a material, a word that is no material, and a collision group.
+	constexpr int HOUSES = 4, FLOORS = 40, PARTS = 10;
+	constexpr size_t ALL = HOUSES * FLOORS * PARTS;
+	const auto set = [](engine::bake::RobloxInstance &node, std::string name, auto value) {
+		engine::bake::RobloxProperty property;
+		property.Name = std::move(name);
+		property.Value.Set(std::move(value));
+		node.Properties.push_back(std::move(property));
+	};
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance workspace;
+	workspace.ClassName = workspace.Name = "Workspace";
+	size_t number = 0;
+	for (int house = 0; house < HOUSES; house++) {
+		engine::bake::RobloxInstance building;
+		building.ClassName = "Model";
+		building.Name = "House" + std::to_string(house);
+		for (int floor = 0; floor < FLOORS; floor++) {
+			engine::bake::RobloxInstance storey;
+			storey.ClassName = "Model";
+			storey.Name = "Floor" + std::to_string(floor);
+			for (int index = 0; index < PARTS; index++, number++) {
+				engine::bake::RobloxInstance part;
+				part.ClassName = "Part";
+				part.Name = "Part" + std::to_string(number);
+				const std::array<std::string, 3> materials{"Wood", "NoSuchMaterial", "Neon"};
+				const auto material = [&] { set(part, "Material", materials[number % 3]); };
+				const auto group = [&] { set(part, "CollisionGroup", "Group" + std::to_string(number % 2)); };
+				number % 2 == 0 ? material() : group();
+				set(part, "RobloxOnly", static_cast<double>(number));
+				set(part, "Transparency", static_cast<double>(number % 5) / 10.0);
+				number % 2 == 0 ? group() : material();
+				if (number % 7 == 0) set(part, "Shape", std::string("Cylinder"));
+				if (number % 11 == 0) {
+					engine::bake::RobloxInstance surface;
+					surface.ClassName = surface.Name = "SurfaceAppearance";
+					set(surface, "ColorMap", "rbxassetid://" + std::to_string(number % 3 + 1));
+					set(surface, "EmissiveStrength", 1.0);
+					part.Children.push_back(std::move(surface));
+				}
+				if (number % 13 == 0) {
+					engine::bake::RobloxInstance joint;
+					joint.ClassName = joint.Name = "Snap";
+					engine::bake::RobloxInstance inside;
+					inside.ClassName = inside.Name = "Folder";
+					joint.Children.push_back(std::move(inside));
+					part.Children.push_back(std::move(joint));
+				}
+				storey.Children.push_back(std::move(part));
+			}
+			building.Children.push_back(std::move(storey));
+		}
+		workspace.Children.push_back(std::move(building));
+	}
+	// Named after everything above, so the target's place in the file counts the
+	// surfaces and joints that never became instances.
+	size_t surfaces = 0, joints = 0, cylinders = 0;
+	for (size_t at = 0; at < ALL; at++) {
+		surfaces += at % 11 == 0 ? 1 : 0;
+		joints += at % 13 == 0 ? 1 : 0;
+		cylinders += at % 7 == 0 ? 1 : 0;
+	}
+	const size_t before = 1 + HOUSES + HOUSES * FLOORS + ALL + surfaces + joints * 2;
+	engine::bake::RobloxInstance pointer;
+	pointer.ClassName = "ObjectValue";
+	pointer.Name = "Pointer";
+	set(pointer, "Value", engine::bake::RobloxReference{static_cast<uint32_t>(before + 1)});
+	engine::bake::RobloxInstance target;
+	target.ClassName = "Folder";
+	target.Name = "Target";
+	workspace.Children.push_back(std::move(pointer));
+	workspace.Children.push_back(std::move(target));
+	model.Roots.push_back(std::move(workspace));
+
+	struct Outcome {
+		std::vector<std::string> Analysis;
+		studio::RobloxImportResult Report;
+		std::vector<std::byte> World;
+		std::string Error;
+	};
+	const auto run = [&model](Outcome &out) {
+		out.Analysis = RowsOf(studio::AnalyzeRobloxImport(model));
+		engine::ecs::Store store("roblox-large");
+		if (!studio::ImportRobloxPlace(store, model, {}, {}, out.Report, out.Error)) return;
+		engine::core::ByteWriter writer;
+		store.Save(writer);
+		out.World.assign(writer.Bytes().begin(), writer.Bytes().end());
+
+		const auto root = store.FindFirstRoot("Workspace");
+		const auto found = store.FindFirstChild(root, "Pointer");
+		engine::ecs::Entity named;
+		if (!store.GetProperty(found, Name("Value"), &named, sizeof(named)) ||
+			named != store.FindFirstChild(root, "Target"))
+			out.Error = "the reference names something else";
+		for (size_t at = 0; at < ALL && out.Error.empty(); at++) {
+			const auto part = store.FindFirstChild(root, "Part" + std::to_string(at), true);
+			Name material, group;
+			if (!store.GetProperty(part, Name("Material"), &material, sizeof(material)) ||
+				!store.GetProperty(part, Name("CollisionGroup"), &group, sizeof(group)) ||
+				(at % 3 == 0 && material.Text() != "Wood") || (at % 3 == 2 && material.Text() != "Neon") ||
+				(at % 3 == 1 && material.Text() == "NoSuchMaterial") ||
+				group.Text() != "Group" + std::to_string(at % 2))
+				out.Error = "part " + std::to_string(at) + " holds a neighbour's value";
+		}
+	};
+
+	// One thread with no pool, as every other test here runs.
+	struct Pool {
+		unsigned Before = engine::parallel::Jobs::WorkerCount();
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+			if (Before > 0) engine::parallel::Jobs::Start(Before);
+		}
+	} pool;
+	engine::parallel::Jobs::Stop();
+	Outcome alone;
+	run(alone);
+	REQUIRE(alone.Error.empty());
+	const auto skipped = [&alone](std::string_view property) {
+		size_t count = 0;
+		for (const auto &skip : alone.Report.SkippedProperties)
+			if (skip.PropertyName == property) count += skip.Occurrences;
+		return count;
+	};
+	CHECK(skipped("RobloxOnly") == ALL);
+	CHECK(skipped("Material") == ALL / 3 + (ALL % 3 > 1 ? 1 : 0));
+	CHECK(skipped("EmissiveStrength") == surfaces);
+	CHECK(alone.Report.Instances == before - joints * 2 + 2);
+	CHECK(alone.Report.Materials == 3);
+	CHECK(alone.Analysis.front() == std::to_string(before - joints + 2) + " in 7");
+	for (const auto &entry : alone.Report.Substitutions) {
+		if (entry.SourceClass == "Part (Cylinder)") CHECK(entry.Instances == cylinders);
+		if (entry.SourceClass == "SurfaceAppearance") CHECK(entry.Instances == surfaces);
+		if (entry.SourceClass == "Snap") CHECK(entry.Instances == joints);
+	}
+
+	// A background task, with the pool to share its work.
+	engine::parallel::Jobs::Start(4);
+	const uint64_t classes = engine::ecs::Classes::Revision();
+	Outcome behind;
+	std::thread::id worker;
+	{
+		engine::parallel::TaskScope scope("test.roblox", engine::parallel::TaskLane::Background);
+		std::atomic<bool> ended = false;
+		scope.Start("test.roblox", [&] {
+			worker = std::this_thread::get_id();
+			run(behind);
+			ended = true;
+		});
+		while (!ended)
+			std::this_thread::yield();
+		scope.Join();
+	}
+	CHECK(worker != std::this_thread::get_id());
+	CHECK(engine::ecs::Classes::Revision() == classes);
+	CHECK(behind.Error.empty());
+	CHECK(behind.Analysis == alone.Analysis);
+	CHECK(behind.World.size() > 100000);
+	CHECK(behind.World == alone.World);
+	CHECK(behind.Report.Properties == alone.Report.Properties);
+}
+
 TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloximport]") {
 	ScratchConfig scratch;
 	std::filesystem::create_directories(scratch.Root);
@@ -439,7 +751,7 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 		REQUIRE(tintedBounds != nullptr);
 		REQUIRE(tintedVisual != nullptr);
 		CHECK(tintedBounds->HalfExtent == engine::core::Vector3{1.75f, 3.5f, 0.625f});
-		CHECK(tintedVisual->Tint == engine::core::Color3{0.25f, 0.5f, 0.75f});
+		CHECK(tintedVisual->Tint == engine::bake::RobloxColour(0.25f, 0.5f, 0.75f));
 
 		for (const std::string_view name :
 			 {"InterfaceRemote",
@@ -764,6 +1076,25 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		const auto *shape = store.Get<engine::gui::LineHandleShape>(store.FindFirstRoot("Line"));
 		REQUIRE(shape != nullptr);
 		CHECK(shape->Thickness == Catch::Approx(0.2f));
+	}
+
+	SECTION("the sun of a new Roblox place is as strong as that of a new world here") {
+		engine::bake::RobloxInstance lighting;
+		lighting.ClassName = "Lighting";
+		lighting.Name = "Lighting";
+		engine::bake::RobloxValue brightness;
+		brightness.Set(3.0);
+		lighting.Properties.push_back({"Brightness", std::move(brightness)});
+		engine::bake::RobloxModel model;
+		model.Roots.push_back(std::move(lighting));
+		engine::ecs::Store store("roblox-lighting");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		const auto *light =
+			store.Get<engine::scene::LightingServiceComponent>(store.FindFirstRoot("Lighting"));
+		REQUIRE(light != nullptr);
+		CHECK(light->Brightness == Catch::Approx(engine::scene::LightingServiceComponent{}.Brightness));
 	}
 
 	SECTION("roblox sky faces and surface appearances map to supported parent properties") {
@@ -1320,43 +1651,96 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 }
 
 TEST_CASE(
-	"roblox scripts become rojo subjects only when their paths are safe", "[studio][robloximport][rojo]"
+	"roblox scripts become rojo files wherever rojo can find them again", "[studio][robloximport][rojo]"
 ) {
-	SECTION("roblox scripts report simple and invalid rojo subjects") {
+	SECTION("a script is ready wherever rojo can express it") {
 		const std::vector<studio::RobloxRojoSubject> subjects = studio::RobloxRojoSubjects(RojoSetupModel());
-		REQUIRE(subjects.size() == 4);
-
-		CHECK(subjects[0].Valid);
-		CHECK(subjects[0].SourcePath == "src/ServerScriptService/Boot.server.luau");
-		CHECK(subjects[1].Valid);
-		CHECK(subjects[1].SourcePath == "src/ServerScriptService/Shared/Util.luau");
-		CHECK_FALSE(subjects[2].Valid);
-		CHECK(subjects[2].Reason.find("Model") != std::string::npos);
-		CHECK_FALSE(subjects[3].Valid);
-		CHECK(subjects[3].Reason.find("init") != std::string::npos);
+		const std::array<std::pair<const char *, const char *>, 9> expected{{
+			{"Boot", "Boot.server.luau"},
+			{"Shared/Util", "Shared/Util.luau"},
+			{"Rig/Move", "Rig/Move.server.luau"},
+			{"init", "init/init.luau"},
+			{"Tool.server", "Tool.server/init.luau"},
+			{"Main", "Main/init.luau"},
+			{"Main/Main", "Main/Main/init.server.luau"},
+			{"Main/Kit/v1.2", "Main/Kit/v1.2.client.luau"},
+			{"Main/Kit/Leaf", "Main/Kit/Leaf.luau"},
+		}};
+		REQUIRE(subjects.size() == expected.size());
+		for (size_t index = 0; index < expected.size(); index++) {
+			CAPTURE(subjects[index].InstancePath, subjects[index].Reason);
+			CHECK(subjects[index].Valid);
+			CHECK(subjects[index].Reason.empty());
+			CHECK(
+				subjects[index].InstancePath == std::string("ServerScriptService/") + expected[index].first
+			);
+			CHECK(
+				subjects[index].SourcePath == std::string("src/ServerScriptService/") + expected[index].second
+			);
+		}
 	}
 
-	SECTION("ambiguous and escaping roblox script paths are not rojo subjects") {
-		engine::bake::RobloxModel model;
-		engine::bake::RobloxInstance service;
-		service.Name = "ServerScriptService";
-		service.ClassName = "ServerScriptService";
-		service.Children.push_back(ScriptNode("Boot", "Script", "print(1)"));
-		service.Children.push_back(ScriptNode("Boot", "Script", "print(2)"));
-		service.Children.push_back(ScriptNode("../Escape", "Script", "print(3)"));
-		model.Roots.push_back(std::move(service));
-		model.Scripts.push_back({"ServerScriptService/Boot", "Script", "print(1)"});
-		model.Scripts.push_back({"ServerScriptService/Boot", "Script", "print(2)"});
-		model.Scripts.push_back({"ServerScriptService/../Escape", "Script", "print(3)"});
+	SECTION("a script rojo could not find again is refused with everything inside it") {
+		engine::bake::RobloxInstance service = Holder("ServerScriptService", "ServerScriptService");
+		const auto add = [&service](
+							 const char *holder,
+							 const char *className,
+							 const char *script,
+							 std::string source = "return {}"
+						 ) {
+			engine::bake::RobloxInstance node = Holder(holder, className);
+			node.Children.push_back(ScriptNode(script, "ModuleScript", std::move(source)));
+			service.Children.push_back(std::move(node));
+		};
+		// Two parts of one name and class, though only the first holds a script.
+		add("Flare", "Part", "InFlare");
+		service.Children.push_back(Holder("Flare", "Part"));
+		// One name, two classes, a script in both: one project node for two.
+		add("Door", "Model", "InDoor");
+		add("Door", "Tool", "InOtherDoor");
+		// One folder on a disk that ignores case.
+		add("Lamp", "Model", "InLamp");
+		add("lamp", "Model", "InSmallLamp");
+		add("../Escape", "Model", "InEscape");
+		add("init.luau", "Folder", "InInit");
+		add("\xFF", "Folder", "InBytes");
+		add("Text", "Folder", "Latin", "return '\xE9'");
+		// A refused script takes what it holds with it.
+		engine::bake::RobloxInstance outer = ScriptNode("a:b", "ModuleScript", "return {}");
+		outer.Children.push_back(ScriptNode("Inner", "ModuleScript", "return {}"));
+		service.Children.push_back(std::move(outer));
+		add("Kept", "Model", "Ready");
 
-		const std::vector<studio::RobloxRojoSubject> subjects = studio::RobloxRojoSubjects(model);
-		REQUIRE(subjects.size() == 3);
-		CHECK_FALSE(subjects[0].Valid);
-		CHECK(subjects[0].Reason.find("ambiguous") != std::string::npos);
-		CHECK_FALSE(subjects[1].Valid);
-		CHECK(subjects[1].Reason.find("ambiguous") != std::string::npos);
-		CHECK_FALSE(subjects[2].Valid);
-		CHECK(subjects[2].Reason.find("safe Rojo file name") != std::string::npos);
+		engine::bake::RobloxModel model;
+		model.Roots.push_back(std::move(service));
+		engine::bake::RobloxInstance loose = Holder("Loose", "Model");
+		loose.Children.push_back(ScriptNode("Stray", "Script", "print(1)"));
+		model.Roots.push_back(std::move(loose));
+		CollectScripts(model, model.Roots);
+
+		std::map<std::string, std::string> reasons;
+		for (const studio::RobloxRojoSubject &subject : studio::RobloxRojoSubjects(model)) {
+			CHECK(subject.Valid == subject.Reason.empty());
+			reasons[std::filesystem::path(subject.InstancePath).filename().string()] = subject.Reason;
+		}
+		CHECK(reasons.size() == 13);
+		const auto says = [&reasons](const char *script, std::string_view part) {
+			CAPTURE(script, reasons[script]);
+			CHECK(reasons[script].find(part) != std::string::npos);
+		};
+		says("InFlare", "ambiguous: more than one Part named Flare");
+		says("InDoor", "ambiguous: Door and Door");
+		says("InOtherDoor", "ambiguous: Door and Door");
+		says("InLamp", "ambiguous: Lamp and lamp");
+		says("InSmallLamp", "ambiguous: Lamp and lamp");
+		says("InEscape", "safe Rojo file name");
+		says("InInit", "init.luau is not a safe Rojo file name");
+		says("InBytes", "not UTF-8");
+		says("Latin", "not UTF-8");
+		says("a:b", "a:b is not a safe Rojo file name");
+		says("Inner", "a:b is not a safe Rojo file name");
+		says("Stray", "Loose is not a supported Roblox service");
+		CHECK(reasons["Ready"].empty());
 	}
 
 	SECTION("roblox rojo setup writes a new repeatable project") {
@@ -1369,42 +1753,139 @@ TEST_CASE(
 		std::string error;
 		REQUIRE(studio::SetupRobloxRojoProject(model, destination, "ImportedGame", setup, error));
 		CHECK(error.empty());
-		CHECK(setup.ScriptsWritten == 2);
+		CHECK(setup.ScriptsWritten == model.Scripts.size());
 		CHECK(setup.ProjectFile == destination / "default.project.json");
 
-		std::ifstream boot(destination / "src/ServerScriptService/Boot.server.luau", std::ios::binary);
-		std::ostringstream bootText;
-		bootText << boot.rdbuf();
-		CHECK(bootText.str() == "print('boot')\n");
-		CHECK_FALSE(std::filesystem::exists(destination / "src/ServerScriptService/Rig/Move.server.luau"));
+		const auto read = [](const std::filesystem::path &file) {
+			std::ifstream in(file, std::ios::binary);
+			std::ostringstream text;
+			text << in.rdbuf();
+			return text.str();
+		};
+		for (size_t index = 0; index < model.Scripts.size(); index++) {
+			CAPTURE(setup.Subjects[index].SourcePath);
+			CHECK(read(destination / setup.Subjects[index].SourcePath) == model.Scripts[index].Source);
+		}
 
-		std::ifstream projectFile(setup.ProjectFile, std::ios::binary);
-		std::ostringstream projectText;
-		projectText << projectFile.rdbuf();
+		// The document as Rojo needs it: a class or a path on a node, never
+		// both, and no leave to delete what is not described.
+		const std::string projectText = read(setup.ProjectFile);
+		const nlohmann::json document = nlohmann::json::parse(projectText);
+		CHECK(document["emitLegacyScripts"] == true);
+		const auto walk = [](const auto &self, const nlohmann::json &node) -> size_t {
+			CHECK(node["$ignoreUnknownInstances"] == true);
+			CHECK(node.contains("$className") != node.contains("$path"));
+			size_t nodes = 1;
+			for (const auto &[key, child] : node.items()) {
+				if (key.front() != '$') {
+					nodes += self(self, child);
+				}
+			}
+			return nodes;
+		};
+		CHECK(walk(walk, document["tree"]) == 10);
+		const nlohmann::json &tree = document["tree"]["ServerScriptService"];
+		CHECK(tree["Rig"]["$className"] == "Model");
+		CHECK(tree["Rig"]["Move"]["$path"] == "src/ServerScriptService/Rig/Move.server.luau");
+		CHECK(tree["Main"]["$path"] == "src/ServerScriptService/Main");
+
+		// What a project node cannot say inside a script's folder is in the
+		// metadata, and only where there is something to say.
+		const std::filesystem::path source = destination / "src/ServerScriptService";
+		const auto meta = [&](const char *file) { return nlohmann::json::parse(read(source / file)); };
+		const nlohmann::json keep{{"ignoreUnknownInstances", true}};
+		CHECK(meta("Main/init.meta.json") == keep);
+		CHECK(meta("Main/Kit/Leaf.meta.json") == keep);
+		CHECK(
+			meta("Main/Kit/init.meta.json") ==
+			nlohmann::json{{"className", "Model"}, {"ignoreUnknownInstances", true}}
+		);
+		CHECK(meta("Main/Main/init.meta.json") == nlohmann::json{{"properties", {{"Disabled", true}}}});
+		CHECK(meta("Main/Kit/v1.2.meta.json") == nlohmann::json{{"properties", {{"Disabled", true}}}});
+		CHECK(meta("Rig/Move.meta.json") == nlohmann::json{{"properties", {{"RunContext", "Client"}}}});
+		CHECK_FALSE(std::filesystem::exists(source / "Boot.meta.json"));
+
+		// Our own sync builds the same tree, and a second one adds nothing.
 		studio::RojoProject project;
-		REQUIRE(studio::ParseRojoProject(projectText.str(), project, error));
-
+		REQUIRE(studio::ParseRojoProject(projectText, project, error));
 		engine::ecs::Store store("generated-rojo");
 		engine::scene::InstallServices(store);
 		studio::RojoSyncReport first;
 		REQUIRE(studio::SyncRojoProject(project, destination, store, first, error));
-		CHECK(first.Scripts == 2);
-		const engine::ecs::Entity service = store.FindFirstRoot("ServerScriptService");
-		REQUIRE(service != engine::ecs::NULL_ENTITY);
-		const engine::ecs::Entity bootScript = store.FindFirstChild(service, "Boot");
-		REQUIRE(bootScript != engine::ecs::NULL_ENTITY);
-		CHECK(store.FindFirstChild(bootScript, "Boot") == engine::ecs::NULL_ENTITY);
+		CHECK(first.Scripts == model.Scripts.size());
+		CHECK(first.Missing.empty());
 		const engine::script::SourceCache *cache = store.Resource<engine::script::SourceCache>();
 		REQUIRE(cache != nullptr);
-		const std::string *source =
-			cache->Find(engine::core::Name("src/ServerScriptService/Boot.server.luau"));
-		REQUIRE(source != nullptr);
-		CHECK(*source == "print('boot')\n");
+		// The instance at a path below the service, by the names on the way.
+		const auto find = [](const engine::ecs::Store &world, const std::string &path) {
+			engine::ecs::Entity found = world.FindFirstRoot("ServerScriptService");
+			std::istringstream names(path);
+			for (std::string name; std::getline(names, name, '/');) {
+				found = world.FindFirstChild(found, name);
+				CAPTURE(path, name);
+				REQUIRE(found != engine::ecs::NULL_ENTITY);
+			}
+			return found;
+		};
+		for (size_t index = 0; index < model.Scripts.size(); index++) {
+			const engine::bake::RobloxScript &script = model.Scripts[index];
+			CAPTURE(script.InstancePath);
+			const std::string below = script.InstancePath.substr(script.InstancePath.find('/') + 1);
+			CHECK(
+				store.ClassOf(find(store, below)) ==
+				engine::ecs::Classes::Find(engine::core::Name(script.ClassName))
+			);
+			const std::string *text =
+				cache->Find(engine::core::Name(setup.Subjects[index].SourcePath.generic_string()));
+			REQUIRE(text != nullptr);
+			CHECK(*text == script.Source);
+		}
+		const auto disabled = [&find](const engine::ecs::Store &world, const char *path) {
+			bool value = false;
+			(void)world.GetProperty(find(world, path), engine::core::Name("Disabled"), &value, sizeof(value));
+			return value;
+		};
+		CHECK(disabled(store, "Main/Main"));
+		CHECK(disabled(store, "Main/Kit/v1.2"));
+		CHECK_FALSE(disabled(store, "Boot"));
+		CHECK(
+			store.ClassOf(find(store, "Main/Kit")) == engine::ecs::Classes::Find(engine::core::Name("Model"))
+		);
 
 		studio::RojoSyncReport second;
 		REQUIRE(studio::SyncRojoProject(project, destination, store, second, error));
 		CHECK(second.Instances == 0);
-		CHECK(second.Scripts == 2);
+		CHECK(second.Scripts == model.Scripts.size());
+
+		// Over the imported place the project updates the scripts it finds, and
+		// not the part that shares a name with one.
+		engine::ecs::Store place("imported-rojo");
+		engine::scene::InstallServices(place);
+		studio::RobloxImportResult imported;
+		REQUIRE(studio::ImportRobloxPlace(place, model, {}, {}, imported, error));
+		CHECK(
+			std::any_of(
+				imported.SkippedProperties.begin(),
+				imported.SkippedProperties.end(),
+				[](const studio::RobloxPropertySkip &skip) { return skip.PropertyName == "RunContext"; }
+			)
+		);
+		studio::RojoSyncReport over;
+		REQUIRE(studio::SyncRojoProject(project, destination, place, over, error));
+		CHECK(over.Instances == 0);
+		CHECK(over.Scripts == model.Scripts.size());
+
+		// The import left every script disabled. The files say which stay so,
+		// and what an author switches off afterwards stays off.
+		CHECK_FALSE(disabled(place, "Boot"));
+		CHECK(disabled(place, "Main/Main"));
+		place.Set(find(place, "Boot"), engine::script::Disabled{});
+		REQUIRE(studio::SyncRojoProject(project, destination, place, over, error));
+		CHECK(disabled(place, "Boot"));
+
+		studio::RobloxRojoSetupResult again;
+		REQUIRE(studio::SetupRobloxRojoProject(model, scratch.Root / "again", "ImportedGame", again, error));
+		CHECK(read(again.ProjectFile) == projectText);
 
 		studio::RobloxRojoSetupResult refused;
 		CHECK_FALSE(studio::SetupRobloxRojoProject(model, destination, "Changed", refused, error));

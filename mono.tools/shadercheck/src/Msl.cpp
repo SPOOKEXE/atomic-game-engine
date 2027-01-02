@@ -139,16 +139,23 @@ namespace shadercheck {
 			return true;
 		}
 
-		// Where an entry point qualifier sits at the start of a line.
+		// Where an entry point qualifier sits at the start of a line, or behind an attribute that does,
+		// as in `[[ early_fragment_tests ]] fragment`.
 		std::vector<size_t> EntryPointStarts(std::string_view code) {
 			static const std::string_view QUALIFIERS[] = {"vertex", "fragment", "kernel"};
 
 			std::vector<size_t> found;
 			size_t lineStart = 0;
 			while (lineStart <= code.size()) {
-				size_t cursor = lineStart;
-				while (cursor < code.size() && (code[cursor] == ' ' || code[cursor] == '\t')) {
-					++cursor;
+				const auto pastSpaces = [&](size_t at) {
+					while (at < code.size() && (code[at] == ' ' || code[at] == '\t'))
+						++at;
+					return at;
+				};
+				size_t cursor = pastSpaces(lineStart);
+				if (code.compare(cursor, 2, "[[") == 0) {
+					const size_t end = code.find("]]", cursor);
+					if (end != std::string_view::npos) cursor = pastSpaces(end + 2);
 				}
 				for (const std::string_view qualifier : QUALIFIERS) {
 					if (code.compare(cursor, qualifier.size(), qualifier) != 0) {

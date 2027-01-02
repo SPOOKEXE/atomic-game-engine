@@ -79,7 +79,7 @@ namespace engine::scene {
 		if (intent == nullptr) {
 			return 0;
 		}
-		if (!LeaseOpen(*intent, kind, holder)) {
+		if (!LeaseOpen(store, *intent, kind, holder)) {
 			return 0;
 		}
 		return Lease(store, *intent, kind, holder);
@@ -121,12 +121,13 @@ namespace engine::scene {
 		return true;
 	}
 
-	uint32_t ImplicitScriptDriver(ecs::Store &store, ecs::Entity humanoid) {
+	uint32_t ImplicitScriptDriver(ecs::Store &store, ecs::Entity humanoid, ecs::Entity script) {
 		if (store.AdoptOnly()) {
 			return 0;
 		}
 		if (const CharacterIntent *held = store.Get<CharacterIntent>(humanoid);
-			held != nullptr && held->Kind == DriverKind::Script && held->Holder == ecs::NULL_ENTITY) {
+			held != nullptr && held->Kind == DriverKind::Script &&
+			(held->Holder == ecs::NULL_ENTITY || held->Holder == script || script == ecs::NULL_ENTITY)) {
 			return held->Generation;
 		}
 		return AcquireDriver(store, humanoid, DriverKind::Script, ecs::NULL_ENTITY);

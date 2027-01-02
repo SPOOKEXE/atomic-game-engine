@@ -28,6 +28,15 @@ it. A relay moves bytes and not the trust boundary. An unset publisher key is re
 Verify with `assets::VerifyAsset` only. An asset root is a tree over chunk hashes, so `Hasher::Of(bytes)` is right for
 some small assets and wrong for the rest.
 
+## Names the program ships
+
+`demoassets/` names are answered from `DeliverySettings::Packaged` before the cache and every source, and from nowhere
+else. They are unsigned because they came with the program, so nothing that travels may reach them:
+
+- `Resolve`, `RequestRoot` and `RequestKind` skip a manifest entry with such a name. A new way to deliver one must too.
+- They need no manifest and no source. `MakeAssetClient` takes settings with neither when `Packaged` is set.
+- They are still read in `Pump`, a bounded number of bytes each time. A missing one is logged once.
+
 ## Sources
 
 - The order of the list is the whole policy: stop at the first source that answers. Do not add a strategy or a mode
@@ -40,11 +49,29 @@ some small assets and wrong for the rest.
 - `Uploader` is the opposite of a fetch: every write origin gets every file. It does not sign or publish.
 - A relay carries a closed list of routes (`Relay.hpp`). A prefix test would let a peer name the origin's other routes.
 
+## Copies for one kind of machine
+
+- `assets/DeliveryProfile.hpp` has the naming rule. A copy is an ordinary manifest asset called `@mobile/NAME`.
+- `Request(name)` picks the copy for `DeliverySettings::Profile` and answers under the plain name. No caller asks for a
+  copy by its own name, so a scene is the same text on every machine.
+- A missing copy is the plain asset, never a failure. `RequestKind` lists authored names only.
+
 ## The cache's byte total only triggers a walk
 
 `ContentCache` keeps a running total that decides whether `MakeRoom` walks the directory. What to evict always comes from
 the walk. Another process can change the directory, so a remembered listing would leave files that nothing ever evicts.
 Eviction goes an eighth below the ceiling, or a full cache walks on every store.
+
+## A large bundle never sits in memory
+
+- A bundle of videos and any bundle over 32 MiB is fetched in ranges, expanded as it arrives and written to the cache
+  one verified chunk at a time. The caller gets `Asset::Stream`, a `CachedAsset`, and `Asset::Bytes` is empty.
+- `CachedAsset` checks every chunk it reads against the manifest, because the file can change after it was stored. Do
+  not hand out a path or a file handle instead.
+- What is in flight and what is held for a caller each have a ceiling in `Client.cpp`. A server can sign its own
+  manifest, so a size in one is a claim and not a promise. Check a new allocation against a constant here.
+- Videos stream only where the caller set `StreamVideos` and there is a cache. A relay carries whole routes and
+  refuses a bundle over 64 MiB.
 
 ## Groups
 

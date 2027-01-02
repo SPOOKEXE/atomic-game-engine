@@ -5,7 +5,46 @@
 
 #include <engine/scene/content/ContentEffect.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <type_traits>
+#include <utility>
+
 namespace engine::scene::part_detail {
+
+	// A property of a cloud's `CloudShadows` or `CloudRain`, which the first write adds. A cloud
+	// without one reads the value a new one would have.
+	template <class Row, auto Member> PropertyDescriptor CloudRowProperty(std::string_view name) {
+		using Value = std::remove_reference_t<decltype(std::declval<Row &>().*Member)>;
+		PropertyDescriptor property;
+		property.Name = core::Name(name);
+		property.Type = std::is_same_v<Value, float>  ? PropertyType::Float
+						: std::is_same_v<Value, bool> ? PropertyType::Bool
+													  : PropertyType::Int32;
+		property.Size = sizeof(Value);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Row>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Row *row = store.Get<Row>(instance);
+			*static_cast<Value *>(out) = row == nullptr ? Row{}.*Member : row->*Member;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Row row;
+			if (const Row *held = store.Get<Row>(instance)) row = *held;
+			const Value next = *static_cast<const Value *>(value);
+			if constexpr (std::is_same_v<Value, float>) {
+				if (!std::isfinite(next)) return false;
+			} else if constexpr (std::is_same_v<Value, uint32_t>) {
+				if (*static_cast<const int32_t *>(value) < 0) return false;
+			}
+			row.*Member = next;
+			ecs::WriteComponent(store, instance, Clamped(row));
+			return true;
+		};
+		return property;
+	}
 
 	// `Active` on a joint class: enabled, both ends resolved under the
 	// workspace, and inside physics' joint cap (`JointAdmitted`). Read-only.
@@ -88,10 +127,10 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Constraint *joint = store.GetMutable<Constraint>(instance);
-			if (joint == nullptr) return false;
-			SetJointEnabled(*joint, *static_cast<const bool *>(value));
-			return true;
+			return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+				SetJointEnabled(joint, *static_cast<const bool *>(value));
+				return true;
+			});
 		};
 		return property;
 	}
@@ -118,19 +157,19 @@ namespace engine::scene::part_detail {
 			return true;
 		};
 		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Constraint *joint = store.GetMutable<Constraint>(instance);
-			if (joint == nullptr) return false;
-			const ConstraintMotion motion =
-				*static_cast<const bool *>(value) ? ConstraintMotion::Limited : ConstraintMotion::Free;
-			const bool rope = joint->Linear[0] != ConstraintMotion::Locked &&
-							  joint->Linear[1] != ConstraintMotion::Locked &&
-							  joint->Linear[2] != ConstraintMotion::Locked;
-			if (rope) return true;
-			for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
-				if (joint->Linear[axis] != ConstraintMotion::Locked) joint->Linear[axis] = motion;
-				if (joint->Angular[axis] != ConstraintMotion::Locked) joint->Angular[axis] = motion;
-			}
-			return true;
+			return ecs::EditComponent<Constraint>(store, instance, [&](Constraint &joint) {
+				const ConstraintMotion motion =
+					*static_cast<const bool *>(value) ? ConstraintMotion::Limited : ConstraintMotion::Free;
+				const bool rope = joint.Linear[0] != ConstraintMotion::Locked &&
+								  joint.Linear[1] != ConstraintMotion::Locked &&
+								  joint.Linear[2] != ConstraintMotion::Locked;
+				if (rope) return true;
+				for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+					if (joint.Linear[axis] != ConstraintMotion::Locked) joint.Linear[axis] = motion;
+					if (joint.Angular[axis] != ConstraintMotion::Locked) joint.Angular[axis] = motion;
+				}
+				return true;
+			});
 		};
 		return property;
 	}
@@ -205,6 +244,10 @@ namespace engine::scene::part_detail {
 		{"FadeTime", "How long the current fade takes, in seconds, from whatever weight it starts; 0 snaps."},
 		{"Looped", "Wraps the play head at the end of the clip."},
 		{"IsPlaying", "Whether the play head is advancing."},
+		{"InPlace", "Leaves the clip's travel over the ground out of the pose without moving the body."},
+		{"Inertial",
+		 "Fades land at once and the old pose's motion is carried out over the fade time, instead of mixing "
+		 "two clips."},
 		{"Priority", "Which layer the track's channels land on; higher layers win."},
 		{"BlendMode", "Override blends with the layer; Additive adds the clip's change on top."},
 		{"SyncGroup", "Tracks under one animator with the same group share a normalised phase."},
@@ -234,10 +277,26 @@ namespace engine::scene::part_detail {
 		{"Seed", "Seed for the cloud noise."},
 		{"Steps", "Ray-march samples through the shell, 1 to 64; more is smoother and slower."},
 		{"Shader", "Built-in cloud preset: Cumulus, Stratus, Storm or Voxel."},
+		{"Scattering",
+		 "How far light spreads through the cloud, 0 to 1: thin edges glow toward the sun, lamps light the "
+		 "body around them and the thick middle turns dark."},
 		{"Source",
 		 "A WeatherCompute whose field this cloud draws with its own look; nil draws its own volume."},
 		{"Effect", "Image grade applied to this cloud layer and its precipitation, such as thermal."},
 		{"ContentShader", "Shader script whose Content hook recolours the cloud."},
+		{"ShadowsEnabled",
+		 "Whether the cloud casts sun shadows. Until a shadow property is written here, a cloud with a "
+		 "Source casts that weather's shadows."},
+		{"ShadowStrength", "How dark the cloud's shadows are, 0 to 1."},
+		{"ShadowDistanceMetres", "How far from the camera the cloud's shadows reach, in metres."},
+		{"ShadowResolution", "Width of the cloud shadow map, in texels, 32 to 2048."},
+		{"ShadowCascades", "How many shadow cascades cover the distance, 1 to 4."},
+		{"ShadowUpdateSeconds", "Seconds between cloud shadow refreshes."},
+		{"RainEnabled",
+		 "Whether the clouds round a planet rain and snow. A flat world's clouds never do: that takes a "
+		 "WeatherCompute."},
+		{"RainStrength",
+		 "How much the clouds round a planet rain and snow, 0 to 4; 1 is up to 60 mm an hour."},
 	};
 
 	constexpr ecs::PropertyDoc SKYBOX_TEXTURES_PROPERTY_DOCS[] = {
@@ -254,7 +313,7 @@ namespace engine::scene::part_detail {
 		{"ZenithColor", "Sky colour straight overhead."},
 		{"HorizonColor", "Sky colour at the horizon."},
 		{"GroundColor", "Colour below the horizon."},
-		{"SunSize", "Angular size of the sun disc, 0.001 to 0.25."},
+		{"SunSize", "Angular size of the sun disc, up to 0.25. 0 draws none."},
 		{"Seed", "Seed for the generated sky's noise, such as the nebula."},
 		{"Shader", "Built-in sky preset: Gradient, Sunset, Night, Nebula or Voxel."},
 		{"Enabled", "Whether this generated sky may be selected."},
@@ -263,8 +322,8 @@ namespace engine::scene::part_detail {
 	constexpr ecs::PropertyDoc CLOUD_SHADOWS_PROPERTY_DOCS[] = {
 		{"Strength", "How dark the cloud shadows are, 0 to 1."},
 		{"DistanceMetres", "How far from the camera cloud shadows reach, in metres."},
-		{"Resolution", "Width of the cloud shadow map, in texels."},
-		{"Cascades", "How many shadow cascades cover the distance."},
+		{"Resolution", "Width of the cloud shadow map, in texels, 32 to 2048."},
+		{"Cascades", "How many shadow cascades cover the distance, 1 to 4."},
 		{"UpdateSeconds", "Seconds between cloud shadow refreshes."},
 		{"Enabled", "Whether the clouds cast shadows; off casts none."},
 	};
@@ -281,6 +340,9 @@ namespace engine::scene::part_detail {
 		{"ShadowSteps", "Most samples per shadow ray through the volume."},
 		{"Seed", "Seed for the density noise."},
 		{"Shape", "Boundary shape: Box or Ellipsoid."},
+		{"Scattering",
+		 "How far light spreads through the medium, 0 to 1: lit edges glow toward the light, and lamps "
+		 "brighten the medium around them."},
 		{"Source",
 		 "A WeatherCompute whose sample at the centre scales the density, or a WeatherVortex whose shape the "
 		 "medium takes; nil uses Density alone."},
@@ -333,11 +395,20 @@ namespace engine::scene::part_detail {
 	};
 
 	constexpr ecs::PropertyDoc ATMOSPHERE_PROCEDURAL_PROPERTY_DOCS[] = {
-		{"PlanetRadius", "Radius of the planet the atmosphere wraps, in metres."},
-		{"AtmosphereHeight", "Thickness of the atmosphere above the surface, in metres."},
-		{"Rayleigh", "Multiplier on scattered sky colour."},
-		{"Mie", "Multiplier on how much light the air removes through Decay."},
-		{"Samples", "Scattering samples per ray, 1 to 64."},
+		{"PlanetRadius",
+		 "Radius in metres of a planet whose air is as high as AtmosphereHeight says. Round a "
+		 "TerrainPlanet that is smaller the air is lower by the root of the two radii, and as much "
+		 "denser. A flat world does not read it."},
+		{"AtmosphereHeight",
+		 "How far up the air reaches, in metres: 80000 is the Earth's, and twice that thins out half as "
+		 "fast. Only for the air round a TerrainPlanet."},
+		{"Rayleigh", "Multiplier on scattered sky colour. Round a TerrainPlanet, how much gas there is."},
+		{"Mie",
+		 "Multiplier on how much light the air removes through Decay. Round a TerrainPlanet, how much "
+		 "haze there is."},
+		{"Samples",
+		 "Steps along each ray through the air round a TerrainPlanet, 1 to 64. More are smoother at the "
+		 "line between day and night, and cost more. A flat world does not read it."},
 		{"Shader", "Built-in scattering preset: Earth, Thin, Mars or Alien."},
 		{"ProceduralEnabled", "Whether procedural scattering replaces the plain atmosphere."},
 	};
@@ -524,6 +595,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&AnimationTrack::FadeTime>(trackClass, "FadeTime");
 		ecs::Classes::Property<&AnimationTrack::Looped>(trackClass, "Looped");
 		ecs::Classes::Property<&AnimationTrack::Playing>(trackClass, "IsPlaying");
+		ecs::Classes::Property<&AnimationTrack::InPlace>(trackClass, "InPlace");
+		ecs::Classes::Property<&AnimationTrack::Inertial>(trackClass, "Inertial");
 		ecs::Classes::Computed(trackClass, TrackPriorityProperty());
 		ecs::Classes::Computed(trackClass, TrackBlendModeProperty());
 		ecs::Classes::Computed(trackClass, TrackSyncGroupProperty());
@@ -558,7 +631,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&SkyboxCompute::Zenith>(skyboxComputeClass, "ZenithColor");
 		ecs::Classes::Property<&SkyboxCompute::Horizon>(skyboxComputeClass, "HorizonColor");
 		ecs::Classes::Property<&SkyboxCompute::Ground>(skyboxComputeClass, "GroundColor");
-		ecs::Classes::ClampedProperty<&SkyboxCompute::SunSize, 0.001f, 0.25f>(skyboxComputeClass, "SunSize");
+		ecs::Classes::ClampedProperty<&SkyboxCompute::SunSize, 0.0f, 0.25f>(skyboxComputeClass, "SunSize");
 		ecs::Classes::Property<&SkyboxCompute::Seed>(skyboxComputeClass, "Seed");
 		ecs::Classes::Computed(
 			skyboxComputeClass,
@@ -576,7 +649,40 @@ namespace engine::scene::part_detail {
 			cloudComputeClass,
 			EnumFieldProperty<CloudCompute, &CloudCompute::Shader, CloudComputeShaderEnum>("Shader")
 		);
+		ecs::Classes::ClampedProperty<&CloudCompute::Scattering, 0.0f, 1.0f>(cloudComputeClass, "Scattering");
 		ecs::Classes::Property<&CloudSource::Source>(cloudComputeClass, "Source");
+		// A `WeatherCompute` has settings of the same names in its own row, and declares
+		// them over these.
+		// Saved whenever the cloud has settings of its own, so that ones left at their
+		// defaults still replace the weather's in the loaded world.
+		PropertyDescriptor shadowsEnabled =
+			CloudRowProperty<CloudShadows, &CloudShadows::Enabled>("ShadowsEnabled");
+		shadowsEnabled.DocumentsPresence = true;
+		ecs::Classes::Computed(cloudComputeClass, shadowsEnabled);
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudShadows, &CloudShadows::Strength>("ShadowStrength")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass,
+			CloudRowProperty<CloudShadows, &CloudShadows::DistanceMetres>("ShadowDistanceMetres")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudShadows, &CloudShadows::Resolution>("ShadowResolution")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudShadows, &CloudShadows::Cascades>("ShadowCascades")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass,
+			CloudRowProperty<CloudShadows, &CloudShadows::UpdateSeconds>("ShadowUpdateSeconds")
+		);
+
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudRain, &CloudRain::Enabled>("RainEnabled")
+		);
+		ecs::Classes::Computed(
+			cloudComputeClass, CloudRowProperty<CloudRain, &CloudRain::Strength>("RainStrength")
+		);
 
 		ecs::Classes::ClampedProperty<&CloudShadows::Strength, 0.0f, 1.0f>(cloudShadowsClass, "Strength");
 		ecs::Classes::Property<&CloudShadows::DistanceMetres>(cloudShadowsClass, "DistanceMetres");
@@ -598,6 +704,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(
 			volumeClass, EnumFieldProperty<Volume, &Volume::Shape, VolumeShapeEnum>("Shape")
 		);
+		ecs::Classes::ClampedProperty<&Volume::Scattering, 0.0f, 1.0f>(volumeClass, "Scattering");
 		ecs::Classes::Property<&VolumeSource::Source>(volumeClass, "Source");
 		ecs::Classes::Property<&VolumeSource::Scale>(volumeClass, "SourceScale");
 		ecs::Classes::Computed(
@@ -872,6 +979,11 @@ namespace engine::scene::part_detail {
 		for (const std::string_view property :
 			 {"CameraSubject",
 			  "CameraType",
+			  "Projection",
+			  "OrthographicSize",
+			  "ObliqueAngle",
+			  "ObliqueDepth",
+			  "ObliqueDistance",
 			  "CameraSubjectAutomatic",
 			  "NearPlaneZ",
 			  "FarPlaneZ",
@@ -880,7 +992,8 @@ namespace engine::scene::part_detail {
 			  "ImageWidth",
 			  "ImageHeight"})
 			TagProperty(cameraClass, property, "Camera");
-		for (const std::string_view property : {"RenderFeatureEnableMask", "RenderFeatureDisableMask"})
+		for (const std::string_view property :
+			 {"RenderFeatureEnableMask", "RenderFeatureDisableMask", "ShowTags", "HideTags"})
 			TagProperty(cameraClass, property, "Rendering");
 		TagProperty(cameraClass, "SurfaceSize", "Geometry");
 		TagProperty(surfaceCameraClass, "ImageTransparency", "Appearance");
@@ -919,6 +1032,14 @@ namespace engine::scene::part_detail {
 			TagProperty(atmosphereClass, property, "Lighting");
 			TagProperty(cloudComputeClass, property, "Lighting");
 		}
+		for (const std::string_view property :
+			 {"ShadowsEnabled",
+			  "ShadowStrength",
+			  "ShadowDistanceMetres",
+			  "ShadowResolution",
+			  "ShadowCascades",
+			  "ShadowUpdateSeconds"})
+			TagProperty(cloudComputeClass, property, "Shadows");
 		for (const std::string_view property : {"Enabled"}) {
 			TagProperty(cloudComputeClass, property, "Behavior");
 			TagProperty(skyboxTexturesClass, property, "Behavior");

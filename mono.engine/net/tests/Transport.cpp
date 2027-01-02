@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -176,6 +177,44 @@ namespace {
 		CHECK(pair.Second->Open());
 	}
 
+	// A batch is the same datagrams `Send` would have carried one by one, and
+	// more of them than one system call takes.
+	void SendsTogether(Pair &pair) {
+		std::vector<std::vector<std::byte>> sent;
+		for (size_t index = 0; index < 100; index++)
+			sent.emplace_back(index * 7 % 300, static_cast<std::byte>(index));
+		std::vector<std::span<const std::byte>> batch(sent.begin(), sent.end());
+		const Transport::Handed whole = pair.First->SendAll(Reachable(*pair.Second), batch);
+		CHECK(whole.Status == TransportStatus::Ok);
+		REQUIRE(whole.Count == sent.size());
+		std::vector<std::byte> received;
+		for (const std::vector<std::byte> &expected : sent) {
+			const Transport::Inbound inbound = Await(*pair.Second, received);
+			REQUIRE(inbound.Status == TransportStatus::Ok);
+			CHECK(inbound.From == Reachable(*pair.First));
+			CHECK(received == expected);
+		}
+
+		// It stops at the first that is refused and says which and why.
+		const std::vector<std::byte> oversized(Transport::MAXIMUM_DATAGRAM_BYTES + 1, std::byte{0xAB});
+		batch[40] = oversized;
+		const Transport::Handed cut = pair.First->SendAll(Reachable(*pair.Second), batch);
+		CHECK(cut.Status == TransportStatus::TooLarge);
+		CHECK(cut.Count == 40);
+		for (size_t index = 0; index < cut.Count; index++) {
+			REQUIRE(Await(*pair.Second, received).Status == TransportStatus::Ok);
+			CHECK(received == sent[index]);
+		}
+		CHECK(pair.Second->Receive(received).Status == TransportStatus::Empty);
+
+		CHECK(pair.First->SendAll(Reachable(*pair.Second), {}).Status == TransportStatus::Ok);
+		CHECK(pair.First->SendAll(Endpoint{}, batch).Status == TransportStatus::Unreachable);
+		pair.First->Close();
+		const Transport::Handed closed = pair.First->SendAll(Reachable(*pair.Second), batch);
+		CHECK(closed.Status == TransportStatus::Closed);
+		CHECK(closed.Count == 0);
+	}
+
 	// The single-player claim rests on: the loopback carries the same bytes
 	// through the same framing as the socket, so single-player is not a path
 	// that skips it.
@@ -210,6 +249,9 @@ namespace {
 TEST_CASE("the loopback carries datagrams", "[net][transport]") {
 	Pair pair = Loopback();
 
+	SECTION("a batch arrives whole, in order, up to the first refused") {
+		SendsTogether(pair);
+	}
 	SECTION("a datagram makes the round trip") {
 		RoundTrip(pair);
 	}
@@ -236,6 +278,9 @@ TEST_CASE("a udp socket carries the same datagrams", "[net][transport]") {
 		return;
 	}
 
+	SECTION("a batch arrives whole, in order, up to the first refused") {
+		SendsTogether(pair);
+	}
 	SECTION("a datagram makes the round trip") {
 		RoundTrip(pair);
 	}
@@ -251,6 +296,33 @@ TEST_CASE("a udp socket carries the same datagrams", "[net][transport]") {
 	SECTION("real framing survives the hop") {
 		CarriesRealFraming(pair);
 	}
+}
+
+TEST_CASE("oversized datagrams do not hide the one behind them", "[net][transport]") {
+	TransportSettings narrow;
+	narrow.MaximumDatagram = 64;
+	const auto receiver = engine::net::MakeUdpTransport(0, narrow);
+	const auto sender = engine::net::MakeUdpTransport(0);
+	REQUIRE(receiver);
+	REQUIRE(sender);
+	const Endpoint to = Endpoint::LoopbackIPv4(receiver->Local().Port);
+
+	// Dropping one is right. Reporting the socket empty after a few of them
+	// would let a stranger hold every later datagram back a tick at a time.
+	const std::vector<std::byte> oversized(512, std::byte{0x5A});
+	for (int index = 0; index < 100; ++index) {
+		REQUIRE(sender->Send(to, oversized) == TransportStatus::Ok);
+	}
+	const std::vector<std::byte> wanted(32, std::byte{0x11});
+	REQUIRE(sender->Send(to, wanted) == TransportStatus::Ok);
+
+	std::vector<std::byte> datagram;
+	Transport::Inbound inbound{TransportStatus::Empty, {}};
+	for (int attempt = 0; attempt < 4 && inbound.Status != TransportStatus::Ok; ++attempt) {
+		inbound = receiver->Receive(datagram);
+	}
+	CHECK(inbound.Status == TransportStatus::Ok);
+	CHECK(datagram == wanted);
 }
 
 TEST_CASE("a bound receive queue refuses rather than blocking", "[net][transport]") {
@@ -320,6 +392,66 @@ TEST_CASE("an endpoint is a value that survives its own text", "[net][transport]
 	CHECK_FALSE(Endpoint::Parse("localhost:7777").has_value());
 	CHECK_FALSE(Endpoint::Parse("127.0.0.1:77x").has_value());
 	CHECK_FALSE(Endpoint::Parse("").has_value());
+}
+
+TEST_CASE("an address somebody else chose is told apart from this network's own", "[net][transport]") {
+	// The inside of a network, and the spellings that reach it by another name.
+	for (const char *const inside :
+		 {"0.0.0.0:80",
+		  "10.1.2.3:80",
+		  "100.64.0.1:80",
+		  "127.0.0.1:80",
+		  "127.255.255.254:80",
+		  "169.254.169.254:80",
+		  "172.16.0.1:80",
+		  "172.31.255.255:80",
+		  "192.0.0.1:80",
+		  "192.168.1.1:80",
+		  "198.19.0.1:80",
+		  "224.0.0.1:80",
+		  "240.0.0.1:80",
+		  "255.255.255.255:80",
+		  "[::]:80",
+		  "[::1]:80",
+		  "[::ffff:127.0.0.1]:80",
+		  "[::ffff:192.168.1.1]:80",
+		  "[64:ff9b::169.254.169.254]:80",
+		  "[2002:7f00:1::]:80",
+		  "[2002:c0a8:101::1]:80",
+		  "[2001::1]:80",
+		  "[2001:db8::1]:80",
+		  "[fc00::1]:80",
+		  "[fd12:3456::1]:80",
+		  "[fe80::1]:80",
+		  "[ff02::1]:80"}) {
+		CAPTURE(inside);
+		const std::optional<Endpoint> parsed = Endpoint::Parse(inside);
+		REQUIRE(parsed.has_value());
+		CHECK_FALSE(parsed->IsPublic());
+	}
+
+	// The neighbours of those blocks are ordinary addresses.
+	for (const char *const outside :
+		 {"1.1.1.1:443",
+		  "9.255.255.255:80",
+		  "11.0.0.1:80",
+		  "100.63.255.255:80",
+		  "100.128.0.1:80",
+		  "172.15.255.255:80",
+		  "172.32.0.1:80",
+		  "192.169.0.1:80",
+		  "223.255.255.255:80",
+		  "[::ffff:8.8.8.8]:53",
+		  "[64:ff9b::8.8.8.8]:53",
+		  "[2606:4700:4700::1111]:443",
+		  "[2a00:1450::1]:443"}) {
+		CAPTURE(outside);
+		const std::optional<Endpoint> parsed = Endpoint::Parse(outside);
+		REQUIRE(parsed.has_value());
+		CHECK(parsed->IsPublic());
+	}
+
+	CHECK_FALSE(Endpoint{}.IsPublic());
 }
 
 TEST_CASE("a broadcast reaches every other end, and only when it was asked for", "[net][transport]") {

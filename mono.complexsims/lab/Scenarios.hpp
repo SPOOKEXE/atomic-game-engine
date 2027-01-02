@@ -69,7 +69,7 @@ namespace complexsims {
 	// The scenarios `MakeScene` knows, in the order a picker lists them.
 	const std::vector<std::string> &ScenarioNames();
 
-	// The weight ladder (cloth-pieces.md PS2): the trampoline's sheet, and a
+	// The weight ladder: the trampoline's sheet, and a
 	// ball let go at rest `LADDER_DROP` studs over its plane. The user's video
 	// drops 1, 2, 4, 8, 16 and 32 kg and the 32 tears; the plan's ladder is 1
 	// to 16 with only the 16 tearing, so a rung's mass is the video's kg / 2.

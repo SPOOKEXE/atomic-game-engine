@@ -25,6 +25,8 @@ using engine::render::AtlasQuadrant;
 using engine::render::BillboardQuad;
 using engine::render::CanvasFacesViewer;
 using engine::render::CanvasPixelsPerStud;
+using engine::render::MayBeSeen;
+using engine::render::ShrunkSignOpacity;
 using engine::render::SpatialQuad;
 using Vector2 = engine::core::Vector2;
 using Vector3 = engine::core::Vector3;
@@ -52,6 +54,17 @@ TEST_CASE("the far sun cascade fills its atlas and looks up the whole of it", "[
 	REQUIRE(cascade.Window.y == Approx(1.0f));
 	REQUIRE(cascade.Window.z == Approx(0.0f));
 	REQUIRE(cascade.Window.w == Approx(0.0f));
+
+	// Two side by side share its width and not a texel.
+	const AtlasQuadrant left = engine::render::SunCascadeQuadrant(TILE, 0, 2);
+	const AtlasQuadrant right = engine::render::SunCascadeQuadrant(TILE, 1, 2);
+	REQUIRE(left.X == Approx(0.0f));
+	REQUIRE(right.X == Approx(left.Width));
+	REQUIRE(right.Width == Approx(2.0f * TILE));
+	REQUIRE(left.Window.x == Approx(0.5f));
+	REQUIRE(right.Window.x == Approx(0.5f));
+	REQUIRE(right.Window.y == Approx(1.0f));
+	REQUIRE(right.Window.z == Approx(0.5f));
 }
 
 // --- the spatial canvas quad ---------------------------------------------
@@ -209,4 +222,40 @@ TEST_CASE(
 	const float behind = CanvasPixelsPerStud(viewProjection, Vector3{0.0f, 0.0f, 20.0f}, up, 1080.0f);
 	REQUIRE(behind > 0.0f);
 	REQUIRE(std::isfinite(behind));
+}
+
+TEST_CASE("a flat piece is left out only when all of it is beyond one side", "[render][primitives]") {
+	const glm::mat4 view = glm::perspective(1.0f, 1.0f, 0.1f, 1000.0f);
+	const Vector3 across{2.0f, 0.0f, 0.0f}, down{0.0f, -2.0f, 0.0f};
+	// Half the picture is about 5.5 metres wide ten metres off.
+	CHECK(MayBeSeen(view, {-1.0f, 1.0f, -10.0f}, across, down));
+	CHECK(MayBeSeen(view, {-7.0f, 1.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-9.0f, 1.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {7.0f, 1.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-1.0f, 9.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-1.0f, -7.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-1.0f, 1.0f, 10.0f}, across, down));
+	// One that goes past the eye or covers all of the picture has every corner out of it.
+	CHECK(MayBeSeen(view, {-1.0f, -1.0f, -10.0f}, across, {0.0f, 0.0f, 20.0f}));
+	CHECK(MayBeSeen(view, {-90.0f, 90.0f, -10.0f}, across * 90.0f, down * 90.0f));
+	// A clip without end has corners that are no numbers.
+	CHECK(MayBeSeen(view, {-1.0f, 1.0f, -10.0f}, across * INFINITY, down));
+}
+
+TEST_CASE("a sign that a ball shows too small to read fades away", "[render][primitives]") {
+	// A name plate is laid out 32 pixels tall.
+	CHECK(ShrunkSignOpacity(32.0f, 32.0f) == 1.0f);
+	CHECK(ShrunkSignOpacity(16.0f, 32.0f) == 1.0f);
+	CHECK(ShrunkSignOpacity(8.0f, 32.0f) == 0.0f);
+	// No step on the way that would show as a blink.
+	float last = 0.0f;
+	for (float pixels = 8.0f; pixels <= 16.0f; pixels += 0.125f) {
+		const float now = ShrunkSignOpacity(pixels, 32.0f);
+		CHECK(now >= last);
+		CHECK(now - last < 0.05f);
+		last = now;
+	}
+	// A bar that is as thin as it was laid out stays, and so does a board that is still large.
+	CHECK(ShrunkSignOpacity(6.0f, 6.0f) == 1.0f);
+	CHECK(ShrunkSignOpacity(100.0f, 1000.0f) == 1.0f);
 }

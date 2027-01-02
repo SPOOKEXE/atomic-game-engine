@@ -82,6 +82,10 @@ namespace launcher {
 			event.text.windowID = window;
 			event.text.text = input.Text.c_str();
 			break;
+		// The launcher has no use for a gamepad.
+		case engine::control::InputAutomationKind::GamepadButton:
+		case engine::control::InputAutomationKind::GamepadAxis:
+			return;
 		}
 		Interface.ProcessEvent(event);
 	}

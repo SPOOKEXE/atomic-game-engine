@@ -9,7 +9,7 @@
 #include <engine/script/Runtime.hpp>
 
 #include <quickjs.h>
-#include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::script {
@@ -52,10 +52,9 @@ namespace engine::script {
 		// The interrupt counter the step budget already maintains.
 		//
 		// **Nothing is added to the hot path to produce this**, exactly as on
-		// the Luau side. One tick of it is ten thousand VM safepoints, because
-		// QuickJS polls the handler on a fixed divider - so it is stable across
-		// machines and coarser than a Luau step, which is why nothing compares
-		// the two.
+		// the Luau side. It moves in polls of ten thousand safepoints, because
+		// QuickJS asks the handler on a fixed divider, and counts large
+		// allocations and long native loops as the safepoints they stand for.
 		//
 		// @return Cumulative steps since this runtime was made.
 		uint64_t StepsTaken() const override;
@@ -87,12 +86,19 @@ namespace engine::script {
 		//         with `Error` filled in.
 		bool DrainJobs();
 
-		// Logs each promise rejection still unhandled once the jobs drained,
-		// named by the script its stack starts in, and forgets them.
+		// Logs the promise rejections still unhandled once the jobs drained, each
+		// named by the script its stack starts in, and forgets them. A script
+		// makes these by the thousand, so past a few only their number is logged.
 		void ReportRejections();
 
-		// Rejected promises with no handler yet, and their reasons.
-		std::vector<std::pair<JSValue, JSValue>> Rejections;
+		struct Rejection {
+			JSValue Promise = JS_UNDEFINED;
+			JSValue Reason = JS_UNDEFINED;
+		};
+		// Rejected promises with no handler yet, in the order they were rejected.
+		// One handled since is left undefined, and `RejectionAt` finds it.
+		std::vector<Rejection> Rejections;
+		std::unordered_map<const void *, size_t> RejectionAt;
 
 		JSRuntime *Vm = nullptr;
 		JSContext *Context = nullptr;

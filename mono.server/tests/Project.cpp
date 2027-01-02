@@ -3,12 +3,15 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
@@ -115,6 +118,40 @@ TEST_CASE("server loads a multi-file universe directly", "[server][project]") {
 	REQUIRE(host.Initialise(Headless(manifest)));
 	CHECK(host.Worlds().Find(engine::core::Name("Hosted")).IsValid());
 	CHECK(host.Run().Ticks == 1);
+	host.Shutdown();
+}
+
+// What the server names goes over the game's own, and the rest of the game's stays.
+TEST_CASE("a hosted game is upscaled as the server says", "[server][project][upscale]") {
+	Tree tree("upscale");
+	engine::world::Universe universe;
+	AddWorld(universe);
+	const auto world = universe.Find(engine::core::Name("Hosted"));
+	const auto lighting = [](engine::ecs::Store &store) {
+		return engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("Lighting")));
+	};
+	universe.Enter(world, [&](engine::ecs::Store &store) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		engine::scene::UpscaleOptions own;
+		own.Method = engine::scene::Upscaler::FSR1;
+		own.Sharpness = 0.75f;
+		store.Set(lighting(store), own);
+	});
+	std::string error;
+	const fs::path manifest = tree.Root / "hosted.auniverse";
+	REQUIRE(engine::game::SaveUniverse(universe, engine::core::Name("Hosted"), {}, manifest, {}, error));
+
+	server::Options options = Headless(manifest);
+	options.Upscale.Upscaler = "Temporal";
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	host.Worlds().Enter(host.Worlds().Find(engine::core::Name("Hosted")), [](engine::ecs::Store &store) {
+		const auto upscale = engine::scene::UpscaleOptionsOf(store);
+		REQUIRE(upscale);
+		CHECK(upscale->Method == engine::scene::Upscaler::Temporal);
+		CHECK(upscale->Sharpness == 0.75f);
+	});
 	host.Shutdown();
 }
 

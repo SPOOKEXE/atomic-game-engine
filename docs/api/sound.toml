@@ -1,0 +1,86 @@
+title = "Sound and video"
+order = 7
+summary = "Sounds, sound groups, the listener and video."
+
+[classes.Sound]
+summary = "A clip that plays at a part or attachment, or without a place."
+details = """
+Parent it to a part or `Attachment` to hear it there. Parent it to `Workspace` or `SoundService` for music with no position. `SoundId` is a content name such as `demoassets/Fireworks/audio/burst.wav`, in WAV or MP3.
+
+The server decides what plays. A client can also play or pause a server sound, and only that client hears the change. `TimeLength` is 0 until `Loaded` fires.
+"""
+example = '''
+local speaker = Instance.new("Part")
+speaker.Anchored = true
+speaker.Position = Vector3.new(0, 4, -20)
+speaker.Parent = workspace
+
+local sound = Instance.new("Sound")
+sound.SoundId = "demoassets/Fireworks/audio/burst.wav"
+sound.Looped = true
+sound.Parent = speaker
+sound.DidLoop:Connect(function(_, loops: number)
+	print(loops)
+end)
+sound:Play()
+'''
+guides = ["skills/atomic-audio-video/SKILL.md"]
+[classes.Sound.members]
+DidLoop = "Fires when a looped sound starts again. The handler gets the sound id and the count of loops since `Play`."
+Ended = "Fires when the clip runs out. The handler gets the sound id."
+Loaded = "Fires when this machine has the clip. The handler gets the sound id."
+Pause = "Stops the sound and keeps its position. Does nothing when it is not playing."
+Paused = "Fires when the sound pauses. The handler gets the sound id."
+Play = "Starts at the last `TimePosition` that a script set, or at the start when that is past the end."
+Played = "Fires when the sound starts with `Play`. The handler gets the sound id."
+Resume = "Continues from the present position. Does nothing when the sound already plays. Raises on an instance that is not a `Sound`."
+Resumed = "Fires when a paused sound continues. The handler gets the sound id."
+Stop = "Stops the sound and returns it to the start."
+Stopped = "Fires when `Stop` stops the sound. The handler gets the sound id."
+
+[classes.SoundGroup]
+summary = "A volume level that sounds share."
+details = """
+Assign it to `Sound.SoundGroup`. Volumes multiply up through nested groups.
+"""
+
+[classes.SoundService]
+summary = "The service that sets the master volume and where the listener is."
+details = """
+Its methods need the `audio` script capability. The default listener is the camera.
+"""
+example = '''
+local SoundService = game:GetService("SoundService")
+
+local ear = Instance.new("Part")
+ear.Anchored = true
+ear.Transparency = 1
+ear.Parent = workspace
+SoundService:SetListener(Enum.ListenerType.ObjectPosition, ear)
+print(SoundService:GetListener())
+'''
+guides = ["skills/atomic-audio-video/SKILL.md"]
+[classes.SoundService.members]
+GetListener = "Returns the listener mode and, for `ObjectPosition`, the instance. The second value is `nil` for `Camera` or when the instance is gone."
+PlayLocalSound = "Plays a copy of the sound for this client only, at the same volume wherever it is. Raises on a server, or when the value is not a `Sound`."
+SetListener = "Sets where the ear is. `ObjectPosition` needs an instance and `Camera` takes none, else it raises."
+
+[classes.VideoFrame]
+summary = "A video shown in a `ScreenGui` or `SurfaceGui`."
+details = """
+`Video` names an MPEG-1 `.mpg` content file with MPEG audio. Its sound has no position. `IsLoaded` and `TimeLength` fill when the video arrives. A client seek and a client write to `Playing` stay on that client.
+"""
+guides = ["skills/atomic-audio-video/SKILL.md"]
+[classes.VideoFrame.members]
+DidLoop = "Fires when a looped video starts again. The handler gets the video name."
+Ended = "Fires when the video runs out. The handler gets the video name."
+Loaded = "Fires when this machine has the video. The handler gets the video name."
+Pause = "Stops the video and keeps its position."
+Paused = "Fires when the video pauses. The handler gets the video name."
+Played = "Fires when the video starts to play. The handler gets the video name."
+
+[enums.ListenerType]
+summary = "Where the listener is."
+[enums.ListenerType.items]
+Camera = "At the camera."
+ObjectPosition = "At a given instance, facing as the camera does."

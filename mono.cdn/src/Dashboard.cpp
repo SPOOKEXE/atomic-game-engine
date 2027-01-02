@@ -135,6 +135,7 @@ namespace cdn {
 		const Publication &publication, const StoreFootprint &store, std::string_view endpoint
 	)
 		: Listening(endpoint) {
+		SampleWork({});
 		const engine::assets::Manifest &manifest = publication.Contents();
 
 		uint64_t contentBytes = 0;
@@ -271,6 +272,60 @@ namespace cdn {
 		LiveComposed = false;
 	}
 
+	void Dashboard::SampleWork(const engine::assets::WorkPage &page) {
+		using engine::assets::WorkAssetCost;
+
+		// A busy origin may record more pieces in a minute than are kept, so the
+		// stretch is what is whole and not what was asked for.
+		const uint64_t now = page.NowNanoseconds;
+		const uint64_t from =
+			std::min(now, std::max(page.CompleteFrom, now - std::min(now, WORK_WINDOW_NANOSECONDS)));
+		const double seconds = static_cast<double>(now - from) / 1e9;
+		// The pieces that end at this very moment are in it too.
+		const engine::assets::WorkBreakdown cost = engine::assets::BreakDown(page.Samples, {from, now + 1});
+		const double spent = cost.Total.CpuNanoseconds / 1e9;
+
+		Work.clear();
+		Work.push_back(Heading(Text("PROCESSING, LAST %.0f S", seconds)));
+		Work.push_back(Row(Text(
+			"  processor  %.2f cores busy on average · %.2f s in %u pieces · process memory %s",
+			seconds > 0.0 ? spent / seconds : 0.0,
+			spent,
+			cost.Total.Pieces,
+			page.Memory.empty() ? "not known" : FormatBytes(page.Memory.back().Bytes).c_str()
+		)));
+		std::string running = "  running    ";
+		if (page.Open.empty()) {
+			running += "nothing";
+		} else {
+			// The one that has run for longest is the one worth a name.
+			const auto &oldest =
+				*std::ranges::min_element(page.Open, {}, &engine::assets::OpenWork::StartNanoseconds);
+			const uint64_t began = std::min(oldest.StartNanoseconds, now);
+			running += Text("%.1f s  ", static_cast<double>(now - began) / 1e9);
+			running += Left(engine::assets::Describe(oldest.Stage), KIND_COLUMN) + "  " + oldest.Asset;
+			if (page.Open.size() > 1) running += Text("  (and %zu more)", page.Open.size() - 1);
+		}
+		Work.push_back(Row(std::move(running)));
+		for (size_t index = 0; index < COSTLIEST_LISTED; ++index) {
+			if (index >= cost.Assets.size()) {
+				Work.push_back(Row({}));
+				continue;
+			}
+			const WorkAssetCost &asset = cost.Assets[index];
+			const double part = cost.Total.CpuNanoseconds > 0.0
+									? asset.Total.CpuNanoseconds / cost.Total.CpuNanoseconds
+									: 0.0;
+			Work.push_back(Row(
+				"  " + Right(Text("%.1f ms", asset.Total.CpuNanoseconds / 1e6), BYTES_COLUMN) + "  " +
+				Right(Text("%.0f%%", part * 100.0), 4) + "  " +
+				Left(engine::assets::Describe(asset.Stages.front().Stage), KIND_COLUMN) + "  " + asset.Asset
+			));
+		}
+		Work.push_back(Blank());
+		LiveComposed = false;
+	}
+
 	void Dashboard::ComposeLive() const {
 		LiveComposed = true;
 
@@ -338,6 +393,7 @@ namespace cdn {
 			FormatBytes(Held.CapacityBytes).c_str()
 		)));
 		Live.push_back(Blank());
+		Live.insert(Live.end(), Work.begin(), Work.end());
 	}
 
 	size_t Dashboard::Lines() const {

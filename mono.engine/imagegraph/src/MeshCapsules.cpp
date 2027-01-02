@@ -33,11 +33,19 @@ namespace engine::imagegraph {
 	const std::string *MeshReference(const Operation &operation) {
 		if (const auto *attribute = std::get_if<MeshAttribute>(&operation)) return &attribute->Mesh;
 		if (const auto *capsules = std::get_if<MeshCapsules>(&operation)) return &capsules->Mesh;
+		if (const auto *map = std::get_if<MeshMap>(&operation)) return &map->Mesh;
 		return nullptr;
+	}
+
+	bool MeshReadsValues(const Operation &operation) {
+		if (const auto *capsules = std::get_if<MeshCapsules>(&operation))
+			return capsules->ValueAttribute >= 0;
+		return std::holds_alternative<MeshAttribute>(operation);
 	}
 
 	MeshAttribute MeshRequestFor(const Operation &operation) {
 		if (const auto *capsules = std::get_if<MeshCapsules>(&operation)) return MeshRequest(*capsules);
+		if (const auto *map = std::get_if<MeshMap>(&operation)) return MeshRequest(*map);
 		return std::get<MeshAttribute>(operation);
 	}
 
@@ -49,6 +57,8 @@ namespace engine::imagegraph {
 	) {
 		if (const auto *capsules = std::get_if<MeshCapsules>(&operation))
 			return RasteriseMeshCapsules(*capsules, mesh, out, diagnostic);
+		if (const auto *map = std::get_if<MeshMap>(&operation))
+			return RasteriseMeshMap(*map, mesh, out, diagnostic);
 		return RasteriseMeshAttribute(std::get<MeshAttribute>(operation), mesh, out, diagnostic);
 	}
 

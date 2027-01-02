@@ -272,10 +272,8 @@ namespace engine::ui {
 
 			// **No `LINK` here**, and its absence is not an oversight: a matched
 			// run in a filtered list is *drawn* rather than styled, so imgui's
-			// table has no slot for it. `LinkColour` derives it from the same
-			// accent - the accent lifted toward white, so it reads as "the
-			// accent, brighter" rather than as a sixth colour nobody chose. The
-			// warning and the error are drawn for the same reason.
+			// table has no slot for it. The warning and the error are drawn for
+			// the same reason.
 
 			colours[ImGuiCol_Text] = TEXT;
 			colours[ImGuiCol_TextDisabled] = TEXT_MUTED;
@@ -306,6 +304,10 @@ namespace engine::ui {
 			colours[ImGuiCol_SliderGrab] = ACCENT;
 			colours[ImGuiCol_SliderGrabActive] = ACCENT_HOT;
 
+			// What a progress bar is filled with.
+			colours[ImGuiCol_PlotHistogram] = ACCENT;
+			colours[ImGuiCol_PlotHistogramHovered] = ACCENT_HOT;
+
 			colours[ImGuiCol_Button] = RAISED;
 			colours[ImGuiCol_ButtonHovered] = RAISED_HOT;
 			colours[ImGuiCol_ButtonActive] = ACCENT;
@@ -322,12 +324,15 @@ namespace engine::ui {
 			colours[ImGuiCol_ResizeGripHovered] = ACCENT_DIM;
 			colours[ImGuiCol_ResizeGripActive] = ACCENT;
 
+			// The chosen tab is raised and not level with the panel: a tab bar inside a
+			// panel is on the panel's own colour, so a level tab vanishes there and the
+			// others, which are darker, look chosen.
 			colours[ImGuiCol_Tab] = BACKGROUND;
 			colours[ImGuiCol_TabHovered] = RAISED_HOT;
-			colours[ImGuiCol_TabSelected] = SURFACE;
+			colours[ImGuiCol_TabSelected] = RAISED;
 			colours[ImGuiCol_TabSelectedOverline] = ACCENT;
 			colours[ImGuiCol_TabDimmed] = BACKGROUND;
-			colours[ImGuiCol_TabDimmedSelected] = SURFACE;
+			colours[ImGuiCol_TabDimmedSelected] = RAISED;
 			colours[ImGuiCol_TabDimmedSelectedOverline] = BORDER;
 
 			colours[ImGuiCol_DockingPreview] = ACCENT_DIM;
@@ -671,10 +676,6 @@ namespace engine::ui {
 		ImGui::MarkIniSettingsDirty();
 	}
 
-	float Scale() {
-		return CurrentScale;
-	}
-
 	float Scaled(float value) {
 		return value * CurrentScale;
 	}
@@ -753,10 +754,6 @@ namespace engine::ui {
 
 	unsigned int MutedColour() {
 		return Pack(Live()[ThemeColour::TextMuted]);
-	}
-
-	unsigned int LinkColour() {
-		return Pack(Shade(Live()[ThemeColour::AccentHot], 1.18f));
 	}
 
 	unsigned int BrightColour() {

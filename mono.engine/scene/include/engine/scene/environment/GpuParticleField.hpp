@@ -99,8 +99,8 @@ namespace engine::scene {
 	// weather draws precipitation in its built-in look.
 	//
 	// `Scale` multiplies the liquid, snow and hail rates in millimetres per
-	// hour before they are turned into particles, so it changes the population
-	// preset, the opacity and the share of particles shown; negative values act
+	// hour before they are turned into particles, so it changes how many are
+	// drawn and the share of them shown; negative values act
 	// as zero.
 	//
 	// A `WeatherVortex` source drives this field itself rather than the

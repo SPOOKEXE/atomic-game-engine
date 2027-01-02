@@ -1,5 +1,6 @@
 // The authored lighting course crosses the real world-to-renderer collector.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -17,8 +18,8 @@
 #include <filesystem>
 #include <string>
 
-TEST_SUITE_ID("engine.render.lighting-stress")
-TEST_DEPENDS("engine.examples.e2e.lighting-stress")
+TEST_SUITE_ID("engine.render.lighting-lampfield")
+TEST_DEPENDS("engine.examples.e2e.lighting-lampfield")
 
 namespace {
 	struct StagedAssets {
@@ -29,22 +30,31 @@ namespace {
 		}
 
 		~StagedAssets() {
+			engine::core::Flags::Reset();
 			engine::core::Paths::SetAssetsOverride(Previous);
 		}
 	};
 }
 
-TEST_CASE("lighting stress scene reaches bounded camera lighting payloads", "[render][lighting-stress]") {
+TEST_CASE("the lamp field reaches bounded camera lighting payloads", "[render][lighting-stress]") {
 	const StagedAssets assets;
 	engine::ecs::Store store("render.lighting.stress");
 	engine::ecs::Scheduler systems;
+	// The lamp field of the lighting suite, without its panel.
+	engine::core::Flags::Reset();
+	REQUIRE(engine::examples::DeclareFlags());
+	REQUIRE(
+		engine::core::Flags::Set(
+			"demo.attributes", "Scene=LampField,Panel=false", engine::core::FlagSource::CommandLine
+		) == engine::core::FlagStatus::Applied
+	);
 	engine::script::RuntimeLimits limits;
 	limits.Role = {.Server = true, .Client = true};
 	std::string error;
 	INFO(error);
 	REQUIRE(
 		engine::examples::LoadScene(
-			store, systems, engine::examples::ExamplePath("LightingStress.luau"), error, nullptr, &limits
+			store, systems, engine::examples::ExamplePath("Lighting.luau"), error, nullptr, &limits
 		)
 	);
 

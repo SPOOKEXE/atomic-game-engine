@@ -488,6 +488,10 @@ namespace engine::scene {
 
 	// The same, standing them wherever `FindSpawn` says for *them*.
 	//
+	// In a split world the home shard makes it. In any other shard this takes the
+	// body the player has, sends them there and is null. See
+	// `streaming/ShardBirths.hpp`.
+	//
 	// **The player is handed to `FindSpawn`, so a side decides where they
 	// appear** - see the two-argument overload of that function.
 	//
@@ -603,7 +607,8 @@ namespace engine::scene {
 
 	// How far `entity` is from `player`'s character root, for ordering what a
 	// joining client receives first. Measured from the origin while the player
-	// has no character. Infinity for an entity with no `Transform`.
+	// has no character. Infinity for an entity with no `Transform`, but for the edited
+	// ground of a planet, which has a place of its own.
 	float DistanceFromPlayer(const ecs::Store &store, ecs::Entity player, ecs::Entity entity);
 
 	// How many of the nearest entities a host puts in front of a joining
@@ -692,7 +697,8 @@ namespace engine::scene {
 	// The spawn `FindSpawn` would stand somebody on, by the same rules.
 	//
 	// For a caller asking whether the world has a spawn at all, which a frame
-	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand.
+	// cannot answer: with no pad, `FindSpawn` still returns somewhere to stand. In
+	// a shard it knows the pads that are here, and `FindSpawn` those of all.
 	//
 	// @param store  The world.
 	// @param player The `Player` about to be spawned, or a null entity.
@@ -737,6 +743,21 @@ namespace engine::scene {
 	// @param store The world.
 	// @return How many limbs were placed.
 	size_t PoseCharacters(ecs::Store &store);
+
+	// Resource: the ticks captured since the limbs were last posed. Absent where nobody
+	// poses them.
+	struct TicksSincePose {
+		uint32_t Count = 0;
+	};
+
+	// `CapturePreviousTransforms` for limbs, which it calls before it captures the roots.
+	//
+	// Limbs are posed once a frame and a frame may hold several ticks, so a limb's own
+	// `Transform` can be older than its root's. From the second tick after a pose on, one
+	// whose root moved is therefore reckoned from the root, or it would hop against its body.
+	//
+	// @param store The world.
+	void CapturePreviousLimbs(ecs::Store &store);
 
 	// The `Model` class id, registering the scene tree on first call.
 	//

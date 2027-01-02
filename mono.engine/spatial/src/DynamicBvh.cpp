@@ -274,7 +274,7 @@ namespace engine::spatial {
 			}
 			BuildKeys[index] = key;
 		}
-		std::sort(BuildOrder.begin(), BuildOrder.end(), [this, budget](uint32_t left, uint32_t right) {
+		std::sort(BuildOrder.begin(), BuildOrder.end(), [&](uint32_t left, uint32_t right) {
 			if constexpr (Bounded) {
 				if (!budget->Consume()) throw TraversalStopped{};
 			}

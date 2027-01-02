@@ -17,10 +17,10 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 	if (!ServerAvailable()) SKIP("the server program is not built into this preset");
 	Remote shooter;
 	REQUIRE(shooter.Start(0, engine::examples::ExamplePath("Arena.luau")));
-	REQUIRE(shooter.Join(400));
+	REQUIRE(shooter.Join());
 	Remote victim;
 	REQUIRE(victim.Connect(shooter.Port));
-	REQUIRE(victim.Join(400));
+	REQUIRE(victim.Join());
 	// Waited for rather than assumed after a fixed number of ticks: the far
 	// side is a process sharing the machine's cores.
 	REQUIRE(shooter.Wait(
@@ -190,7 +190,7 @@ TEST_CASE(
 	if (!ServerAvailable()) SKIP("the server program is not built into this preset");
 	Remote viewer;
 	REQUIRE(viewer.Start(0, engine::examples::ExamplePath("Arena.luau")));
-	REQUIRE(viewer.Join(400));
+	REQUIRE(viewer.Join());
 	REQUIRE(viewer.Wait(
 		[&] {
 			return viewer.Mine != engine::ecs::NULL_ENTITY &&
@@ -264,51 +264,49 @@ TEST_CASE(
 		input = viewer.World.ResourceMutable<engine::scene::InputState>();
 	}
 	input->Focused = true;
-	input->PreviousButtons = 0;
-	input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	INFO(runtime->LastError());
-	const auto submit = [&] {
-		engine::script::SubmitRemoteEvents(viewer.World, [&](std::span<const std::byte> bytes) {
-			return viewer.Link->SendUser(bytes, engine::core::Clock::Seconds());
-		});
+	// One press and release of the left button, with what it fires sent on.
+	const auto click = [&] {
+		const auto held = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
+		for (const uint8_t buttons : {held, uint8_t{0}}) {
+			auto *mouse = viewer.World.ResourceMutable<engine::scene::InputState>();
+			REQUIRE(mouse != nullptr);
+			mouse->PreviousButtons = mouse->Buttons;
+			mouse->Buttons = buttons;
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+			engine::script::SubmitRemoteEvents(viewer.World, [&](std::span<const std::byte> bytes) {
+				return viewer.Link->SendUser(bytes, engine::core::Clock::Seconds());
+			});
+		}
 	};
-	submit();
-	input->PreviousButtons = input->Buttons;
-	input->Buttons = 0;
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	click();
+	INFO(runtime->LastError());
 	REQUIRE(viewer.Wait(
 		[&] {
 			const auto *visual = viewer.World.Get<Visual>(pillar);
 			return visual != nullptr && visual->Tint.R >= 0.99f && visual->Tint.G <= 0.21f;
 		},
-		400
+		2000
 	));
 	CHECK(viewer.World.Get<Humanoid>(screenedHumanoid)->Health == 100.0f);
 
-	for (int tick = 0; tick < 50; tick++) {
-		viewer.Tick();
-		std::this_thread::sleep_for(std::chrono::milliseconds(4));
-	}
 	viewer.World.Set(camera, engine::scene::Transform{engine::core::CFrame::LookAt(eye, targetPosition)});
-	input = viewer.World.ResourceMutable<engine::scene::InputState>();
-	REQUIRE(input != nullptr);
-	input->PreviousButtons = 0;
-	input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
-	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
-	submit();
 	INFO(
 		"eye at " << eye.X << ", " << eye.Y << ", " << eye.Z << "; center at " << targetPosition.X << ", "
 				  << targetPosition.Y << ", " << targetPosition.Z
 	);
 	INFO("red parts: " << RedParts(viewer.World));
-	REQUIRE(viewer.Wait(
-		[&] {
-			const auto *wounded = viewer.World.Get<Humanoid>(targetHumanoid);
-			return wounded != nullptr && wounded->Health < 100.0f;
-		},
-		400
-	));
+	// The server refuses a shot too soon after the last one, by its own clock. A
+	// busy machine holds that clock back, so click until one is taken.
+	const auto wounded = [&] {
+		const auto *humanoid = viewer.World.Get<Humanoid>(targetHumanoid);
+		return humanoid != nullptr && humanoid->Health < 100.0f;
+	};
+	bool hit = false;
+	for (int attempt = 0; attempt < 200 && !hit; attempt++) {
+		click();
+		hit = viewer.Wait(wounded, 15);
+	}
+	REQUIRE(hit);
 }
 
 TEST_CASE(
@@ -327,7 +325,7 @@ TEST_CASE(
 	Remote remote;
 	remote.AutomaticFreshAdmission = false;
 	REQUIRE(remote.Start(0, path.string()));
-	REQUIRE(remote.Join(1000));
+	REQUIRE(remote.Join());
 	Settle(remote);
 	const auto players = [&] {
 		size_t count = 0;
@@ -368,22 +366,20 @@ TEST_CASE(
 ) {
 	using namespace engine;
 	if (!ServerAvailable()) SKIP("the server program is not built into this preset");
-	const auto directory = std::filesystem::temp_directory_path();
-	const auto bootstrap = directory / "server_playergui_bootstrap.luau";
-	const auto scenePath = directory / "server_playergui_lifecycle.aworld";
-	struct RemoveFiles {
-		std::array<std::filesystem::path, 2> Paths;
-		~RemoveFiles() {
-			for (const auto &path : Paths) {
-				std::error_code ignored;
-				std::filesystem::remove(path, ignored);
-			}
+	const auto scenePath = std::filesystem::temp_directory_path() / "server_playergui_lifecycle.aworld";
+	struct RemoveFile {
+		std::filesystem::path Path;
+		~RemoveFile() {
+			std::error_code ignored;
+			std::filesystem::remove(Path, ignored);
 		}
-	} cleanup{{bootstrap, scenePath}};
+	} cleanup{scenePath};
 	{
-		std::ofstream file(bootstrap);
+		std::ofstream file(scenePath);
 		REQUIRE(file);
-		file << R"(
+		// Both programs travel in the world: a client opens no file a server names.
+		file << R"(<World format="3" name="GuiLifecycle">
+<Sources><Source path="gui-bootstrap.luau"><![CDATA[
 local root = script.Parent
 root.Status.Text = game:GetService('Players').LocalPlayer.Name
 root.Counter.Text = '0'
@@ -392,13 +388,7 @@ root.Status:GetPropertyChangedSignal('Text'):Connect(function()
     calls += 1
     root.Counter.Text = tostring(calls)
 end)
-)";
-	}
-	{
-		std::ofstream file(scenePath);
-		REQUIRE(file);
-		file << R"(<World format="3" name="GuiLifecycle">
-<Sources><Source path="gui-command.luau"><![CDATA[
+]]></Source><Source path="gui-command.luau"><![CDATA[
 local command = game:GetService('ReplicatedStorage'):WaitForChild('GuiCommand')
 command.OnServerEvent:Connect(function(sender, payload)
     command:FireClient(sender, payload, sender)
@@ -422,8 +412,8 @@ end)
 				file << "<Item class=\"TextLabel\" name=\"" << name << "\" id=\"" << item++
 					 << "\"><Property name=\"Text\" type=\"string\">template</Property></Item>\n";
 			file << "<Item class=\"LocalScript\" name=\"Bootstrap\" id=\"" << item++
-				 << "\"><Property name=\"Source\" type=\"string\">" << bootstrap.string()
-				 << "</Property></Item></Item>\n";
+				 << "\"><Property name=\"Source\" "
+					"type=\"string\">gui-bootstrap.luau</Property></Item></Item>\n";
 		}
 		file << R"(</Item>
 <Item class="ReplicatedStorage" name="ReplicatedStorage" id="20"><Item class="RemoteEvent" name="GuiCommand" id="21" /></Item>
@@ -432,10 +422,10 @@ end)
 	}
 	Remote first;
 	REQUIRE(first.Start(0, scenePath.string()));
-	REQUIRE(first.Join(400));
+	REQUIRE(first.Join());
 	Remote second;
 	REQUIRE(second.Connect(first.Port));
-	REQUIRE(second.Join(400));
+	REQUIRE(second.Join());
 	for (Remote *client : {&first, &second}) {
 		Remote &other = client == &first ? second : first;
 		REQUIRE(client->Wait(

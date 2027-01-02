@@ -280,27 +280,6 @@ namespace engine::scene {
 		uint8_t Reserved[7] = {};
 	};
 
-	// Whether every axis of a constraint is held at zero.
-	//
-	// **The one predicate this module offers about a constraint**, because it is
-	// the question two separate consumers ask: a solver deciding whether to build
-	// six rows or one rigid block, and an editor deciding whether to draw a joint
-	// or a weld. Two statements of it would disagree about a joint whose axes were
-	// locked one at a time.
-	//
-	// @param joint The constraint.
-	// @return `true` when all six axes are `Locked`.
-	bool IsRigidJoint(const Constraint &joint);
-
-	// Whether any axis of a constraint is driven towards `Target`.
-	//
-	// A joint with a stiffness and nothing free to move is still a weld, so this
-	// asks about the stiffness and about the modes together.
-	//
-	// @param joint The constraint.
-	// @return `true` when a non-locked axis has a non-zero stiffness.
-	bool IsDrivenJoint(const Constraint &joint);
-
 	// Switches a constraint on or off. Switching a broken one on repairs it.
 	void SetJointEnabled(Constraint &joint, bool enabled);
 

@@ -124,7 +124,7 @@ namespace launcher {
 	// before v0.18, and both are things the person in front of the launcher can
 	// fix once they are told.
 	//
-	// @param program The staged binary - `launcher::ProgramPath`.
+	// @param program The binary, from `core::Paths::Sibling`.
 	// @param failure Filled in with why, when this returns nothing.
 	// @return What it said, or nothing.
 	std::optional<Description> ReadDescription(const std::filesystem::path &program, std::string &failure);
@@ -137,9 +137,8 @@ namespace launcher {
 	  public:
 		// Reads the ones that are present, and records why the others are not.
 		//
-		// @param stageRoot The staged tree.
-		// @param programs  The program names to ask.
-		void Load(const std::filesystem::path &stageRoot, const std::vector<std::string> &programs);
+		// @param programs The program names to ask.
+		void Load(const std::vector<std::string> &programs);
 
 		// What that program said, or null when it was absent or refused.
 		const Description *Find(std::string_view program) const;
@@ -147,8 +146,13 @@ namespace launcher {
 		// Why that program has no description, or empty when it has one.
 		std::string Failure(std::string_view program) const;
 
+		// Where that program was looked for, present or not. Empty for one never asked for.
+		// Kept from `Load`, because finding it can mean listing a folder.
+		std::filesystem::path Path(std::string_view program) const;
+
 	  private:
 		std::map<std::string, Description, std::less<>> Loaded;
 		std::map<std::string, std::string, std::less<>> Failures;
+		std::map<std::string, std::filesystem::path, std::less<>> Places;
 	};
 }

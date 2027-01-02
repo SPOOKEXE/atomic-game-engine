@@ -6,6 +6,7 @@
 #include "resources/GpuHeap.hpp"
 #include "weather/WeatherFallback.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -53,6 +54,7 @@ namespace engine::render {
 			look.Texture.w = float(std::fmod(double(layer.WindDirection.Y) * travel, wrap));
 		}
 		look.SeedKey = (cloud.Seed - defaults.Seed) * 0x9e3779b9u;
+		look.Scattering = cloud.Scattering;
 		return look;
 	}
 
@@ -60,7 +62,7 @@ namespace engine::render {
 		uniforms.ImageExtent.z = look.Profile;
 		uniforms.Vertical = look.Vertical;
 		uniforms.Texture = look.Texture;
-		uniforms.LookKeys = {look.SeedKey, 0, 0, 0};
+		uniforms.LookKeys = {look.SeedKey, std::bit_cast<uint32_t>(look.Scattering), 0, 0};
 	}
 
 	glm::vec4 WeatherHorizontalSpan(const scene::WeatherCompute &controls, const glm::vec3 &centre) {
@@ -359,6 +361,7 @@ namespace engine::render {
 		std::span<const glm::ivec4> keys
 	) {
 		ENGINE_PROFILE_CAT("weather residency upload", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.residency.upload");
 		if (!device || !command || !pages || keys.empty() || keys.size() > WEATHER_MAX_BRICKS) return false;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -435,7 +438,7 @@ namespace engine::render {
 		if (!pass) return false;
 		SDL_BindGPUComputePipeline(pass, pipeline);
 		const std::array<SDL_GPUBuffer *, 2> inputs{pages, clock ? clock : pages};
-		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), inputs.size());
+		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), static_cast<uint32_t>(inputs.size()));
 		auto resolved = uniforms;
 		if (clock && resolved.Phase.z != UINT32_MAX) {
 			resolved.Time = {};
@@ -471,7 +474,7 @@ namespace engine::render {
 		if (!pass) return false;
 		SDL_BindGPUComputePipeline(pass, pipeline);
 		const std::array<SDL_GPUBuffer *, 3> inputs{cells, pages, clock ? clock : pages};
-		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), inputs.size());
+		SDL_BindGPUComputeStorageBuffers(pass, 0, inputs.data(), static_cast<uint32_t>(inputs.size()));
 		auto resolved = uniforms;
 		if (clock && resolved.Phase.z != UINT32_MAX) {
 			resolved.Time = {};
@@ -588,21 +591,28 @@ namespace engine::render {
 			uniforms.DetailVoxels[level] = {};
 		}
 		if (!(cell > 0.0f)) return;
-		// Two cells of margin past the layer: the cubic B-spline the march and
+		// Two voxels of margin past the layer: the cubic B-spline the march and
 		// the clipmap levels read reaches 1.5 voxels past its sample, and every
 		// tap must land on baked data, or the layer's top and bottom (the
 		// outline of every distant cloud) would fall back to blocky trilinear.
-		const glm::vec3 minimum = glm::floor(glm::vec3(uniforms.Minimum) / cell) - 2.0f;
-		const glm::vec3 maximum = glm::ceil(glm::vec3(uniforms.Maximum) / cell) + 2.0f;
+		constexpr float MARGIN = 2.0f;
 		const glm::vec3 capacity(WeatherBake::CAPACITY);
-		glm::vec3 counts = glm::min(maximum - minimum + 1.0f, capacity);
+		const glm::vec3 bottom = glm::floor(glm::vec3(uniforms.Minimum) / cell);
+		const glm::vec3 top = glm::ceil(glm::vec3(uniforms.Maximum) / cell);
+		// Cells to a voxel: one, except in the height of a layer that would not fit.
+		const float rowCells =
+			std::max(std::ceil((top.y - bottom.y) / (capacity.y - 2.0f * MARGIN - 1.0f)), 1.0f);
+		const glm::vec3 stride(1.0f, rowCells, 1.0f);
+		const glm::vec3 minimum = bottom - MARGIN * stride;
+		const glm::vec3 maximum = minimum + (glm::ceil((top - bottom) / stride) + 2.0f * MARGIN) * stride;
+		glm::vec3 counts = glm::min((maximum - minimum) / stride + 1.0f, capacity);
 		glm::vec3 origin = minimum;
 		// A band wider than the texture is baked around the eye, at the
 		// canonical height the march reads it from.
 		glm::vec3 canonicalEye(uniforms.Eye);
 		canonicalEye.y = canonicalEye.y * uniforms.Vertical.x + uniforms.Vertical.y;
 		const glm::vec3 eye = glm::floor(canonicalEye / cell);
-		for (int axis = 0; axis < 3; ++axis)
+		for (const int axis : {0, 2})
 			if (maximum[axis] - minimum[axis] + 1.0f > capacity[axis])
 				origin[axis] = glm::clamp(
 					eye[axis] - std::floor(capacity[axis] * 0.5f),
@@ -610,7 +620,7 @@ namespace engine::render {
 					maximum[axis] - capacity[axis] + 1.0f
 				);
 		uniforms.BakeOrigin = glm::vec4(origin, cell);
-		uniforms.BakeVoxels = glm::vec4(counts, 1.0f);
+		uniforms.BakeVoxels = glm::vec4(counts, rowCells);
 
 		// Each clipmap level, in its own voxels: the layer's height range
 		// around the eye, clamped inside the coarse box so every voxel centre
@@ -620,16 +630,18 @@ namespace engine::render {
 			const float per = WeatherBake::DETAIL_PER_CELL / float(1u << level);
 			const float voxel = cell / per;
 			const glm::vec3 coarseLow = glm::ceil(origin * per);
-			const glm::vec3 coarseHigh = glm::floor((origin + counts - 1.0f) * per - 0.5f);
+			const glm::vec3 coarseHigh = glm::floor((origin + (counts - 1.0f) * stride) * per - 0.5f);
 			// The centre snaps to a quarter of the level's span, so the box moves
 			// in steps rather than every frame, and eyes close together (a view
 			// and the virtual eye of a portal looking into it) share one box.
 			const glm::vec3 step = glm::floor(detailCapacity * 0.25f);
 			const glm::vec3 centre = glm::floor(canonicalEye / voxel / step + 0.5f) * step;
 			glm::vec3 low = centre - glm::floor(detailCapacity * 0.5f);
-			low.y = std::floor(uniforms.Minimum.y / voxel) - 1.0f;
+			const float layerLow = std::floor(uniforms.Minimum.y / voxel) - 1.0f;
+			const float layerHigh = std::ceil(uniforms.Maximum.y / voxel) + 1.0f;
+			low.y = std::max(std::min(low.y, layerHigh - detailCapacity.y + 1.0f), layerLow);
 			glm::vec3 high = low + detailCapacity - 1.0f;
-			high.y = std::min(high.y, std::ceil(uniforms.Maximum.y / voxel) + 1.0f);
+			high.y = std::min(high.y, layerHigh);
 			low = glm::max(low, coarseLow);
 			high = glm::min(high, coarseHigh);
 			if (glm::any(glm::greaterThan(low, high))) continue;
@@ -638,7 +650,7 @@ namespace engine::render {
 		}
 	}
 
-	bool EnsureWeatherBake(SDL_GPUDevice *device, WeatherBake &bake) {
+	bool EnsureWeatherBake(SDL_GPUDevice *device, WeatherBake &bake, const WeatherRayUniforms &uniforms) {
 		const auto make = [&](glm::uvec3 size) {
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_3D;
@@ -650,12 +662,20 @@ namespace engine::render {
 			info.num_levels = 1;
 			return gpu::CreateTexture(device, &info);
 		};
+		uint32_t rows = std::max(bake.Rows, WeatherBake::LEAST_ROWS);
+		while (float(rows) < uniforms.BakeVoxels.y && rows < WeatherBake::CAPACITY.y)
+			rows *= 2;
+		if (bake.Texture && bake.Rows < rows) {
+			gpu::ReleaseTexture(device, bake.Texture);
+			bake.Texture = nullptr;
+		}
 		// New textures hold nothing yet.
 		if (!bake.Texture || std::ranges::find(bake.Detail, nullptr) != bake.Detail.end()) {
 			bake.Contents = {};
 			bake.DetailContents = {};
 		}
-		if (!bake.Texture) bake.Texture = make(WeatherBake::CAPACITY);
+		if (!bake.Texture) bake.Texture = make({WeatherBake::CAPACITY.x, rows, WeatherBake::CAPACITY.z});
+		bake.Rows = bake.Texture ? rows : 0;
 		bool made = bake.Texture != nullptr;
 		for (auto &detail : bake.Detail) {
 			if (!detail) detail = make(WeatherBake::DETAIL_CAPACITY);
@@ -671,6 +691,7 @@ namespace engine::render {
 			detail = nullptr;
 		}
 		bake.Texture = nullptr;
+		bake.Rows = 0;
 		bake.Contents = {};
 		bake.DetailContents = {};
 	}
@@ -785,19 +806,18 @@ namespace engine::render {
 		uint64_t fieldSignature
 	) {
 		size_t dispatches = 0;
-		// Every input the bake shader reads: the field, its buffers and clock,
-		// the cell size, the LOD and transition controls, and the box.
+		// Every input the bake shader reads: the field, its buffers and clock, the
+		// cell size and the box. It takes exact cells, so neither the pages an LOD
+		// transition leaves nor how far the transition has come is among them, and
+		// the bake follows the weather tick whatever the frame rate.
 		uint64_t bakeSignature = scene::MixSignature(fieldSignature, WeatherSignature(uniforms.Field));
 		for (const void *buffer :
 			 {static_cast<const void *>(cells),
 			  static_cast<const void *>(summaries),
 			  static_cast<const void *>(pages),
-			  static_cast<const void *>(previousPages),
 			  static_cast<const void *>(clock)})
 			bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uintptr_t>(buffer));
 		bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uint32_t>(uniforms.Minimum.w));
-		for (int lane = 1; lane < 4; ++lane)
-			bakeSignature = scene::MixSignature(bakeSignature, uniforms.Quality[lane]);
 		bakeSignature = MixVector(MixVector(bakeSignature, uniforms.BakeOrigin), uniforms.BakeVoxels);
 		const bool cached = fieldSignature != 0;
 		if (cached && uniforms.BakeVoxels.w != 0.0f && BakeHolds(bake.Contents, bakeSignature, command)) {
@@ -859,6 +879,7 @@ namespace engine::render {
 		SDL_GPUBuffer *clock
 	) {
 		ENGINE_PROFILE_CAT("weather density bake", core::ProfileCategory::Weather);
+		ENGINE_DELTA("render.weather.density.bake");
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !baked ||
 			uniforms.BakeVoxels.w == 0.0f)
 			return false;

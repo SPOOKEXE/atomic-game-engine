@@ -1,6 +1,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 
 #include <bit>
 #include <vector>
@@ -15,7 +16,43 @@ namespace engine::scene {
 			return !name.empty() && name.size() <= MAXIMUM_COLLISION_GROUP_NAME;
 		}
 
-		// Applies an edited table and brings every collider's bits with it.
+		// The rows of one component with a layer and a mask that an edit changes.
+		template <class T> struct Rewrite {
+			ecs::Entity Owner;
+			LayerMask Layer;
+			LayerMask Mask;
+
+			static std::vector<Rewrite> Find(
+				ecs::Store &store,
+				const CollisionGroups &before,
+				const CollisionGroups &after,
+				uint32_t released
+			) {
+				std::vector<Rewrite> rewrites;
+				store.Each<const T>([&](ecs::Entity entity, const T &held) {
+					LayerMask layer = held.Layer;
+					if ((layer.Bits & released) != 0)
+						layer = LayerMask((layer.Bits & ~released) | LayerMask::Only(0).Bits);
+					const uint32_t from = static_cast<uint32_t>(std::countr_zero(held.Layer.Bits));
+					const uint32_t to = static_cast<uint32_t>(std::countr_zero(layer.Bits));
+					LayerMask mask = held.Mask;
+					if (from < LayerMask::LAYER_COUNT && mask == before.MaskFor(from))
+						mask = after.MaskFor(to);
+					if (layer != held.Layer || mask != held.Mask) rewrites.push_back({entity, layer, mask});
+				});
+				return rewrites;
+			}
+			static void Write(ecs::Store &store, const std::vector<Rewrite> &rewrites) {
+				for (const Rewrite &rewrite : rewrites) {
+					T *held = store.GetMutable<T>(rewrite.Owner);
+					held->Layer = rewrite.Layer;
+					held->Mask = rewrite.Mask;
+				}
+			}
+		};
+
+		// Applies an edited table and brings every collider's bits with it, and those a held
+		// character gets back.
 		void Apply(ecs::Store &store, const CollisionGroups &after) {
 			const CollisionGroups before = CollisionGroupsOf(store);
 			if (after == before) return;
@@ -25,30 +62,11 @@ namespace engine::scene {
 				if (before.NameOf(index).IsValid() && !after.NameOf(index).IsValid())
 					released |= LayerMask::Only(index).Bits;
 
-			struct Rewrite {
-				ecs::Entity Owner;
-				LayerMask Layer;
-				LayerMask Mask;
-			};
-			std::vector<Rewrite> rewrites;
-			store.Each<const Collider>([&](ecs::Entity entity, const Collider &collider) {
-				LayerMask layer = collider.Layer;
-				if ((layer.Bits & released) != 0)
-					layer = LayerMask((layer.Bits & ~released) | LayerMask::Only(0).Bits);
-				const uint32_t from = static_cast<uint32_t>(std::countr_zero(collider.Layer.Bits));
-				const uint32_t to = static_cast<uint32_t>(std::countr_zero(layer.Bits));
-				LayerMask mask = collider.Mask;
-				if (from < LayerMask::LAYER_COUNT && mask == before.MaskFor(from)) mask = after.MaskFor(to);
-				if (layer != collider.Layer || mask != collider.Mask)
-					rewrites.push_back({entity, layer, mask});
-			});
-
+			const auto colliders = Rewrite<Collider>::Find(store, before, after, released);
+			const auto holds = Rewrite<CharacterHold>::Find(store, before, after, released);
 			store.SetResource(after);
-			for (const Rewrite &rewrite : rewrites) {
-				Collider *collider = store.GetMutable<Collider>(rewrite.Owner);
-				collider->Layer = rewrite.Layer;
-				collider->Mask = rewrite.Mask;
-			}
+			Rewrite<Collider>::Write(store, colliders);
+			Rewrite<CharacterHold>::Write(store, holds);
 		}
 	}
 

@@ -2,6 +2,7 @@
 
 #include "weather/WeatherAssembly.hpp"
 
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
@@ -453,6 +454,7 @@ namespace engine::render {
 		// Both the retained signature and candidate coverage use the expanded range, so small sun
 		// movements can finish maintenance without losing newly requested shadow casters.
 		views = std::span(planningViews).first(views.size());
+		ENGINE_DELTA("render.weather.residency.plan");
 		const auto positions = std::span(viewPositions).first(views.size());
 		weather::MaintenancePolicy maintenancePolicy;
 		maintenancePolicy.TickRate = controls.TickRate;

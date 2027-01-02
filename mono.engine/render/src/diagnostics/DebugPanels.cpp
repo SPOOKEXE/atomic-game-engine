@@ -327,6 +327,24 @@ namespace engine::render {
 			}
 		};
 
+		// One word of a strip, lit when it is the chosen one.
+		//
+		// @return Where the next word goes.
+		int DrawChoice(OverlayImage &image, int pen, int y, std::string_view name, bool chosen, int scale) {
+			const int textWidth = DebugText::Measure(name, scale);
+			if (chosen) {
+				// A filled chip rather than a brighter word. Brightness alone is
+				// not a difference a person picks out of four short words in the
+				// corner of a game.
+				const int height = (DebugText::GLYPH_HEIGHT + 2) * scale;
+				image.Blend(pen - scale, y - scale, textWidth + scale * 2, height, 90, 130, 190, 200);
+				DebugText::Draw(image, pen, y, name, 255, 255, 255, scale);
+			} else {
+				DebugText::Draw(image, pen, y, name, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale);
+			}
+			return pen + textWidth + DebugText::ADVANCE * scale * 2;
+		}
+
 		// Every tab, with the open one filled in.
 		//
 		// The header used to name the open tab in brackets and list the keys
@@ -337,47 +355,47 @@ namespace engine::render {
 			OverlayImage &image, const DebugPanelData &data, int x, int y, int width, Rect closeButton
 		) {
 			const int scale = data.Scale;
-			const int glyphHeight = DebugText::GLYPH_HEIGHT * scale;
 			const int gap = DebugText::ADVANCE * scale;
 
 			int pen = x;
 			for (size_t index = 0; index < static_cast<size_t>(ProfilerTab::Count); index++) {
 				const auto tab = static_cast<ProfilerTab>(index);
-				const std::string_view name = GetProfilerTabName(tab);
-				const int textWidth = DebugText::Measure(name, scale);
-
-				if (tab == data.Tab) {
-					// A filled chip rather than a brighter word. Brightness alone
-					// is not a difference a person picks out of four short words
-					// in the corner of a game.
-					image.Blend(
-						pen - scale,
-						y - scale,
-						textWidth + scale * 2,
-						glyphHeight + scale * 2,
-						90,
-						130,
-						190,
-						200
-					);
-					DebugText::Draw(image, pen, y, name, 255, 255, 255, scale);
-				} else {
-					DebugText::Draw(image, pen, y, name, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale);
-				}
-
-				pen += textWidth + gap * 2;
+				pen = DrawChoice(image, pen, y, GetProfilerTabName(tab), tab == data.Tab, scale);
 			}
 
 			// Right-aligned, and only when it fits. A hint that overlaps the tab
 			// it is explaining is worse than no hint.
-			constexpr std::string_view HINT = "F6/F7 TAB  PGUP/PGDN  -/= DEPTH  F8 SNAP";
-			const int hintWidth = DebugText::Measure(HINT, scale);
+			const int hintWidth = DebugText::Measure(data.TabKeys, scale);
 			const int hintRight = std::min(x + width, closeButton.X - gap);
 			if (pen + gap + hintWidth <= hintRight) {
 				DebugText::Draw(
-					image, hintRight - hintWidth, y, HINT, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale
+					image, hintRight - hintWidth, y, data.TabKeys, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale
 				);
 			}
+		}
+
+		// Which of the last ten frames' figures the panel shows, and the keys that
+		// change it and save them all.
+		void DrawStatisticStrip(OverlayImage &image, const DebugPanelData &data, int x, int y, int width) {
+			const int scale = data.Scale;
+			int pen = x;
+			for (size_t index = 0; index < static_cast<size_t>(core::FrameStatistic::Count); index++) {
+				const auto statistic = static_cast<core::FrameStatistic>(index);
+				std::string name(core::GetFrameStatisticName(statistic));
+				for (char &letter : name)
+					letter = static_cast<char>(std::toupper(static_cast<unsigned char>(letter)));
+				pen = DrawChoice(image, pen, y, name, statistic == data.Statistic, scale);
+			}
+			// Short enough for the narrowest panel, and left out where it is not.
+			const std::string hint = Format(
+				"OF %zu %s  %.*s",
+				core::FRAME_WINDOW_FRAMES,
+				data.Tab == ProfilerTab::Heap ? "SAMPLES" : "FRAMES",
+				static_cast<int>(data.StatisticKeys.size()),
+				data.StatisticKeys.data()
+			);
+			if (pen + DebugText::Measure(hint, scale) <= x + width)
+				DebugText::Draw(image, pen, y, hint, TEXT_DIM.R, TEXT_DIM.G, TEXT_DIM.B, scale);
 		}
 
 		void DrawPanelBackground(OverlayImage &image, int x, int y, int width, int height) {
@@ -1311,10 +1329,6 @@ namespace engine::render {
 			const int labelWidth = CategoryLabelWidth(scale);
 			const int trackWidth = std::max(width - labelWidth, 1);
 
-			// One pass over the spans for every category, not one pass per
-			// category. The old shape read the whole frame four times to
-			// produce four numbers, and would have read it once more for every
-			// category anybody added.
 			std::array<float, CATEGORY_BAR_COUNT> shares{};
 			{
 				ENGINE_PROFILE_CAT("category totals", core::ProfileCategory::Render);
@@ -1324,13 +1338,7 @@ namespace engine::render {
 			// The figures beside the bars, which the shares no longer carry -
 			// a share is what the bar is drawn from and a millisecond count is
 			// what the reader is told, and they are not the same number.
-			std::array<float, static_cast<size_t>(core::ProfileCategory::Count)> totals{};
-			for (const auto &span : data.Spans) {
-				const auto index = static_cast<size_t>(span.Category);
-				if (index < totals.size()) {
-					totals[index] += span.SelfMilliseconds;
-				}
-			}
+			const std::array<float, UNMARKED_BAR> totals = CategoryTotals(data);
 
 			ENGINE_PROFILE_CAT("category glyphs", core::ProfileCategory::Render);
 
@@ -1575,11 +1583,11 @@ namespace engine::render {
 			}
 		}
 
-		void DrawFrameGraphPanel(OverlayImage &image, const DebugPanelData &data) {
+		// Where the frame graph panel goes, which `DrawDebugPanels` asks before it clears.
+		Rect FrameGraphBounds(const DebugPanelData &data, int imageWidth, int imageHeight) {
 			const int scale = std::max(data.Scale, 1);
 			const int padding = 4 * scale;
 			const int lineHeight = DebugText::LineHeight(scale);
-			const int width = FrameGraphWidth(data, image.GetWidth());
 
 			// Sized to what is actually in it. A fixed half-screen panel spends
 			// most of its life as a large dark rectangle over the game, which
@@ -1587,9 +1595,8 @@ namespace engine::render {
 			// leave open.
 			//
 			// Measured because it is a pass over every span before a single
-			// pixel is drawn, and because it decides how large the background
-			// fill below is going to be - so it is upstream of the panel's
-			// biggest cost as well as being a cost itself.
+			// pixel is drawn, and because it decides how large the panel's
+			// background is going to be.
 			int bodyRows = 1;
 			{
 				ENGINE_PROFILE_CAT("panel layout", core::ProfileCategory::Render);
@@ -1643,10 +1650,19 @@ namespace engine::render {
 			// first row moved every time the frame's shape changed, and reading
 			// down a tree meant re-finding where it started on every repaint.
 			const int top = data.ShowStatistics ? StatisticsHeight(data) + padding : 0;
-			const int room = std::max(image.GetHeight() - top, lineHeight);
+			const int room = std::max(imageHeight - top, lineHeight);
 
-			// Two header lines, a blank, then the body.
-			const int height = std::min(room, (3 + bodyRows) * lineHeight + padding * 2);
+			// Three header lines, a blank, then the body.
+			const int height = std::min(room, (4 + bodyRows) * lineHeight + padding * 2);
+			return {0, top, FrameGraphWidth(data, imageWidth), height};
+		}
+
+		void DrawFrameGraphPanel(OverlayImage &image, const DebugPanelData &data, const Rect &bounds) {
+			const int scale = std::max(data.Scale, 1);
+			const int padding = 4 * scale;
+			const int top = bounds.Y;
+			const int width = bounds.Width;
+			const int height = bounds.Height;
 
 			{
 				// The largest single rectangle either panel draws, and the only
@@ -1692,6 +1708,8 @@ namespace engine::render {
 						? TEXT_WARN
 						: ColourForMilliseconds(data.BusyMilliseconds())
 				);
+				DrawStatisticStrip(image, data, writer.X, writer.Y, width - padding * 2);
+				writer.Skip();
 				writer.Skip();
 			}
 
@@ -1730,6 +1748,21 @@ namespace engine::render {
 				break;
 			}
 		}
+	}
+
+	core::GpuHeapFigures HeapFiguresOf(const GpuMemoryStatistics &gpu) {
+		return {
+			.LiveBytes = gpu.LiveBytes,
+			.PeakBytes = gpu.PeakBytes,
+			.AllocatedBytes = gpu.AllocatedBytes,
+			.ReleasedBytes = gpu.ReleasedBytes,
+			.BufferAllocations = gpu.BufferAllocations,
+			.TransferBufferAllocations = gpu.TransferBufferAllocations,
+			.TextureAllocations = gpu.TextureAllocations,
+			.BufferBytes = gpu.BufferBytes,
+			.TransferBufferBytes = gpu.TransferBufferBytes,
+			.TextureBytes = gpu.TextureBytes,
+		};
 	}
 
 	DebugPanelCloseAction
@@ -1773,12 +1806,14 @@ namespace engine::render {
 	}
 
 	void DrawDebugPanels(OverlayImage &image, const DebugPanelData &data) {
+		const Rect frameGraph = data.ShowFrameGraph && !image.IsEmpty()
+									? FrameGraphBounds(data, image.GetWidth(), image.GetHeight())
+									: Rect{};
 		{
-			// A full-buffer write of the overlay every frame, whatever is drawn
-			// on top of it afterwards. At 4K that is thirty megabytes touched
-			// before any panel has drawn a single glyph.
+			// The frame graph is most of what the last drawing covered, and its background
+			// writes every pixel under it, so that part is not cleared first.
 			ENGINE_PROFILE_CAT("overlay clear", core::ProfileCategory::Render);
-			image.Clear();
+			image.Clear({frameGraph.X, frameGraph.Y, frameGraph.Width, frameGraph.Height});
 		}
 
 		if (image.IsEmpty()) {
@@ -1800,7 +1835,7 @@ namespace engine::render {
 		}
 		if (data.ShowFrameGraph) {
 			ENGINE_PROFILE_CAT("profiler panel", core::ProfileCategory::Render);
-			DrawFrameGraphPanel(image, data);
+			DrawFrameGraphPanel(image, data, frameGraph);
 		}
 	}
 }

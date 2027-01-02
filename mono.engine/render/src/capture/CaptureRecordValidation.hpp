@@ -34,7 +34,6 @@ namespace engine::render::capture_record_validation {
 		// Channel plus source light for local-light planes, channel alone otherwise.
 		std::unordered_set<std::string> Channels;
 		std::unordered_set<std::string> Resources;
-		size_t ReadyPlanes = 0;
 		std::optional<std::pair<uint32_t, uint32_t>> SecondSurfaceExtent;
 		std::optional<std::string> SecondSurfaceProvenance;
 		std::optional<DataCaptureStatus> SecondSurfaceStatus;
@@ -175,7 +174,6 @@ namespace engine::render::capture_record_validation {
 		const DataCaptureChannel counterpart = plane.Channel == DataCaptureChannel::SecondSurfaceDepth
 												   ? DataCaptureChannel::SecondSurfaceValidity
 												   : DataCaptureChannel::SecondSurfaceDepth;
-		if (ready) state.ReadyPlanes++;
 		const bool requestedLight =
 			!localLight ||
 			std::find(ticket.LightIds.begin(), ticket.LightIds.end(), plane.LightId) != ticket.LightIds.end();

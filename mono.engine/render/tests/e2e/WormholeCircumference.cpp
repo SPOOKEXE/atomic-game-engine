@@ -115,16 +115,17 @@ TEST_CASE("a body travelling around a mouth's rim is never taken in", "[render][
 	}
 }
 
-// An eye flown once round each of three mouths in four seconds at 60 FPS,
-// just outside the throat on side A, always looking at the mouth's centre,
-// carried by `physics::RideFreeEye` as Studio's free camera is. The view
-// through the lens changes as the eye goes round, so it differs from the
-// plain scene, but never pops and never shows garbage or black.
+// An eye flown once round each of three mouths in eighty steps, just outside the
+// throat on side A, always looking at the mouth's centre, carried by
+// `physics::RideFreeEye` as Studio's free camera is. The view through the lens
+// changes as the eye goes round, so it differs from the plain scene, but never
+// pops and never shows garbage or black, and what it shows is where the CPU
+// library's rays end.
 TEST_CASE(
 	"an eye orbiting a mouth sees the lens bend the view with no pop", "[render][gpu][wormhole][e2e][.]"
 ) {
 	WormholeDevice device;
-	constexpr int RATE = 60;
+	constexpr int STEPS = 80;
 	uint64_t world = 4370;
 	for (const ShapeCase &shapeCase : CASES) {
 		const std::string_view name = shapeCase.Name;
@@ -137,10 +138,9 @@ TEST_CASE(
 		std::vector<glm::vec4> previous;
 		std::vector<double> changes;
 		Defects worst;
-		double bent = 0.0;
-		const int frames = 4 * RATE;
-		for (int frame = 0; frame <= frames; ++frame) {
-			const core::Vector3 at = OnRing(ring, TAU * double(frame) / double(frames), 0.3f);
+		double bent = 0.0, leastRight = 1.0;
+		for (int step = 0; step <= STEPS; ++step) {
+			const core::Vector3 at = OnRing(ring, TAU * double(step) / double(STEPS), 0.3f);
 			const core::CFrame eye = physics::RideFreeEye(flight.World, ride, core::CFrame::LookAt(at, {}));
 			REQUIRE_FALSE(ride.Rider.has_value());
 			CHECK((eye.Position - at).Magnitude() < 1e-5f);
@@ -148,14 +148,30 @@ TEST_CASE(
 			const Defects found = DefectsOf(pixels);
 			worst.Garbage = std::max(worst.Garbage, found.Garbage);
 			worst.Black = std::max(worst.Black, found.Black);
-			if (frame % 30 == 0)
-				bent = std::max(bent, MeanChange(pixels, flight.Render(eye, nullptr, false)));
+			// Every step, so that no part of the way round can show the view turned.
+			const auto [judged, right] = AgainstLibrary(
+				flight.Frame,
+				shapeCase,
+				pixels,
+				23,
+				glm::dvec3(-12.0),
+				glm::dvec3(12.0),
+				CarriedFlight::ShowsTile
+			);
+			INFO(
+				"step " << step << ": " << right << " of " << judged
+						<< " tiles are where the library has them"
+			);
+			CHECK(judged >= 15);
+			CHECK(right * 2 >= judged);
+			leastRight = std::min(leastRight, double(right) / double(std::max<size_t>(judged, 1)));
+			if (step % 16 == 0) bent = std::max(bent, MeanChange(pixels, flight.Render(eye, nullptr, false)));
 			if (!previous.empty()) changes.push_back(MeanChange(pixels, previous));
 			previous = std::move(pixels);
 		}
 		const double pop = WorstPop(changes, FLIGHT_POP_FLOOR);
 		std::cout << "wormhole orbit " << shapeCase.Name << ": pop=" << pop << " garbage=" << worst.Garbage
-				  << " black=" << worst.Black << " bent=" << bent << '\n';
+				  << " black=" << worst.Black << " bent=" << bent << " right=" << leastRight << '\n';
 		CHECK(worst.Garbage == 0);
 		CHECK(worst.Black == 0);
 		CHECK(pop <= FLIGHT_POP_RATIO);

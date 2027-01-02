@@ -12,6 +12,7 @@
 // @tier L13 · client
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameWindow.hpp>
 #include <engine/core/HeapProfile.hpp>
 
 #include <array>
@@ -34,7 +35,19 @@ namespace studio {
 		Average,
 		Maximum,
 		Minimum,
+		// Of the last ten frames, whatever the interval. Every figure is picked on
+		// its own (`core::FrameWindow`), so these are not one real frame. The heap
+		// panel, which has a window of its own, does not offer them.
+		RecentMedian,
+		RecentNinetieth,
+		RecentMaximum,
 	};
+
+	// The statistic of the last ten frames a mode shows, and `Raw` for the rest.
+	engine::core::FrameStatistic RecentStatisticOf(DiagnosticAggregation mode);
+
+	// The mode that shows `statistic`, which is `Latest` for `Raw`.
+	DiagnosticAggregation ModeShowing(engine::core::FrameStatistic statistic);
 
 	// Reports whether a candidate frame replaces the coherent snapshot selected
 	// for a maximum or minimum window. The caller copies every frame field when
@@ -71,6 +84,8 @@ namespace studio {
 		float Milliseconds = 0.0f;
 		float SelfMilliseconds = 0.0f;
 		float IdleMilliseconds = 0.0f;
+		// Of the self time, what went into scopes the graph did not record.
+		float DroppedMilliseconds = 0.0f;
 		//@}
 
 		// Work category, submitting product, whether producer work reported the
@@ -160,6 +175,54 @@ namespace studio {
 		std::vector<uint32_t> &sourceIndices
 	);
 
+	// How the start times of a reading are to be read.
+	//
+	// @since v0.28
+	enum class DiagnosticTimeline : uint8_t {
+		// One frame's own: spans lie where they ran.
+		Measured,
+		// Lengths and starts were picked from different frames, and spans come in
+		// the order they ran.
+		ByPlace,
+		// The same for means, where a span that did not run in every frame may come
+		// after a sibling it ran before.
+		ByStart,
+	};
+
+	// Lays the measured spans of several frames out as one tree: siblings one after
+	// another in a fixed order, each as wide as its figure, inside a parent at least
+	// as wide as all of them. A span keeps its distance from its parent's start
+	// where there is room for it. Self and idle time stay as they were.
+	//
+	// Call this on a display copy, before `FitReportedDiagnosticTimeline`. Reported
+	// and GPU spans are left for that to place, but for the lanes of workers
+	// (`core::WorkerLanes.hpp`), which move with the dispatch they belong to.
+	//
+	// @param frameMilliseconds The least the whole is wide.
+	// @return How wide it is.
+	// @since v0.28
+	float NestDiagnosticTimeline(
+		std::vector<DiagnosticSpan> &spans, float frameMilliseconds, DiagnosticTimeline timeline
+	);
+
+	// Closes up what stands inside the lanes of workers, after spans were taken out of
+	// them: each keeps its distance from its parent's start where there is room for it.
+	// The lanes themselves and everything outside them stay.
+	//
+	// @since v0.28
+	void PackWorkerLanes(std::vector<DiagnosticSpan> &spans);
+
+	// The span `Jobs::For` files its helping threads' time under.
+	inline constexpr std::string_view HELPER_SPAN = "jobs.helpers";
+
+	// What a bar or row is called on screen: its name, and for the helpers of a
+	// parallel loop also the work they ran.
+	//
+	// @param storage Holds the text when it is not the span's own name.
+	// @since v0.28
+	std::string_view
+	LabelDiagnosticSpan(std::span<const DiagnosticSpan> spans, size_t index, std::string &storage);
+
 	// Fits reported CPU worker work into the measured timeline used for drawing.
 	//
 	// Reported durations are CPU work totals and may exceed wall time when
@@ -167,12 +230,17 @@ namespace studio {
 	// parent's largest uncovered interval, then their descendants are fitted
 	// proportionally inside that logical bar. Descendants are finally clipped to
 	// their parent, so a projected subtree cannot overlap the next measured
-	// sibling. GPU spans remain duration-only for a separate device-time scale.
+	// sibling. The helpers of a parallel loop are laid under the loop itself, from
+	// where the caller began to drain it to where it stopped waiting, because that
+	// is when they ran. A worker's lane has its own times and keeps them. GPU spans
+	// remain duration-only for a separate device-time scale.
 	// Call this on a display copy: the table and tooltip retain producer time.
 	void FitReportedDiagnosticTimeline(std::vector<DiagnosticSpan> &spans, float frameMilliseconds);
 
 	// Adds display-only children for time inside a span that none of its direct
-	// children covers. Reported worker spans are logical work rather than wall
+	// children covers: `dropped spans` for what went into scopes the graph did not
+	// record, which a span with no recorded child gets as well, and `unaccounted`
+	// for the rest. Reported worker spans are logical work rather than wall
 	// intervals, so they neither cover measured gaps nor receive synthetic gaps.
 	// The input tree stays intact and new spans are appended, so recorded parent
 	// indices remain valid.
@@ -183,7 +251,9 @@ namespace studio {
 	//
 	// Parent rows stay above children. Overlapping intervals move to a sibling
 	// row without changing their measured positions or durations, so an average
-	// can show overlap without claiming the work ran in parallel.
+	// can show overlap without claiming the work ran in parallel. An overlap no
+	// larger than the rounding of a float moves nothing. Each worker's lane has rows of
+	// its own, below those of the lane before it.
 	//
 	// @return How many rows the graph needs.
 	uint32_t LayoutDiagnosticRows(std::span<const DiagnosticSpan> spans, std::vector<uint32_t> &rows);
@@ -193,6 +263,15 @@ namespace studio {
 	// has a tooltip that merely repeats its label.
 	std::string_view
 	DescribeDiagnosticSpan(std::string_view name, engine::core::ProfileCategory category, bool reported);
+	// The same for a bar of the GPU's graph, whose rows carry the category their colour
+	// comes from and are none of the CPU work it stands for.
+	std::string_view DescribeDeviceSpan(std::string_view name);
+
+	// What a graph that stands still shows: whose frames, and how old they are.
+	//
+	// @param held The world they were taken of.
+	// @param shown The world on screen now, named only when it is another.
+	std::string DescribeHeldFrames(std::string_view held, std::string_view shown, double seconds);
 
 	// One system's count in a frame, or its mean over a window.
 	struct DiagnosticCount {
@@ -265,6 +344,9 @@ namespace studio {
 		float IdleMilliseconds = 0.0f;
 		float UnmarkedMilliseconds = 0.0f;
 		size_t Dropped = 0;
+		// Of `Dropped`, those other threads opened, which cost the frame no time.
+		size_t OffThreadDropped = 0;
+		DiagnosticTimeline Timeline = DiagnosticTimeline::Measured;
 		// Frames represented by the reading.
 		uint32_t PublishedFrames = 0;
 		//@}
@@ -274,13 +356,19 @@ namespace studio {
 		engine::core::ProfileOwner OwnerFilter = engine::core::ProfileOwner::All;
 		engine::core::ProfileDomain DomainFilter = engine::core::ProfileDomain::All;
 		uint32_t HiddenCategories = 0;
+		// Whether what is inside a system is shown. Otherwise its time stays in one bar.
+		bool Precise = true;
 		//@}
 
-		// Worked out from the two above by `BuildFrameGraphDisplay`.
+		// Worked out from the ones above by `BuildFrameGraphDisplay`.
 		//@{
 		std::vector<DiagnosticSpan> FilteredSpans;
-		// Display-only copy with synthetic `unaccounted` children.
+		// Display-only copy laid out to be drawn: its starts and lengths are places
+		// in the picture, and the figures are those of `Selected()`. Synthetic
+		// `unaccounted` and `dropped spans` children come after the copied spans.
 		std::vector<DiagnosticSpan> DisplaySpans;
+		// How wide the picture is, which is the shown frame time or more.
+		float TimelineMilliseconds = 0.0f;
 		std::vector<uint32_t> Rows;
 		uint32_t DisplayRows = 0;
 		FlameCache Flame;
@@ -293,7 +381,7 @@ namespace studio {
 
 		// Whether a filter is narrowing `Spans` into `FilteredSpans`.
 		bool Filtering() const {
-			return HiddenCategories != 0 || OwnerFilter != engine::core::ProfileOwner::All ||
+			return !Precise || HiddenCategories != 0 || OwnerFilter != engine::core::ProfileOwner::All ||
 				   DomainFilter != engine::core::ProfileDomain::All;
 		}
 		// The spans the graph is built from.

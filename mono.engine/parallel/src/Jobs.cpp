@@ -7,6 +7,8 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/ThreadName.hpp>
+#include <engine/core/WorkerLanes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Occupancy.hpp>
 
@@ -16,7 +18,9 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -27,26 +31,18 @@
 
 namespace engine::parallel {
 
-	const char *Describe(JobContext context) {
-		switch (context) {
-		case JobContext::Serial:
-			return "Serial";
-		case JobContext::Threaded:
-			return "Threaded";
-		case JobContext::Processed:
-			return "Processed";
-		}
-		return "Unknown";
-	}
-
 	namespace {
 		struct Pool;
 
+		// What one worker did of a `ForWorkers`, for its lane of the frame graph.
 		struct AssignedReading {
-			uint64_t InclusiveNanoseconds = 0;
-			uint64_t BusyNanoseconds = 0;
+			uint64_t Started = 0;
+			uint64_t Ended = 0;
 			bool Entered = false;
 			bool TookTask = false;
+			// The caller did this lane's work, so the frame has it already.
+			bool OnCaller = false;
+			core::FrameGraph::Trace Trace;
 		};
 
 		// One dispatch. `Pool::Slot` is the batch workers are named for; a nested
@@ -73,6 +69,9 @@ namespace engine::parallel {
 			// Aggregated before the final range releases the join.
 			std::atomic<uint64_t> BusyNanoseconds{0};
 			std::atomic<uint32_t> Participants{0};
+
+			// The heap tag the dispatcher had open.
+			uint32_t HeapTag = 0;
 
 			// What each thread did, when `engine.jobs.occupancy` asks.
 			bool Watched = false;
@@ -268,7 +267,7 @@ namespace engine::parallel {
 		void RunBody(Batch &batch, size_t begin, uint64_t &busy, occupancy::Share &share) {
 			const size_t end = std::min(begin + batch.Grain, batch.Count);
 
-			const uint64_t ran = batch.Watched ? platform::ThreadCpuNanoseconds() : 0;
+			const uint64_t ran = batch.Watched ? ThreadCpuNanoseconds() : 0;
 			const uint64_t started = core::Clock::Nanoseconds();
 			try {
 				(*batch.Body)(begin, end);
@@ -280,7 +279,7 @@ namespace engine::parallel {
 			}
 			const uint64_t ended = core::Clock::Nanoseconds();
 			busy += ended - started;
-			if (batch.Watched) share.Add(started, ended, platform::ThreadCpuNanoseconds() - ran);
+			if (batch.Watched) share.Add(started, ended, ThreadCpuNanoseconds() - ran);
 		}
 
 		// A failed range still retires so the join cannot hang.
@@ -403,8 +402,14 @@ namespace engine::parallel {
 		}
 
 		void DrainAssigned(Batch &batch, unsigned workerIndex) {
-			const uint64_t started = batch.CaptureAssigned ? core::Clock::Nanoseconds() : 0;
-			const uint64_t tracedBefore = core::FrameGraph::TracedNanoseconds();
+			AssignedReading *const reading =
+				batch.CaptureAssigned ? &batch.Owner->AssignedReadings[workerIndex] : nullptr;
+			std::optional<core::FrameGraph::TraceRecording> recording;
+			if (reading != nullptr) {
+				reading->OnCaller = core::FrameGraph::RecordsOnThisThread();
+				reading->Started = core::Clock::Nanoseconds();
+				recording.emplace(reading->Trace);
+			}
 			uint64_t busy = 0;
 			occupancy::Share share;
 			size_t ran = 0;
@@ -426,14 +431,24 @@ namespace engine::parallel {
 				batch.Participants.fetch_add(1, std::memory_order_relaxed);
 				Retire(batch, ran);
 			}
-			if (batch.CaptureAssigned) {
+			if (reading != nullptr) {
 				// Published before Inside retires, including workers that found no assigned task.
-				// What a trace recorded is on the graph by name already.
-				const uint64_t traced = core::FrameGraph::TracedNanoseconds() - tracedBefore;
-				const uint64_t inclusive = core::Clock::Nanoseconds() - started;
-				batch.Owner->AssignedReadings[workerIndex] = {
-					inclusive - std::min(traced, inclusive), busy - std::min(traced, busy), true, ran > 0
-				};
+				recording.reset();
+				reading->Ended = core::Clock::Nanoseconds();
+				reading->Entered = true;
+				reading->TookTask = ran > 0;
+			}
+		}
+
+		// A worker's share of a batch, with what its ranges allocate filed where
+		// the dispatcher's own ranges are.
+		void DrainAsWorker(Batch &batch, unsigned workerIndex) {
+			const core::HeapProfile::AdoptedScope dispatcher(batch.HeapTag);
+			if (batch.AssignedWorkers == nullptr) {
+				ENGINE_HEAP_SCOPE("jobs.drain");
+				Drain(batch);
+			} else {
+				DrainAssigned(batch, workerIndex);
 			}
 		}
 
@@ -509,7 +524,7 @@ namespace engine::parallel {
 		}
 
 		// Join the oldest open batch with ranges left.
-		bool HelpOpenBatch(Pool &pool) {
+		bool HelpOpenBatch(Pool &pool, unsigned workerIndex) {
 			Batch *joined = nullptr;
 			{
 				std::lock_guard lock(pool.OpenGuard);
@@ -525,7 +540,7 @@ namespace engine::parallel {
 				}
 			}
 			if (joined == nullptr) return false;
-			Drain(*joined);
+			DrainAsWorker(*joined, workerIndex);
 			if (joined->Helpers.fetch_sub(1, std::memory_order_acq_rel) == 1) {
 				joined->Helpers.notify_all();
 			}
@@ -581,12 +596,10 @@ namespace engine::parallel {
 		}
 
 		void WorkerLoop(Pool &pool, unsigned workerIndex) {
-			// **The whole thread, not each batch.** A heap tag is per thread, so
-			// opening one here means everything a worker ever allocates is
-			// attributed to the pool rather than landing in the untagged pile
-			// beside the process's static initialisers - which is where a leak
-			// on a job thread would otherwise be invisible.
+			// What a worker allocates for itself. A range goes under the tag of
+			// whoever dispatched it, see `DrainAsWorker`, and a task under its name.
 			ENGINE_HEAP_SCOPE("jobs.worker");
+			core::NameThread("worker " + std::to_string(workerIndex));
 
 			const bool pinned = platform::PinCurrentThread(pool.WorkerProcessors[workerIndex]);
 			{
@@ -614,7 +627,7 @@ namespace engine::parallel {
 					continue;
 				if ((word & NAMED) == 0) {
 					pool.SideBusy.fetch_add(1, std::memory_order_relaxed);
-					if (!HelpOpenBatch(pool)) {
+					if (!HelpOpenBatch(pool, workerIndex)) {
 						(void)pool::RunReadyTask(background, pool.Stopping);
 					}
 					pool.SideBusy.fetch_sub(1, std::memory_order_relaxed);
@@ -626,11 +639,7 @@ namespace engine::parallel {
 				// a batch taken up is never taken back, so it is live until this
 				// worker counts itself out.
 				Batch &batch = *pool.Current;
-				if (batch.AssignedWorkers == nullptr) {
-					Drain(batch);
-				} else {
-					DrainAssigned(batch, workerIndex);
-				}
+				DrainAsWorker(batch, workerIndex);
 
 				// Nameable again before it is out, because the next batch starts
 				// once everybody is.
@@ -687,6 +696,7 @@ namespace engine::parallel {
 			batch.BusyNanoseconds.store(0, std::memory_order_relaxed);
 			batch.Participants.store(0, std::memory_order_relaxed);
 			batch.Failure = nullptr;
+			batch.HeapTag = core::HeapProfile::Current();
 			batch.Watched = occupancy::On();
 			if (batch.Watched) batch.Watch.Reset();
 		}
@@ -837,9 +847,9 @@ namespace engine::parallel {
 		pool.Named.reserve(workers);
 		pool.NamedSeen.assign(workers, 0);
 		pool.Missed.reserve(workers);
-		// A third of the pool, taken from the end because the front is the pinned
+		// Half of the pool, taken from the end because the front is the pinned
 		// prefix that narrow batches and every `ForWorkers` lane name first.
-		pool.BackgroundFrom = workers - std::min(workers, std::max(1u, workers / 3));
+		pool.BackgroundFrom = workers - std::min(workers, std::max(1u, workers / 2));
 		pool.Workers.reserve(workers);
 		pool.WorkerProcessors.resize(workers);
 		pool.WorkerPinned.assign(workers, 0);
@@ -1064,7 +1074,8 @@ namespace engine::parallel {
 		WaitZero(pool.Inside);
 		batch.CaptureAssigned = core::FrameGraph::IsEnabled();
 		if (batch.CaptureAssigned) {
-			std::fill(pool.AssignedReadings.begin(), pool.AssignedReadings.end(), AssignedReading{});
+			for (AssignedReading &reading : pool.AssignedReadings)
+				reading.Entered = false;
 		}
 
 		Fill(batch, body, workerByIndex.size(), 1);
@@ -1108,24 +1119,16 @@ namespace engine::parallel {
 		if (batch.CaptureAssigned) {
 			uint64_t emptyNanoseconds = 0;
 			unsigned emptyWorkers = 0;
-			for (const AssignedReading &reading : pool.AssignedReadings) {
-				if (!reading.Entered) continue;
+			for (unsigned worker = 0; worker < pool.AssignedReadings.size(); worker++) {
+				AssignedReading &reading = pool.AssignedReadings[worker];
+				if (!reading.Entered || reading.OnCaller) continue;
 				if (!reading.TookTask) {
-					emptyNanoseconds += reading.InclusiveNanoseconds;
+					emptyNanoseconds += reading.Ended - reading.Started;
 					emptyWorkers++;
 					continue;
 				}
-				// Producer self time includes scanning, retirement and timer overhead, not wake/lock time.
-				core::FrameGraph::ReportedScope worker(
-					"jobs.assigned.worker",
-					core::ProfileCategory::Engine,
-					static_cast<float>(static_cast<double>(reading.InclusiveNanoseconds) / 1e6)
-				);
-				core::FrameGraph::Report(
-					"jobs.assigned.body",
-					core::ProfileCategory::Engine,
-					static_cast<float>(static_cast<double>(reading.BusyNanoseconds) / 1e6)
-				);
+				// The time to wake is not in the lane. It is the gap before it.
+				core::SpliceLane(worker, reading.Started, reading.Ended, reading.Trace);
 			}
 			// Preserve observed empty-worker scan overhead without per-worker trees.
 			core::Metrics::Count("jobs.assigned.empty_workers", emptyWorkers);

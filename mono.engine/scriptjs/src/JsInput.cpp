@@ -34,6 +34,7 @@
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/ContextButtons.hpp>
 #include <engine/script/InputEdges.hpp>
 
 #include <string>
@@ -196,6 +197,37 @@ namespace engine::script {
 			return firstError;
 		}
 
+		// Calls one bound action's handler.
+		//
+		// @param action  Not to be read afterwards: the handler may unbind it.
+		// @param failure What it threw, or left alone.
+		// @return Whether it answered `Pass`.
+		bool CallBoundAction(
+			JSContext *context, const BoundAction &action, const InputReport &report, std::string &failure
+		) {
+			JSValue arguments[3];
+			arguments[0] = JS_NewStringLen(context, action.Name.data(), action.Name.size());
+			arguments[1] = MakeJsEnumItem(context, core::Name("UserInputState"), report.State);
+			arguments[2] = MakeJsInputObject(context, report);
+
+			JSValue result = InvokeJsCallback(context, action.Callback, 3, arguments);
+
+			bool pass = false;
+			if (JS_IsException(result)) {
+				failure = ThrownBy(context, "a bound action failed");
+			} else {
+				core::Name answer;
+				pass = ReadJsEnumValue(context, result, core::Name("ContextActionResult"), answer) &&
+					   answer == core::Name("Pass");
+			}
+
+			JS_FreeValue(context, result);
+			for (JSValue &argument : arguments) {
+				JS_FreeValue(context, argument);
+			}
+			return pass;
+		}
+
 		// Hands one input down the claims until one of them sinks it.
 		//
 		// **`ActionStack::ClaimingFrom` decides the order and
@@ -218,31 +250,8 @@ namespace engine::script {
 				}
 				if (!JsCallbackAlive(context, action->Callback)) continue;
 
-				JSValue arguments[3];
-				arguments[0] = JS_NewStringLen(context, action->Name.data(), action->Name.size());
-				arguments[1] = MakeJsEnumItem(context, core::Name("UserInputState"), report.State);
-				arguments[2] = MakeJsInputObject(context, report);
-
-				JSValue result = InvokeJsCallback(context, action->Callback, 3, arguments);
-
 				std::string failure;
-				bool pass = false;
-				if (JS_IsException(result)) {
-					failure = ThrownBy(context, "a bound action failed");
-				} else {
-					core::Name answer;
-					pass = ReadJsEnumValue(context, result, core::Name("ContextActionResult"), answer) &&
-						   answer == core::Name("Pass");
-				}
-
-				JS_FreeValue(context, result);
-				for (JSValue &argument : arguments) {
-					JS_FreeValue(context, argument);
-				}
-
-				if (!pass) {
-					return failure;
-				}
+				if (!CallBoundAction(context, *action, report, failure)) return failure;
 			}
 		}
 	}
@@ -307,9 +316,8 @@ namespace engine::script {
 		GestureArguments(JSContext *context, const scene::TouchEvent &event, bool processed) {
 			const auto positions = [&] {
 				JSValue list = JS_NewArray(context);
-				JS_SetPropertyUint32(context, list, 0, MakeVector2(context, event.Position));
-				if (event.Fingers > 1)
-					JS_SetPropertyUint32(context, list, 1, MakeVector2(context, event.Other));
+				DefineJsItem(context, list, 0, MakeVector2(context, event.Position));
+				if (event.Fingers > 1) DefineJsItem(context, list, 1, MakeVector2(context, event.Other));
 				return list;
 			};
 			const auto phase = [&] {
@@ -357,6 +365,16 @@ namespace engine::script {
 			return {};
 		}
 
+		std::string firstError;
+		KeepTouchButtons(*bound.World, bound.Actions);
+		for (const gui::GuiEvent &event : interface) {
+			const auto press = ButtonPressOf(*bound.World, bound.Actions, event);
+			if (!press || !JsCallbackAlive(context, press->Action->Callback)) continue;
+			std::string failure;
+			(void)CallBoundAction(context, *press->Action, press->Report, failure);
+			if (firstError.empty()) firstError = std::move(failure);
+		}
+
 		// **Null is the ordinary case on a server**, not an error: a headless
 		// world ticks the same scripts and finds nothing pressed.
 		const InputState *input = bound.World->Resource<InputState>();
@@ -364,9 +382,8 @@ namespace engine::script {
 		const auto *touches = bound.World->Resource<scene::TouchState>();
 		const auto *headset = bound.World->Resource<scene::HeadsetState>();
 		if (input == nullptr && controllers == nullptr && touches == nullptr && headset == nullptr) {
-			return {};
+			return firstError;
 		}
-		std::string firstError;
 		const auto note = [&](std::string message) {
 			if (firstError.empty() && !message.empty()) {
 				firstError = std::move(message);
@@ -379,8 +396,10 @@ namespace engine::script {
 		if (input != nullptr) edges.PrimeFocus(*input);
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);
 		const bool moved = headset != nullptr && headset->AnyChanged();
-		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) &&
-			(controllers == nullptr || !controllers->HasFrameEvents()) && !touched && !moved) {
+		std::vector<ControllerEvent> padEvents;
+		if (controllers != nullptr) padEvents = TakeControllerEvents(edges, *controllers);
+		if ((input == nullptr || (!input->HasFrameEvents() && !edges.Pending(*input))) && padEvents.empty() &&
+			!touched && !moved) {
 			return firstError;
 		}
 
@@ -463,62 +482,17 @@ namespace engine::script {
 			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report, taken);
 		}
 
-		if (controllers != nullptr) {
-			for (size_t slotIndex = 0; slotIndex < scene::MAX_CONTROLLERS; slotIndex++) {
-				const scene::ControllerSlot &slot = controllers->Slots[slotIndex];
-				if (slot.Connected != slot.PreviousConnected) {
-					JSValue gamepad = MakeJsEnumItem(
-						context,
-						core::Name("UserInputType"),
-						core::Name(
-							scene::Describe(
-								static_cast<scene::InputSource>(
-									static_cast<uint8_t>(scene::InputSource::Gamepad1) + slotIndex
-								)
-							)
-						)
-					);
-					note(FireInputSignal(
-						context,
-						core::Name(slot.Connected ? "GamepadConnected" : "GamepadDisconnected"),
-						std::span(&gamepad, 1)
-					));
-					JS_FreeValue(context, gamepad);
-				}
-				for (size_t buttonIndex = 0;
-					 buttonIndex < static_cast<size_t>(scene::ControllerButton::Count);
-					 buttonIndex++) {
-					const auto button = static_cast<scene::ControllerButton>(buttonIndex);
-					const bool began = slot.WasPressed(button);
-					if (!began && !slot.WasReleased(button)) continue;
-					const InputReport report = ControllerButtonReport(slotIndex, button, began);
-					note(RunBoundActions(context, report, false));
-					fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
-				}
-
-				for (const bool right : {false, true}) {
-					const size_t x = static_cast<size_t>(
-						right ? scene::ControllerAxis::RightX : scene::ControllerAxis::LeftX
-					);
-					const size_t y = static_cast<size_t>(
-						right ? scene::ControllerAxis::RightY : scene::ControllerAxis::LeftY
-					);
-					if (slot.Axes[x] == slot.PreviousAxes[x] && slot.Axes[y] == slot.PreviousAxes[y])
-						continue;
-					const InputReport report = ControllerStickReport(slotIndex, slot, right);
-					note(RunBoundActions(context, report, false));
-					fireReport(core::Name("InputChanged"), report);
-				}
-
-				for (const scene::ControllerAxis axis :
-					 {scene::ControllerAxis::LeftTrigger, scene::ControllerAxis::RightTrigger}) {
-					const size_t index = static_cast<size_t>(axis);
-					if (slot.Axes[index] == slot.PreviousAxes[index]) continue;
-					const InputReport report = ControllerTriggerReport(slotIndex, slot, axis);
-					note(RunBoundActions(context, report, false));
-					fireReport(core::Name("InputChanged"), report);
-				}
+		for (const ControllerEvent &event : padEvents) {
+			if (event.Connection) {
+				JSValue gamepad = MakeJsEnumItem(
+					context, core::Name("UserInputType"), core::Name(scene::Describe(event.Report.Source))
+				);
+				note(FireInputSignal(context, event.Signal, std::span(&gamepad, 1)));
+				JS_FreeValue(context, gamepad);
+				continue;
 			}
+			note(RunBoundActions(context, event.Report, false));
+			fireReport(event.Signal, event.Report);
 		}
 
 		// The mouse buttons.

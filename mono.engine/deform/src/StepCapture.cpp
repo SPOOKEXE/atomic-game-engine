@@ -181,7 +181,8 @@ namespace engine::deform {
 			read(input.Delta, input.Solve, input.Colliders, input.System);
 			// Last and only when set, so a step without them keeps its bytes:
 			// the dampings, then the dropped particles, then the caps, then
-			// the still times and the sleepers (cloth-pieces.md PS13).
+			// the still times and the sleepers, then a
+			// soft body's room to stretch.
 			if (read.More()) read(input.System.LinkDampings);
 			if (read.More()) read(input.System.Dropped);
 			if (read.More()) read(input.System.LinkCaps);
@@ -190,6 +191,7 @@ namespace engine::deform {
 				read(system.SleepAfter, system.StillFor, system.Asleep, system.SleptUnder);
 				read(system.SleepPieces, system.SleepShapes, system.SleepBoxes);
 			}
+			if (read.More()) read(input.Solve.StretchRoom);
 			// Pieces are not archived: a cloth's are found again from its
 			// links, so a replayed tear finds them as the step did.
 			if (input.Solve.TearLattice) input.System.FindPieces();
@@ -238,7 +240,8 @@ namespace engine::deform::detail {
 		// Sleep is written only when a particle sleeps or may fall asleep in
 		// this step: read without it, the still times start at 0 and nothing
 		// sleeps in the step, as nothing did when it was captured.
-		const bool slept = !system.Asleep.empty() ||
+		const bool roomy = settings.StretchRoom > 0.0f;
+		const bool slept = roomy || !system.Asleep.empty() ||
 						   (system.SleepAfter > 0.0f &&
 							std::any_of(system.StillFor.begin(), system.StillFor.end(), [&](float still) {
 								return still + dt >= system.SleepAfter;
@@ -251,6 +254,7 @@ namespace engine::deform::detail {
 			write(system.SleepAfter, system.StillFor, system.Asleep, system.SleptUnder);
 			write(system.SleepPieces, system.SleepShapes, system.SleepBoxes);
 		}
+		if (roomy) write(settings.StretchRoom);
 	}
 #else
 	void WriteStep(

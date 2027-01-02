@@ -66,7 +66,15 @@ namespace engine::physics {
 		RigidBlocks &blocks
 	);
 
-	// Fills `blocks.TouchStart` and `blocks.Touching` from the constraints in
-	// `blocks`, whose `A` and `B` are slots.
-	void LinkBlocks(const BlockOrder &order, RigidBlocks &blocks);
+	// Fills `blocks.TouchStart` and `blocks.Touching`: each body slot's constraints,
+	// by their places in `order.Contacts` and `order.Joints`.
+	//
+	// It reads the edges `OrderBlocks` was given and not `blocks.Contacts`, so it may
+	// run while the contacts are still being written.
+	void LinkBlocks(
+		std::span<const BlockEdge> contacts,
+		std::span<const BlockEdge> joints,
+		const BlockOrder &order,
+		RigidBlocks &blocks
+	);
 }

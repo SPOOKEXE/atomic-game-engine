@@ -23,6 +23,7 @@
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -41,21 +42,30 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <client/Replicated.hpp>
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("client.replica.arrival")
@@ -114,6 +124,7 @@ namespace {
 			engine::physics::RegisterPhysicsComponents();
 			(void)engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 
 			REQUIRE(engine::scene::InstallServices(World) != NULL_ENTITY);
@@ -448,8 +459,13 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// `Translator` is made by each run and each client for itself.
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
-		// `RemoteEvent` calls wait in queues that belong to one end of one link.
+		// `RemoteEvent` calls wait in queues that belong to one end of one link, and so do
+		// those for another shard.
 		// `game` has no entity to replicate, so its attributes are each world's own.
+		// Raw device samples wait in the process whose scripts or bridge pushed them, and
+		// a virtual device's place among the input actions is that machine's player's.
+		// A socket belongs to the runtime that opened it, and its address is not a
+		// client's business.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -473,11 +489,16 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
-			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
+			name == "script.RemoteTraffic" || name == "script.ShardCalls" ||
+			name == "script.DataModelAttributes" || name == "script.VirtualDeviceIngress" ||
+			name == "script.VirtualDeviceActions" || name == "script.WebSocket" ||
+			name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
-			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
-			name == "effects.TrailHistory";
+			name == "effects.RibbonBuffer" || name == "effects.FaceImages" ||
+			name == "effects.BeamCadenceCache" || name == "effects.TrailHistory" ||
+			name == "effects.DecalFade" || name == "effects.DecalPool" || name == "effects.EffectRuns" ||
+			name == "effects.InterfaceEmitterSlot" || name == "effects.InterfaceParticles";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
@@ -619,6 +640,71 @@ TEST_CASE("a disabled script arrives disabled", "[client][replication][scripting
 	CHECK(link.Log().empty());
 }
 
+TEST_CASE("a client hears a part of the server being fixed and let go", "[client][replication][scripting]") {
+	Link link;
+
+	// Of two parts that are treated alike the script listens to one.
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const auto part = [&](std::string_view name) {
+		const Entity made = link.World.CreateInstance(engine::scene::PartClass(), name);
+		REQUIRE(link.World.SetParent(made, workspace));
+		return made;
+	};
+	const Entity heard = part("Heard");
+	const Entity twin = part("Twin");
+	link.Program(
+		"Listener",
+		link.ContainerOf(engine::scene::PLAYER_SCRIPTS_NAME),
+		"local log = Instance.new('Folder', workspace)\n"
+		"log.Name = 'ClientScriptLog'\n"
+		"log:SetAttribute('log', '')\n"
+		"local part = workspace:WaitForChild('Heard')\n"
+		"local function note(text) log:SetAttribute('log', log:GetAttribute('log') .. text .. ' ') end\n"
+		"part.Changed:Connect(function(name)\n"
+		"	if name == 'Anchored' then note('changed=' .. tostring(part.Anchored)) end\n"
+		"end)\n"
+		"part:GetPropertyChangedSignal('Anchored'):Connect(function()\n"
+		"	note('signal=' .. tostring(part.Anchored))\n"
+		"end)\n"
+	);
+	REQUIRE(link.Join());
+	link.Settle();
+	INFO(link.ReplicaScripts->LastError());
+	REQUIRE(link.Log().empty());
+
+	const auto components = [&](Entity entity) {
+		const auto held = link.Replica.ComponentsOf(entity);
+		return std::vector(held.begin(), held.end());
+	};
+	const auto still = components(heard);
+	CHECK(still == components(twin));
+
+	std::string expected;
+	for (const bool anchored : {false, true, true, false, false, true}) {
+		const bool moves = anchored == link.World.Has<engine::scene::Simulated>(heard);
+		link.Tick([&] {
+			for (const Entity each : {heard, twin})
+				REQUIRE(link.World.SetProperty(each, Name("Anchored"), &anchored, sizeof(anchored)));
+		});
+		link.Settle(20);
+		if (moves) {
+			const std::string value = anchored ? "true " : "false ";
+			expected += "changed=" + value + "signal=" + value;
+		}
+		CHECK(link.Log() == expected);
+
+		// To be told is all that differs: the client holds the same rows of both,
+		// so it steps, puts to sleep and draws them alike.
+		CHECK(link.Replica.Has<engine::scene::Simulated>(heard) == !anchored);
+		CHECK(components(heard) == components(twin));
+		if (anchored) CHECK(components(heard) == still);
+		const auto *here = link.Replica.Get<engine::scene::Transform>(heard);
+		const auto *there = link.Replica.Get<engine::scene::Transform>(twin);
+		REQUIRE((here != nullptr && there != nullptr));
+		CHECK(here->Frame.Position == there->Frame.Position);
+	}
+}
+
 TEST_CASE("an effect authored on the authority arrives with its settings", "[client][replication][effects]") {
 	Link link;
 
@@ -639,6 +725,14 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	link.World.GetMutable<engine::effects::Decal>(decal)->Image = Name("sign.atex");
 	const Entity emitter = make("ParticleEmitter", "Smoke");
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
+	const auto shard = Name("shard.amesh");
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &shard, sizeof(shard)));
+	const Entity effect = make("VisualEffect", "Blast");
+	link.World.GetMutable<engine::effects::VisualEffect>(effect)->Duration = 3.0f;
+	const Entity event = make("EffectEvent", "Smoke");
+	REQUIRE(link.World.SetParent(event, effect));
+	link.World.GetMutable<engine::effects::EffectEvent>(event)->Target = emitter;
+	link.World.GetMutable<engine::effects::EffectEvent>(event)->Count = 12;
 
 	REQUIRE(link.Join());
 	link.Settle();
@@ -651,15 +745,184 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	REQUIRE(sign != nullptr);
 	CHECK(sign->Image == Name("sign.atex"));
 	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
+	REQUIRE(link.Replica.Get<engine::effects::ParticleMesh>(emitter) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh == shard);
+	REQUIRE(link.Replica.Get<engine::effects::VisualEffect>(effect) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::VisualEffect>(effect)->Duration == 3.0f);
+	REQUIRE(link.Replica.Get<engine::effects::EffectEvent>(event) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::EffectEvent>(event)->Target == emitter);
+	CHECK(link.Replica.Get<engine::effects::EffectEvent>(event)->Count == 12);
+
+	// Playing is a row like any other, so a watching client is told of it.
+	REQUIRE(engine::effects::PlayEffect(link.World, effect));
+	link.Settle();
+	const auto *play = link.Replica.Get<engine::effects::EffectPlayback>(effect);
+	REQUIRE(play != nullptr);
+	CHECK(play->Playing);
+	CHECK(play->Revision == link.World.Get<engine::effects::EffectPlayback>(effect)->Revision);
+	REQUIRE(engine::effects::StopEffect(link.World, effect));
+	link.Settle();
+	CHECK_FALSE(link.Replica.Get<engine::effects::EffectPlayback>(effect)->Playing);
 
 	// One switched while a client watches, and one made then.
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;
+	const Name none;
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &none, sizeof(none)));
 	const Entity late = make("Decal", "Late");
 	link.World.GetMutable<engine::effects::Decal>(late)->Image = Name("late.atex");
 	link.Settle();
 	CHECK(link.Replica.Get<engine::effects::ParticleEmitter>(emitter)->Rate == 30.0f);
+	CHECK_FALSE(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh.IsValid());
 	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
 	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
+}
+
+TEST_CASE("a 2D emitter of a hostile server arrives with values in range", "[client][replication][effects]") {
+	Link link;
+	const Entity emitter =
+		link.World.CreateInstance(engine::ecs::Classes::Find(Name("ParticleEmitter2D")), "Sparks");
+	REQUIRE(link.World.SetParent(emitter, engine::scene::WorkspaceOf(link.World)));
+	auto &sent = *link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter);
+	sent.Shape = static_cast<engine::effects::InterfaceEmitterShape>(200);
+	sent.Aim = static_cast<engine::effects::InterfaceEmitterAim>(200);
+	sent.Blend = static_cast<engine::effects::ParticleBlend>(200);
+	sent.EmissionAngle = std::numeric_limits<float>::quiet_NaN();
+	sent.Spread = 40.0f;
+	REQUIRE(link.Join());
+	link.Settle();
+
+	const auto *arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
+	REQUIRE(arrived != nullptr);
+	CHECK(arrived->Spread == 40.0f);
+	CHECK(arrived->EmissionAngle == 0.0f);
+	CHECK(arrived->Shape == engine::effects::InterfaceEmitterShape::Point);
+	CHECK(arrived->Aim == engine::effects::InterfaceEmitterAim::Angle);
+	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
+
+	// As a change to one that is there already, too.
+	link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter)->Blend =
+		static_cast<engine::effects::ParticleBlend>(255);
+	link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter)->Spread = 50.0f;
+	link.Settle();
+	arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
+	CHECK(arrived->Spread == 50.0f);
+	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
+}
+
+// Plants never cross: the recipe does, and a harvest does.
+TEST_CASE(
+	"a planted layer arrives as its recipe and a harvest follows it", "[client][replication][vegetation]"
+) {
+	using namespace engine::vegetation;
+	Link link;
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const Entity layer = link.World.CreateInstance(VegetationLayerClass(), "Copse");
+	REQUIRE(link.World.SetParent(layer, workspace));
+	link.World.GetMutable<VegetationLayer>(layer)->Species = "Garden Birch";
+	link.World.GetMutable<VegetationLayer>(layer)->Seed = 12;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	REQUIRE(StoreSpecies(link.World, birch) != NULL_ENTITY);
+	// What the authority streams for itself must stay there.
+	const Entity trunk = link.World.Create();
+	link.World.Set(trunk, VegetationRow{layer, 77});
+	const Entity field = link.World.CreateInstance(engine::ecs::Classes::Find(Name("VegetationField")));
+	REQUIRE(field != NULL_ENTITY);
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.1"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	REQUIRE(link.World.SetParent(field, layer));
+
+	REQUIRE(link.Join());
+	link.Settle();
+	REQUIRE(link.Replica.Get<VegetationLayer>(layer) != nullptr);
+	CHECK(*link.Replica.Get<VegetationLayer>(layer) == *link.World.Get<VegetationLayer>(layer));
+	SpeciesRecipe held;
+	REQUIRE(FindSpecies(link.Replica, "Garden Birch", held));
+	CHECK(held.Height == 7.5f);
+	const auto nothing = [&] {
+		CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
+		CHECK(link.Replica.Query<const engine::scene::FoliageField>().Count() == 0);
+		CHECK(Mirrored(link.Replica, layer, "VegetationField") == NULL_ENTITY);
+	};
+	nothing();
+
+	const engine::core::Vector3 taken{4.0f, 1.0f, -3.0f};
+	REQUIRE(ClearVegetation(link.World, layer, taken, 5.0f));
+	link.World.GetMutable<VegetationLayer>(layer)->Season = 0.5f;
+	// A field that changes while somebody watches is no more theirs than before.
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.2"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	link.Settle();
+	nothing();
+	REQUIRE(link.Replica.Get<VegetationClearings>(layer) != nullptr);
+	CHECK(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+	CHECK(link.Replica.Get<VegetationLayer>(layer)->Season == 0.5f);
+	REQUIRE(RestoreVegetation(link.World, layer) == 1);
+	link.Settle();
+	CHECK_FALSE(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+}
+
+// Each machine makes them from the recipes. A client that did not walked in a bare world
+// with trunks it could not see.
+TEST_CASE(
+	"a replica makes the ground and the wood of a world round its own viewer",
+	"[client][replication][vegetation]"
+) {
+	using namespace engine::vegetation;
+	Link link;
+	engine::scene::Terrain &recipe = engine::scene::TerrainOf(link.World);
+	recipe.Seed = 3;
+	recipe.Generator = Name("Hills");
+	recipe.ChunkExtent = 32.0f;
+	recipe.ChunkResolution = 8;
+	recipe.VerticalExtent = 20.0f;
+	recipe.ViewDistance = 40.0f;
+	recipe.Enabled = true;
+	const Entity layer = link.World.CreateInstance(VegetationLayerClass(), "Copse");
+	REQUIRE(link.World.SetParent(layer, engine::scene::WorkspaceOf(link.World)));
+	VegetationLayer &wood = *link.World.GetMutable<VegetationLayer>(layer);
+	wood.Species = "Birch";
+	wood.ViewDistance = 24.0f;
+	wood.GroundDistance = 0.0f;
+	wood.TemperatureVariation = wood.MoistureVariation = 0.0f;
+
+	REQUIRE(link.Join());
+	const engine::core::Vector3 eye{200.0f, 10.0f, 40.0f};
+	(void)client::AimReplicaViewer(link.Replica, engine::core::CFrame(eye), {});
+	size_t trees = 0, trunks = 0, chunks = 0;
+	const engine::ecs::ClassId trunk = engine::ecs::Classes::Find(Name("VegetationTrunk"));
+	for (int tick = 0; tick < 2000 && (trees == 0 || trunks == 0 || chunks == 0); ++tick) {
+		link.Replica.AdvanceTick(FRAME_SECONDS);
+		link.Tick();
+		const VegetationStats stats = StatsOf(link.Replica, layer);
+		trees = stats.Trees;
+		trunks = 0;
+		link.Replica.Each<const VegetationRow>([&](Entity entity, const VegetationRow &) {
+			if (!link.Replica.IsA(entity, trunk)) return;
+			const engine::core::Vector3 away =
+				link.Replica.Get<engine::scene::Transform>(entity)->Frame.Position - eye;
+			CHECK(std::hypot(away.X, away.Z) < 80.0f);
+			++trunks;
+		});
+		chunks = link.Replica.CountMatching<engine::scene::TerrainChunk>();
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	CHECK(trees > 0);
+	CHECK(trunks > 0);
+	CHECK(chunks > 0);
+	// They are the replica's own, and the authority is told of none.
+	CHECK(link.World.CountMatching<VegetationRow>() == 0);
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {
@@ -1116,6 +1379,7 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 	engine::scene::RegisterSceneClasses();
 	(void)engine::gui::RegisterGuiClasses();
 	engine::effects::RegisterEffectClasses();
+	engine::vegetation::RegisterVegetationClasses();
 	(void)engine::script::ScriptClass();
 	std::vector<std::string_view> crossing;
 	for (const engine::replication::ReplicatedComponent &row :
@@ -1136,12 +1400,18 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 		}
 	}
 	std::ranges::sort(forgotten);
-	// Each machine's own particle block and trail points, and two objects one
-	// script makes and nobody else is told of.
+	// Each machine's own particle blocks, trail points and decal fade, and the objects
+	// one script makes and nobody else is told of.
 	CHECK(
-		forgotten ==
-		std::vector<std::string_view>{
-			"effects.EmitterSlot", "effects.TrailHistory", "script.TeleportOptions", "script.Translator"
-		}
+		forgotten == std::vector<std::string_view>{
+						 "effects.DecalFade",
+						 "effects.EmitterSlot",
+						 "effects.InterfaceEmitterSlot",
+						 "effects.TrailHistory",
+						 "script.TeleportOptions",
+						 "script.Translator",
+						 "script.WebSocket",
+						 "script.WebSocketServer"
+					 }
 	);
 }

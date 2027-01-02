@@ -1,11 +1,13 @@
 #include "FrameObservation.hpp"
 
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <client/Options.hpp>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -72,14 +74,6 @@ namespace client {
 			return left.Position.X == right.Position.X && left.Position.Y == right.Position.Y &&
 				   left.Position.Z == right.Position.Z && a.x == b.x && a.y == b.y && a.z == b.z &&
 				   a.w == b.w;
-		}
-		bool SameCamera(const engine::scene::Camera &left, const engine::scene::Camera &right) {
-			return left.FieldOfViewRadians == right.FieldOfViewRadians && left.NearPlane == right.NearPlane &&
-				   left.FarPlane == right.FarPlane && left.MaxImageWidth == right.MaxImageWidth &&
-				   left.MaxImageHeight == right.MaxImageHeight && left.ImageWidth == right.ImageWidth &&
-				   left.ImageHeight == right.ImageHeight &&
-				   left.RenderFeatures.Enable == right.RenderFeatures.Enable &&
-				   left.RenderFeatures.Disable == right.RenderFeatures.Disable;
 		}
 		// Charge container nodes conservatively, including JSON tree and string capacity.
 		size_t JsonBytes(const nlohmann::json &value) {
@@ -177,9 +171,6 @@ namespace client {
 		std::lock_guard lock(State->FailureMutex);
 		return State->Error;
 	}
-	FrameObservationOptions FrameObservationLease::Options() const {
-		return State ? State->Configuration : FrameObservationOptions{};
-	}
 	uint64_t FrameObservationLease::Generation() const {
 		return State ? State->Generation : 0;
 	}
@@ -251,6 +242,12 @@ namespace client {
 	}
 	bool ObservationEnabled(const Client &client, const std::filesystem::path &captureSequence) {
 		return !captureSequence.empty() || HasClientFrameSubscription(client);
+	}
+	engine::render::ShaderEdits ShaderEditsOf(const Client &client, const Options &options) {
+		const bool capturing = options.Headless || options.DataFactory || !options.Capture.empty() ||
+							   ObservationEnabled(client, options.CaptureSequence);
+		return capturing && !options.ShaderEditsBehind ? engine::render::ShaderEdits::Finish
+													   : engine::render::ShaderEdits::Behind;
 	}
 	bool BeginClientFrameObservation(Client &client) {
 		auto &registry = Subscriptions();
@@ -381,7 +378,7 @@ namespace client {
 				capture->Frame <= state->LastRendererFrame ||
 				(state->LastClientFrame && state->Pending->ClientFrame <= *state->LastClientFrame) ||
 				!SameFrame(capture->CameraFrame, state->Pending->Image.CameraFrame) ||
-				!SameCamera(capture->Camera, state->Pending->Image.Camera) ||
+				!engine::scene::SameLens(capture->Camera, state->Pending->Image.Camera) ||
 				capture->Projection != state->Pending->Image.Projection ||
 				capture->Width != state->Pending->Image.Width ||
 				capture->Height != state->Pending->Image.Height ||

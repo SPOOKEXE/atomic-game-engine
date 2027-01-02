@@ -41,8 +41,10 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
 #include <engine/core/types/Sequence.hpp>
+#include <engine/core/types/UDim.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
 
 #include <cstdint>
@@ -66,12 +68,16 @@ namespace engine::effects {
 		// smoke does not roll when the camera does.
 		FacingCameraWorldUp = 1,
 
-		// The quad's long axis lies along the particle's velocity. What a spark
-		// or a rain streak wants.
+		// The quad's height lies along the particle's velocity, the picture's top
+		// ahead, turned about it to show the camera its face. What a spark or a rain streak wants. A mesh's
+		// up axis lies along the velocity instead, as an arrow's does.
 		VelocityParallel = 2,
 
-		// The quad's long axis is across the velocity. What a shockwave ring
-		// wants.
+		// The quad lies across the velocity, its face along it. What a shockwave
+		// ring wants. A mesh's front lies along the velocity instead.
+		//
+		// The velocity takes the place of the spin in both quads, so `Rotation` and
+		// `RotSpeed` turn only a mesh about it.
 		VelocityPerpendicular = 3,
 	};
 
@@ -334,7 +340,26 @@ namespace engine::effects {
 		float LightInfluence = 0.0f;
 
 		// A flat multiplier on the emitted colour, above what the sequence says.
+		//
+		// What comes out above 1 is kept: it is light beyond white, which blooms and
+		// takes its hue back as it falls. The colours of the sequence may be above 1 too,
+		// so the brightness can follow a curve.
 		float Brightness = 1.0f;
+
+		// How far each particle's brightness falls and rises by itself, 0 for not at all
+		// and 1 for down to nothing, and about how many times a second.
+		//@{
+		float Flicker = 0.0f;
+		float FlickerRate = 15.0f;
+		//@}
+
+		// How many evenly spaced places round the shape births take in turn, or 0 for
+		// places at random. A burst of that many is as round as so few can be.
+		int32_t EvenCount = 0;
+
+		// The emitter whose particles this one lays its own along. `Rate` is then what
+		// each of those lays a second, and `VelocityInheritance` its share of their speed.
+		ecs::Entity TrailOf = ecs::NULL_ENTITY;
 
 		// How much of the shape emits, 0 for the whole of it.
 		//
@@ -352,7 +377,8 @@ namespace engine::effects {
 		// happen.
 		float ZOffset = 0.0f;
 
-		// How fast the emitter's own clock runs, with 1 being real time.
+		// A factor on `Rate`. Particles that are alive keep their own time, and so
+		// does `RateOverDistance`.
 		float TimeScale = 1.0f;
 
 		// Which face of the parent part particles leave from.
@@ -381,9 +407,9 @@ namespace engine::effects {
 		// **Not Roblox's, and a real GIF is why it exists.** Roblox's flipbooks
 		// are authored sheets that fill their grid, so the cell count and the
 		// frame count are the same number there. A GIF has whatever number of
-		// frames the animation has - `fox_dance.gif` has 24 - and the grid is the
+		// frames the animation has - `fox_backflip.gif` has 48 - and the grid is the
 		// next square power of two that fits, which is 8x8. Playing all 64 cells
-		// would spend five eighths of every particle's life showing nothing, and
+		// would spend a quarter of every particle's life showing nothing, and
 		// the symptom is an effect that flashes on and vanishes rather than one
 		// that animates.
 		//
@@ -396,6 +422,9 @@ namespace engine::effects {
 		// A 64x64 sheet holds 4096 frames, so the count needs two bytes.
 		uint16_t FlipbookFrames = 0;
 
+		// Whether every round of `EvenCount` births is turned its own way.
+		bool EvenTurned = false;
+
 		// Whether every particle starts on a cell of its own choosing.
 		bool FlipbookStartRandom = false;
 
@@ -406,6 +435,10 @@ namespace engine::effects {
 		// every frame, so a trail of smoke behind a moving rocket becomes a rigid
 		// column stuck to it - which is right for an engine glow and wrong for
 		// almost everything else.
+		//
+		// Only its place goes with the parent. Its velocity, `Acceleration` and
+		// every other push stay in the world's directions, so a parent that turns
+		// carries it round and does not turn the way it flies.
 		bool LockedToPart = false;
 
 		// Whether the emitter is producing particles.
@@ -434,13 +467,138 @@ namespace engine::effects {
 		// dust and fog a resource-free soft sprite without changing the visible
 		// square fallback used to diagnose a missing texture.
 		bool SoftParticles = false;
+
+		// Metres in front of a surface over which a picture fades away, so that ground,
+		// a wall or water cuts no line through it. 0 draws it whole up to the surface.
+		//
+		// Not `SoftParticles`: that rounds the outline of a picture without a texture and
+		// knows nothing of the scene. This works on any picture and leaves its outline.
+		float DepthFade = 0.0f;
+
+		// A round glow about each particle, in its own colour and drawn with it: how many
+		// times as wide as the particle, where 1 or less is none, and how bright beside it.
+		//@{
+		float HaloSize = 0.0f;
+		float HaloStrength = 0.25f;
+		//@}
 	};
+
+	// The widest a halo may be, in widths of its particle.
+	inline constexpr float MAX_HALO_SIZE = 64.0f;
+
+	// Where in its box a `ParticleEmitter2D` makes its particles.
+	//
+	// @since v0.28
+	enum class InterfaceEmitterShape : uint8_t {
+		Point = 0,	   // At the centre.
+		Line = 1,	   // Across the middle, from side to side.
+		Rectangle = 2, // Anywhere inside.
+		Circle = 3,	   // Anywhere inside the ellipse the box holds.
+		Ring = 4,	   // Along that ellipse.
+		Border = 5,	   // Along the box's outline, as round at the corners as the parent is.
+	};
+
+	// Which way it sends them.
+	//
+	// @since v0.28
+	enum class InterfaceEmitterAim : uint8_t {
+		Angle = 0,	 // Along `EmissionAngle`.
+		Outward = 1, // Out of the shape: any way from a point, to either side of a line.
+		Inward = 2,	 // Into it.
+	};
+
+	// How a 2D particle is mixed with what is drawn below it.
+	//
+	// @since v0.28
+	enum class ParticleBlend : uint8_t {
+		Normal = 0,	  // Covers it.
+		Additive = 1, // Adds its light to it.
+		Multiply = 2, // Tints it, so white changes nothing.
+	};
+
+	// Makes an emitter one of the interface's, a `ParticleEmitter2D`.
+	//
+	// A second component beside the `ParticleEmitter` on its entity, because most of
+	// what an emitter is told means the same on a canvas: the curves, the rate, the
+	// lifetime, the flipbook, the forces. Lengths there are in pixels, scaled as a
+	// `UIScale` above scales the element, and turns are clockwise. `EmissionDirection`,
+	// `SpreadAngle`, the 3D `Shape` and `Acceleration`, and all that is about light and
+	// depth, are replaced by what is here or have no meaning on a canvas.
+	//
+	// Its particles are not in the resident pool: `StepInterfaceParticles` has one of
+	// its own, on the host. The order they paint in is the `gui::ParticleLayer` on the
+	// same entity.
+	//
+	// @since v0.28
+	struct InterfaceEmitter {
+		// The middle of the box they come from, and its size, both in the parent.
+		//@{
+		core::UDim2 Position{0.5f, 0.0f, 0.5f, 0.0f};
+		core::UDim2 EmitterSize{1.0f, 0.0f, 1.0f, 0.0f};
+		//@}
+
+		// Pixels per second per second. Y is down.
+		core::Vector2 Acceleration;
+
+		// Degrees clockwise from straight up, before the parent's own rotation, and
+		// how far to either side of it a particle may go.
+		//@{
+		float EmissionAngle = 0.0f;
+		float Spread = 0.0f;
+		//@}
+
+		InterfaceEmitterShape Shape = InterfaceEmitterShape::Point;
+		InterfaceEmitterAim Aim = InterfaceEmitterAim::Angle;
+		ParticleBlend Blend = ParticleBlend::Normal;
+
+		// Whether a particle points the way it moves. `Rotation` is added.
+		bool AlignToVelocity = false;
+	};
+
+	// What makes an emitter's particles solid meshes instead of pictures.
+	//
+	// A second component on the `ParticleEmitter`'s entity and not more of its
+	// fields: few emitters have one, and the emitter is a kilobyte and a half as it
+	// is. Without a row, or with no `Mesh` named, the emitter draws quads.
+	//
+	// **A mesh particle is a solid thing in the scene.** It writes the surface
+	// images, so every light, shadow, reflection and decal treats it as a part's
+	// surface. `Size` is the length of the mesh's longest side, `Squash` stretches
+	// it along its own up axis, `Color` multiplies its texture, `LightEmission`
+	// times `Brightness` is its glow and `Transparency` dissolves it pixel by pixel.
+	//
+	// The particle in the pool is the same 28 bytes: a mesh has no flipbook, so the
+	// sixteen bits of the cell say how it is turned instead.
+	//
+	// @since v0.28
+	struct ParticleMesh {
+		core::Name Mesh;
+		// Drawn instead of `Mesh` for an emitter past `FarDistance`, or never.
+		core::Name FarMesh;
+		// The axis a mesh turns about, in world space. Zero gives every particle an
+		// attitude and an axis of its own, which is what debris wants.
+		core::Vector3 SpinAxis;
+		// Metres from the camera to the nearest of the emitter's particles.
+		//@{
+		float FarDistance = 40.0f;
+		// Past this nothing is drawn. Zero never stops.
+		float MaxDistance = 0.0f;
+		//@}
+		float Roughness = 0.7f;
+		float Metalness = 0.0f;
+		// Whether the particles are in the sun's shadow map.
+		bool CastShadow = true;
+		uint8_t Reserved[3] = {};
+	};
+
+	// The most places `ParticleEmitter::EvenCount` spreads births over.
+	inline constexpr int32_t MAX_EVEN_COUNT = 10000;
 
 	// One particle, in the layout a vertex shader reads.
 	//
 	// **Twenty-eight bytes, and every field is one that varies between two
 	// particles of one emitter.** Anything shared - the texture, the blend mode,
-	// the orientation rule - is on the emitter and reached through `Slot`, which
+	// the orientation rule - is on the emitter and the same for a whole draw, which
 	// is what keeps this small enough to write half a million of per frame.
 	//
 	// Trivially copyable and flat, for `scene::DrawInstance`'s reason: the day a
@@ -469,25 +627,23 @@ namespace engine::effects {
 		// Rotation in the low sixteen bits as a turn over 65,536, which is a
 		// hundredth of a degree - finer than a screen can show. The cell in the
 		// high sixteen, which supports all 4096 cells of the widest grid.
+		//
+		// A quad that follows its velocity has a `PackDirection` of it for a
+		// rotation. A `ParticleMesh` has one for a cell: its velocity, or the random
+		// attitude it was born with.
 		uint32_t RotationAndCell = 0;
 
 		// Its colour and alpha, as RGBA8.
 		//
 		// **Eight bits a channel, and that is not a compromise here.** The value
 		// is a `Color3` sampled off a sequence and multiplied by a brightness, and
-		// it lands in an 8-bit-per-channel target through a blend. Carrying floats
-		// would quadruple the field to preserve precision that the framebuffer
-		// discards.
+		// what is above white is taken out into `Glow`. So the eight bits only ever
+		// hold a hue, and no eye tells two of them apart.
 		uint32_t Colour = 0xFFFFFFFF;
 
-		// Which emitter this came from, as an index into the system's blocks.
-		//
-		// **The whole reason this type carries a slot.** Texture, blend mode,
-		// orientation rule, Z offset and light response are all per emitter, and
-		// this is how a particle names them without carrying them. The old 16-bit
-		// value plus two padding bytes already occupied this word, so using all 32
-		// bits reaches the roadmap's 100,000 emitters without changing the stream.
-		uint32_t Slot = 0;
+		// What `Colour` is multiplied by: one, or how far beyond white it is, with the
+		// particle's flicker.
+		float Glow = 1.0f;
 	};
 
 	// **Twenty-eight and not thirty-two, which is worth pinning rather than
@@ -521,6 +677,13 @@ namespace engine::effects {
 	// @param packed The packed pair.
 	// @return Metres tall.
 	float UnpackParticleHeight(uint32_t packed);
+
+	// Packs the direction of a vector into sixteen bits, eight for each axis of the
+	// octahedron it is folded onto, about a degree apart. Zero packs as up.
+	uint32_t PackDirection(const core::Vector3 &direction);
+
+	// The unit vector `PackDirection` packed.
+	core::Vector3 UnpackDirection(uint32_t packed);
 
 	// The largest particle this packing can describe, in metres.
 	//

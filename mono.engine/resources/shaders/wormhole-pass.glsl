@@ -3,6 +3,8 @@
 // sphere test, and which pixels a nearer mouth or a throat rider keeps.
 // Include after projection.glsl.
 
+#include "scene-depth.glsl"
+
 // `WormholeUniforms` in render/src/portal/WormholeLens.hpp.
 layout(set = 3, binding = 0) uniform WormholePass {
 	mat4 InverseViewProjection;
@@ -31,20 +33,25 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	vec4 Picture;
 	vec4 PictureRect;
 	mat4 PictureFromWorld;
+	// xy: `LensMiddle`.
+	vec4 Lens;
+	// The colour of the world's fog, for what rays saw through a doorway.
+	vec4 TracedFog;
+	// xyz: where the drawn and the other mouth's cubes were seen from, in their mouths' axes.
+	vec4 OwnStand;
+	vec4 OtherStand;
 } pass;
 
 const float PI = 3.141592653589793;
 
 bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
-	vec4 nearPoint = pass.InverseViewProjection * vec4(ClipCoordinates(uv), 0.0, 1.0);
+	vec4 nearPoint = pass.InverseViewProjection * vec4(ClipCoordinates(uv), DEPTH_NEAR, 1.0);
 	if (!(abs(nearPoint.w) > 1e-6)) {
 		return false;
 	}
 	bool orthographic = abs(pass.InverseViewProjection[2].w) < 1e-6;
 	origin = orthographic ? nearPoint.xyz / nearPoint.w : pass.Eye.xyz;
-	float originDepth = dot(pass.CameraDepth, vec4(origin, 1.0));
-	vec3 target = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, originDepth + 1.0);
-	vec3 direction = target - origin;
+	vec3 direction = PixelDirection(pass.InverseViewProjection, pass.CameraDepth, pass.Lens.xy, uv);
 	float size = length(direction);
 	if (!(size > 1e-6) || isnan(size) || isinf(size)) {
 		return false;

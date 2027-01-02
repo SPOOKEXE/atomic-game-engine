@@ -1,0 +1,8 @@
+# River stones, 2.9 m a tile.
+colour = stones.imagegraph#colour
+normal = stones.imagegraph#normal
+packed_pbr = stones.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

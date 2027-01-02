@@ -1,7 +1,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Mp3.hpp>
+#include <engine/core/DeltaProfile.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
@@ -16,7 +16,6 @@
 #include <cmath>
 #include <condition_variable>
 #include <deque>
-#include <fstream>
 #include <limits>
 #include <mutex>
 #include <thread>
@@ -195,16 +194,49 @@ namespace client {
 		});
 	}
 
-	void VideoWorker::Open(
-		engine::core::Name name, std::vector<std::byte> bytes, const engine::audio::AudioFormat &format
-	) {
-		// Shared, because a queued task has to be copyable.
-		auto file = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
-		Data->Files.Post([state = Data.get(), name, file = std::move(file), format] {
-			ENGINE_PROFILE_CAT("client::VideoWorker file", engine::core::ProfileCategory::Assets);
+	namespace {
+		// Opens one file into what the catalogue takes.
+		OpenedVideo OpenFile(
+			engine::core::Name name,
+			engine::video::VideoFile file,
+			size_t fileBytes,
+			const engine::audio::AudioFormat &format
+		) {
 			OpenedVideo opened;
 			opened.Name = name;
-			opened.Video = OpenVideo(*file, format, opened.Failure);
+			opened.Video = OpenVideo(std::move(file), format, opened.Failure);
+			if (opened.Video.has_value()) {
+				opened.Video->FileBytes = fileBytes;
+			}
+			return opened;
+		}
+
+		// A file held in memory, for content that came with no cache to read it
+		// back from.
+		engine::video::VideoFile MemoryFile(std::vector<std::byte> bytes) {
+			engine::video::VideoFile file{.Bytes = bytes.size(), .Read = {}};
+			file.Read = [held = std::make_shared<const std::vector<std::byte>>(std::move(bytes))](
+							uint64_t offset, std::span<std::byte> into
+						) {
+				if (offset > held->size() || into.size() > held->size() - offset) {
+					return false;
+				}
+				std::copy_n(held->begin() + static_cast<ptrdiff_t>(offset), into.size(), into.begin());
+				return true;
+			};
+			return file;
+		}
+	}
+
+	void VideoWorker::Open(
+		engine::core::Name name,
+		engine::video::VideoFile file,
+		size_t fileBytes,
+		const engine::audio::AudioFormat &format
+	) {
+		Data->Files.Post([state = Data.get(), name, file = std::move(file), fileBytes, format] {
+			ENGINE_PROFILE_CAT("client::VideoWorker file", engine::core::ProfileCategory::Assets);
+			OpenedVideo opened = OpenFile(name, file, fileBytes, format);
 			const std::lock_guard lock(state->Gate);
 			state->Opened.push_back(std::move(opened));
 			return true;
@@ -219,16 +251,25 @@ namespace client {
 	std::optional<LoadedVideo> OpenVideo(
 		std::span<const std::byte> bytes, const engine::audio::AudioFormat &format, std::string &failure
 	) {
+		auto opened = OpenVideo(MemoryFile({bytes.begin(), bytes.end()}), format, failure);
+		if (opened.has_value()) {
+			opened->FileBytes = bytes.size();
+		}
+		return opened;
+	}
+
+	std::optional<LoadedVideo>
+	OpenVideo(engine::video::VideoFile file, const engine::audio::AudioFormat &format, std::string &failure) {
 		LoadedVideo video;
-		video.Clip = engine::video::VideoClip::Open(bytes, failure);
+		video.Clip = engine::video::VideoClip::Open(std::move(file), failure);
 		if (video.Clip == nullptr) {
 			return std::nullopt;
 		}
 
-		const std::span<const std::byte> track = video.Clip->AudioStream();
-		if (track.empty()) {
+		if (video.Clip->AudioBytes() == 0) {
 			return video;
 		}
+		const std::vector<std::byte> track = video.Clip->ReadAudio();
 		const std::optional<engine::audio::SampleBuffer> decoded = engine::audio::DecodeMp3(track);
 		if (!decoded.has_value() || decoded->Empty()) {
 			ENGINE_WARN("video: the sound track does not decode, so it plays silent");
@@ -241,79 +282,71 @@ namespace client {
 		return video;
 	}
 
+	size_t LoadedVideo::HeldBytes() const {
+		return FileBytes + (Sound == nullptr ? 0 : Sound->Data().size_bytes());
+	}
+
 	bool VideoCatalogue::Add(engine::core::Name name, LoadedVideo video) {
 		if (!name.IsValid() || video.Clip == nullptr) {
 			return false;
 		}
-		ByName[name.Id()] = std::move(video);
+		ByName[name.Id()] = Entry{.Name = name, .Video = std::move(video)};
 		return true;
+	}
+
+	std::vector<engine::core::Name> VideoCatalogue::ReleaseUnused() {
+		std::vector<engine::core::Name> dropped;
+		std::erase_if(ByName, [&](const auto &entry) {
+			if (entry.second.Video.Clip.use_count() > 1) {
+				return false;
+			}
+			dropped.push_back(entry.second.Name);
+			return true;
+		});
+		return dropped;
+	}
+
+	size_t VideoCatalogue::HeldBytes() const {
+		size_t total = 0;
+		for (const auto &[id, entry] : ByName) {
+			total += entry.Video.HeldBytes();
+		}
+		return total;
 	}
 
 	const LoadedVideo *VideoCatalogue::Find(engine::core::Name name) const {
 		const auto found = ByName.find(name.Id());
-		return found == ByName.end() ? nullptr : &found->second;
-	}
-
-	void VideoLibrary::IndexPackaged() {
-		Packaged.clear();
-		std::error_code error;
-		std::filesystem::path directory = engine::core::Paths::Assets() / "video";
-		if (!std::filesystem::is_directory(directory, error)) {
-			directory = engine::core::Paths::Base().parent_path() / "assets" / "video";
-			if (!std::filesystem::is_directory(directory, error)) {
-				return;
-			}
-		}
-		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
-			 entries.increment(error)) {
-			if (entries->path().extension() != ".mpg") {
-				continue;
-			}
-			const engine::core::Name name("video/" + entries->path().filename().generic_string());
-			Packaged.emplace(name.Id(), entries->path());
-		}
-		if (error) {
-			ENGINE_WARN("video: cannot list packaged videos in {}", directory.string());
-		}
+		return found == ByName.end() ? nullptr : &found->second.Video;
 	}
 
 	void VideoLibrary::Open(
 		engine::core::Name name, std::vector<std::byte> bytes, const engine::audio::AudioFormat &format
 	) {
-		if (!Inline) {
-			Decoding.Open(name, std::move(bytes), format);
-			return;
-		}
-		OpenedVideo opened;
-		opened.Name = name;
-		opened.Video = OpenVideo(bytes, format, opened.Failure);
-		Add(std::move(opened));
+		const size_t held = bytes.size();
+		Open(name, MemoryFile(std::move(bytes)), held, format);
 	}
 
-	void VideoLibrary::OpenNamed(engine::ecs::Store &store, const engine::audio::AudioFormat &format) {
-		if (Packaged.empty()) {
+	void VideoLibrary::Open(
+		engine::core::Name name, engine::video::VideoFile file, const engine::audio::AudioFormat &format
+	) {
+		Open(name, std::move(file), 0, format);
+	}
+
+	void VideoLibrary::Open(
+		engine::core::Name name,
+		engine::video::VideoFile file,
+		size_t fileBytes,
+		const engine::audio::AudioFormat &format
+	) {
+		if (!Inline) {
+			Decoding.Open(name, std::move(file), fileBytes, format);
 			return;
 		}
-		store.Each<const engine::gui::VideoSource>([&](engine::ecs::Entity,
-													   const engine::gui::VideoSource &source) {
-			const auto pending = Packaged.find(source.Video.Id());
-			if (pending == Packaged.end()) {
-				return;
-			}
-			const std::filesystem::path path = std::move(pending->second);
-			Packaged.erase(pending);
+		Add(OpenFile(name, std::move(file), fileBytes, format));
+	}
 
-			std::ifstream input(path, std::ios::binary | std::ios::ate);
-			const std::streamoff size = input ? std::streamoff(input.tellg()) : 0;
-			std::vector<std::byte> bytes(static_cast<size_t>(std::max<std::streamoff>(size, 0)));
-			input.seekg(0);
-			input.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-			if (bytes.empty() || !input) {
-				ENGINE_WARN("video: cannot read packaged video {}", path.string());
-				return;
-			}
-			Open(source.Video, std::move(bytes), format);
-		});
+	std::vector<engine::core::Name> VideoLibrary::TakeReleased() {
+		return std::exchange(Released, {});
 	}
 
 	void VideoLibrary::Pump() {
@@ -325,6 +358,28 @@ namespace client {
 	void VideoLibrary::Add(OpenedVideo opened) {
 		if (!opened.Video.has_value()) {
 			ENGINE_WARN("video: {} does not play: {}", opened.Name.Text(), opened.Failure);
+			return;
+		}
+		if (Opened.Count() >= MAXIMUM_OPEN_VIDEOS ||
+			Opened.HeldBytes() + opened.Video->HeldBytes() > MAXIMUM_VIDEO_HELD_BYTES) {
+			for (const engine::core::Name name : Opened.ReleaseUnused()) {
+				Released.push_back(name);
+			}
+		}
+		if (Opened.Count() >= MAXIMUM_OPEN_VIDEOS) {
+			ENGINE_WARN("video: {} does not play: {} are already open", opened.Name.Text(), Opened.Count());
+			return;
+		}
+		if (Opened.HeldBytes() + opened.Video->HeldBytes() > MAXIMUM_VIDEO_HELD_BYTES) {
+			ENGINE_WARN(
+				"video: {} plays silent, the open videos already hold {} MiB",
+				opened.Name.Text(),
+				Opened.HeldBytes() / (1024 * 1024)
+			);
+			opened.Video->Sound.reset();
+		}
+		if (Opened.HeldBytes() + opened.Video->HeldBytes() > MAXIMUM_VIDEO_HELD_BYTES) {
+			ENGINE_WARN("video: {} does not play: no memory left for it", opened.Name.Text());
 			return;
 		}
 		const engine::video::VideoInfo &info = opened.Video->Clip->Info();
@@ -444,6 +499,7 @@ namespace client {
 		store.Each<const engine::gui::VideoSource>(
 			[&](engine::ecs::Entity instance, const engine::gui::VideoSource &) { Found.push_back(instance); }
 		);
+		if (!Found.empty()) ENGINE_DELTA("client.videos.advance");
 		for (const engine::ecs::Entity instance : Found) {
 			AdvanceOne(store, instance, catalogue, seconds, authority);
 		}
@@ -599,6 +655,17 @@ namespace client {
 			return;
 		}
 		if (player.Picture == nullptr) {
+			const auto pixels = [](const engine::video::VideoInfo &info) {
+				return size_t{info.Width} * info.Height;
+			};
+			size_t live = pixels(player.Loaded.Clip->Info());
+			for (const auto &[entity, other] : Players) {
+				live += other->Picture == nullptr ? 0 : pixels(other->Picture->Clip->Info());
+			}
+			if (live > MAXIMUM_VIDEO_LIVE_PIXELS) {
+				ENGINE_WARN_EVERY(5.0, "video: too many videos on screen, some stay blank");
+				return;
+			}
 			player.Picture = std::make_shared<VideoPicture>(player.Loaded.Clip);
 		}
 
