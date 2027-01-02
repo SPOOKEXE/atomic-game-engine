@@ -116,6 +116,7 @@ namespace registration_test {
 		"scene.TimeVolumeClock",
 		"scene.LocalTime",
 		"scene.TimeField",
+		"scene.BodyRate",
 		"scene.TerrainPad",
 		"scene.TerrainRoad",
 		"scene.TerrainRegion",

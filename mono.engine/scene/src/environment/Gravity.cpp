@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/environment/BodyRate.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/TimeVolume.hpp>
@@ -32,8 +33,33 @@ namespace engine::scene {
 				};
 			store.Query<Motion, const RigidBody, const Transform>()
 				.With<Simulated>()
-				.Without<OutsideWorld, Suspended, OwnGravity>()
+				.Without<OutsideWorld, Suspended, OwnGravity, BodyRate>()
 				.EachParallel(weigh, ROUND_GRAIN);
+		}
+
+		// The weight of what has a rate of its own, on flat and on round ground. Its own second
+		// is `rate` of the world's, and what it gains in it is seen at `rate` of its speed.
+		void WeighRated(ecs::Store &store, const WorldGravity &world, float delta) {
+			const ParkedMotion *parked = ParkedOf(store);
+			store.Query<Motion, const BodyRate, const RigidBody, const Transform>()
+				.With<Simulated>()
+				.Without<OutsideWorld, Suspended, OwnGravity>()
+				.EachParallel(
+					[&world, parked, delta](
+						ecs::Entity entity,
+						Motion &motion,
+						const BodyRate &rate,
+						const RigidBody &body,
+						const Transform &placed
+					) {
+						if (body.Kind != BodyKind::Dynamic || rate.Held() ||
+							(parked != nullptr && parked->Parks(entity)))
+							return;
+						motion.Linear =
+							motion.Linear + world.At(placed.Frame.Position) * (delta * rate.Rate * rate.Rate);
+					},
+					ROUND_GRAIN
+				);
 		}
 
 		// The weight of what a `GravityController` reaches. Few rows, in any world.
@@ -50,7 +76,8 @@ namespace engine::scene {
 					if (body.Kind != BodyKind::Dynamic || (parked != nullptr && parked->Parks(entity)))
 						return;
 					own.Pull = WeightOf(store, world, entity, placed.Frame.Position).Pull;
-					motion.Linear = motion.Linear + own.Pull * delta;
+					const float rate = BodyRateOf(store, entity);
+					motion.Linear = motion.Linear + own.Pull * (delta * rate * rate);
 				});
 		}
 
@@ -60,6 +87,7 @@ namespace engine::scene {
 			const bool own = store.Query<const OwnGravity>().Count() != 0;
 			if (own) WeighOwn(store, pulls, delta);
 			if (pulls.Round()) WeighRound(store, pulls, delta);
+			if (AnyBodyRate(store)) WeighRated(store, pulls, delta);
 			const Gravity *gravity = store.Resource<Gravity>();
 			if (gravity == nullptr) {
 				return;
@@ -102,7 +130,7 @@ namespace engine::scene {
 				// Each body is weighed by itself, so many of them are shared out.
 				auto world = store.Query<Motion, const RigidBody>()
 								 .With<Simulated>()
-								 .Without<OutsideWorld, Suspended>();
+								 .Without<OutsideWorld, Suspended, BodyRate>();
 				if (own) (void)world.Without<OwnGravity>();
 				if (parked == nullptr) {
 					world.EachParallel(weigh);

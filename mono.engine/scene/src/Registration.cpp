@@ -85,6 +85,7 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/BodyRate.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/TimeVolume.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
@@ -4962,6 +4963,7 @@ namespace engine::scene {
 		RegisterRenderingFallbackComponent();
 		// Appended for the same reason: how fast time runs, by place and by thing.
 		RegisterTimeVolumeComponents();
+		RegisterBodyRateComponent();
 	}
 
 	void RegisterSceneClasses() {

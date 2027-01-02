@@ -21,6 +21,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/BodyRates.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
@@ -549,6 +550,20 @@ namespace engine::physics {
 			ecs::SystemOrder{{}, {}, {"scene.gravity"}, {"scene.gravity-controllers"}}
 		);
 		scheduler.SetCategory("physics.turned-gravity", core::ProfileCategory::Physics);
+
+		// Once the volumes are where they are this tick, and before anything is pushed.
+		scheduler.Add(
+			"physics.body-rates",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) { SyncBodyRates(store); },
+			ecs::SystemOrder{
+				{},
+				{},
+				{"scene.gravity", "character.tier", "character.step"},
+				{"scene.time-field", "physics.turned-gravity"}
+			}
+		);
+		scheduler.SetCategory("physics.body-rates", core::ProfileCategory::Physics);
 
 		// One system per phase rather than one per step. `SyncBroadphase`
 		// reading what integration and the rigid assemblies wrote is a tight dependency, so
