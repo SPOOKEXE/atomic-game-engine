@@ -149,6 +149,11 @@ DEMO:
 
 ### v0.29
 
+BUGS:
+- [_] oasis demo when you walk through the ruined portal - vegetation pops out the blue.
+- [_] oasis demo when you go through wormhole vegetation pops out the blue.
+- [_] fix the planet jittering completely (maybe we should have the client be the one who renders it?). this seems like a larger problem though because it doesn't move on the server in the first place only the character does.
+
 BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
 with the desktop client compiled to WebAssembly and drawn with WebGPU.
 - [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
