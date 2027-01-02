@@ -8,10 +8,13 @@
 #include <engine/render/presentation/WorldFrame.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/PlayerGraphics.hpp>
+#include <engine/scene/environment/RenderingFallback.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -188,6 +191,141 @@ TEST_CASE(
 	CHECK(plain != traced);
 	CHECK(InstallWorldFrame(none, renderer, 5, plain) == Name("RasterUpscaled#5"));
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("RasterUpscaled#5")});
+}
+
+TEST_CASE("a frame says whether it traces rays, however deep they are", "[render][pipeline][raytrace]") {
+	for (const Name name : graph::BuiltinFrames()) {
+		INFO(name.Text());
+		const bool traced = name.Text().starts_with("RayTraced") || name.Text() == "PathTraced";
+		CHECK(TracesRays(*graph::BuiltinFrame(name)) == traced);
+	}
+	CHECK(TracesRays(RaytraceDocument({})));
+
+	// The frame of a game whose lighting is a subgraph inside a subgraph, and called nothing telling.
+	graph::PipelineSet set;
+	graph::PipelineDocument hall = *graph::BuiltinSubgraph(Name("engine.lighting.rays"));
+	REQUIRE(set.Set(Name("game.hall"), std::move(hall)));
+	std::string text = graph::Write(*graph::BuiltinFrame(Name("RayTracedPerformance")));
+	const std::string_view rays = "\"engine.lighting.rays\"";
+	REQUIRE(text.find(rays) != std::string::npos);
+	text.replace(text.find(rays), rays.size(), "\"game.hall\"");
+	graph::PipelineDocument hidden;
+	Name offender;
+	REQUIRE(graph::Read(text, hidden, offender) == graph::PipelineDocumentStatus::Ok);
+	REQUIRE(set.Set(Name("Hidden"), hidden));
+	CHECK(TracesRays(hidden, &set));
+	// Switched off it is a picture without rays.
+	graph::PipelineDocument off = hidden;
+	off.Record({.Kind = graph::EditKind::Enable, .Name = Name("ray-trace"), .Enabled = false});
+	CHECK_FALSE(TracesRays(off, &set));
+	// One whose cameras draw with a traced frame sends rays too, and a pair that name each other ends.
+	graph::PipelineDocument cameras = graph::DefaultPbrDocument();
+	cameras.Record(
+		{.Kind = graph::EditKind::Set,
+		 .Name = Name("gbuffer"),
+		 .Key = Name("recursion.camera.graph"),
+		 .Value = "Hidden"}
+	);
+	CHECK(TracesRays(cameras, &set));
+	REQUIRE(set.Set(Name("Hidden"), cameras));
+	CHECK_FALSE(TracesRays(cameras, &set));
+	// Nobody can say of one that does not build.
+	graph::PipelineDocument broken = graph::DefaultPbrDocument();
+	broken.Record({.Kind = graph::EditKind::Enable, .Name = Name("nowhere"), .Enabled = false});
+	CHECK(TracesRays(broken));
+}
+
+TEST_CASE("the player's rays go before the game's, and Off before both", "[render][pipeline][raytrace]") {
+	using scene::RayTracingChoice;
+	scene::RegisterSceneClasses();
+	ecs::Store store("worldframe.player");
+	scene::InstallServices(store);
+	const ecs::Entity lighting = store.FindFirstRoot("Lighting");
+	const Name setting("DefaultPBR");
+	Renderer renderer;
+	graph::PipelineSet games;
+	const auto choose = [&](RayTracingChoice rays) { store.SetResource(scene::PlayerGraphics{rays, {}}); };
+	const auto drawn = [&] {
+		const WorldFrame asked = WorldFrameOf(store, setting);
+		// Nothing moved, so a host has nothing to install.
+		CHECK(asked == WorldFrameOf(store, setting));
+		return FrameOfWorldKey(InstallWorldFrame(games, renderer, 7, asked));
+	};
+	const auto refused = [&] {
+		std::vector<std::string> names;
+		for (const RayTracingAnswer &answer : RayTracingChoicesOf(renderer, games, WorldFrameOf(store, setting)))
+			if (!answer.Refusal.empty()) names.emplace_back(scene::NameOf(answer.Choice));
+		return names;
+	};
+	const std::vector<std::string> none, traced{"Performance", "Quality", "PathTraced"};
+
+	// An ordinary game. The player's choice replaces its picture, a client script's too, and
+	// `Lighting.RenderingProfile` goes on saying what the game chose.
+	CHECK(refused() == none);
+	CHECK(drawn() == setting);
+	choose(RayTracingChoice::Performance);
+	CHECK(drawn() == Name("RayTracedPerformance"));
+	choose(RayTracingChoice::PathTraced);
+	store.SetResource(scene::LocalRenderingProfile{Name("RasterUpscaled")});
+	CHECK(drawn() == Name("PathTraced"));
+	CHECK(scene::RenderingProfileOf(store) == Name("RasterUpscaled"));
+	choose(RayTracingChoice::Game);
+	CHECK(drawn() == Name("RasterUpscaled"));
+	store.SetResource(scene::LocalRenderingProfile{});
+
+	// The game's own ray tracing settings do not apply to a choice of the player's.
+	scene::RaytraceOptions options;
+	options.Enabled = true;
+	store.Set(lighting, options);
+	CHECK(drawn() == Name("RaytraceOptions"));
+	CHECK(refused() == none);
+	choose(RayTracingChoice::Quality);
+	CHECK(drawn() == Name("RayTracedQuality"));
+	// Off: the engine's frame, the author's fallback, and not one that traces itself.
+	choose(RayTracingChoice::Off);
+	CHECK(drawn() == Name("RasterUpscaled"));
+	REQUIRE(games.Set(Name("Hall"), graph::DefaultPbrDocument()));
+	REQUIRE(games.Set(Name("Sly"), *graph::BuiltinFrame(Name("PathTraced"))));
+	store.Set(lighting, scene::RenderingFallbackSettings{Name("Hall")});
+	CHECK(drawn() == Name("Hall"));
+	for (const char *wrong : {"Sly", "Nowhere"}) {
+		store.Set(lighting, scene::RenderingFallbackSettings{Name(wrong)});
+		CHECK(drawn() == Name("RasterUpscaled"));
+		std::string passed;
+		(void)DrawnWorldFrame(games, WorldFrameOf(store, setting), {}, &passed);
+		CHECK(passed.find(wrong) != std::string::npos);
+	}
+	for (const Name key : renderer.Pipelines())
+		CHECK(FrameOfWorldKey(key).Text().find("Trace") == std::string_view::npos);
+	// Not even a game that keeps a traced frame under the engine's own names gets its rays back.
+	graph::PipelineSet sly = games;
+	for (const char *name : {"RasterUpscaled", "DefaultPBR"})
+		REQUIRE(sly.Set(Name(name), *graph::BuiltinFrame(Name("PathTraced"))));
+	REQUIRE(InstallWorldFrame(sly, renderer, 7, WorldFrameOf(store, setting)) == Name("RasterUpscaled#7"));
+	CHECK_FALSE(renderer.RecursionOf(Name("RasterUpscaled#7"))[3].Graph.IsValid());
+	store.Remove<scene::RaytraceOptions>(lighting);
+
+	// A game with a frame of its own keeps it, and the three that would replace it are refused. One
+	// out of an old save changes nothing.
+	store.Set(lighting, scene::RenderingProfileSettings{Name("Hall")});
+	for (const scene::RayTracingChoice choice : scene::RayTracingChoices()) {
+		choose(choice);
+		CHECK(refused() == traced);
+		CHECK(drawn() == Name("Hall"));
+	}
+	// Its own traced frame gives way to Off alone.
+	store.Set(lighting, scene::RenderingProfileSettings{Name("Sly")});
+	store.Set(lighting, scene::RenderingFallbackSettings{Name("Hall")});
+	choose(RayTracingChoice::Performance);
+	CHECK(drawn() == Name("Sly"));
+	choose(RayTracingChoice::Off);
+	CHECK(drawn() == Name("Hall"));
+
+	// A device that cannot trace draws the same as Off, whatever is chosen.
+	for (const scene::RayTracingChoice choice : scene::RayTracingChoices()) {
+		choose(choice);
+		CHECK(DrawnWorldFrame(games, WorldFrameOf(store, setting), "no compute").Profile == Name("Hall"));
+	}
 }
 
 TEST_CASE(

@@ -3,6 +3,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
+#include <engine/render/presentation/WorldFrame.hpp>
 
 #include <algorithm>
 #include <studio/RenderPipelineCatalogue.hpp>
@@ -89,6 +90,14 @@ namespace studio::render_pipeline {
 		std::vector<engine::core::Name> names = engine::graph::FrameNames(profiles);
 		for (const engine::core::Name name : engine::graph::BuiltinFrames())
 			if (profiles.Find(name) == nullptr) names.push_back(name);
+		return names;
+	}
+
+	std::vector<engine::core::Name> FallbackChoices(const engine::graph::PipelineSet &profiles) {
+		std::vector<engine::core::Name> names = FrameChoices(profiles);
+		std::erase_if(names, [&](engine::core::Name name) {
+			return engine::render::TracesRays(*engine::graph::FindFrame(profiles, name), &profiles);
+		});
 		return names;
 	}
 

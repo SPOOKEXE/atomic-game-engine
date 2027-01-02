@@ -39,6 +39,9 @@ namespace studio::render_pipeline {
 	// not replace.
 	std::vector<engine::core::Name> FrameChoices(const engine::graph::PipelineSet &profiles);
 
+	// The ones of `FrameChoices` that trace no rays, for `Lighting.RenderingFallback`.
+	std::vector<engine::core::Name> FallbackChoices(const engine::graph::PipelineSet &profiles);
+
 	// The passes of a profile an effect component can attach to, in the order they
 	// run.
 	struct EffectNodes {

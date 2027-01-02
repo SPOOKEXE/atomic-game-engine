@@ -92,6 +92,7 @@
 #include <engine/scene/environment/PlayerGraphics.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/ReflectionProbe.hpp>
+#include <engine/scene/environment/RenderingFallback.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -3859,6 +3860,10 @@ namespace engine::scene {
 		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
 		 "server sends. Never saved or replicated.",
 		 true},
+		{"scene.RenderingFallbackSettings",
+		 "`Lighting.RenderingFallback`: the frame that draws this world, by name, when its player turned ray "
+		 "tracing off or the device cannot trace; a service without one leaves it to the engine. "
+		 "Presentation only."},
 		{"scene.PlayerGraphics",
 		 "Resource: the ray tracing and the quality level the person at this machine chose, which go before "
 		 "what the game asks for. Only the host writes it. Never saved or replicated, and no script reads it.",
@@ -4952,6 +4957,8 @@ namespace engine::scene {
 		RegisterReflectionProbeComponent();
 		// Appended for the same reason: what the person at this machine chose.
 		RegisterUnsaved<PlayerGraphics>("scene.PlayerGraphics");
+		// Appended for the same reason: what draws a world whose player wants no rays.
+		RegisterRenderingFallbackComponent();
 	}
 
 	void RegisterSceneClasses() {

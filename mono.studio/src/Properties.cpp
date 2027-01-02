@@ -195,17 +195,27 @@ namespace studio {
 			return changed;
 		}
 
+		// Whether a property names the frame for a player without rays.
+		bool NamesFallback(const PropertyDescriptor &property) {
+			static const Name RENDERING_FALLBACK("RenderingFallback");
+			return property.Name == RENDERING_FALLBACK;
+		}
+
 		// Whether a property names a frame, so both panels offer `DrawRenderingProfile` for it.
 		bool NamesFrame(const PropertyDescriptor &property) {
 			static const Name RENDERING_PROFILE("RenderingProfile");
-			return property.Name == RENDERING_PROFILE;
+			return property.Name == RENDERING_PROFILE || NamesFallback(property);
 		}
 
 		// `Lighting.RenderingProfile`: the frames this universe can draw, or the world's own setting.
+		// `Lighting.RenderingFallback` lists only the ones that trace no rays, for another is passed over.
 		// The enum also holds the frames of other games opened in this session, which are left out.
 		// A name from elsewhere stays shown, for it is what the world will look for.
-		bool DrawRenderingProfile(Name &value, const engine::graph::PipelineSet &profiles) {
-			constexpr const char *UNSET = "(world's setting)";
+		bool DrawRenderingProfile(
+			const PropertyDescriptor &property, Name &value, const engine::graph::PipelineSet &profiles
+		) {
+			const bool fallback = NamesFallback(property);
+			const char *const UNSET = fallback ? "(engine's own)" : "(world's setting)";
 			const Name unset = engine::world::MemberOfFrame({});
 			const std::string preview = value == unset ? UNSET : std::string(value.Text());
 			if (!ImGui::BeginCombo("##v", preview.c_str())) return false;
@@ -216,7 +226,8 @@ namespace studio {
 				changed = true;
 			};
 			offer(UNSET, unset);
-			for (const Name name : render_pipeline::FrameChoices(profiles))
+			for (const Name name :
+				 fallback ? render_pipeline::FallbackChoices(profiles) : render_pipeline::FrameChoices(profiles))
 				offer(std::string(name.Text()).c_str(), name);
 			ImGui::EndCombo();
 			return changed;
@@ -1728,7 +1739,7 @@ namespace studio {
 						// a heap allocation per enum row for a vector it
 						// threw away.
 						if (NamesFrame(*descriptor)) {
-							wrote = DrawRenderingProfile(changed.Name, RenderingProfiles);
+							wrote = DrawRenderingProfile(*descriptor, changed.Name, RenderingProfiles);
 							break;
 						}
 						const char *current = changed.Name.IsValid() ? Label(changed.Name) : "";
@@ -2511,7 +2522,7 @@ namespace studio {
 													  : effectChoices.PostProcess
 											  )
 								: NamesFrame(property)
-									? DrawRenderingProfile(value.Name, RenderingProfiles)
+									? DrawRenderingProfile(property, value.Name, RenderingProfiles)
 									: DrawSchemaValue(store, field, value, ComponentConfigDrafts[key]);
 							if (changed && property.Writable) {
 								propertyEdit = PropertyEdit{

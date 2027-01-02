@@ -8,7 +8,9 @@
 #include <engine/replication/Replica.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/PlayerGraphics.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/RenderingFallback.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -70,4 +72,17 @@ TEST_CASE("a client draws with the server's ray tracing settings", "[replication
 	REQUIRE(write(server, lighting, "RaytraceEnabled", false));
 	run();
 	CHECK_FALSE(RaytraceOptionsOf(client));
+
+	// The frame for a player without rays is the author's: it arrives, and a client cannot set it.
+	REQUIRE(write(server, lighting, "RenderingFallback", Name("DefaultPBR")));
+	// What the person at a machine chose stays there, and nothing the server holds reaches it.
+	server.SetResource(PlayerGraphics{RayTracingChoice::PathTraced, QualityLevel::High});
+	const PlayerGraphics mine{RayTracingChoice::Off, QualityLevel::Low};
+	client.SetResource(mine);
+	run();
+	CHECK(RenderingFallbackOf(client) == Name("DefaultPBR"));
+	CHECK_FALSE(write(client, lighting, "RenderingFallback", Name("RasterUpscaled")));
+	CHECK(RenderingFallbackOf(client) == Name("DefaultPBR"));
+	REQUIRE(client.Resource<PlayerGraphics>() != nullptr);
+	CHECK(*client.Resource<PlayerGraphics>() == mine);
 }

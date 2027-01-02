@@ -3,16 +3,22 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/render/presentation/UpscaledFrame.hpp>
 #include <engine/render/presentation/WorldFrame.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/RenderingFallback.hpp>
 #include <engine/world/RenderingProfile.hpp>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -70,16 +76,167 @@ namespace engine::render {
 					   });
 			}
 		};
+
+		bool IsTracingKind(core::Name kind) {
+			static const core::Name TRACE("ray-trace"), PATHS("path-trace");
+			return kind == TRACE || kind == PATHS;
+		}
+
+		// `seen` ends two frames that name each other for their cameras.
+		bool TracesRays(
+			const graph::PipelineDocument &document,
+			const graph::PipelineSet *library,
+			std::vector<core::Name> &seen
+		) {
+			graph::RenderGraph built;
+			graph::PipelineDocumentError error;
+			if (graph::ReplayDocument(document, library, built, error) != graph::PipelineDocumentStatus::Ok)
+				return true;
+			for (uint32_t value = 1; value <= built.Count(); ++value)
+				if (const graph::Node &node = *built.Find({value}); node.Enabled && IsTracingKind(node.Kind))
+					return true;
+			for (const graph::RecursionSettings &inner : graph::RecursionOf(built)) {
+				if (!inner.Graph.IsValid() || std::ranges::find(seen, inner.Graph) != seen.end()) continue;
+				seen.push_back(inner.Graph);
+				const graph::PipelineDocument *frame =
+					library != nullptr ? graph::FindFrame(*library, inner.Graph)
+									   : graph::BuiltinFrame(inner.Graph);
+				if (frame != nullptr && TracesRays(*frame, library, seen)) return true;
+			}
+			return false;
+		}
+
+		// Whether a frame by this name is the engine's ordinary view of a 3D world, which another of
+		// them may stand in for. A game that keeps an edited frame under such a name agrees to that.
+		bool IsEngineFrame(core::Name name) {
+			using world::RenderingProfile;
+			static constexpr std::array FRAMES{
+				RenderingProfile::DefaultPBR,
+				RenderingProfile::RasterUpscaled,
+				RenderingProfile::RayTracedPerformance,
+				RenderingProfile::RayTracedQuality,
+				RenderingProfile::PathTraced,
+			};
+			return std::ranges::any_of(FRAMES, [&](RenderingProfile frame) {
+				return name == world::FrameName(frame);
+			});
+		}
+
+		// The frame a tracing choice stands for, or none.
+		core::Name TracedFrameOf(scene::RayTracingChoice choice) {
+			switch (choice) {
+			case scene::RayTracingChoice::Performance:
+				return world::FrameName(world::RenderingProfile::RayTracedPerformance);
+			case scene::RayTracingChoice::Quality:
+				return world::FrameName(world::RenderingProfile::RayTracedQuality);
+			case scene::RayTracingChoice::PathTraced:
+				return world::FrameName(world::RenderingProfile::PathTraced);
+			case scene::RayTracingChoice::Game:
+			case scene::RayTracingChoice::Off:
+				break;
+			}
+			return {};
+		}
+
+		// The game's own frame that a traced one would take the place of, or none. A name nobody
+		// has is drawn with the default frame.
+		core::Name OwnFrameOf(const graph::PipelineSet &profiles, const WorldFrame &frame) {
+			if (frame.Raytrace || IsEngineFrame(frame.Profile)) return {};
+			return graph::FindFrame(profiles, frame.Profile) == nullptr ? core::Name{} : frame.Profile;
+		}
+	}
+
+	bool TracesRays(const graph::PipelineDocument &document, const graph::PipelineSet *library) {
+		ENGINE_PROFILE_CAT("traces rays", core::ProfileCategory::Render);
+		graph::RegisterRenderNodeKinds();
+		std::vector<core::Name> seen;
+		return TracesRays(document, library, seen);
+	}
+
+	std::string WhyNoRays(const Renderer &renderer) {
+		// Without a device nothing is drawn, and what would be is asked for by tests and tools.
+		if (renderer.Backend().Device == nullptr) return {};
+		graph::RegisterRenderNodeKinds();
+		for (const char *kind : {"ray-trace", "path-trace"}) {
+			const graph::NodeKindSpec *spec = graph::FindNodeKind(core::Name(kind));
+			if (spec == nullptr) continue;
+			const CapabilityCheck check = CheckCapabilities(renderer.Capabilities(), spec->Needs);
+			if (!check.Accepted())
+				return std::format("This graphics card cannot trace rays: {}.", Describe(check.Status));
+		}
+		return {};
+	}
+
+	std::vector<RayTracingAnswer> RayTracingChoicesOf(
+		const Renderer &renderer, const graph::PipelineSet &profiles, const WorldFrame &frame
+	) {
+		std::string refusal = WhyNoRays(renderer);
+		if (const core::Name own = OwnFrameOf(profiles, frame); refusal.empty() && own.IsValid())
+			refusal = std::format("This game has a picture of its own, '{}', which rays would replace.", own.Text());
+		std::vector<RayTracingAnswer> answers;
+		for (const scene::RayTracingChoice choice : scene::RayTracingChoices())
+			answers.push_back({choice, TracedFrameOf(choice).IsValid() ? refusal : std::string{}});
+		return answers;
+	}
+
+	WorldFrame DrawnWorldFrame(
+		const graph::PipelineSet &profiles,
+		const WorldFrame &asked,
+		const std::string &noRays,
+		std::string *passed
+	) {
+		WorldFrame drawn{asked.Profile, asked.Raytrace, asked.Upscale};
+		if (const core::Name traced = TracedFrameOf(asked.RayTracing);
+			traced.IsValid() && noRays.empty() && !OwnFrameOf(profiles, asked).IsValid()) {
+			drawn.Profile = traced;
+			drawn.Raytrace.reset();
+			return drawn;
+		}
+		if (asked.RayTracing != scene::RayTracingChoice::Off && noRays.empty()) return drawn;
+
+		const auto fits = [&](core::Name name) {
+			const graph::PipelineDocument *document = graph::FindFrame(profiles, name);
+			return document != nullptr && !TracesRays(*document, &profiles);
+		};
+		// A name nobody has is drawn with the default frame, which a game may have given rays.
+		const core::Name usual = world::FrameName(world::RenderingProfile::DefaultPBR);
+		const core::Name own = graph::FindFrame(profiles, asked.Profile) != nullptr ? asked.Profile : usual;
+		if (!drawn.Raytrace && fits(own)) return drawn;
+		drawn.Raytrace.reset();
+		if (asked.Fallback.IsValid()) {
+			if (fits(asked.Fallback)) {
+				drawn.Profile = asked.Fallback;
+				return drawn;
+			}
+			if (passed != nullptr)
+				*passed = std::format(
+					"Lighting.RenderingFallback '{}' is passed over, because {}",
+					asked.Fallback.Text(),
+					graph::FindFrame(profiles, asked.Fallback) == nullptr ? "there is no frame of that name"
+																		  : "it traces rays itself"
+				);
+		}
+		if (asked.Raytrace && !IsEngineFrame(own) && fits(own)) return drawn;
+		drawn.Profile = world::FrameName(world::RenderingProfile::RasterUpscaled);
+		return drawn;
+	}
+
+	core::Name FrameOfWorldKey(core::Name key) {
+		const std::string_view text = key.Text();
+		return key.IsValid() ? core::Name(text.substr(0, text.rfind('#'))) : key;
 	}
 
 	WorldFrame
 	WorldFrameOf(const ecs::Store &store, core::Name setting, const scene::UpscaleOptions &player) {
 		const core::Name authored = scene::RenderingProfileOf(store);
+		const auto *graphics = store.Resource<scene::PlayerGraphics>();
 		return {
 			authored.IsValid() ? authored : setting,
 			scene::RaytraceOptionsOf(store),
 			player.Method != scene::Upscaler::Default ? std::optional(scene::ClampedUpscaleOptions(player))
 													  : scene::UpscaleOptionsOf(store),
+			graphics != nullptr ? graphics->RayTracing : scene::RayTracingChoice::Game,
+			scene::RenderingFallbackOf(store),
 		};
 	}
 
@@ -166,7 +323,8 @@ namespace engine::render {
 		return *std::move(made);
 	}
 
-	core::Name InstallWorldFrame(
+	// `InstallWorldFrame` for a frame whose `RayTracing` and `Fallback` are settled.
+	static core::Name InstallDrawn(
 		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, const WorldFrame &frame
 	) {
 		std::optional<UpscaleAnswer> upscale;
@@ -196,8 +354,7 @@ namespace engine::render {
 			graph::PipelineSet with = profiles;
 			with.Set(OptionsFrame(), upscaled(OptionsFrame(), RaytraceDocument(*frame.Raytrace)));
 			const core::Name key = InstallWorldPipeline(with, renderer, world, OptionsFrame());
-			if (key == WorldPipelineKey(OptionsFrame(), world)) return key;
-			ENGINE_WARN("world {} cannot be drawn with its RaytraceOptions here", world);
+			return key;
 		}
 		if (upscale) {
 			// The name `InstallWorldPipeline` would settle on, whose key the frame keeps.
@@ -211,5 +368,37 @@ namespace engine::render {
 			}
 		}
 		return InstallWorldPipeline(profiles, renderer, world, frame.Profile);
+	}
+
+	core::Name InstallWorldFrame(
+		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, const WorldFrame &asked
+	) {
+		const auto withoutRays = [&](const WorldFrame &frame, const std::string &noRays) {
+			std::string passed;
+			const WorldFrame drawn = DrawnWorldFrame(profiles, frame, noRays, &passed);
+			// Once, and not for each time a player turns the rays off.
+			static std::unordered_set<std::string> warned;
+			if (!passed.empty() && warned.insert(passed).second) ENGINE_WARN("{}", passed);
+			// Whatever the installer falls back on has no rays either.
+			graph::PipelineSet quiet = profiles;
+			for (const core::Name name : graph::FrameNames(profiles))
+				if (TracesRays(*profiles.Find(name), &profiles)) quiet.Remove(name);
+			return InstallDrawn(quiet, renderer, world, drawn);
+		};
+		const std::string noRays = WhyNoRays(renderer);
+		if (asked.RayTracing == scene::RayTracingChoice::Off || !noRays.empty())
+			return withoutRays(asked, noRays);
+
+		const WorldFrame drawn = DrawnWorldFrame(profiles, asked, noRays);
+		const core::Name key = InstallDrawn(profiles, renderer, world, drawn);
+		const core::Name wanted = drawn.Raytrace ? OptionsFrame() : drawn.Profile;
+		if (key == WorldPipelineKey(wanted, world)) return key;
+		const graph::PipelineDocument *refused = graph::FindFrame(profiles, wanted);
+		if (!drawn.Raytrace && (refused == nullptr || !TracesRays(*refused, &profiles))) return key;
+		// The renderer refused the traced frame, though the card has what the nodes need.
+		ENGINE_WARN("world {}: '{}' is refused here, so it is drawn without rays", world, wanted.Text());
+		WorldFrame plain = asked;
+		plain.RayTracing = scene::RayTracingChoice::Off;
+		return withoutRays(plain, noRays);
 	}
 }

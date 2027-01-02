@@ -231,4 +231,13 @@ TEST_CASE("a world may pick the project's frames and the engine's", "[studio][pi
 	for (const engine::core::Name builtin : engine::graph::BuiltinFrames())
 		CHECK(std::ranges::count(names, builtin) == 1);
 	CHECK(names.size() == engine::graph::BuiltinFrames().size() + 1);
+
+	// For a player without rays only the frames that trace none are offered, whatever their names.
+	const engine::core::Name rays("Raster By Name Only");
+	REQUIRE(profiles.Set(rays, *engine::graph::BuiltinFrame(engine::core::Name("RayTracedQuality"))));
+	const std::vector<engine::core::Name> quiet = studio::render_pipeline::FallbackChoices(profiles);
+	for (const char *fits : {"A Frame Of My Own", "PathTraced", "DefaultPBR", "RasterUpscaled", "Default2D"})
+		CHECK(std::ranges::count(quiet, engine::core::Name(fits)) == 1);
+	for (const char *traces : {"Raster By Name Only", "RayTracedPerformance", "RayTracedQuality"})
+		CHECK(std::ranges::count(quiet, engine::core::Name(traces)) == 0);
 }

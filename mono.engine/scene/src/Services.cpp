@@ -36,6 +36,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/RenderingFallback.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/UpscaleOptions.hpp>
@@ -1300,7 +1301,7 @@ namespace engine::scene {
 			{"RenderingProfile",
 			 "Frame this world is drawn with, such as RayTracedQuality; WorldSetting uses the world's own. "
 			 "The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes "
-			 "first."},
+			 "before both. What the player picks in the engine's menu goes before everything a game says."},
 		};
 
 		ClassId RegisterServiceTree() {
@@ -1616,6 +1617,7 @@ namespace engine::scene {
 				  "ScreenSpaceReflections",
 				  "RenderingProfile"})
 				TagProperty(lighting, property, "Rendering");
+			RegisterRenderingFallbackProperty(lighting);
 			RegisterRaytraceLightingProperties(lighting);
 			RegisterUpscaleLightingProperties(lighting);
 			RegisterSunProperties(lighting);
