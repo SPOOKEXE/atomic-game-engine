@@ -226,8 +226,15 @@ namespace studio {
 				changed = true;
 			};
 			offer(UNSET, unset);
-			for (const Name name :
-				 fallback ? render_pipeline::FallbackChoices(profiles) : render_pipeline::FrameChoices(profiles))
+			// Whether a frame traces is found by building it, so that is asked once for an open list.
+			static std::vector<Name> names;
+			static uint64_t revision = 0;
+			if (ImGui::IsWindowAppearing() || revision != profiles.Revision()) {
+				revision = profiles.Revision();
+				names = fallback ? render_pipeline::FallbackChoices(profiles)
+								 : render_pipeline::FrameChoices(profiles);
+			}
+			for (const Name name : names)
 				offer(std::string(name.Text()).c_str(), name);
 			ImGui::EndCombo();
 			return changed;
