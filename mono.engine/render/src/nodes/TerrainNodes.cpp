@@ -11,6 +11,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
+#include <engine/render/presentation/QualityScales.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -248,6 +249,8 @@ namespace engine::render {
 		frame.Eye = Prepared.GroundEye;
 		frame.Slot = uint32_t(Input.TargetSlot);
 		frame.FocalPixels = State->FocalPixels;
+		frame.TurfDetail = QualityScalesOf(State->Quality).Detail;
+		frame.TurfBegins = QualityScalesOf(State->Quality).Cover;
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};
 		// A planet is seen from far up, where its cells are many texels of these maps wide. The level above

@@ -87,6 +87,7 @@ namespace engine::scene {
 
 	WorldLighting LightingOf(const ecs::Store &store) {
 		WorldLighting lighting;
+		if (const auto *player = store.Resource<PlayerGraphics>()) lighting.Quality = player->Quality;
 
 		const ecs::ClassId lightingClass = ecs::Classes::Find(core::Name("Lighting"));
 		const ecs::Entity service = ServiceOf(store, lightingClass);

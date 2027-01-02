@@ -491,6 +491,7 @@ namespace engine::render {
 		State->ReflectionProbes = lighting.ReflectionProbes;
 		State->ReflectionProbeCount = std::min(lighting.ReflectionProbeCount, State->ReflectionProbes.size());
 		State->SunShade = scene::ClampedSunShadows(lighting.SunShadows);
+		State->Quality = lighting.Quality;
 		State->Passes = lighting.Passes;
 		State->PassCount = std::min(lighting.PassCount, State->Passes.size());
 	}
@@ -544,6 +545,7 @@ namespace engine::render {
 		lighting.ReflectionProbes = State->ReflectionProbes;
 		lighting.ReflectionProbeCount = State->ReflectionProbeCount;
 		lighting.SunShadows = State->SunShade;
+		lighting.Quality = State->Quality;
 		lighting.Passes = State->Passes;
 		lighting.PassCount = State->PassCount;
 		return lighting;

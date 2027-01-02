@@ -259,6 +259,9 @@ namespace engine::render {
 		// What every mesh level's distance is multiplied by, and that of an impostor whose
 		// species leaves it to the engine. They are meant for a picture 1440 lines high.
 		float Detail = 1.0f;
+		// As `QualityScales` has them. `Scaled` is the part of `Detail` that is the player's, which an
+		// impostor distance of the author's is multiplied by too.
+		float Scaled = 1.0f, Cover = 1.0f, Thinned = 0.0f;
 	};
 
 	// What the last prepared view asked of the device, for panels and tests.
@@ -1123,7 +1126,8 @@ namespace engine::render {
 		// whether one rises.
 		std::map<float, std::pair<bool, bool>> Moves;
 		bool Impostors = false;
-		float Detail = 1.0f;
+		// As in `FoliageFrame`.
+		float Detail = 1.0f, Scaled = 1.0f, Cover = 1.0f, Thinned = 0.0f;
 		uint64_t Serial = 0;
 		uint64_t MovedFrame = 0;
 		FoliageCounts Last;

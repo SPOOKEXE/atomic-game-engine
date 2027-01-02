@@ -14,6 +14,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
+#include <engine/render/presentation/QualityScales.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 
 #include <algorithm>
@@ -263,6 +264,11 @@ namespace engine::render {
 		frame.Detail = FoliageDetail(
 			std::min(Prepared.OutputHeight, Prepared.UpscaledHeight), Prepared.Pipeline->Upscale.Scale
 		);
+		const QualityScales &scales = QualityScalesOf(State->Quality);
+		frame.Detail *= scales.Detail;
+		frame.Scaled = scales.Detail;
+		frame.Cover = scales.Cover;
+		frame.Thinned = scales.Thinned;
 		State->TimeDeviceWork("foliage-prepare", Live.Command, Live.TimingSlot, [&] {
 			State->Foliage->Prepare(*State, Live.Command, source, frame);
 		});

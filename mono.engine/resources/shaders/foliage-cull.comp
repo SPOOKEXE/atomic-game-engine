@@ -30,7 +30,7 @@ layout(set = 2, binding = 0) uniform Cull {
 	// whether levels fade.
 	uvec4 Counts;
 	// How far from the eye a plant may stand, in metres. Then from where on it thins out up
-	// to there, or 0.
+	// to there, or 0. Then the share of low plants that end half as far off as the others.
 	vec4 Limits;
 } cull;
 
@@ -84,6 +84,13 @@ void main() {
 	if (cull.Eye.w >= 0.0 && from > cull.Limits.x) return;
 	float away = (cull.Eye.w < 0.0 ? -cull.Eye.w : from * cull.Eye.w) / scale;
 	float hidden = kind.Shape.z;
+	// By where it stands in its field, so each plant is one or the other for good. `Shrink.w` is
+	// what tells a low one.
+	if (cull.Limits.z > 0.0 && kind.Shrink.w > 0.0) {
+		uint of = floatBitsToUint(plant.PositionScale.x) ^ floatBitsToUint(plant.PositionScale.z) * 0x9E3779B9u;
+		of = (of ^ of >> 15u) * 0x85EBCA6Bu;
+		if (float(of >> 16u) < cull.Limits.z * 65536.0) hidden *= 0.5;
+	}
 	if (away >= hidden) return;
 	// An impostor holds only the side that faces the eye. Where a mirror or a doorway
 	// cuts that away, a mesh still shows what is behind it.

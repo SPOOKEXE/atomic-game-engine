@@ -8,6 +8,7 @@
 
 #include <engine/core/Profiling.hpp>
 #include <engine/render/View.hpp>
+#include <engine/render/presentation/QualityScales.hpp>
 
 #include <cmath>
 #include <memory>
@@ -44,13 +45,15 @@ namespace engine::render {
 		uint32_t height,
 		std::span<const uint8_t> drawn
 	) const {
+		const float detail = QualityScalesOf(State->Quality).Detail;
 		return {
 			.Used = true,
 			.ViewProjection = viewProjection,
 			.Eye =
 				{.Position = eye,
-				 .Focal = 0.5f * float(height) * std::abs(scale),
-				 .Flat = ImpostorEye(viewProjection).w == 0.0f},
+				 .Focal = 0.5f * float(height) * std::abs(scale) * detail,
+				 .Flat = ImpostorEye(viewProjection).w == 0.0f,
+				 .Detail = detail},
 			.Drawn = drawn,
 		};
 	}
@@ -120,10 +123,12 @@ namespace engine::render {
 			return;
 		}
 		const glm::mat4 &projection = Prepared.BehaviourMatrices.Projection;
+		const float detail = QualityScalesOf(State->Quality).Detail;
 		const PartImpostorEye eye{
 			.Position = Input.VisibilityCameraFrame.Position,
-			.Focal = 0.5f * float(Prepared.SceneHeight) * std::abs(projection[1][1]),
+			.Focal = 0.5f * float(Prepared.SceneHeight) * std::abs(projection[1][1]) * detail,
 			.Flat = projection[3][3] != 0.0f,
+			.Detail = detail,
 		};
 		State->PartImpostorDraws->Select(
 			*State, *Input.Source, eye, Prepared.Instances, State->DrawOrder, Prepared.OpaqueCount, Facts

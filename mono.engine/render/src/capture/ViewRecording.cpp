@@ -35,6 +35,7 @@
 #include <engine/graph/Shadow.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/presentation/Media.hpp>
+#include <engine/render/presentation/QualityScales.hpp>
 #include <engine/render/presentation/UpscaledFrame.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -1349,7 +1350,8 @@ namespace engine::render {
 		}
 		const float seen = AimFocus();
 		// Further off rays shade what they light.
-		const float cast = State->SunShade.Distance;
+		const QualityScales &scales = QualityScalesOf(State->Quality);
+		const float cast = State->SunShade.Distance * scales.Shadows;
 		Prepared.PlantsCast =
 			Prepared.Pipeline->Upscale.SunTraced ? std::min(cast, FOLIAGE_SHADOW_REACH) : cast;
 		const core::AABB parts = Prepared.DirectionalShadowBounds;
@@ -1420,7 +1422,7 @@ namespace engine::render {
 
 		// Close round the eye with small texels, unless rays shade what is seen there or the near
 		// map of a small world is as fine by itself.
-		const float fine = State->SunShade.FineDistance;
+		const float fine = State->SunShade.FineDistance * scales.FineShadows;
 		Prepared.SunFine = false;
 		if (shadowed && fine > 0.0f && !Prepared.SunTraced) {
 			const float half = fine / std::sqrt(3.0f);

@@ -2312,6 +2312,10 @@ namespace engine::render {
 		// lighting. The renderer has no store to read it from, and never writes it back.
 		scene::SunShadowSettings SunShade;
 
+		// What the player has the world scaled by. Whatever reads a distance of the game asks
+		// `QualityScalesOf` for it.
+		scene::QualityLevel Quality = scene::QualityLevel::Game;
+
 		// What is in each slot of the instance buffer, filled in the same loop
 		// that fills the buffer itself.
 		//

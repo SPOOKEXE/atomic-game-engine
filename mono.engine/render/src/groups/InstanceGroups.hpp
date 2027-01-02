@@ -265,6 +265,8 @@ namespace engine::render {
 		std::vector<scene::DrawInstance> Carriers;
 		std::vector<uint32_t> CarrierKinds;
 		uint64_t Edition = 0;
+		// What `QualityScales::Detail` was the last time.
+		float Detail = 1.0f;
 		// The renderer's frames the rows and those before them were written in, or zero.
 		uint64_t WrittenAt = 0, WrittenBefore = 0;
 		// The frame of the last change, and until when it counts as moving. See `Moves`.

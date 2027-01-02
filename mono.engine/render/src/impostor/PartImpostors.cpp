@@ -193,7 +193,7 @@ namespace engine::render {
 
 	bool PartImpostors::SmallEnough(const Candidate &part, const PartImpostorEye &eye) {
 		const float distance = (part.Position - eye.Position).Magnitude();
-		if (part.Asked > 0.0f) return distance > part.Asked * (1.0f - scene::IMPOSTOR_FADE);
+		if (part.Asked > 0.0f) return distance > part.Asked * eye.Detail * (1.0f - scene::IMPOSTOR_FADE);
 		// A flat eye sees the same size at any distance.
 		return 2.0f * part.Radius * eye.Focal < scene::IMPOSTOR_PIXELS * (eye.Flat ? 1.0f : distance);
 	}
@@ -211,7 +211,7 @@ namespace engine::render {
 		if (!look.Fits) return 0;
 		const float distance = (part.Position - eye.Position).Magnitude();
 		float share = state.ImpostorsEverywhere ? 1.0f
-					  : part.Asked > 0.0f		? scene::ImpostorShare(distance, part.Asked)
+					  : part.Asked > 0.0f		? scene::ImpostorShare(distance, part.Asked * eye.Detail)
 												: scene::ImpostorShare(
 												  eye.Flat ? 1.0f : distance,
 												scene::ImpostorDistance(part.Radius, look.Pixels, eye.Focal)

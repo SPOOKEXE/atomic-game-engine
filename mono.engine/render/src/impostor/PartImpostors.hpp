@@ -43,6 +43,8 @@ namespace engine::render {
 		// Pixels one metre covers at a distance of one, or at any for a flat eye.
 		float Focal = 1.0f;
 		bool Flat = false;
+		// What the distances are multiplied by. `Focal` has it in it.
+		float Detail = 1.0f;
 	};
 
 	// How a picture inside the view, such as a mirror's, looks at the parts.

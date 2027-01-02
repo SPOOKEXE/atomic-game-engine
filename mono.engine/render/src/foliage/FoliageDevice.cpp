@@ -808,8 +808,8 @@ namespace engine::render {
 				scene::ImpostorPixels(coarsest.Whole.IndexCount / 3, FOLIAGE_QUAD_AREA),
 				FOLIAGE_FOCAL * Detail
 			);
-			ladder.ImpostorStart =
-				species.ImpostorDistance > 0.0f ? species.ImpostorDistance : std::max(before, derived);
+			ladder.ImpostorStart = species.ImpostorDistance > 0.0f ? species.ImpostorDistance * Scaled
+																   : std::max(before, derived);
 			if (state.ImpostorsEverywhere) ladder.ImpostorStart = FOLIAGE_AT_ONCE;
 			// The finest mesh is what it is a picture of, holes and all.
 			ladder.ImpostorKey = scene::MixSignature(
@@ -845,10 +845,11 @@ namespace engine::render {
 				++tables.Shades;
 			}
 		}
+		const bool lowPlant = species.CullDistance > 0.0f && (!species.CastShadow || height < FOLIAGE_LOW);
 		row.Shape = {
 			height,
 			reach,
-			species.CullDistance > 0.0f ? species.CullDistance : FOLIAGE_NEVER,
+			species.CullDistance > 0.0f ? species.CullDistance * (lowPlant ? Cover : 1.0f) : FOLIAGE_NEVER,
 			FOLIAGE_FADE_SHARE
 		};
 		row.Wind =
@@ -858,7 +859,7 @@ namespace engine::render {
 		// The sun's maps are too coarse for the leaves of low plants, and most cast no shadow at
 		// all. The openness in their vertices stands in for it. An impostor knows nothing of
 		// that, so it is gone where one would begin, whether its picture is ready or not.
-		if (species.CullDistance > 0.0f && (!species.CastShadow || height < FOLIAGE_LOW))
+		if (lowPlant)
 			row.Shrink.w = impostors ? ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) : FOLIAGE_NEVER;
 		row.Levels = {
 			ladder.Count,
@@ -933,7 +934,7 @@ namespace engine::render {
 				.Add(FoliageWorldOf(view).second.Id())
 				.Add(view.WorldName.Id())
 				.Add(view.ContentOwnerOf(view.WorldName).Id())
-				.AddRow(Detail)
+				.AddRow(glm::vec4(Detail, Scaled, Cover, Thinned))
 				.Add(
 					(Impostors ? 1u : 0u) | (state.ImpostorsEverywhere ? 2u : 0u) |
 					(ImpostorBake != nullptr ? 4u : 0u) | (ImpostorSurface != nullptr ? 8u : 0u) |
@@ -976,7 +977,11 @@ namespace engine::render {
 			ladder.Reach = FoliageReachOf(ladder.Row);
 			// The key alone says that an impostor may be asked for, before there is one.
 			ContentHash content;
-			content.AddRow(ladder.Row).Add(ladder.Key).Add(ladder.ImpostorKey).Add(ladder.Impostor);
+			content.AddRow(ladder.Row)
+				.AddRow(Thinned)
+				.Add(ladder.Key)
+				.Add(ladder.ImpostorKey)
+				.Add(ladder.Impostor);
 			for (uint32_t level = 0; level < ladder.MeshCount; ++level)
 				content.Add(ladder.Meshes[level]).Add(ladder.Meshes[level]->Revision);
 			ladder.Content = content.AddRow(ladder.ImpostorStart).Value();
@@ -986,6 +991,7 @@ namespace engine::render {
 				row.Levels[1] = row.Levels[3] = 0;
 				ladder.Shade = ContentHash()
 								   .AddRow(row)
+								   .AddRow(Thinned)
 								   .Add(ladder.Meshes[ladder.MeshCount - 1]->Revision)
 								   .Add(ladder.Impostor)
 								   .Value();
@@ -1862,6 +1868,7 @@ namespace engine::render {
 		uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
 		uniforms.Limits.x = look.Reach > 0.0f ? look.Reach : std::numeric_limits<float>::max();
 		uniforms.Limits.y = look.Thins;
+		uniforms.Limits.z = Thinned;
 		{
 			std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
 			written[0].buffer = eye.Buckets.Handle;
@@ -2342,6 +2349,9 @@ namespace engine::render {
 		std::erase_if(Trails, [&](const Trail &trail) { return trail.Seen + FOLIAGE_KEPT_FRAMES < Serial; });
 		Impostors = frame.Impostors && state.Impostors != nullptr;
 		Detail = frame.Detail;
+		Scaled = frame.Scaled;
+		Cover = frame.Cover;
+		Thinned = frame.Thinned;
 		if (view.Foliage.empty() || !Load(state)) return;
 		if (!SquareSent && Square.Handle != nullptr) {
 			constexpr static std::array<uint32_t, 6> SQUARE{0, 1, 2, 3, 4, 5};

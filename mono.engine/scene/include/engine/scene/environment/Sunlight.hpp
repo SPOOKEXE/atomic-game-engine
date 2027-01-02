@@ -21,6 +21,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/BouncedLight.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/PlayerGraphics.hpp>
 #include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -115,6 +116,9 @@ namespace engine::scene {
 
 		// How far and how finely the sun's shade is drawn.
 		SunShadowSettings SunShadows;
+
+		// How much of what the world asks for the player wants drawn, from `PlayerGraphics`.
+		QualityLevel Quality = QualityLevel::Game;
 
 		// Passes a script added over the lit image, in order.
 		std::array<ResolvedPass, MAX_RENDER_PASSES> Passes{};

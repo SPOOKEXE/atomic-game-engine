@@ -5,6 +5,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/render/presentation/QualityScales.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/vec4.hpp>
@@ -141,6 +142,11 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("select authored lod", core::ProfileCategory::Render);
 		const std::array<float, 3> &minimumDistances = Lod.DefaultDistances;
 		const scene::Viewer afar = viewer.Afar();
+		// A smaller picture and a longer way is what a lower quality comes to.
+		const float detail = QualityScalesOf(Quality).Detail;
+		const float distanceScale = afar.DistanceScale() / detail;
+		width = uint32_t(std::lround(double(width) * double(detail)));
+		height = uint32_t(std::lround(double(height) * double(detail)));
 		SDL_GPUStorageBufferReadWriteBinding output{};
 		output.buffer = Lod.Arguments;
 		SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &output, 1);
@@ -163,7 +169,7 @@ namespace engine::render {
 			 static_cast<uint32_t>(LodFrame.Clusters.size()),
 			 0u,
 			 0u},
-			{static_cast<float>(width), static_cast<float>(height), afar.DistanceScale(), 0.0f},
+			{static_cast<float>(width), static_cast<float>(height), distanceScale, 0.0f},
 			{afar.Position.X, afar.Position.Y, afar.Position.Z, Lod.CullOffscreen ? 1.0f : 0.0f},
 			{minimumDistances[0], minimumDistances[1], minimumDistances[2], 0.0f},
 		};
@@ -181,7 +187,7 @@ namespace engine::render {
 				{uniforms.Distances.x, uniforms.Distances.y, uniforms.Distances.z},
 				width,
 				height,
-				afar.DistanceScale()
+				distanceScale
 			));
 		}
 		SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));

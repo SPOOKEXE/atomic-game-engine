@@ -671,6 +671,7 @@ namespace engine::render {
 				  lighting.SunShadows.Distance,
 				  lighting.SunShadows.FineDistance})
 				signature = FoldPresentationObject(signature, value);
+			signature = FoldPresentation(signature, uint64_t(lighting.Quality));
 			signature = FoldPresentation(signature, lighting.PassCount);
 			for (size_t index = 0; index < lighting.PassCount; ++index) {
 				const auto &pass = lighting.Passes[index];

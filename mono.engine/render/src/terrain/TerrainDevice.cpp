@@ -710,17 +710,19 @@ namespace engine::render {
 		return colours;
 	}
 
-	TerrainTurfUniforms TerrainTurfFor(std::span<const scene::TerrainLayer> layers, float focalPixels) {
+	TerrainTurfUniforms
+	TerrainTurfFor(std::span<const scene::TerrainLayer> layers, float focalPixels, float begins) {
 		TerrainTurfUniforms turf;
 		turf.Eye.x = focalPixels;
 		for (const scene::TerrainLayer &layer : layers)
 			if (layer.TurfHeight > 0.0f && layer.From <= 0.0f) {
-				turf.Rows[layer.Index] = {layer.TurfHeight, layer.TurfFrom, layer.TurfSize, 0.0f};
+				const float from = layer.TurfFrom * begins;
+				turf.Rows[layer.Index] = {layer.TurfHeight, from, layer.TurfSize, 0.0f};
 				turf.Colours[layer.Index] = {
 					layer.TurfColour.R, layer.TurfColour.G, layer.TurfColour.B, 0.0f
 				};
 				const bool first = turf.Eye.y <= 0.0f;
-				turf.Eye.z = first ? layer.TurfFrom : std::min(turf.Eye.z, layer.TurfFrom);
+				turf.Eye.z = first ? from : std::min(turf.Eye.z, from);
 				turf.Eye.w = first || turf.Eye.w == layer.TurfSize ? layer.TurfSize : 0.0f;
 				turf.Eye.y = std::max(turf.Eye.y, layer.TurfHeight);
 			}
@@ -1264,7 +1266,10 @@ namespace engine::render {
 			climates = !bound.Arriving;
 			Rules = TerrainRulesFor(ground.Layers, eye, round, bound.Side);
 			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye, round);
-			Turf = Turfs ? TerrainTurfFor(ground.Layers, frame.FocalPixels) : TerrainTurfUniforms{};
+			TurfDetail = frame.TurfDetail;
+			Turf = Turfs
+					   ? TerrainTurfFor(ground.Layers, frame.FocalPixels * frame.TurfDetail, frame.TurfBegins)
+					   : TerrainTurfUniforms{};
 			Cleared = ground.Cleared;
 			ClearedFrom = eye;
 			Woods =
@@ -1645,7 +1650,7 @@ namespace engine::render {
 		for (size_t look = 0; PictureTurfs && look < looks.size(); ++look)
 			if (looks[look].Used && looks[look].FocalPixels > 0.0f && Turf.Eye.y > 0.0f) {
 				PictureTurf[look] = Turf;
-				PictureTurf[look].Eye.x = looks[look].FocalPixels;
+				PictureTurf[look].Eye.x = looks[look].FocalPixels * TurfDetail;
 			}
 		PictureWoodsOf.assign(looks.size(), {});
 		for (size_t look = 0; PictureWoods && WoodTable != nullptr && look < looks.size(); ++look)

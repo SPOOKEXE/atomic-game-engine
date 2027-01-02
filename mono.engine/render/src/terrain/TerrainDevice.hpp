@@ -157,7 +157,9 @@ namespace engine::render {
 	// and neither has a layer that starts at a distance.
 	//
 	// @param focalPixels How many pixels a metre is one metre from the eye.
-	TerrainTurfUniforms TerrainTurfFor(std::span<const scene::TerrainLayer> layers, float focalPixels);
+	// @param begins What the distance is multiplied by from which a layer's grass stands.
+	TerrainTurfUniforms
+	TerrainTurfFor(std::span<const scene::TerrainLayer> layers, float focalPixels, float begins = 1.0f);
 
 	// Whether a layer with far grass may lie anywhere on a chunk, by what `TerrainWeightsWide`
 	// lets a layer cover.
@@ -255,6 +257,9 @@ namespace engine::render {
 		uint32_t Slot = 0;
 		// How many pixels a metre is one metre from the camera.
 		float FocalPixels = 0.0f;
+		// Of the far grass: what its pixels count for, and what the distance is multiplied by from
+		// which it stands. Less makes it thinner and ends it nearer. `QualityScales` has both.
+		float TurfDetail = 1.0f, TurfBegins = 1.0f;
 	};
 
 	// What the last prepared view's ground came to.
@@ -774,6 +779,8 @@ namespace engine::render {
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
 		TerrainTurfUniforms Turf;
+		// As in `TerrainFrame`, for the pictures inside the view.
+		float TurfDetail = 1.0f;
 		TerrainWoodsUniforms Woods;
 		// What `Woods` was made from, and where on that ground anything of it grows.
 		//@{

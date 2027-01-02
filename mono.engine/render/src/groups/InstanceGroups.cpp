@@ -13,6 +13,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/render/View.hpp>
+#include <engine/render/presentation/QualityScales.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
 #include <glm/geometric.hpp>
@@ -234,6 +235,7 @@ namespace engine::render {
 		Carriers.clear();
 		CarrierKinds.clear();
 		const std::array<float, 3> &usual = state.Lod.DefaultDistances;
+		const float detail = QualityScalesOf(state.Quality).Detail;
 		const auto rising = [](const auto &metres) {
 			return metres[0] > 0.0f && metres[0] < metres[1] && metres[1] < metres[2] &&
 				   std::isfinite(metres[2]);
@@ -284,6 +286,10 @@ namespace engine::render {
 				distances[2],
 				look.LodTargetQuadArea > 0.0f ? look.LodTargetQuadArea : scene::DEFAULT_TARGET_QUAD_AREA
 			};
+			// Half as far is as half the pixels each way, which is a quarter of the area.
+			for (int level = 0; level < 3; ++level)
+				cull.DistancesTarget[level] *= detail;
+			cull.DistancesTarget.w /= detail * detail;
 			const uint32_t levels =
 				look.LodStrategyMode == scene::LodStrategy::None
 					? 1u
@@ -338,6 +344,7 @@ namespace engine::render {
 		}
 		Culling.Counts[1] = uint32_t(count);
 		Uniforms.Counts[1] = uint32_t(count);
+		if (std::exchange(Detail, detail) != detail) ++Edition;
 		const bool same = kinds == Uniforms.Kinds;
 		Uniforms.Kinds = kinds;
 		if (table != Table || TableFrom == GroupRoom::NOWHERE) {
