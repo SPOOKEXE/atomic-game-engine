@@ -89,6 +89,7 @@
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/environment/PlayerGraphics.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/ReflectionProbe.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
@@ -3858,6 +3859,10 @@ namespace engine::scene {
 		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
 		 "server sends. Never saved or replicated.",
 		 true},
+		{"scene.PlayerGraphics",
+		 "Resource: the ray tracing and the quality level the person at this machine chose, which go before "
+		 "what the game asks for. Only the host writes it. Never saved or replicated, and no script reads it.",
+		 true},
 		{"scene.UpscaleOptions",
 		 "On `Lighting`: the upscaler a game asks for, the part of each side that is drawn, the lines it is "
 		 "built up to and the sharpening; a service without one leaves the frame as its author made it."},
@@ -4945,6 +4950,8 @@ namespace engine::scene {
 		ecs::Components::Register<CloudRain>("scene.CloudRain", WriteCloudRain, ReadCloudRain);
 		// Appended for the same reason: what is reflected indoors.
 		RegisterReflectionProbeComponent();
+		// Appended for the same reason: what the person at this machine chose.
+		RegisterUnsaved<PlayerGraphics>("scene.PlayerGraphics");
 	}
 
 	void RegisterSceneClasses() {
