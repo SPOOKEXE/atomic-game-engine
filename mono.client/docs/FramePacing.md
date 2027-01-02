@@ -12,7 +12,8 @@ set separately with `--tick-rate`.
 
 Persistent settings are `client.uncapped` (default `true`) and `client.max-fps`
 (default `0`). Config files, environment variables and `--flag` establish their
-values; explicit `--uncapped`, `--vsync` and `--max-fps` options override them.
+values; explicit `--uncapped`, `--vsync` and `--max-fps` options override them. A person's own
+[settings](../../RUNNING.md#a-players-own-settings) go between the two.
 
 Startup logs report the requested present mode and effective cap. If immediate
 mode is unsupported, the renderer warns and retains the supported present mode.

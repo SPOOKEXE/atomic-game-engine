@@ -80,6 +80,12 @@ needs it too. These stay out of a replica:
   `input::KeyOf`. Do not branch on `event.key.key` elsewhere. Escape releasing a focused text box is the exception.
   `tests/Actions.cpp` checks that every action has a name and a binding.
 
+- `PlayerSettings` is the one table of what a person may change, and `Options` is what the client runs on. A new
+  setting is a row of `TABLE` in `src/PlayerSettings.cpp` with its command line options and its flag: the menu, the
+  file, the pins and Studio Play follow. Never change an id, since it is in people's files. Write a winner into
+  `Options` through `Apply` only.
+- What can hang or crash the renderer is `OnTrial`. The mark is in the file before the change is ten seconds old, so
+  call `PlayerSettings::Tick` after the present and `Leave` only where a person chose to go.
 - The controls page (`ControlsMenu`) edits the interface world's `InputActions` and nothing else, and
   `ProfileKeeper` saves what changed. `Input.ReleaseAll()` runs while the menu is open, but not while the page
   listens for a control: the capture has to hear the press.

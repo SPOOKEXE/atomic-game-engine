@@ -101,9 +101,9 @@ namespace {
 	std::string Another(const SettingRow &row) {
 		if (row.Kind == SettingKind::Toggle) return row.Value == "on" ? "off" : "on";
 		if (row.Kind == SettingKind::Range)
-			return std::to_string(static_cast<int>(row.Minimum + row.Step * (row.Value == "100" ? 1 : 3)));
-		for (const client::SettingChoice &choice : row.Choices)
-			if (choice.Value != row.Value && choice.Refusal.empty()) return choice.Value;
+			return std::to_string(static_cast<int>(row.Minimum + row.Step * 5));
+		// The last, since the first upscaler has only one size to draw.
+		if (!row.Choices.empty() && row.Choices.back().Value != row.Value) return row.Choices.back().Value;
 		FAIL(row.Id << " offers nothing else");
 		return {};
 	}
@@ -302,7 +302,8 @@ TEST_CASE("the command line goes before the player and is never written down", "
 		arguments.Value("rendering-profile", "NAME", "");
 		REQUIRE(arguments.Parse(static_cast<int>(argv.size()), argv.data()).Ok);
 		std::string error;
-		CHECK(client::ReadSettingOptions(arguments, options, error) == error.empty());
+		const bool taken = client::ReadSettingOptions(arguments, options, error);
+		CHECK(taken == error.empty());
 		return error;
 	};
 	Options wrong;
@@ -556,10 +557,11 @@ TEST_CASE("a setting refuses what it cannot be and counts what changed", "[clien
 	CHECK(RowOf(settings, "upscaler", weak).Note == "The next best draws in place of DLSS");
 
 	// With nothing new to say the file is left alone.
+	Play(settings);
 	settings.Leave();
 	const auto written = std::filesystem::last_write_time(scratch.File);
 	const std::string text = scratch.Text();
-	for (int start_ = 0; start_ < 2; start_++) {
+	for (int run = 0; run < 2; run++) {
 		PlayerSettings again(scratch.Start());
 		(void)again.Rows(Machine());
 		Play(again);

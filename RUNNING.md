@@ -325,6 +325,36 @@ server --config server.ini --game game.agame --listen 7000 \
 Scripts start from their first line when a world comes back, so a script that builds
 the world must look for what is already there.
 
+### A player's own settings
+
+The client keeps what a person chose in `settings.json` beside the content store. Who wins: the command
+line, then the person, then the game. What is given for a run is grey in the menu and is not saved.
+
+| Option | Setting | Row in the file |
+|---|---|---|
+| `--settings FILE` | | Another file, or `none`. With `--headless`, `--frames` or `--profile-seconds` there is none without it |
+| `--ray-tracing NAME` | `client.ray-tracing` | `ray-tracing`: `Game`, `Off`, `Performance`, `Quality` or `PathTraced`. Also fixed by `--rendering-profile` and `--render-pipeline` |
+| `--upscaler`, `--render-scale`, `--upscale-target` | [Upscaling](mono.client/docs/Upscaling.md) | `upscaler`, `drawn-size`, `shown-size` |
+| `--quality NAME` | `client.quality` | `quality`: `Game`, `Low`, `Medium` or `High` |
+| `--disable-particles` | `client.particles` | `particles`: `true` or `false` |
+| `--disable-post-processing` | `client.post-processing` | `post-processing`: `true` or `false` |
+| `--texture-streaming-mib N` | | `texture-memory`: 128 to 4096 in steps of 128, seen at the next start |
+| `--texture-anisotropy N` | | `texture-sharpness`: 1 to 16, seen at the next start |
+| `--vsync`, `--uncapped` | `client.uncapped` | `vertical-sync`: `true` or `false` |
+| `--max-fps N` | `client.max-fps` | `frame-limit`: 30 to 1000, or `no-limit` |
+| `--interface-scale FACTOR` | `client.interface-scale` | `interface-size`: 50 to 200 percent |
+| `--text-scale FACTOR` | `client.text-scale` | `text-size`: 50 to 200 percent |
+| `--fullscreen` | `client.fullscreen` | `fullscreen`: `true` or `false` |
+| `--locale TAG` | `client.locale` | `language`: a locale tag, or `system` |
+| `--master-volume PERCENT` | `client.master-volume` | `master-volume`: 0 to 100 percent, on top of the game's own |
+
+- The `client.*` settings of a config file are where a person starts. `--flag` and the environment fix them for
+  the run.
+- A graphics change is on trial until its picture was shown for 10 seconds, or the person left the client after
+  seeing it. A client that hangs or ends before that starts with the value from before, and says so in the log.
+- A value that is not one gives the start value. Names this version does not know stay in the file.
+- A damaged file gives start values. The next change moves it to `settings.json.damaged` and writes a new one.
+
 ### Let game scripts reach other machines
 
 Only server scripts can send HTTP requests and use WebSockets, and they reach

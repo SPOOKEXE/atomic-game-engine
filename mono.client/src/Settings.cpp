@@ -81,8 +81,7 @@ namespace client {
 					"client.ray-tracing",
 					engine::scene::NameOf(defaults.Graphics.RayTracing),
 					"Ray tracing before what the game says: Game (the game decides), Off, Performance, "
-					"Quality "
-					"or PathTraced"
+					"Quality or PathTraced"
 				);
 				built.Text(
 					"client.quality",

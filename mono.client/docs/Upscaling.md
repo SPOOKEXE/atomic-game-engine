@@ -22,10 +22,9 @@ and the upscalers are the engine's; this page is about the settings.
 
 ## In the game
 
-The ESC menu has a row each for the upscaler, the size drawn and the size built up to. Enter goes to the
-next one, and only what the machine and the upscaler can do is offered. The upscaler's row says why another
-cannot run here. Like the menu's other rows, a choice lasts until the client closes; write it to the settings
-file to keep it.
+The ESC menu has a row each for the upscaler, the size drawn and the size built up to. Only what the machine
+and the upscaler can do is offered, and a choice that cannot run here says why. A choice is kept in the
+[person's own settings](../../RUNNING.md#a-players-own-settings).
 
 ## From a server
 
