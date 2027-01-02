@@ -88,7 +88,7 @@ gets before the tag.
 
 To see what the workflow produces without publishing, run `build` from the
 Actions tab. A `workflow_dispatch` run builds and uploads artifacts, names them
-`<version>+<short sha>`, and never creates a release. Its `domain_benchmarks`
+`<version>+<short sha>`, and never creates a release, except with `replace_release` (below). Its `domain_benchmarks`
 input also builds the `bench` preset and runs
 `scripts/checks/verify-domain-benchmarks.py`.
 
@@ -98,6 +98,18 @@ everything again: 31 minutes for v0.27.0, against 9 for a run with caches. Merge
 first, then run `gh workflow run build.yml --ref main -f dev_flavour=true`, and
 push the tag when it has passed. `dev_flavour` adds the dev builds, which a
 manual run leaves out.
+
+**Repair a published release.** With the fix on main and `VERSION` still the number of the
+release, build once to test the result and warm the caches, then build again over it:
+
+```sh
+gh workflow run build.yml --ref main -f dev_flavour=true
+gh workflow run build.yml --ref main -f replace_release=true
+```
+
+The second run builds every flavour under the released names and replaces the files. The tag does
+not move, so say in the release notes which commit the files are from. A platform that fails to
+build keeps the files it had.
 
 ---
 

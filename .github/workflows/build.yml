@@ -16,6 +16,9 @@
 # publishing anything. Cheap checks belong in a separate workflow that does not
 # configure a client.
 #
+# A dispatch with `replace_release` does publish: over the files of the release
+# that VERSION names.
+#
 # So the only refs that start this are a `v*.*.*` tag and a human pressing the
 # button. Pushing a commit, to any branch, builds nothing anywhere but here.
 
@@ -32,6 +35,10 @@ on:
         default: false
       dev_flavour:
         description: Also build the dev flavour, to warm every cache of a tag that follows
+        type: boolean
+        default: false
+      replace_release:
+        description: Replace the files of the published release of VERSION with this build (main only)
         type: boolean
         default: false
 
@@ -61,6 +68,8 @@ jobs:
       - id: pick
         env:
           DEV_FLAVOUR: ${{ inputs.dev_flavour }}
+          REPLACE_RELEASE: ${{ inputs.replace_release }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -82,6 +91,15 @@ jobs:
               echo "  Bump VERSION in the same commit the tag points at." >&2
               exit 1
             fi
+            version=$declared
+            release=true
+          elif [ "$REPLACE_RELEASE" = true ]; then
+            # A repair of files that are out already. The tag stays where it is.
+            if [ "${GITHUB_REF_NAME}" != main ]; then
+              echo "replace_release runs from main, not ${GITHUB_REF_NAME}." >&2
+              exit 1
+            fi
+            gh release view "v$declared" --repo "${GITHUB_REPOSITORY}" > /dev/null
             version=$declared
             release=true
           else
@@ -671,6 +689,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           ls -la dist
@@ -679,15 +698,15 @@ jobs:
           # and a tag moved onto a fixed commit leaves its old release behind.
           # Creating twice would fail the second attempt over work the first
           # already did.
-          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" \
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            gh release upload "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber \
               dist/*
           else
-            gh release create "${GITHUB_REF_NAME}" \
+            gh release create "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "${GITHUB_REF_NAME}" \
+              --title "$TAG" \
               --verify-tag \
               --generate-notes \
               ${{ needs.version.outputs.prerelease == 'true' && '--prerelease' || '' }} \
