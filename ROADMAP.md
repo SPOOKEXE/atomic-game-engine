@@ -162,25 +162,25 @@ with the desktop client compiled to WebAssembly and drawn with WebGPU.
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/terrain-system.md
-- [_] terrain diffusion as a noise generation option
-- [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
-- [_] U03 (Streaming media, adaptive music, and voice transport)
-- [_] Virtual texturing, what is left of the renderer residency program. Geometry, shadows and submission are under BETTER LIGHT.
 - [_] Frame capture and replay format for renderer diagnosis.
-- [_] Shared signed-distance-field service, only once two or more subsystems have a measured need. [Live light](docs/system-plans/live-light.md) measured and has none.
-- [_] Engine-wide performance-budget regression suite based on real release scenes.
 - [_] Studio time-travel inspection and subsystem freezing, after recording exposes a stable snapshot contract.
+- [_] terrain diffusion as a noise generation option
 - [_] (procedural, node-based) terrain generator (refer to discord references) - editablemesh, greedymesh, noise layers, node graph with previews, chunk-based, etc.
 Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bott faces into groups - only renders the two groups it can see).
 - [_] full procedural terrain studio tools (plugin)
 
 ENGINE:
-- [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
 - [x] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
+- [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
 - [_] different type of game shaders; cartoon, outlines only, anime-aesthetic, toy-cartoon, cell-shaded, etc. these are built-in shaders which can be applied directly to the local camera (server and client and studio) that apply the effect on all rendering - works for wormholes/portals, foliage and all that.
 - [_] built-in color picker, gradient builder, etc. roblox reference but nicer looking and support algorithmic generation (via scripts, scripting bindings like ColorGradient.new/fromKeypoints, etc).
 - [_] revisit the the large demos with big bottleneck issues (the big bottleneck document) and improve it by making it scale with the card.
 - [_] revisit systems that can "cache" results and lets compute it in a way where we pre-step to compute re-usable values and then post-step where we apply computations using that precompute. it can have many pre and post steps, as long as, more than one instance of usage is used and its worth the cost. i.e. rendering and shaders could benefit a lot
+- [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
+- [_] U03 (Streaming media, adaptive music, and voice transport)
+- [_] Virtual texturing, what is left of the renderer residency program. Geometry, shadows and submission are under BETTER LIGHT.
+- [_] Shared signed-distance-field service, only once two or more subsystems have a measured need. [Live light](docs/system-plans/live-light.md) measured and has none.
+- [_] Engine-wide performance-budget regression suite based on real release scenes.
 
 STUDIO:
 - [_] create tooling for each new addition in v0.28;
