@@ -1350,8 +1350,11 @@ namespace engine::render {
 		}
 		const float seen = AimFocus();
 		// Further off rays shade what they light.
-		const QualityScales &scales = QualityScalesOf(State->Quality);
-		const float cast = State->SunShade.Distance * scales.Shadows;
+		scene::SunShadowSettings shade = State->SunShade;
+		shade.Distance *= QualityScalesOf(State->Quality).Shadows;
+		shade.FineDistance *= QualityScalesOf(State->Quality).FineShadows;
+		shade = scene::ClampedSunShadows(shade);
+		const float cast = shade.Distance;
 		Prepared.PlantsCast =
 			Prepared.Pipeline->Upscale.SunTraced ? std::min(cast, FOLIAGE_SHADOW_REACH) : cast;
 		const core::AABB parts = Prepared.DirectionalShadowBounds;
@@ -1422,7 +1425,7 @@ namespace engine::render {
 
 		// Close round the eye with small texels, unless rays shade what is seen there or the near
 		// map of a small world is as fine by itself.
-		const float fine = State->SunShade.FineDistance * scales.FineShadows;
+		const float fine = shade.FineDistance;
 		Prepared.SunFine = false;
 		if (shadowed && fine > 0.0f && !Prepared.SunTraced) {
 			const float half = fine / std::sqrt(3.0f);
