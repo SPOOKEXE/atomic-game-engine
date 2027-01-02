@@ -208,7 +208,10 @@ TEST_CASE("every kind of row answers a mouse and a finger at any size", "[client
 		bool Touch;
 	};
 	const Size size = GENERATE(
-		Size{1280, 720, 1, false}, Size{3840, 2160, 2, false}, Size{390, 844, 1, true}, Size{844, 390, 1, true}
+		Size{1280, 720, 1, false},
+		Size{3840, 2160, 2, false},
+		Size{390, 844, 1, true},
+		Size{844, 390, 1, true}
 	);
 	CAPTURE(size.Width, size.Height, size.Scale);
 	MenuHost host;
@@ -280,7 +283,9 @@ TEST_CASE("every kind of row answers a mouse and a finger at any size", "[client
 
 	// A press that was held as the menu opened is not a press on it.
 	menu.Open();
-	hand.Press({(resume.Min.X + resume.Max.X) * 0.5f, (resume.Min.Y + resume.Max.Y) * 0.5f}, true, finger, true);
+	hand.Press(
+		{(resume.Min.X + resume.Max.X) * 0.5f, (resume.Min.Y + resume.Max.Y) * 0.5f}, true, finger, true
+	);
 	hand.Press({(resume.Min.X + resume.Max.X) * 0.5f, (resume.Min.Y + resume.Max.Y) * 0.5f}, false, finger);
 	hand.Step();
 	CHECK(menu.IsOpen());
@@ -295,9 +300,7 @@ TEST_CASE("a finger that scrolls changes no slider", "[client][menu]") {
 	hand.Frame.Touch = true;
 	hand.Settle();
 	const engine::core::Rect before = hand.Find({"Rows", "scale", "Line", "Control", "Track"});
-	const engine::core::Vector2 at{
-		before.Min.X + 20.0f, (before.Min.Y + before.Max.Y) * 0.5f
-	};
+	const engine::core::Vector2 at{before.Min.X + 20.0f, (before.Min.Y + before.Max.Y) * 0.5f};
 	hand.Press(at, true, 3);
 	for (int step = 1; step <= 12; ++step)
 		hand.Press({at.X + 1.0f, at.Y - 10.0f * static_cast<float>(step)}, true, 3, true);
@@ -346,8 +349,10 @@ TEST_CASE("a menu whose script fails keeps its three rows", "[client][menu]") {
 		std::string_view("this is no program"),
 		std::string_view("menu.Listen(function(what) if what == 'open' then error('no') end end)"),
 		std::string_view("menu.Listen(function(what) if what == 'rows' then error('no') end end)"),
-		std::string_view("menu.Listen(function() end) "
-						 "game:GetService('RunService').Heartbeat:Connect(function() error('no') end)"),
+		std::string_view(
+			"menu.Listen(function() end) "
+			"game:GetService('RunService').Heartbeat:Connect(function() error('no') end)"
+		),
 		std::string_view("menu.Listen(function(what) if what == 'step' then while true do end end end)")
 	);
 	CAPTURE(source);
@@ -369,9 +374,7 @@ TEST_CASE("a menu whose script fails keeps its three rows", "[client][menu]") {
 	CHECK(menu.Signature() != before);
 	host.Asked.clear();
 	hand.Key(KeyCode::Return);
-	CHECK(
-		host.Asked == std::vector<std::string>{"reset quality", "reset upscaler", "reset scale"}
-	);
+	CHECK(host.Asked == std::vector<std::string>{"reset quality", "reset upscaler", "reset scale"});
 	hand.Key(KeyCode::Down);
 	hand.Key(KeyCode::Return);
 	CHECK(host.Left == 1);
@@ -392,10 +395,11 @@ TEST_CASE("no script of a game or a plugin finds the engine menu", "[client][men
 
 	// The menu as it is, and a mark on it that a search would find.
 	MenuHost host;
-	const std::string marked = std::string(client::EngineMenuSource()) +
-							   "\ngame:GetService('CollectionService'):AddTag(panel, 'engine-menu-mark')\n"
-							   "panel:SetAttribute('Secret', 1)\n"
-							   "pcall(function() _G.Leak = panel end)\npcall(function() shared.Leak = panel end)\n";
+	const std::string marked =
+		std::string(client::EngineMenuSource()) +
+		"\ngame:GetService('CollectionService'):AddTag(panel, 'engine-menu-mark')\n"
+		"panel:SetAttribute('Secret', 1)\n"
+		"pcall(function() _G.Leak = panel end)\npcall(function() shared.Leak = panel end)\n";
 	EngineMenu menu(marked);
 	REQUIRE(menu.Initialise(host));
 	menu.Open();
@@ -413,8 +417,9 @@ TEST_CASE("no script of a game or a plugin finds the engine menu", "[client][men
 		REQUIRE(gui::InstallGuiServices(store) != ecs::NULL_ENTITY);
 		REQUIRE(scene::AddPlayer(store, "Player", true, 1) != ecs::NULL_ENTITY);
 		script::RuntimeLimits limits;
-		limits.Role = origin == script::ScriptOrigin::Plugin ? script::HostRole{.Server = false, .Client = false, .Studio = true}
-															 : script::HostRole::OfClient();
+		limits.Role = origin == script::ScriptOrigin::Plugin
+						  ? script::HostRole{.Server = false, .Client = false, .Studio = true}
+						  : script::HostRole::OfClient();
 		limits.Origin = origin;
 		// A plugin that says it is more than it is.
 		if (origin == script::ScriptOrigin::Plugin)
@@ -447,7 +452,7 @@ look('selected', function() return game:GetService('GuiService').SelectedObject 
 look('clear', function() players.LocalPlayer.PlayerGui:ClearAllChildren() game:GetService('StarterGui'):ClearAllChildren() return false end)
 error('FOUND[' .. table.concat(found, ',') .. ']')
 )LUAU"
-																			: R"JS(
+																		   : R"JS(
 (() => {
 const found = [];
 function look(name, work) {

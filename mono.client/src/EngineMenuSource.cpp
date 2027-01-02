@@ -6,7 +6,8 @@
 namespace client {
 
 	namespace {
-		constexpr std::string_view SOURCE = R"LUAU(
+		constexpr std::string_view SOURCE =
+			R"LUAU(
 -- The engine's Escape menu. `menu` is the host: it tells rows and steps to the function given
 -- to `Listen`, and takes `Set`, `Reset`, `Press`, `Leave` and `Resume`. It checks each again.
 local Players = game:GetService('Players')

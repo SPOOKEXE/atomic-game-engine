@@ -54,7 +54,10 @@ namespace {
 
 	// Draws a hook over a flat blue grey, as a frame would stand under it.
 	Picture Draw(
-		engine::render::Renderer &renderer, engine::render::FrameOverlayHook &hook, uint32_t width, uint32_t height
+		engine::render::Renderer &renderer,
+		engine::render::FrameOverlayHook &hook,
+		uint32_t width,
+		uint32_t height
 	) {
 		const auto backend = renderer.Backend();
 		auto *device = static_cast<SDL_GPUDevice *>(backend.Device);

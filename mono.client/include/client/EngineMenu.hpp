@@ -25,7 +25,6 @@
 
 #include <client/GuiInput.hpp>
 #include <client/SettingRow.hpp>
-
 #include <cstddef>
 #include <cstdint>
 #include <memory>

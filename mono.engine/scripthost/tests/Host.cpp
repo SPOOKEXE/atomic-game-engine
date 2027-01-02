@@ -694,7 +694,9 @@ TEST_CASE("only the engine's own source has the engine level", "[script][host][s
 		const auto runtime = MakeRuntime(store, language, limits);
 		runtime->SetHost(&host);
 		CHECK(runtime->Run(Source(
-			language, "assert(test.Echo(1) ~= false)", "if (typeof test === 'undefined') throw new Error('no host');"
+			language,
+			"assert(test.Echo(1) ~= false)",
+			"if (typeof test === 'undefined') throw new Error('no host');"
 		)));
 		CHECK(runtime->Can(ScriptCapabilities::World));
 		CHECK(runtime->Can(ScriptCapabilities::Input));

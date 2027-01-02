@@ -116,9 +116,7 @@ TEST_CASE("no package can ask for the engine's own level", "[script][data-script
 	const std::string source = "return 4";
 	std::string manifest = Manifest(source);
 	REQUIRE(engine::script::ParseDataScriptPackage(manifest));
-	const std::string word(
-		engine::script::CapabilityName(engine::script::ScriptCapabilities::Engine)
-	);
+	const std::string word(engine::script::CapabilityName(engine::script::ScriptCapabilities::Engine));
 	for (const std::string &name : {word, std::string("Engine"), std::string("engine-host")}) {
 		std::string asks = manifest;
 		const std::string world = "[\"world\"]";

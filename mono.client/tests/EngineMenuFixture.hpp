@@ -199,8 +199,9 @@ namespace client::tests {
 			REQUIRE(Menu.World() != nullptr);
 			(void)Menu.World()->Enter(Menu.WorldId(), [&](engine::ecs::Store &store) {
 				using namespace engine;
-				ecs::Entity at =
-					store.FindFirstChild(scene::ServiceOf(store, ecs::Classes::Find(core::Name("Players"))), "Player");
+				ecs::Entity at = store.FindFirstChild(
+					scene::ServiceOf(store, ecs::Classes::Find(core::Name("Players"))), "Player"
+				);
 				at = store.FindFirstChild(at, gui::PLAYER_GUI);
 				at = store.FindFirstChild(at, "EngineMenu");
 				at = store.FindFirstChild(at, "Panel");

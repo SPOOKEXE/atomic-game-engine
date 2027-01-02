@@ -70,11 +70,11 @@ namespace client {
 			std::vector<HostValue> choices;
 			choices.reserve(row.Choices.size());
 			for (const SettingChoice &choice : row.Choices)
-				choices.push_back(
-					Map({{"Value", Text(choice.Value)},
-						 {"Label", Text(choice.Label)},
-						 {"Refusal", Text(choice.Refusal)}})
-				);
+				choices.push_back(Map(
+					{{"Value", Text(choice.Value)},
+					 {"Label", Text(choice.Label)},
+					 {"Refusal", Text(choice.Refusal)}}
+				));
 			return Map(
 				{{"Id", Text(row.Id)},
 				 {"Page", Text(row.Page)},
@@ -312,9 +312,11 @@ namespace client {
 			actions.push_back(Map({{"Id", Text(action.Id.Text())}, {"Label", Text(action.Label)}}));
 		return Tell(
 			"rows",
-			Map({{"Rows", HostValue::List(std::move(values))},
+			Map(
+				{{"Rows", HostValue::List(std::move(values))},
 				 {"Game", HostValue::List(std::move(actions))},
-				 {"Leave", Text(LeaveText)}})
+				 {"Leave", Text(LeaveText)}}
+			)
 		);
 	}
 
@@ -484,10 +486,12 @@ namespace client {
 				PointerWasDown = down;
 				return Tell(
 					"pointer",
-					Map({{"X", HostValue::Of(double(at.X / scale))},
+					Map(
+						{{"X", HostValue::Of(double(at.X / scale))},
 						 {"Y", HostValue::Of(double(at.Y / scale))},
 						 {"Down", HostValue::Of(down)},
-						 {"Touch", HostValue::Of(touch)}})
+						 {"Touch", HostValue::Of(touch)}}
+					)
 				);
 			};
 			bool stepped = true;
