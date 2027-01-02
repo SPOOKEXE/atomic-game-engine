@@ -20,6 +20,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/net/Conditions.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
+#include <engine/scene/environment/PlayerGraphics.hpp>
 #include <engine/scene/environment/UpscaleOptions.hpp>
 
 #include <cstddef>
@@ -31,6 +32,16 @@
 #include <vector>
 
 namespace client {
+
+	// A player setting this run was told, which the player cannot change until it ends.
+	//
+	// @since v0.29
+	struct SettingPin {
+		// Names the row, as `SettingRow::Id` does.
+		std::string Id;
+		// What the grey row says, such as `set on the command line`.
+		std::string Reason;
+	};
 
 	// Command-line configuration copied into Client during Initialise.
 	struct Options {
@@ -98,6 +109,32 @@ namespace client {
 		// The locale the interface is shown in, as a canonical tag, or empty to
 		// follow the operating system.
 		std::string Locale;
+
+		// Whether the window covers the whole screen. Ignored without a window.
+		//
+		// @since v0.29
+		bool Fullscreen = false;
+
+		// What every sound is multiplied by on top of the game's `MasterVolume`, 0 to 1.
+		//
+		// @since v0.29
+		float MasterVolume = 1.0f;
+
+		// This player's ray tracing and quality, which go before the game's.
+		// arch-waiver ecs-copy: the player's own choice, which the host puts in each world.
+		//
+		// @since v0.29
+		engine::scene::PlayerGraphics Graphics;
+
+		// The file `PlayerSettings` keeps the person's choices in, or empty to keep none.
+		//
+		// @since v0.29
+		std::filesystem::path PlayerSettingsFile;
+
+		// The settings given for this run, which go before the person's own.
+		//
+		// @since v0.29
+		std::vector<SettingPin> PinnedSettings;
 
 		// The folder this person's own controls are kept in, one file for each
 		// map, or empty to keep none.
