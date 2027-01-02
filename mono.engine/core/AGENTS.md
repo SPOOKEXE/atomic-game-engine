@@ -23,6 +23,10 @@ a mistake everywhere.
 - **`math/` gives the same bytes on every platform.** A new file there that does
   floating point joins `math_sources` in `CMakeLists.txt`, which turns FMA
   contraction off.
+- **`types/ColorSpace.cpp` and `types/ColorGradient.cpp` keep the same promise**, and call nothing of `<cmath>` but
+  `sqrt`, `fabs`, `floor` and `ceil`: `cbrt`, `pow` and `cos` differ between C libraries.
+- Colours are light. What a screen or a picture stores is an sRGB number: `EncodeSrgb` and `DecodeSrgb` are the one
+  place that turns one into the other, and `ColorGradient::ToDisplay` the one for a gradient.
 - A value type may not allocate, log or reach a global. Tools use them with no
   engine around them.
 

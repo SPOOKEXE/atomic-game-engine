@@ -78,6 +78,8 @@ mono_add_library(core
 		src/math/Raster.cpp
 		src/math/Streams.cpp
 		src/math/TriangleTree.cpp
+		src/types/ColorGradient.cpp
+		src/types/ColorSpace.cpp
 )
 
 if(UNIX AND NOT APPLE)
@@ -107,6 +109,9 @@ set(math_sources
 	src/math/Raster.cpp
 	src/math/Streams.cpp
 	src/math/TriangleTree.cpp
+	# The colour types make the same promise.
+	src/types/ColorGradient.cpp
+	src/types/ColorSpace.cpp
 )
 if(MSVC)
 	set_source_files_properties(${math_sources} PROPERTIES COMPILE_OPTIONS "/fp:precise")
