@@ -15,6 +15,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <string>
@@ -673,6 +674,57 @@ TEST_CASE("the host seam has JavaScript parity", "[script][host][javascript]") {
 			)));
 		}
 	}
+}
+
+TEST_CASE("only the engine's own source has the engine level", "[script][host][security]") {
+	using engine::script::HostRole;
+	using engine::script::RuntimeLimits;
+	using engine::script::ScriptCapabilities;
+	using engine::script::ScriptOrigin;
+	engine::scene::EnsureClassTree();
+	const Language language = GENERATE(Language::Luau, Language::JavaScript);
+	CAPTURE(static_cast<int>(language));
+	Store store("host.engine");
+	Recorder host;
+
+	RuntimeLimits limits;
+	limits.Role = HostRole::OfClient();
+	limits.Origin = ScriptOrigin::Engine;
+	{
+		const auto runtime = MakeRuntime(store, language, limits);
+		runtime->SetHost(&host);
+		CHECK(runtime->Run(Source(
+			language, "assert(test.Echo(1) ~= false)", "if (typeof test === 'undefined') throw new Error('no host');"
+		)));
+		CHECK(runtime->Can(ScriptCapabilities::World));
+		CHECK(runtime->Can(ScriptCapabilities::Input));
+		for (const ScriptCapabilities refused :
+			 {ScriptCapabilities::Messaging,
+			  ScriptCapabilities::Persistence,
+			  ScriptCapabilities::Teleport,
+			  ScriptCapabilities::Automation,
+			  ScriptCapabilities::StudioDebug,
+			  ScriptCapabilities::PluginHost})
+			CHECK_FALSE(runtime->Can(refused));
+	}
+
+	// Whoever else is given the bit by hand does not have it.
+	for (const ScriptOrigin origin : {ScriptOrigin::Game, ScriptOrigin::Plugin})
+		for (const ScriptCapabilities asked :
+			 {ScriptCapabilities::Automatic, ScriptCapabilities::World | ScriptCapabilities::Engine}) {
+			limits.Origin = origin;
+			limits.Role = HostRole::OfBoth();
+			limits.Capabilities = asked;
+			const auto runtime = MakeRuntime(store, language, limits);
+			CHECK_FALSE(runtime->Can(ScriptCapabilities::Engine));
+			runtime->SetHost(&host);
+			CHECK_FALSE(runtime->LastError().empty());
+			CHECK(runtime->Run(Source(
+				language,
+				"assert(test == nil, 'it got a host')",
+				"if (typeof test !== 'undefined') throw new Error('it got a host');"
+			)));
+		}
 }
 
 TEST_CASE("a host call suspends its caller until the host answers", "[script][host]") {

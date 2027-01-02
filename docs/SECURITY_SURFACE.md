@@ -40,7 +40,10 @@ The wall has three parts:
    program lists.
 2. **Capabilities.** `CapabilitiesFor` in `script/include/engine/script/Runtime.hpp`
    gives a machine its services from the host's role and from where the script
-   came. Content cannot raise its own capabilities.
+   came. Content cannot raise its own capabilities. The `Engine` origin is for
+   the engine's own interface: its source is compiled into the program, no
+   manifest can ask for it, and a game or plugin machine that is given the bit
+   drops it.
 3. **Budgets.** Memory, steps, queue lengths and value sizes are counted. The
    counts do not use a clock, so a replay stops a script at the same place.
 
@@ -423,6 +426,14 @@ If you run games you did not write:
   clipboard, read files in its own folder, and read or write files the person
   picks in a dialog. Install only plugins you trust. Opening a game does not give
   that game's scripts these functions.
+- **Escape menu.** It is a script with the `Engine` origin in a world and a
+  universe of its own. A game script and a plugin share no world, tag, signal or
+  message with it, so they cannot find, press, copy or destroy it, and its host
+  functions have no name in their machines. It can ask for the player's settings,
+  the rows a game added, resume and leave, and the program checks each request
+  again. Three things this does not stop: a game can draw a picture that looks
+  like the menu, a Studio plugin written in C++ is part of the process, and the
+  person's own files belong to the person.
 - **Screenshots and captures.** The player's key or a command-line flag starts
   one, and the clock names the file. A game controls neither.
 - **Logs.** Terminal control characters in a line are masked. A game can still

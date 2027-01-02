@@ -155,6 +155,10 @@ presents.
 not.
 
 - The global is built from `Names()`, so a typo is a nil call at the call site.
+- `SetHost` takes a surface with `PluginHost` or `Engine`. `ScriptOrigin::Engine` is the engine's own interface: source
+  compiled into the program, in a world no game or plugin has a handle to, with the world, input and its host and
+  nothing that leaves the world. Every other origin loses the bit in `EffectiveCapabilities`, and the manifest reader
+  has no name for it. Never add either.
 - A refusal is `false` with a reason and never an abort, or a plugin's typo takes
   the program down.
 - An empty Luau table crosses as an `Array`. A host that wants a map finds no

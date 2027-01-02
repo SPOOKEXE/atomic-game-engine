@@ -111,3 +111,20 @@ TEST_CASE("runtime discard proof is sticky after retained host work", "[script][
 	runtime.DeliverSettingsMenuAction(engine::core::Name("open-settings"));
 	CHECK_FALSE(runtime.CanDiscardForWorldSwap());
 }
+
+TEST_CASE("no package can ask for the engine's own level", "[script][data-script-package][security]") {
+	const std::string source = "return 4";
+	std::string manifest = Manifest(source);
+	REQUIRE(engine::script::ParseDataScriptPackage(manifest));
+	const std::string word(
+		engine::script::CapabilityName(engine::script::ScriptCapabilities::Engine)
+	);
+	for (const std::string &name : {word, std::string("Engine"), std::string("engine-host")}) {
+		std::string asks = manifest;
+		const std::string world = "[\"world\"]";
+		asks.replace(asks.find(world), world.size(), "[\"world\",\"" + name + "\"]");
+		const auto refused = engine::script::ParseDataScriptPackage(asks);
+		CHECK_FALSE(refused);
+		CHECK(refused.Error == "manifest capability is invalid or duplicated");
+	}
+}

@@ -92,6 +92,20 @@ needs it too. These stay out of a replica:
 - A run with `--headless`, `--frames` or `--profile-seconds` reads no profile, so a capture or a benchmark does not
   depend on whose machine it runs on.
 
+## The engine menu (`EngineMenu`)
+
+- It owns a `Universe` of its own, and that is the wall: no game script or plugin has a handle that leads there. Put
+  nothing of it in a game's world, and give its script no name for anything of a game but the rows its host copies.
+- Its program is `src/EngineMenuSource.cpp`, in the binary. Never load it from a file, a game or a content source.
+- Its script asks and the host decides. `Set` checks a value again, and wishes run after the menu's world is left,
+  because a host enters worlds of its own.
+- The host gives a frame's input to the menu or to the game, never to both, and does not call `Input.ReleaseAll()`
+  for it: that ends a held slider. A press begun before it opened stays the game's.
+- While open its `Signature` is part of the interface signature, or an unchanged frame hides what it changed.
+- The script writes a property only when it differs (`set`). An open menu nobody touches rebuilds nothing and uploads
+  0 bytes, and `tests/EngineMenuPicture.cpp` holds it to that.
+- When its script fails, `Fallback` has the rows that need no script: resume, reset graphics, leave.
+
 ## Order in the frame
 
 1. The swapchain wait comes before input is read, or every frame is drawn from input one frame old.
