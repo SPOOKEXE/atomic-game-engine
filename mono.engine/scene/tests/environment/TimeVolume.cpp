@@ -106,6 +106,48 @@ TEST_CASE("each shape holds the places inside it, and its feather lies inside th
 	CHECK(beach.RateAt({0.0f, 0.0f, 101.0f}) == 1.0f);
 }
 
+TEST_CASE("the edge of each shape is as far as the nearest way out or in", "[time]") {
+	TimeField field;
+	const CFrame turned = CFrame({1.0f, 2.0f, -3.0f}) * CFrame::Angles(0.4f, 1.1f, -0.7f);
+	field.Volumes[field.Count++] = {.Frame = turned, .Size = {3.0f, 0.0f, 0.0f}};
+	field.Volumes[field.Count++] = {
+		.Frame = turned, .Size = {1.0f, 2.0f, 4.0f}, .Shape = TimeVolumeShape::Box
+	};
+	for (const float half : {0.1f, 0.7f, 1.3f})
+		field.Volumes[field.Count++] = {
+			.Frame = turned,
+			.Size = {std::sin(half), std::cos(half), 5.0f},
+			.Shape = TimeVolumeShape::Cone
+		};
+	for (size_t volume = 0; volume < field.Count; ++volume) {
+		float mostOff = 0.0f, mostLanded = 0.0f;
+		int disagree = 0;
+		for (int at = 0; at < 4000; ++at) {
+			// Places spread evenly without a generator, by steps no two axes share.
+			const auto spread = [at](float step) {
+				return std::fmod(static_cast<float>(at) * step, 1.0f) * 20.0f - 10.0f;
+			};
+			const Vector3 place{spread(0.7548777f), spread(0.5698403f), spread(0.3819660f)};
+			const TimeVolumeEdge edge = field.EdgeAt(volume, place);
+			disagree += std::fabs(edge.Distance) > 1.0e-3f &&
+						(edge.Distance < 0.0f) != (field.WeightAt(volume, place) > 0.0f);
+			if (edge.Distance > 1.0e-3f) {
+				// The way back by that many metres ends on the edge.
+				const Vector3 landed = place - edge.Away * edge.Distance;
+				mostLanded = std::max(mostLanded, std::fabs(field.EdgeAt(volume, landed).Distance));
+			}
+			constexpr float STEP = 0.01f;
+			const float ahead = field.EdgeAt(volume, place + edge.Away * STEP).Distance;
+			mostOff = std::max(mostOff, std::fabs(ahead - edge.Distance - STEP));
+		}
+		INFO("volume " << volume << ": lands " << mostLanded << " m off, grows " << mostOff << " m off");
+		CHECK(disagree == 0);
+		CHECK(mostLanded < 1.0e-3f);
+		// Across a ridge inside, two sides are as near and it grows by less for a step.
+		CHECK(mostOff < 0.0201f);
+	}
+}
+
 TEST_CASE("the higher priority has the last word, and a cone follows what carries it", "[time]") {
 	Beach beach;
 	const Entity world = WorkspaceOf(beach.Store);
@@ -153,6 +195,30 @@ TEST_CASE("a clock keeps every second it was given through changes of its rate",
 	beach.Tick();
 	beach.Tick(4);
 	CHECK(lag() == Approx(-1.6875 + 1.0));
+}
+
+TEST_CASE("a lamp lit in a stopped world starts at the moment the world stopped", "[time]") {
+	Beach beach;
+	beach.Tick(8);
+	beach.Volume(Shaped(TimeVolumeShape::Everywhere, 0.0f));
+	beach.Tick();
+	beach.Tick(8);
+	const Entity lamp = beach.Volume(Shaped(TimeVolumeShape::Ball, 1.0f, 1));
+	beach.Tick();
+	const auto lag = [&](size_t at) { return TimeFieldOf(beach.Store)->Volumes[at].ClockLag; };
+	CHECK(lag(0) == Approx(-1.125));
+	CHECK(lag(1) == Approx(-1.125));
+	beach.Tick(8);
+	CHECK(lag(0) == Approx(-2.125));
+	CHECK(lag(1) == Approx(-1.125));
+
+	// Put out and lit again, it starts from the stopped world once more.
+	beach.Store.GetMutable<TimeVolume>(lamp)->Enabled = false;
+	beach.Tick(8);
+	CHECK_FALSE(beach.Store.Has<TimeVolumeClock>(lamp));
+	beach.Store.GetMutable<TimeVolume>(lamp)->Enabled = true;
+	beach.Tick();
+	CHECK(lag(1) == Approx(lag(0)));
 }
 
 TEST_CASE("junk is left out, the ninth volume too, and none leaves no field", "[time]") {

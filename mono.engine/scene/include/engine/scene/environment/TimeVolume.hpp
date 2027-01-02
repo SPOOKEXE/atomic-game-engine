@@ -71,8 +71,9 @@ namespace engine::scene {
 		std::array<uint8_t, 5> Reserved{};
 	};
 
-	// On a `TimeVolume`: what its own clock showed when its rate last changed. Written by the
-	// authority and sent, so that a machine that joins late reads the same clock.
+	// On a `TimeVolume` that is on: what its own clock showed when its rate last changed. It
+	// starts with the clock that runs beneath it at its place, each time it is turned on.
+	// Written by the authority and sent, so that a machine that joins late reads the same clock.
 	struct TimeVolumeClock {
 		// The volume's own clock at that moment.
 		double Seconds = 0.0;
@@ -110,6 +111,14 @@ namespace engine::scene {
 		ecs::Entity Source;
 	};
 
+	// Where a place lies to the edge of a volume.
+	struct TimeVolumeEdge {
+		// Metres to the edge, below zero inside. No edge is nearer than that.
+		float Distance = 0.0f;
+		// The way in which that grows fastest, in the world, or zero where there is none.
+		core::Vector3 Away;
+	};
+
 	// Resource: the volumes of this tick, the lowest priority first. Derived on each machine
 	// by `SyncTimeField`, never saved and never sent.
 	struct TimeField {
@@ -123,9 +132,17 @@ namespace engine::scene {
 		// How much of a volume a place has, 0 outside it to 1.
 		float WeightAt(size_t volume, const core::Vector3 &place) const;
 
+		// How far a place is from the edge of a volume, for what has to change more slowly over
+		// the ground than `WeightAt` does, as waves must. `Everywhere` has no edge.
+		TimeVolumeEdge EdgeAt(size_t volume, const core::Vector3 &place) const;
+
 		// Own seconds in one second of the world at a place, 0 to 4. Each volume pulls the
 		// rate towards its own by its weight there.
 		float RateAt(const core::Vector3 &place) const;
+
+		// A rate no place in a ball falls under, at most 1. For who counts how long something
+		// lasts without knowing where in the ball it is.
+		float LeastRateIn(const core::Vector3 &centre, float radius) const;
 	};
 
 	// What the nearest `LocalTime` above a thing asks for.

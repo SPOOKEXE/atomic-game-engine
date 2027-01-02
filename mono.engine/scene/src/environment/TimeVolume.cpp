@@ -151,22 +151,43 @@ namespace engine::scene {
 			return field;
 		}
 
-		// Starts the clock of a new volume with the world's, and turns a page when its rate
-		// changes. The same on a replica, whose own volumes have no other author.
-		void KeepClocks(ecs::Store &store) {
-			const double now = WorldSeconds(store);
+		// Turns a page in the clock of each volume whose rate changed, and takes away that of one
+		// that is off.
+		void TurnClocks(ecs::Store &store, double now) {
 			std::vector<std::pair<Entity, TimeVolumeClock>> turned;
-			store.Each<const TimeVolume>([&](Entity row, const TimeVolume &volume) {
-				const float rate =
-					std::isfinite(volume.Rate) ? std::clamp(volume.Rate, 0.0f, MAXIMUM_TIME_RATE) : 1.0f;
-				const TimeVolumeClock *clock = store.Get<TimeVolumeClock>(row);
-				if (clock == nullptr)
-					turned.emplace_back(row, TimeVolumeClock{now, now, rate});
-				else if (clock->Rate != rate)
-					turned.emplace_back(row, TimeVolumeClock{now + ClockLagOf(store, row, now), now, rate});
-			});
+			std::vector<Entity> off;
+			store.Query<const TimeVolume, const TimeVolumeClock>().Each(
+				[&](Entity row, const TimeVolume &volume, const TimeVolumeClock &clock) {
+					if (!volume.Enabled) {
+						off.push_back(row);
+						return;
+					}
+					if (!std::isfinite(volume.Rate)) return;
+					const float rate = std::clamp(volume.Rate, 0.0f, MAXIMUM_TIME_RATE);
+					if (clock.Rate != rate)
+						turned.emplace_back(row, TimeVolumeClock{now + ClockLagOf(store, row, now), now, rate});
+				}
+			);
 			for (const auto &[row, clock] : turned)
 				store.Set(row, clock);
+			for (const Entity row : off)
+				store.Remove<TimeVolumeClock>(row);
+		}
+
+		// Gives each volume without a clock the one that runs beneath it at its place, so a lamp
+		// lit in a stopped world lets a wave fall from where it hangs. The same on a replica,
+		// whose own volumes have no other author.
+		void StartClocks(ecs::Store &store, TimeField &field, double now) {
+			for (size_t at = 0; at < field.Count; ++at) {
+				TimeFieldVolume &volume = field.Volumes[at];
+				if (store.Has<TimeVolumeClock>(volume.Source)) continue;
+				double lag = 0.0;
+				for (size_t under = 0; under < at; ++under)
+					lag += (field.Volumes[under].ClockLag - lag) *
+						   static_cast<double>(field.WeightAt(under, volume.Frame.Position));
+				volume.ClockLag = lag;
+				store.Set(volume.Source, TimeVolumeClock{now + lag, now, volume.Rate});
+			}
 		}
 
 		// Metres from a place to the edge of a volume, below zero inside.
@@ -201,11 +222,90 @@ namespace engine::scene {
 		return part * part * (3.0f - 2.0f * part);
 	}
 
+	TimeVolumeEdge TimeField::EdgeAt(size_t volume, const Vector3 &place) const {
+		const TimeFieldVolume &asked = Volumes[volume];
+		TimeVolumeEdge edge{OutsideBy(asked, place), {}};
+		const Vector3 local = asked.Frame.PointToObjectSpace(place);
+		// From the nearest point of the volume, for a place outside.
+		const auto past = [&](const Vector3 &offset) {
+			edge.Distance = offset.Magnitude();
+			edge.Away = edge.Distance > 1.0e-6f ? offset / edge.Distance : Vector3{};
+		};
+		switch (asked.Shape) {
+		case TimeVolumeShape::Ball: {
+			const float far = local.Magnitude();
+			edge.Away = far > 1.0e-6f ? local / far : Vector3{};
+			break;
+		}
+		case TimeVolumeShape::Box: {
+			const Vector3 out{
+				std::fabs(local.X) - asked.Size.X,
+				std::fabs(local.Y) - asked.Size.Y,
+				std::fabs(local.Z) - asked.Size.Z
+			};
+			const Vector3 side{
+				std::copysign(1.0f, local.X), std::copysign(1.0f, local.Y), std::copysign(1.0f, local.Z)
+			};
+			if (edge.Distance > 0.0f)
+				past(
+					{side.X * std::max(out.X, 0.0f),
+					 side.Y * std::max(out.Y, 0.0f),
+					 side.Z * std::max(out.Z, 0.0f)}
+				);
+			else if (out.X >= out.Y && out.X >= out.Z)
+				edge.Away = {side.X, 0.0f, 0.0f};
+			else if (out.Y >= out.Z)
+				edge.Away = {0.0f, side.Y, 0.0f};
+			else
+				edge.Away = {0.0f, 0.0f, side.Z};
+			break;
+		}
+		case TimeVolumeShape::Cone: {
+			const float sine = asked.Size.X, cosine = asked.Size.Y, length = asked.Size.Z;
+			const float along = -local.Z;
+			const float across = std::sqrt(local.X * local.X + local.Y * local.Y);
+			const Vector3 outward =
+				across > 1.0e-6f ? Vector3{local.X / across, local.Y / across, 0.0f} : Vector3{};
+			const float flank = across * cosine - along * sine, mouth = along - length;
+			// Along the side, from the tip. The rim is where that and the mouth meet.
+			const float down = along * cosine + across * sine, rim = length * sine / cosine;
+			if (edge.Distance > 0.0f && down < 0.0f)
+				past(local);
+			else if (edge.Distance > 0.0f && across > rim && down * cosine > length)
+				past(outward * (across - rim) + Vector3{0.0f, 0.0f, -mouth});
+			else if (mouth >= flank || (mouth > 0.0f && across <= rim)) {
+				edge.Distance = mouth;
+				edge.Away = {0.0f, 0.0f, -1.0f};
+			} else {
+				edge.Distance = flank;
+				edge.Away = outward * cosine + Vector3{0.0f, 0.0f, sine};
+			}
+			break;
+		}
+		case TimeVolumeShape::Everywhere: return edge;
+		}
+		edge.Away = asked.Frame.VectorToWorldSpace(edge.Away);
+		return edge;
+	}
+
 	float TimeField::RateAt(const Vector3 &place) const {
 		float rate = 1.0f;
 		for (size_t at = 0; at < Count; ++at)
 			rate += (Volumes[at].Rate - rate) * WeightAt(at, place);
 		return rate;
+	}
+
+	float TimeField::LeastRateIn(const Vector3 &centre, float radius) const {
+		float least = 1.0f;
+		for (size_t at = 0; at < Count; ++at) {
+			const TimeFieldVolume &volume = Volumes[at];
+			// The one that has all of every place leaves nothing of those before it.
+			if (volume.Shape == TimeVolumeShape::Everywhere)
+				least = std::min(volume.Rate, 1.0f);
+			else if (!(OutsideBy(volume, centre) > radius))
+				least = std::min(least, volume.Rate);
+		}
+		return least;
 	}
 
 	float LocalTimeScale::RateAt(const TimeField &field, const Vector3 &place) const {
@@ -228,8 +328,11 @@ namespace engine::scene {
 			if (known != nullptr && !known->Empty()) store.SetResource(TimeField{});
 			return;
 		}
-		KeepClocks(store);
-		store.SetResource(Collect(store, false));
+		const double now = WorldSeconds(store);
+		TurnClocks(store, now);
+		TimeField field = Collect(store, false);
+		StartClocks(store, field, now);
+		store.SetResource(field);
 	}
 
 	const TimeField *TimeFieldOf(const ecs::Store &store) {

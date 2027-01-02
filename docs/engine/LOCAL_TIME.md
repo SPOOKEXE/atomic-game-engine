@@ -58,7 +58,8 @@ own.Parent = character
 
 - Set volumes on the server. They are ordinary instances: saved, and sent to every client.
 - Each volume has a clock of its own, which waves and wind follow. A machine that joins late reads
-  the same clock.
+  the same clock. Each time a volume is turned on, its clock starts with the one around it: in a
+  stopped world, a wave falls from where it hangs.
 - A wall does not stop a cone.
 - Sound, sky, sun, weather, scripts, tweens, interfaces and parts that a script moves keep the time
   of the world.
