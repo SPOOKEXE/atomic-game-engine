@@ -5,6 +5,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/environment/TimeVolume.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
 namespace engine::scene {
@@ -128,6 +129,14 @@ namespace engine::scene {
 	}
 
 	void RegisterGravitySystem(ecs::Scheduler &scheduler) {
+		// Before anything moves: weight is the first to ask how fast time runs.
+		scheduler.Add(
+			"scene.time-field",
+			ecs::Phase::PreSimulation,
+			SyncTimeField,
+			ecs::SystemOrder{{"scene.gravity"}, {}, {"character.tier", "character.step"}, {}}
+		);
+		scheduler.SetCategory("scene.time-field", core::ProfileCategory::Physics);
 		// Before anybody asks what pulls a character.
 		scheduler.Add(
 			"scene.gravity-controllers",

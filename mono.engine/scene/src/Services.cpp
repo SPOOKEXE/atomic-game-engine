@@ -35,6 +35,7 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/environment/TimeVolume.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/RenderingFallback.hpp>
 #include <engine/scene/environment/SunShadows.hpp>
@@ -1634,6 +1635,7 @@ namespace engine::scene {
 			RegisterRagdollClasses();
 			RegisterGravityControllerClass();
 			RegisterGpuBodyFieldClass();
+			RegisterTimeVolumeClasses();
 
 			Classes::Document(service, SERVICE_PROPERTY_DOCS);
 			Classes::Document(workspace, WORKSPACE_PROPERTY_DOCS);

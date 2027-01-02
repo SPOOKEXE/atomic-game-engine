@@ -13,6 +13,7 @@ namespace engine::script {
 	//
 	// - `GetUpAt(position)` -> Vector3: the way up there, of length one. +Y in a flat world.
 	// - `GetGravityAt(position)` -> Vector3: the pull there, in metres per second squared.
+	// - `GetTimeRate(position)` -> number: own seconds in one of the world there, 0 to 4.
 	//
 	// Of `BasePart`, whose `GravityController` counts:
 	//

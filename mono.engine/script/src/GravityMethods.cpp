@@ -9,6 +9,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/environment/TimeVolume.hpp>
 #include <engine/scene/planets/PlanetBiomes.hpp>
 #include <engine/scene/planets/PlanetGround.hpp>
 #include <engine/scene/planets/PlanetMap.hpp>
@@ -55,6 +56,12 @@ namespace engine::script {
 			RequireClass(call, "GetGravityAt", WORKSPACE_CLASS);
 			const core::Vector3 place = PlaceArgument(call, "GetGravityAt");
 			call.ReturnVector3(scene::WorldGravityOf(call.World()).At(place));
+		}
+
+		void GetTimeRate(ScriptCall &call) {
+			RequireClass(call, "GetTimeRate", WORKSPACE_CLASS);
+			const core::Vector3 place = PlaceArgument(call, "GetTimeRate");
+			call.ReturnNumber(scene::TimeRateAt(call.World(), place));
 		}
 
 		scene::Weight SubjectWeight(ScriptCall &call, const char *method) {
@@ -185,6 +192,7 @@ namespace engine::script {
 		static constexpr InstanceMethod METHODS[] = {
 			{"GetUpAt", GetUpAt, WORKSPACE_CLASS},
 			{"GetGravityAt", GetGravityAt, WORKSPACE_CLASS},
+			{"GetTimeRate", GetTimeRate, WORKSPACE_CLASS},
 			{"GetGravity", GetGravity, PART_CLASS},
 			{"GetGravityUp", GetGravityUp, PART_CLASS},
 			{"GetAltitudeAt", GetAltitudeAt, PLANET_CLASS},

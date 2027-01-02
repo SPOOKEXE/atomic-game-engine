@@ -5761,6 +5761,8 @@ declare task: {
 				out << "\tfunction GetUpAt(self, position: Vector3): Vector3\n";
 				out << "\t-- The world's or the planets' pull. A `GravityController` does not count.\n";
 				out << "\tfunction GetGravityAt(self, position: Vector3): Vector3\n";
+				out << "\t-- How fast time runs at a point, 0 to 4, by the `TimeVolume`s there.\n";
+				out << "\tfunction GetTimeRate(self, position: Vector3): number\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
@@ -10252,6 +10254,8 @@ declare const task: {
 				out << "\tGetUpAt(position: Vector3): Vector3;\n";
 				out << "\t// The world's or the planets' pull. A `GravityController` does not count.\n";
 				out << "\tGetGravityAt(position: Vector3): Vector3;\n";
+				out << "\t// How fast time runs at a point, 0 to 4, by the `TimeVolume`s there.\n";
+				out << "\tGetTimeRate(position: Vector3): number;\n";
 				out << "\tGetServerTimeNow(): number;\n";
 			}
 

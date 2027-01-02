@@ -23,6 +23,7 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/TimeVolume.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/planets/Planets.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -146,6 +147,17 @@ namespace engine::scene {
 			// On nothing, its own frame is in world space.
 			const Entity parent = store.ParentOf(entity);
 			if (parent == ecs::NULL_ENTITY || !store.Has<Transform>(parent)) Move(moved.Frame, delta);
+			return moved;
+		}
+
+		// On a part or an attachment it goes along with that. Under anything else its frame is in
+		// world space.
+		TimeVolume
+		Moved(const ecs::Store &store, Entity entity, const TimeVolume &volume, const Vector3 &delta) {
+			TimeVolume moved = volume;
+			const Entity parent = store.ParentOf(entity);
+			if (parent == ecs::NULL_ENTITY || (!store.Has<Transform>(parent) && !store.Has<Attachment>(parent)))
+				Move(moved.Frame, delta);
 			return moved;
 		}
 
@@ -276,6 +288,12 @@ namespace engine::scene {
 			});
 			for (const auto &[entity, point] : attachments)
 				store.Set(entity, point);
+			std::vector<std::pair<Entity, TimeVolume>> volumes;
+			store.Each<const TimeVolume>([&](Entity entity, const TimeVolume &volume) {
+				volumes.emplace_back(entity, Moved(store, entity, volume, delta));
+			});
+			for (const auto &[entity, volume] : volumes)
+				store.Set(entity, volume);
 			std::vector<std::pair<Entity, SoundSpot>> spots;
 			store.Each<const SoundSpot>([&](Entity entity, const SoundSpot &spot) {
 				spots.emplace_back(entity, SoundSpot{spot.Position + delta});
@@ -458,6 +476,8 @@ namespace engine::scene {
 			}
 			if (const auto *point = store.Get<Attachment>(entity))
 				store.Set(entity, Moved(store, entity, *point, delta));
+			if (const auto *volume = store.Get<TimeVolume>(entity))
+				store.Set(entity, Moved(store, entity, *volume, delta));
 		};
 		for (const Entity root : roots) {
 			move(root);

@@ -78,6 +78,55 @@ controller.Enabled = false -- and the world has it back
 '''
 guides = ["docs/engine/GRAVITY.md", "skills/atomic-physics/SKILL.md"]
 
+[classes.TimeVolume]
+summary = "A ball, box, cone or the whole world where time runs at a rate of its own."
+details = """
+What is inside steps by `Rate` times the step of the world. The edge is soft over `Feather` metres, all of it inside.
+
+- It sits on the part or attachment it is under, by its `CFrame`. Anywhere else the `CFrame` is its place in the world.
+- Where two overlap, the one with the higher `Priority` has the last word.
+- At most 8 count at once.
+- Set it on the server. Every client gets it.
+"""
+example = '''
+local still = Instance.new("TimeVolume")
+still.Shape = Enum.TimeVolumeShape.Everywhere
+still.Rate = 0
+still.Parent = workspace
+
+local lamp = assert(workspace:WaitForChild("Lamp", 10))
+local beam = Instance.new("TimeVolume")
+beam.Shape = Enum.TimeVolumeShape.Cone
+beam.Length = 30
+beam.Angle = 40
+beam.Rate = 1
+beam.Priority = 1
+beam.Parent = lamp
+'''
+guides = ["docs/engine/LOCAL_TIME.md"]
+
+[classes.LocalTime]
+summary = "An object that gives the part, model or character it is under a rate of time of its own."
+details = """
+`Scale` multiplies the rate of the place. The nearest `LocalTime` on or above a thing counts.
+"""
+example = '''
+local character = assert(workspace:WaitForChild("Walker", 10))
+
+local own = Instance.new("LocalTime")
+own.Volumes = false -- no TimeVolume slows this one
+own.Parent = character
+'''
+guides = ["docs/engine/LOCAL_TIME.md"]
+
+[enums.TimeVolumeShape]
+summary = "The shape of a `TimeVolume`."
+[enums.TimeVolumeShape.items]
+Ball = "A ball of `Radius`."
+Box = "A box of `Size`."
+Cone = "A cone of `Length` and `Angle`, which opens along its look."
+Everywhere = "The whole world."
+
 [classes.BreakGroup]
 summary = "A model whose welded parts can break apart."
 details = """

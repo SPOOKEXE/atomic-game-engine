@@ -86,6 +86,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/GravityController.hpp>
+#include <engine/scene/environment/TimeVolume.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -4959,6 +4960,8 @@ namespace engine::scene {
 		RegisterUnsaved<PlayerGraphics>("scene.PlayerGraphics");
 		// Appended for the same reason: what draws a world whose player wants no rays.
 		RegisterRenderingFallbackComponent();
+		// Appended for the same reason: how fast time runs, by place and by thing.
+		RegisterTimeVolumeComponents();
 	}
 
 	void RegisterSceneClasses() {
