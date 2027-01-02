@@ -38,8 +38,8 @@ namespace installer {
 		// @param headless Create the interface and nothing to draw it on.
 		// @param error    Why it failed.
 		// @return False when no window or no usable GPU device could be opened.
-		bool Open(const std::string &title, int width, int height, float scale, bool headless,
-				  std::string &error);
+		bool
+		Open(const std::string &title, int width, int height, float scale, bool headless, std::string &error);
 
 		// Waits briefly for input, passes it to the interface and starts a
 		// frame. An idle window wakes four times a second, so progress text

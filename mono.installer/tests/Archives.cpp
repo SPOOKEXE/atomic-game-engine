@@ -2,12 +2,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <installer/Archives.hpp>
-
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <installer/Archives.hpp>
 #include <string>
 #include <vector>
 
@@ -23,13 +23,15 @@ namespace {
 			std::array<uint32_t, 256> values{};
 			for (uint32_t i = 0; i < 256; ++i) {
 				uint32_t crc = i;
-				for (int bit = 0; bit < 8; ++bit) crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
+				for (int bit = 0; bit < 8; ++bit)
+					crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
 				values[i] = crc;
 			}
 			return values;
 		}();
 		uint32_t crc = 0xffffffffu;
-		for (unsigned char byte : data) crc = table[(crc ^ byte) & 0xff] ^ (crc >> 8);
+		for (unsigned char byte : data)
+			crc = table[(crc ^ byte) & 0xff] ^ (crc >> 8);
 		return crc ^ 0xffffffffu;
 	}
 
@@ -39,11 +41,13 @@ namespace {
 	}
 
 	void Append(std::vector<std::byte> &out, const std::string &text) {
-		for (char c : text) out.push_back(static_cast<std::byte>(c));
+		for (char c : text)
+			out.push_back(static_cast<std::byte>(c));
 	}
 
 	void Put32(std::vector<std::byte> &out, uint32_t value) {
-		for (int shift = 0; shift < 32; shift += 8) out.push_back(static_cast<std::byte>((value >> shift) & 0xff));
+		for (int shift = 0; shift < 32; shift += 8)
+			out.push_back(static_cast<std::byte>((value >> shift) & 0xff));
 	}
 
 	// A stored (uncompressed) zip holding one member, built byte by byte.
@@ -92,6 +96,46 @@ namespace {
 		Put32(out, centralSize);
 		Put32(out, centralOffset);
 		Put16(out, 0);
+		return out;
+	}
+
+	struct TarMember {
+		std::string Name;
+		std::string Data;
+		char Type;
+		const char *Mode;
+	};
+
+	// A tar in a gzip of stored blocks, built byte by byte.
+	std::vector<std::byte> MakeTarGz(const std::vector<TarMember> &members) {
+		std::string tar;
+		for (const TarMember &member : members) {
+			std::string header(512, '\0');
+			const auto put = [&header](size_t at, const std::string &text) {
+				header.replace(at, text.size(), text);
+			};
+			char size[12];
+			std::snprintf(size, sizeof(size), "%011zo", member.Data.size());
+			put(0, member.Name.substr(0, 100));
+			put(100, member.Mode);
+			put(124, size);
+			header[156] = member.Type;
+			put(257, "ustar");
+			tar += header + member.Data + std::string((512 - member.Data.size() % 512) % 512, '\0');
+		}
+		tar += std::string(1024, '\0');
+		std::vector<std::byte> out;
+		// The name field is there to be skipped.
+		Append(out, std::string("\x1f\x8b\x08\x08\0\0\0\0\0\x03", 10) + "tar" + std::string(1, '\0'));
+		for (size_t at = 0; at < tar.size(); at += 60000) {
+			const std::string block = tar.substr(at, 60000);
+			out.push_back(at + block.size() == tar.size() ? std::byte{1} : std::byte{0});
+			Put16(out, static_cast<uint16_t>(block.size()));
+			Put16(out, static_cast<uint16_t>(~block.size()));
+			Append(out, block);
+		}
+		Put32(out, Crc32(tar));
+		Put32(out, static_cast<uint32_t>(tar.size()));
 		return out;
 	}
 
@@ -154,6 +198,68 @@ TEST_CASE("a zip member escaping the destination is refused", "[installer]") {
 	WriteBytes(archive, MakeStoredZip("/atomic-installer-evil.txt", "pwned"));
 	CHECK_FALSE(ExtractArchive(archive, dir / "out", error));
 	CHECK(error.find("escapes destination") != std::string::npos);
+	fs::remove_all(dir);
+}
+
+TEST_CASE("a tar.gz keeps its programs programs and its long names whole", "[installer]") {
+	const fs::path dir = Scratch("tar-ok");
+	const fs::path archive = dir / "component.tar.gz";
+	const std::string deep = "client/" + std::string(120, 'a') + "/notes.txt";
+	const std::string record = " path=client/renamed.txt\n";
+	std::string error;
+	WriteBytes(
+		archive,
+		MakeTarGz({
+			{"client/", "", '5', "0000755"},
+			{"client/client", std::string(1000, 'x'), '0', "0000755"},
+			{"client/VERSION", "0.29.0", '0', "0000644"},
+			{"client/empty", "", '0', "0000755"},
+			{"././@LongLink", deep + std::string(1, '\0'), 'L', "0000644"},
+			{deep.substr(0, 100), "deep", '0', "0000644"},
+			{"PaxHeader", std::to_string(record.size() + 2) + record, 'x', "0000644"},
+			{"client/short.txt", "renamed", '0', "0000644"},
+		})
+	);
+	const bool extracted = ExtractArchive(archive, dir / "out", error);
+	INFO(error);
+	REQUIRE(extracted);
+	CHECK(ReadText(dir / "out" / "client" / "client") == std::string(1000, 'x'));
+	CHECK(ReadText(dir / "out" / deep) == "deep");
+	CHECK(ReadText(dir / "out" / "client" / "renamed.txt") == "renamed");
+	CHECK_FALSE(fs::exists(dir / "out" / "client" / "short.txt"));
+#if !defined(_WIN32)
+	const auto isProgram = [&](const char *name) {
+		return (fs::status(dir / "out" / "client" / name).permissions() & fs::perms::owner_exec) !=
+			   fs::perms::none;
+	};
+	CHECK(isProgram("client"));
+	CHECK(isProgram("empty"));
+	CHECK_FALSE(isProgram("VERSION"));
+#endif
+	fs::remove_all(dir);
+}
+
+TEST_CASE("a tar.gz that is cut, links or leaves its folder is refused", "[installer]") {
+	const fs::path dir = Scratch("tar-bad");
+	const fs::path archive = dir / "component.tar.gz";
+	std::string error;
+	WriteBytes(archive, MakeTarGz({{"../evil.txt", "pwned", '0', "0000644"}}));
+	CHECK_FALSE(ExtractArchive(archive, dir / "out", error));
+	CHECK(error.find("escapes destination") != std::string::npos);
+	CHECK_FALSE(fs::exists(dir / "evil.txt"));
+
+	WriteBytes(archive, MakeTarGz({{"client/link", "", '2', "0000777"}}));
+	CHECK_FALSE(ExtractArchive(archive, dir / "out", error));
+	CHECK(error.find("refused") != std::string::npos);
+
+	std::vector<std::byte> whole = MakeTarGz({{"client/client", std::string(5000, 'x'), '0', "0000755"}});
+	whole.resize(whole.size() / 2);
+	WriteBytes(archive, whole);
+	CHECK_FALSE(ExtractArchive(archive, dir / "out", error));
+	CHECK(error.find("cut short") != std::string::npos);
+
+	WriteBytes(archive, std::vector<std::byte>(600, std::byte{7}));
+	CHECK_FALSE(ExtractArchive(archive, dir / "out", error));
 	fs::remove_all(dir);
 }
 

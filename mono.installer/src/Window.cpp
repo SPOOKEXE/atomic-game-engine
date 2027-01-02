@@ -1,15 +1,13 @@
-#include <installer/Window.hpp>
-
 #include <engine/core/Log.hpp>
 
 #include <SDL3/SDL.h>
+
+#include <algorithm>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlgpu3.h>
 #include <imgui.h>
-
-#include <algorithm>
-
 #include <installer/EmbeddedFont.hpp>
+#include <installer/Window.hpp>
 
 namespace installer {
 	namespace {
@@ -24,9 +22,9 @@ namespace installer {
 		// Every format Dear ImGui's backend carries its own shaders in. SDL picks
 		// a driver that reads one of them: Direct3D 12 or Vulkan on Windows,
 		// Vulkan on Linux, Metal on macOS.
-		constexpr SDL_GPUShaderFormat SHADER_FORMATS =
-			SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXBC | SDL_GPU_SHADERFORMAT_MSL |
-			SDL_GPU_SHADERFORMAT_METALLIB;
+		constexpr SDL_GPUShaderFormat SHADER_FORMATS = SDL_GPU_SHADERFORMAT_SPIRV |
+													   SDL_GPU_SHADERFORMAT_DXBC | SDL_GPU_SHADERFORMAT_MSL |
+													   SDL_GPU_SHADERFORMAT_METALLIB;
 
 		ImVec4 Grey(int value) {
 			const float level = static_cast<float>(value) / 255.0f;
@@ -71,6 +69,7 @@ namespace installer {
 			colours[ImGuiCol_TabSelected] = Grey(24);
 			colours[ImGuiCol_TabSelectedOverline] = accent;
 			colours[ImGuiCol_CheckMark] = accent;
+			colours[ImGuiCol_PlotHistogram] = accent;
 			colours[ImGuiCol_NavCursor] = accent;
 			style.ScaleAllSizes(scale);
 		}
@@ -90,8 +89,9 @@ namespace installer {
 		SDL_Quit();
 	}
 
-	bool Window::Open(const std::string &title, int width, int height, float scale, bool headless,
-					  std::string &error) {
+	bool Window::Open(
+		const std::string &title, int width, int height, float scale, bool headless, std::string &error
+	) {
 		if (scale <= 0.0f) scale = 1.0f;
 		IMGUI_CHECKVERSION();
 		ImGui::CreateContext();
@@ -104,8 +104,10 @@ namespace installer {
 		// Dear ImGui takes a mutable pointer and leaves the bytes alone when it
 		// does not own them.
 		io.Fonts->AddFontFromMemoryTTF(
-			const_cast<unsigned char *>(INTERFACE_FONT), static_cast<int>(INTERFACE_FONT_SIZE),
-			TEXT_PIXELS * scale, &font
+			const_cast<unsigned char *>(INTERFACE_FONT),
+			static_cast<int>(INTERFACE_FONT_SIZE),
+			TEXT_PIXELS * scale,
+			&font
 		);
 		ApplyStyle(scale);
 
@@ -122,8 +124,9 @@ namespace installer {
 			return false;
 		};
 		if (!SDL_Init(SDL_INIT_VIDEO)) return failed("SDL_Init");
-		Handle = SDL_CreateWindow(title.c_str(), width, height,
-								  SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+		Handle = SDL_CreateWindow(
+			title.c_str(), width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+		);
 		if (Handle == nullptr) return failed("SDL_CreateWindow");
 		Device = SDL_CreateGPUDevice(SHADER_FORMATS, false, nullptr);
 		if (Device == nullptr) return failed("SDL_CreateGPUDevice");
@@ -154,7 +157,8 @@ namespace installer {
 			Settling = pending ? SETTLE_FRAMES : std::max(Settling - 1, 0);
 			while (pending) {
 				ImGui_ImplSDL3_ProcessEvent(&event);
-				if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) open = false;
+				if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+					open = false;
 				pending = SDL_PollEvent(&event);
 			}
 			ImGui_ImplSDLGPU3_NewFrame();

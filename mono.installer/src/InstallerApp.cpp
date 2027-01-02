@@ -1,80 +1,57 @@
-#include <installer/InstallerApp.hpp>
-
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/core/Paths.hpp>
-#include <engine/net/fetch/Client.hpp>
-#include <engine/net/tls/Trust.hpp>
-
-#include <imgui.h>
-
-#include <installer/BuildFromSource.hpp>
-#include <installer/Catalogue.hpp>
-#include <installer/Installer.hpp>
-#include <installer/Shortcuts.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <imgui.h>
+#include <installer/BuildFromSource.hpp>
+#include <installer/Catalogue.hpp>
+#include <installer/Installer.hpp>
+#include <installer/InstallerApp.hpp>
+#include <installer/Shortcuts.hpp>
 #include <utility>
 
 namespace installer {
 	namespace {
 
-		// Fetch a small answer (release JSON, a manifest, a digest) as text.
-		bool FetchText(const std::string &url, std::string &body, std::string &error) {
-			const size_t schemeEnd = url.find("://");
-			if (schemeEnd == std::string::npos) {
-				error = "unsupported URL: " + url;
-				return false;
-			}
-			const bool secure = url.substr(0, schemeEnd) == "https";
-			const std::string rest = url.substr(schemeEnd + 3);
-			const size_t slash = rest.find('/');
-			const std::string authority = slash == std::string::npos ? rest : rest.substr(0, slash);
-			std::string host = authority;
-			uint16_t port = secure ? 443 : 80;
-			if (const size_t colon = authority.rfind(':'); colon != std::string::npos) {
-				host = authority.substr(0, colon);
-				try {
-					port = static_cast<uint16_t>(std::stoul(authority.substr(colon + 1)));
-				} catch (const std::exception &) {
-					error = "bad port in " + url;
-					return false;
-				}
-			}
-			engine::net::fetch::ClientSettings settings;
-			settings.Trust = engine::net::tls::Trust::Make({}, &error);
-			if (!settings.Trust) {
-				error = "cannot load system certificate roots: " + error;
-				return false;
-			}
-			auto client = engine::net::fetch::MakeClient(settings);
-			engine::net::fetch::Request request;
-			request.Host = host;
-			request.Port = port;
-			request.Secure = secure;
-			request.Target = slash == std::string::npos ? "/" : rest.substr(slash);
-			request.Headers.push_back({"Accept", "application/vnd.github+json"});
-			request.Headers.push_back({"User-Agent", "atomic-installer"});
-			std::string startError;
-			const engine::net::fetch::RequestId id = client->Start(std::move(request), &startError);
-			if (id == 0) {
-				error = "cannot start fetch of " + url + ": " + startError;
-				return false;
-			}
-			engine::net::fetch::Outcome outcome;
-			while (!client->Take(outcome)) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-			if (!outcome.Error.empty()) {
-				error = "fetch of " + url + " failed: " + outcome.Error;
-				return false;
-			}
-			if (outcome.Got.Status < 200 || outcome.Got.Status >= 300) {
-				error = "fetch of " + url + " answered HTTP " + std::to_string(outcome.Got.Status);
-				return false;
-			}
-			body.assign(reinterpret_cast<const char *>(outcome.Got.Body.data()), outcome.Got.Body.size());
+		const ImVec4 FAULT(1.0f, 0.4f, 0.4f, 1.0f);
+
+		// Where the fields beside the labels begin, in letters.
+		constexpr float LABEL_WIDTH = 9.0f;
+
+		// Starts one line of the form: the label, then room for a field that
+		// leaves `after` pixels free at the right.
+		void Label(const char *label, float after = 0.0f) {
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextDisabled("%s", label);
+			ImGui::SameLine(ImGui::GetFontSize() * LABEL_WIDTH);
+			ImGui::SetNextItemWidth(after > 0.0f ? -after : -FLT_MIN);
+		}
+
+		// Returns true once the user has finished a change, not at every letter.
+		bool TextField(const char *id, std::string &text) {
+			char buffer[1024];
+			std::snprintf(buffer, sizeof(buffer), "%s", text.c_str());
+			if (ImGui::InputText(id, buffer, sizeof(buffer))) text = buffer;
+			if (!ImGui::IsItemDeactivatedAfterEdit()) return false;
+			// What a paste brings along.
+			text.erase(0, std::min(text.find_first_not_of(" \t\r\n"), text.size()));
+			text.erase(text.find_last_not_of(" \t\r\n") + 1);
 			return true;
+		}
+
+		// The width of a button with this caption and the gap before it.
+		float ButtonRoom(const char *caption) {
+			const ImGuiStyle &style = ImGui::GetStyle();
+			return ImGui::CalcTextSize(caption).x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+		}
+
+		std::string Megabytes(uint64_t bytes) {
+			char text[32];
+			std::snprintf(text, sizeof(text), "%.0f MB", std::max(1.0, static_cast<double>(bytes) / 1e6));
+			return text;
 		}
 
 		InstallState StateOf(const std::filesystem::path &root) {
@@ -92,23 +69,30 @@ namespace installer {
 	InstallerApp::InstallerApp() = default;
 
 	InstallerApp::~InstallerApp() {
+		StopJob();
 		if (Worker.joinable()) Worker.join();
 	}
 
 	bool InstallerApp::Initialise(const Options &options, std::string &error) {
 		Settings = options;
 		if (Settings.Platform.empty()) Settings.Platform = DetectPlatform();
-		if (Settings.Root.empty()) {
-			Settings.Root = engine::core::Paths::Base().parent_path() / "atomic";
-		}
+		Settings.Root = Settings.Root.empty() ? DefaultRoot() : std::filesystem::absolute(Settings.Root);
+		RootText = Settings.Root.string();
 		SourceDirText = (Settings.Root.parent_path() / "atomic-source").string();
 		OutputDirText = (Settings.Root.parent_path() / "atomic-source-output").string();
-		SourceTargets.assign(Components().size(), true);
-		if (!View.Open("Atomic installer", Settings.Width, Settings.Height, Settings.Scale, Settings.Headless,
-					   error)) {
+		for (const Component &component : Components())
+			SourceTargets.insert(component.Id);
+		if (!View.Open(
+				"Atomic installer", Settings.Width, Settings.Height, Settings.Scale, Settings.Headless, error
+			)) {
 			return false;
 		}
-		Installed = StateOf(Settings.Root);
+		Ask = MakeNetworkAsker([this] { return Stopping.load(); });
+		ReadInstalled();
+		for (const auto &[id, record] : Installed.Components)
+			Ticked.insert(id);
+		// A run that only checks the window asks nobody for anything.
+		if (!Settings.Headless) StartRefresh();
 		return true;
 	}
 
@@ -135,8 +119,12 @@ namespace installer {
 	void InstallerApp::RunJob(const std::string &status, std::function<Changes(std::string &error)> job) {
 		if (Worker.joinable()) Worker.join();
 		Working = true;
+		Stopping = false;
+		DoneBytes = 0;
+		TotalBytes = 0;
 		JobStatus = status;
 		JobError.clear();
+		Status.clear();
 		Worker = std::thread([this, job = std::move(job)] {
 			std::string error;
 			Changes changes;
@@ -156,6 +144,8 @@ namespace installer {
 	}
 
 	void InstallerApp::Report(const std::string &status) {
+		DoneBytes = 0;
+		TotalBytes = 0;
 		std::lock_guard<std::mutex> lock(JobMutex);
 		JobStatus = status;
 	}
@@ -163,19 +153,24 @@ namespace installer {
 	void InstallerApp::Offer(const Manifest &manifest) {
 		Current = manifest;
 		HasManifest = true;
-		Checked.assign(Current.Components.size(), false);
-		for (size_t index = 0; index < Current.Components.size(); ++index) {
-			Checked[index] = Installed.Components.count(Current.Components[index].Id) != 0;
-		}
 	}
 
-	std::vector<std::string> InstallerApp::Selection() {
+	void InstallerApp::StopJob() {
+		Stopping = true;
+	}
+
+	std::vector<std::string>
+	InstallerApp::Selection(const std::function<bool(const std::string &id)> &wanted) const {
 		std::vector<std::string> selected;
-		for (size_t index = 0; index < Current.Components.size(); ++index) {
-			if (index < Checked.size() && Checked[index]) selected.push_back(Current.Components[index].Id);
+		for (const Component &component : Components()) {
+			if (Ticked.contains(component.Id) && wanted(component.Id)) selected.push_back(component.Id);
 		}
-		if (selected.empty()) Status = "Select at least one component first.";
 		return selected;
+	}
+
+	void InstallerApp::ReadInstalled() {
+		Installed = StateOf(Settings.Root);
+		if (!Installed.Components.contains(OpenOnExit)) OpenOnExit.clear();
 	}
 
 	void InstallerApp::Draw() {
@@ -184,15 +179,25 @@ namespace installer {
 		const ImVec2 display = ImGui::GetIO().DisplaySize;
 		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 		ImGui::SetNextWindowSize(display);
-		ImGui::Begin("Atomic installer", nullptr,
-					 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+		ImGui::Begin(
+			"Atomic installer",
+			nullptr,
+			ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
+		);
 		if (ImGui::BeginTabBar("Installer tabs")) {
-			if (ImGui::BeginTabItem("Install")) {
+			const ImGuiTabItemFlags bring =
+				std::exchange(ShowInstallTab, false) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+			if (ImGui::BeginTabItem("Install", nullptr, bring)) {
+				// Scrolls by itself, so that a small window still reaches the end.
+				ImGui::BeginChild("Install form");
 				DrawInstall();
+				ImGui::EndChild();
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Build from Source")) {
+				ImGui::BeginChild("Build form");
 				DrawBuildFromSource();
+				ImGui::EndChild();
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();
@@ -201,228 +206,346 @@ namespace installer {
 	}
 
 	void InstallerApp::DrawInstall() {
-		ImGui::Text("Install only what you need. Change the selection any time.");
-		ImGui::Separator();
-		char repoBuffer[128];
-		std::strncpy(repoBuffer, Settings.Repo.c_str(), sizeof(repoBuffer) - 1);
-		repoBuffer[sizeof(repoBuffer) - 1] = '\0';
-		if (ImGui::InputText("GitHub repository", repoBuffer, sizeof(repoBuffer))) {
-			Settings.Repo = repoBuffer;
-			HasManifest = false;
-			VersionTags.clear();
-			SelectedTag.clear();
-		}
-		ImGui::Text("Install root: %s", Settings.Root.string().c_str());
-		ImGui::Text("Platform: %s", Settings.Platform.c_str());
-		ImGui::Checkbox("Create desktop shortcuts", &DesktopShortcuts);
-		{
-			std::vector<const char *> choices = {"Nothing"};
-			for (const Component &component : Components()) choices.push_back(component.Id.c_str());
-			int current = 0;
-			for (size_t index = 1; index < choices.size(); ++index) {
-				if (OpenOnExit == choices[index]) current = static_cast<int>(index);
-			}
-			if (ImGui::Combo("Open on exit", &current, choices.data(), static_cast<int>(choices.size()))) {
-				OpenOnExit = current == 0 ? "" : choices[static_cast<size_t>(current)];
-			}
-		}
-		ImGui::Separator();
+		ImGui::BeginDisabled(Working);
+		Label("Repository");
+		if (TextField("##repository", Settings.Repo)) StartRefresh();
 
-		const bool busy = Working;
-		{
-			std::vector<const char *> versions;
-			versions.push_back("Latest");
-			for (const std::string &tag : VersionTags) versions.push_back(tag.c_str());
-			int current = 0;
-			for (size_t index = 0; index < VersionTags.size(); ++index) {
-				if (SelectedTag == VersionTags[index]) current = static_cast<int>(index) + 1;
-			}
-			if (ImGui::Combo("Release version", &current, versions.data(), static_cast<int>(versions.size())) &&
-				!busy) {
-				StartFetch(current == 0 ? std::string() : VersionTags[static_cast<size_t>(current) - 1]);
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Refresh versions") && !busy) StartFetchVersions();
+		Label("Folder");
+		if (TextField("##folder", RootText) && !RootText.empty()) {
+			Settings.Root = std::filesystem::absolute(RootText);
+			ReadInstalled();
 		}
-		if (ImGui::Button("Check for releases") && !busy) StartFetch();
-		ImGui::SameLine();
-		if (ImGui::Button("Install / Update selected") && !busy && HasManifest) StartInstall();
-		ImGui::SameLine();
-		if (ImGui::Button("Remove selected") && !busy) StartUninstall();
 
-		if (HasManifest) {
-			if (LocalManifest) {
-				ImGui::Text("Built from source: %s", Current.Version.c_str());
-			} else {
-				ImGui::Text("Release %s (%s)", Current.ReleaseTag.c_str(), Current.Version.c_str());
-			}
-			for (size_t index = 0; index < Current.Components.size(); ++index) {
-				const ManifestComponent &component = Current.Components[index];
-				bool checked = index < Checked.size() ? Checked[index] : Installed.Components.count(component.Id) != 0;
-				if (ImGui::Checkbox(component.Id.c_str(), &checked)) {
-					if (index >= Checked.size()) Checked.resize(index + 1, false);
-					Checked[index] = checked;
+		Label("Release", ButtonRoom("Refresh"));
+		const std::string shown = LocalManifest			? "Built from source: " + Current.Version
+								  : SelectedTag.empty() ? "None"
+														: SelectedTag;
+		const Release *chosen = nullptr;
+		if (ImGui::BeginCombo("##release", shown.c_str())) {
+			for (const Release &release : Releases) {
+				if (ImGui::Selectable(release.Tag.c_str(), !LocalManifest && release.Tag == SelectedTag)) {
+					chosen = &release;
 				}
-				ImGui::SameLine();
-				const char *state = Installed.Components.count(component.Id) ? "installed" : "not installed";
-				ImGui::Text("%s - %s", component.Archive.c_str(), state);
 			}
-		} else {
-			ImGui::Text("No release loaded yet.");
+			ImGui::EndCombo();
 		}
-
+		ImGui::SameLine();
+		if (ImGui::Button("Refresh")) {
+			StartRefresh();
+		} else if (chosen != nullptr) {
+			StartSelect(*chosen);
+		}
+		ImGui::Spacing();
+		DrawComponents();
+		ImGui::Spacing();
+		ImGui::EndDisabled();
+		DrawActions();
 		DrawJob();
+	}
+
+	void InstallerApp::DrawComponents() {
+		const ImGuiTableFlags flags =
+			ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_SizingFixedFit;
+		if (!ImGui::BeginTable("Components", 5, flags)) return;
+		ImGui::TableSetupColumn("Component");
+		ImGui::TableSetupColumn("What it is for", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Download");
+		ImGui::TableSetupColumn("State");
+		ImGui::TableSetupColumn("##open");
+		ImGui::TableHeadersRow();
+		for (const Component &component : Components()) {
+			const ManifestComponent *offer = HasManifest ? FindOffer(Current, component.Id) : nullptr;
+			const bool isInstalled = Installed.Components.contains(component.Id);
+			ImGui::PushID(component.Id.c_str());
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::BeginDisabled(offer == nullptr && !isInstalled);
+			bool ticked = Ticked.contains(component.Id);
+			if (ImGui::Checkbox(component.Label.c_str(), &ticked)) {
+				if (ticked) {
+					Ticked.insert(component.Id);
+				} else {
+					Ticked.erase(component.Id);
+				}
+			}
+			ImGui::EndDisabled();
+			ImGui::TableNextColumn();
+			ImGui::AlignTextToFramePadding();
+			ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+			ImGui::TextWrapped("%s", component.Blurb.c_str());
+			ImGui::PopStyleColor();
+			ImGui::TableNextColumn();
+			ImGui::AlignTextToFramePadding();
+			if (offer != nullptr) {
+				// Several rows of an old release are one download.
+				const std::string size = Megabytes(offer->Size) + (offer->Folder.empty() ? "" : " shared");
+				ImGui::TextUnformatted(size.c_str());
+			}
+			ImGui::TableNextColumn();
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted(
+				DescribeComponent(Installed, HasManifest ? &Current : nullptr, component.Id).c_str()
+			);
+			ImGui::TableNextColumn();
+			if (isInstalled && HasWindow(component.Id) && ImGui::Button("Open")) {
+				JobError.clear();
+				Status.clear();
+				const std::filesystem::path program = ExecutableOf(Settings.Root, component.Id);
+				if (!LaunchDetached(program)) JobError = "cannot start " + program.string();
+			}
+			ImGui::PopID();
+		}
+		ImGui::EndTable();
+	}
+
+	void InstallerApp::DrawActions() {
+		const std::vector<std::string> offered = Selection([this](const std::string &id) {
+			return HasManifest && FindOffer(Current, id) != nullptr;
+		});
+		const std::vector<std::string> present =
+			Selection([this](const std::string &id) { return Installed.Components.contains(id); });
+		ImGui::BeginDisabled(Working || offered.empty());
+		const bool install = ImGui::Button("Install selected");
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(Working || present.empty());
+		const bool remove = ImGui::Button("Remove selected");
+		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(Working);
+		ImGui::Checkbox("Make shortcuts", &DesktopShortcuts);
+		ImGui::SameLine();
+		ImGui::TextDisabled("Open on exit");
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+		const Component *opening = Find(OpenOnExit);
+		if (ImGui::BeginCombo("##open-on-exit", opening == nullptr ? "Nothing" : opening->Label.c_str())) {
+			if (ImGui::Selectable("Nothing", OpenOnExit.empty())) OpenOnExit.clear();
+			for (const Component &component : Components()) {
+				if (!Installed.Components.contains(component.Id) || !HasWindow(component.Id)) continue;
+				if (ImGui::Selectable(component.Label.c_str(), OpenOnExit == component.Id))
+					OpenOnExit = component.Id;
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::EndDisabled();
+		if (install) {
+			StartInstall(offered);
+		} else if (remove) {
+			StartUninstall(present);
+		}
 	}
 
 	void InstallerApp::DrawJob() {
-		if (Working) ImGui::TextWrapped("Working: %s", JobStatus.c_str());
+		ImGui::Spacing();
+		if (Working) {
+			ImGui::TextWrapped("%s", JobStatus.c_str());
+			const uint64_t total = TotalBytes;
+			const uint64_t done = DoneBytes;
+			// Drawn empty while there is nothing to count, so that the button beside
+			// it stays where it is.
+			const float part =
+				total == 0 ? 0.0f
+						   : static_cast<float>(static_cast<double>(done) / static_cast<double>(total));
+			const std::string words = total == 0 ? "" : Megabytes(done) + " of " + Megabytes(total);
+			ImGui::ProgressBar(part, ImVec2(-ButtonRoom("Cancel"), 0.0f), words.c_str());
+			ImGui::SameLine();
+			ImGui::BeginDisabled(Stopping);
+			if (ImGui::Button("Cancel")) StopJob();
+			ImGui::EndDisabled();
+		}
 		if (!JobError.empty()) {
-			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+			ImGui::PushStyleColor(
+				ImGuiCol_Text, JobError == CANCELLED ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : FAULT
+			);
 			ImGui::TextWrapped("%s", JobError.c_str());
 			ImGui::PopStyleColor();
 		}
-		ImGui::TextWrapped("%s", Status.c_str());
+		if (!Status.empty()) ImGui::TextWrapped("%s", Status.c_str());
 	}
 
 	void InstallerApp::DrawBuildFromSource() {
+		if (!AskedForBranches && !Working && !Settings.Headless) {
+			AskedForBranches = true;
+			StartRefreshBranches();
+		}
 		ImGui::TextWrapped(
-			"Clone the repository, build the release preset, and package component archives on this machine. "
-			"The built archives then install from the Install tab, exactly like a downloaded release."
+			"Clones the repository and builds its programs on this machine. It needs git, CMake, Python and "
+			"a C++ "
+			"compiler, and about 15 GB of disk. What it built can then be installed on the Install tab."
 		);
-		ImGui::Separator();
-		const bool busy = Working;
-
-		{
-			std::vector<const char *> branches;
-			for (const std::string &branch : SourceBranches) branches.push_back(branch.c_str());
-			int current = -1;
-			for (size_t index = 0; index < SourceBranches.size(); ++index) {
-				if (SourceBranch == SourceBranches[index]) current = static_cast<int>(index);
+		ImGui::Spacing();
+		ImGui::BeginDisabled(Working);
+		Label("Branch", ButtonRoom("Refresh"));
+		if (ImGui::BeginCombo(
+				"##branch", SourceBranch.empty() ? "The repository's default" : SourceBranch.c_str()
+			)) {
+			for (const std::string &branch : SourceBranches) {
+				if (ImGui::Selectable(branch.c_str(), branch == SourceBranch)) SourceBranch = branch;
 			}
-			if (!branches.empty() && ImGui::Combo("Branch", &current, branches.data(),
-												  static_cast<int>(branches.size()))) {
-				SourceBranch = SourceBranches[static_cast<size_t>(current)];
+			ImGui::EndCombo();
+		}
+		ImGui::SameLine();
+		const bool refresh = ImGui::Button("Refresh");
+		Label("Commit");
+		TextField("##commit", SourceCommit);
+		if (SourceCommit.empty() && !ImGui::IsItemActive()) {
+			const ImVec2 corner = ImGui::GetItemRectMin();
+			const ImVec2 padding = ImGui::GetStyle().FramePadding;
+			ImGui::GetWindowDrawList()->AddText(
+				ImVec2(corner.x + padding.x, corner.y + padding.y),
+				ImGui::GetColorU32(ImGuiCol_TextDisabled),
+				"The latest on the branch"
+			);
+		}
+		Label("Source");
+		TextField("##source", SourceDirText);
+		Label("Output");
+		TextField("##output", OutputDirText);
+		ImGui::Spacing();
+		for (const Component &component : Components()) {
+			bool on = SourceTargets.contains(component.Id);
+			if (ImGui::Checkbox(component.Label.c_str(), &on)) {
+				if (on) {
+					SourceTargets.insert(component.Id);
+				} else {
+					SourceTargets.erase(component.Id);
+				}
 			}
-			if (!branches.empty()) ImGui::SameLine();
-			if (ImGui::Button("Refresh branches") && !busy) StartRefreshBranches();
+			ImGui::SameLine();
 		}
-		char commitBuffer[64];
-		std::strncpy(commitBuffer, SourceCommit.c_str(), sizeof(commitBuffer) - 1);
-		commitBuffer[sizeof(commitBuffer) - 1] = '\0';
-		if (ImGui::InputText("Commit hash (blank = latest)", commitBuffer, sizeof(commitBuffer))) {
-			SourceCommit = commitBuffer;
-		}
-		char sourceBuffer[512];
-		std::strncpy(sourceBuffer, SourceDirText.c_str(), sizeof(sourceBuffer) - 1);
-		sourceBuffer[sizeof(sourceBuffer) - 1] = '\0';
-		if (ImGui::InputText("Source directory", sourceBuffer, sizeof(sourceBuffer))) {
-			SourceDirText = sourceBuffer;
-		}
-		char outputBuffer[512];
-		std::strncpy(outputBuffer, OutputDirText.c_str(), sizeof(outputBuffer) - 1);
-		outputBuffer[sizeof(outputBuffer) - 1] = '\0';
-		if (ImGui::InputText("Output directory", outputBuffer, sizeof(outputBuffer))) {
-			OutputDirText = outputBuffer;
-		}
-		ImGui::Separator();
-		ImGui::Text("Build:");
-		const std::vector<Component> &catalogue = Components();
-		for (size_t index = 0; index < catalogue.size(); ++index) {
-			bool on = SourceTargets[index];
-			if (ImGui::Checkbox(catalogue[index].Id.c_str(), &on)) SourceTargets[index] = on;
-		}
-		if (ImGui::Button("Build from source") && !busy) StartBuild();
+		ImGui::NewLine();
+		ImGui::Spacing();
+		ImGui::EndDisabled();
+		ImGui::BeginDisabled(
+			Working || SourceTargets.empty() || SourceDirText.empty() || OutputDirText.empty()
+		);
+		const bool build = ImGui::Button("Build from source");
+		ImGui::EndDisabled();
 		DrawJob();
+		if (refresh) {
+			StartRefreshBranches();
+		} else if (build) {
+			StartBuild();
+		}
 	}
 
-	void InstallerApp::StartFetch(const std::string &tag) {
-		RunJob(tag.empty() ? "Fetching latest release..." : "Fetching release " + tag + "...",
-			   [this, tag, repo = Settings.Repo, platform = Settings.Platform](std::string &error) -> Changes {
-				   std::string body;
-				   Release release;
-				   Manifest manifest;
-				   if (!FetchText(tag.empty() ? LatestReleaseUrl(repo) : ReleaseUrl(repo, tag), body, error) ||
-					   !ParseRelease(body, release, error) ||
-					   !LoadManifest(release, platform, FetchText, manifest, error)) {
-					   return {};
-				   }
-				   return [this, tag, manifest] {
-					   Offer(manifest);
-					   LocalManifest = false;
-					   SelectedTag = tag;
-					   Status = "Select components and install. The selection can change any time.";
-				   };
-			   });
+	void InstallerApp::StartRefresh() {
+		// What one repository offers is never offered for another.
+		Releases.clear();
+		SelectedTag.clear();
+		SourceBranches.clear();
+		SourceBranch.clear();
+		AskedForBranches = false;
+		HasManifest = false;
+		LocalManifest = false;
+		RunJob(
+			"Reading the releases of " + Settings.Repo,
+			[this, repo = Settings.Repo, platform = Settings.Platform](std::string &error) -> Changes {
+				const TextFetcher fetch = MakeTextFetcher(Ask);
+				std::vector<Release> releases;
+				if (!FetchReleases(repo, platform, fetch, releases, error)) return {};
+				Manifest manifest;
+				const bool loaded = LoadManifest(releases.front(), platform, fetch, manifest, error);
+				return [this, releases, manifest, loaded] {
+					Releases = releases;
+					SelectedTag = releases.front().Tag;
+					if (loaded) Offer(manifest);
+				};
+			}
+		);
 	}
 
-	void InstallerApp::StartFetchVersions() {
-		RunJob("Fetching release versions...", [this, repo = Settings.Repo](std::string &error) -> Changes {
-			std::string body;
-			std::vector<std::string> tags;
-			if (!FetchText(ReleasesUrl(repo), body, error) || !ParseReleaseTags(body, tags, error)) return {};
-			return [this, tags] { VersionTags = tags; };
-		});
+	void InstallerApp::StartSelect(const Release &release) {
+		// At once, so that the rows never show one release under the name of another.
+		SelectedTag = release.Tag;
+		HasManifest = false;
+		LocalManifest = false;
+		RunJob(
+			"Reading release " + release.Tag,
+			[this, release, platform = Settings.Platform](std::string &error) -> Changes {
+				Manifest manifest;
+				if (!LoadManifest(release, platform, MakeTextFetcher(Ask), manifest, error)) return {};
+				return [this, manifest] { Offer(manifest); };
+			}
+		);
 	}
 
-	void InstallerApp::StartInstall() {
-		const std::vector<std::string> selected = Selection();
-		if (selected.empty()) return;
+	void InstallerApp::StartInstall(const std::vector<std::string> &ids) {
 		// A locally built manifest's URLs are bare archive names in the build
 		// output; everything else downloads from the release.
-		const Downloader downloader = LocalManifest ? MakeLocalDownloader(LocalDirectory) : MakeFetchDownloader();
-		RunJob("Installing...",
-			   [this, selected, downloader, manifest = Current, root = Settings.Root,
-				shortcuts = DesktopShortcuts](std::string &error) -> Changes {
-				   const bool ok = Install(manifest, selected, root, downloader,
-										   [this](const std::string &step) { Report(step); }, error);
-				   std::string status = "Installed: " + manifest.ReleaseTag;
-				   if (ok && shortcuts) {
-					   for (const std::string &id : selected) {
-						   const Component *component = Find(id);
-						   std::string problem;
-						   if (!InstallDesktopShortcut(id, component != nullptr ? component->Label : id,
-													   ExecutableOf(root, id), DefaultApplicationsDir(), problem)) {
-							   status += "\nNo shortcut: " + problem;
-						   }
-					   }
-				   }
-				   // Components that landed before a failure are recorded, so the
-				   // list is read again either way.
-				   return [this, ok, status, state = StateOf(root)] {
-					   Installed = state;
-					   if (ok) Status = status;
-				   };
-			   });
+		const Downloader downloader = LocalManifest ? MakeLocalDownloader(LocalDirectory)
+													: MakeFileFetcher(
+														  Ask,
+														  {.Progress =
+															   [this](uint64_t done, uint64_t total) {
+																   DoneBytes = done;
+																   TotalBytes = total;
+															   },
+														   .Cancelled = [this] { return Stopping.load(); }}
+													  );
+		RunJob(
+			"Installing",
+			[this, ids, downloader, manifest = Current, root = Settings.Root, shortcuts = DesktopShortcuts](
+				std::string &error
+			) -> Changes {
+				const bool ok = Install(
+					manifest, ids, root, downloader, [this](const std::string &step) { Report(step); }, error
+				);
+				const InstallState state = StateOf(root);
+				std::string status = "Installed " + manifest.Version + " in " + root.string();
+				if (ok && shortcuts) {
+					for (const std::string &id : ids) {
+						std::string problem;
+						if (!InstallDesktopShortcut(
+								id, Find(id)->Label, ExecutableOf(root, id), DefaultApplicationsDir(), problem
+							)) {
+							status += "\nNo shortcut: " + problem;
+						}
+					}
+				}
+				// Components that landed before a failure are recorded, so the
+				// list is read again either way.
+				return [this, ok, status, state] {
+					Installed = state;
+					if (ok) Status = status;
+				};
+			}
+		);
 	}
 
-	void InstallerApp::StartUninstall() {
-		const std::vector<std::string> selected = Selection();
-		if (selected.empty()) return;
-		RunJob("Removing...", [this, selected, root = Settings.Root](std::string &error) -> Changes {
+	void InstallerApp::StartUninstall(const std::vector<std::string> &ids) {
+		RunJob("Removing", [this, ids, root = Settings.Root](std::string &error) -> Changes {
 			size_t removed = 0;
-			const bool ok = Uninstall(root, selected, removed, error);
-			return [this, ok, removed, state = StateOf(root)] {
-				Installed = state;
-				if (ok) Status = "Removed: " + std::to_string(removed) + " component(s).";
+			const bool ok = Uninstall(root, ids, removed, error);
+			if (ok) {
+				for (const std::string &id : ids)
+					RemoveDesktopShortcut(id, DefaultApplicationsDir());
+			}
+			return [this, ok, removed] {
+				ReadInstalled();
+				if (ok)
+					Status =
+						"Removed " + std::to_string(removed) + (removed == 1 ? " component" : " components");
 			};
 		});
 	}
 
 	void InstallerApp::StartRefreshBranches() {
-		RunJob("Fetching branches...", [this, repo = Settings.Repo](std::string &error) -> Changes {
-			std::vector<std::string> branches;
-			if (!ListBranches(repo, FetchText, branches, error)) {
-				if (error.empty()) error = repo + " has no branches";
-				return {};
-			}
-			return [this, branches] {
-				const auto has = [&branches](const std::string &name) {
-					return std::find(branches.begin(), branches.end(), name) != branches.end();
+		RunJob(
+			"Reading the branches of " + Settings.Repo,
+			[this, repo = Settings.Repo](std::string &error) -> Changes {
+				std::vector<std::string> branches;
+				if (!ListBranches(repo, MakeTextFetcher(Ask), branches, error)) return {};
+				return [this, branches] {
+					const auto has = [&branches](const std::string &name) {
+						return std::find(branches.begin(), branches.end(), name) != branches.end();
+					};
+					SourceBranches = branches;
+					if (!has(SourceBranch)) SourceBranch = has("main") ? "main" : "";
 				};
-				SourceBranches = branches;
-				if (!has(SourceBranch)) SourceBranch = has("main") ? "main" : branches.front();
-			};
-		});
+			}
+		);
 	}
 
 	void InstallerApp::StartBuild() {
@@ -430,35 +553,33 @@ namespace installer {
 		request.Repo = Settings.Repo;
 		request.Branch = SourceBranch;
 		request.Commit = SourceCommit;
-		request.SourceDir = SourceDirText;
-		request.OutputDir = OutputDirText;
+		request.SourceDir = std::filesystem::absolute(SourceDirText);
+		request.OutputDir = std::filesystem::absolute(OutputDirText);
 		request.Platform = Settings.Platform;
-		const std::vector<Component> &catalogue = Components();
-		for (size_t index = 0; index < catalogue.size(); ++index) {
-			if (SourceTargets[index]) request.Targets.push_back(catalogue[index].Id);
+		for (const Component &component : Components()) {
+			if (SourceTargets.contains(component.Id)) request.Targets.push_back(component.Id);
 		}
-		if (request.Targets.empty()) {
-			Status = "Select at least one component to build.";
-			return;
-		}
-		// A blank commit is the tip of the branch, which is what a clone checks
-		// out, and a blank branch is the repository's own default.
-		RunJob("Building from source. The console shows the build's output.",
-			   [this, request](std::string &error) -> Changes {
-				   std::string version;
-				   Manifest manifest;
-				   if (!BuildFromSource(request, MakeProcessRunner(), error) ||
-					   !ReadVersion(request.SourceDir, version, error) ||
-					   !ManifestFromLocalArchives(request.OutputDir, version, request.Platform, manifest, error)) {
-					   return {};
-				   }
-				   return [this, manifest, version, directory = request.OutputDir] {
-					   Offer(manifest);
-					   LocalManifest = true;
-					   LocalDirectory = directory;
-					   Status =
-						   "Built " + version + " from source. Select components on the Install tab to install them.";
-				   };
-			   });
+		RunJob("Building from source", [this, request](std::string &error) -> Changes {
+			const CommandRunner runner = MakeProcessRunner(
+				{.Log = request.OutputDir / "build.log",
+				 .Line = [this](
+							 const std::string &line
+						 ) { Report("Building from source, which can take an hour or more\n" + line); },
+				 .Cancelled = [this] { return Stopping.load(); }}
+			);
+			std::string version;
+			Manifest manifest;
+			if (!BuildFromSource(request, runner, error) || !ReadVersion(request.SourceDir, version, error) ||
+				!ManifestFromLocalArchives(request.OutputDir, version, request.Platform, manifest, error)) {
+				return {};
+			}
+			return [this, manifest, version, directory = request.OutputDir] {
+				Offer(manifest);
+				LocalManifest = true;
+				LocalDirectory = directory;
+				ShowInstallTab = true;
+				Status = "Built " + version + ". Select what to install from it.";
+			};
+		});
 	}
 }

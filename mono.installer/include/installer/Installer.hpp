@@ -9,8 +9,8 @@
 // component lands, so a failed download never records a component that is
 // not there.
 //
-// The downloader is injected: the window uses `MakeFetchDownloader`
-// (engine::net::fetch), and tests use a function that copies local files.
+// The downloader is injected: `Download.hpp` has the real one, and tests use a
+// function that copies local files.
 // Archives are SHA-256 verified before extraction and extracted safely;
 // see `Archives.hpp`.
 //
@@ -19,16 +19,13 @@
 
 #include <filesystem>
 #include <functional>
+#include <installer/Download.hpp>
+#include <installer/Releases.hpp>
 #include <map>
 #include <string>
 #include <vector>
 
-#include <installer/Releases.hpp>
-
 namespace installer {
-
-	// Download `url` to `dest`. Returns false and fills `error` on failure.
-	using Downloader = std::function<bool(const std::string &url, const std::filesystem::path &dest, std::string &error)>;
 
 	// What the install state records about one component.
 	struct InstalledRecord {
@@ -53,18 +50,30 @@ namespace installer {
 
 	// Install `selected` (plus their dependencies) from `manifest` into
 	// `root`. `progress` is called with a human-readable step before each
-	// component; it may be empty.
-	bool Install(const Manifest &manifest, const std::vector<std::string> &selected,
-				 const std::filesystem::path &root, const Downloader &downloader,
-				 const std::function<void(const std::string &)> &progress, std::string &error);
+	// one; it may be empty. What was installed before stays in place until its
+	// replacement is whole, and comes back when the exchange fails.
+	bool Install(
+		const Manifest &manifest,
+		const std::vector<std::string> &selected,
+		const std::filesystem::path &root,
+		const Downloader &downloader,
+		const std::function<void(const std::string &)> &progress,
+		std::string &error
+	);
+
+	// One component next to what a release offers, in words: `Not installed`,
+	// `Installed 0.28.0`, `Installed 0.27.0, can change to 0.28.0`. `manifest` may be null.
+	std::string DescribeComponent(const InstallState &state, const Manifest *manifest, const std::string &id);
+
+	// What `manifest` offers for `id`, or nullptr.
+	const ManifestComponent *FindOffer(const Manifest &manifest, const std::string &id);
 
 	// Remove components from `root` and from the state. Returns how many
 	// component folders were actually removed.
-	bool Uninstall(const std::filesystem::path &root, const std::vector<std::string> &ids, size_t &removed,
-				   std::string &error);
-
-	// A downloader over `engine::net::fetch`, trusting the operating
-	// system's certificate roots. Raises the answer limits so component
-	// archives of several hundred megabytes fit in one answer.
-	Downloader MakeFetchDownloader();
+	bool Uninstall(
+		const std::filesystem::path &root,
+		const std::vector<std::string> &ids,
+		size_t &removed,
+		std::string &error
+	);
 }

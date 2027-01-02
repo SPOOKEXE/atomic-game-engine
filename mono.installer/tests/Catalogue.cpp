@@ -44,8 +44,7 @@ TEST_CASE("runtime is one component with its own archive", "[installer]") {
 	REQUIRE(Resolve({"runtime"}, resolved, error));
 	REQUIRE(resolved.size() == 1);
 	CHECK(resolved[0].Id == "runtime");
-	CHECK(ArchiveName("runtime", "0.29.0", "linux-x86_64") ==
-		  "atomic-runtime-0.29.0-linux-x86_64.tar.gz");
+	CHECK(ArchiveName("runtime", "0.29.0", "linux-x86_64") == "atomic-runtime-0.29.0-linux-x86_64.tar.gz");
 }
 
 TEST_CASE("resolving an unknown component is an error", "[installer]") {
@@ -63,5 +62,7 @@ TEST_CASE("archive names carry id, version and platform", "[installer]") {
 
 TEST_CASE("the detected platform is one releases are named for", "[installer]") {
 	const std::string platform = DetectPlatform();
-	CHECK((platform.starts_with("windows") || platform.starts_with("macos") || platform.starts_with("linux")));
+	CHECK(
+		(platform.starts_with("windows") || platform.starts_with("macos") || platform.starts_with("linux"))
+	);
 }

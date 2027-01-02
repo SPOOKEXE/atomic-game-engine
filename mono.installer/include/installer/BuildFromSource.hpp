@@ -11,28 +11,30 @@
 // a downloader that copies them, so the state file records a source build
 // exactly like a downloaded one.
 //
-// The network and the child processes are injected. Branch lookups go through the GitHub API with a `TextFetcher`, and the clone,
-// configure, build and packaging steps run through a `CommandRunner`, so
-// the whole flow is testable without touching a network or a compiler.
+// The network and the child processes are injected. Branch lookups go through the GitHub API with a
+// `TextFetcher`, and the clone, configure, build and packaging steps run through a `CommandRunner`, so the
+// whole flow is testable without touching a network or a compiler.
 //
 // @tier L13 · client
 // @since v0.29
 
 #include <filesystem>
 #include <functional>
-#include <string>
-#include <vector>
-
 #include <installer/Installer.hpp>
 #include <installer/Releases.hpp>
+#include <string>
+#include <vector>
 
 namespace installer {
 
 	// Run one command and wait for it. Returns false and fills `error` when
 	// the program could not be started or exited non-zero.
-	using CommandRunner = std::function<bool(const std::filesystem::path &program,
-											 const std::vector<std::string> &arguments,
-											 const std::filesystem::path &workingDirectory, std::string &error)>;
+	using CommandRunner = std::function<bool(
+		const std::filesystem::path &program,
+		const std::vector<std::string> &arguments,
+		const std::filesystem::path &workingDirectory,
+		std::string &error
+	)>;
 
 	// The clone URL for a `owner/name` repository.
 	std::string CloneUrl(const std::string &repo);
@@ -41,13 +43,30 @@ namespace installer {
 	std::string BranchesUrl(const std::string &repo);
 
 	// Lists a repository's branch names through the GitHub API.
-	bool ListBranches(const std::string &repo, const TextFetcher &fetch, std::vector<std::string> &branches,
-					  std::string &error);
+	bool ListBranches(
+		const std::string &repo,
+		const TextFetcher &fetch,
+		std::vector<std::string> &branches,
+		std::string &error
+	);
 
-	// A command runner over `engine::parallel::Process`. Children inherit
-	// this process's standard streams, so a build's output lands where the
-	// installer was started.
-	CommandRunner MakeProcessRunner();
+	// What a command runner tells its owner, and how its owner ends it. Any of
+	// them may be empty.
+	struct RunnerSettings {
+		// Where the commands' output is collected. On Windows it is not, and each
+		// command opens its own console instead.
+		std::filesystem::path Log;
+
+		// Called about twice a second with the last line of the log.
+		std::function<void(const std::string &line)> Line;
+
+		// Whether to stop now. Everything the command started is stopped with it.
+		std::function<bool()> Cancelled;
+	};
+
+	// A command runner over `engine::parallel::Process`. A bare program name is
+	// looked for on `PATH`.
+	CommandRunner MakeProcessRunner(RunnerSettings settings);
 
 	// One source build.
 	struct BuildRequest {
@@ -61,7 +80,8 @@ namespace installer {
 		// commit on the branch.
 		std::string Commit;
 
-		// Where the repository is cloned.
+		// Where the repository is cloned. A clone that is there already is brought
+		// up to date instead, so a second build is not a first one.
 		std::filesystem::path SourceDir;
 
 		// Where `package-components.sh` writes its archives.
@@ -89,8 +109,13 @@ namespace installer {
 	// wrote into `directory`, computing each digest from the file itself.
 	// Only catalogue components are listed; the installer archive itself is
 	// not offered, matching the published manifest.
-	bool ManifestFromLocalArchives(const std::filesystem::path &directory, const std::string &version,
-								   const std::string &platform, Manifest &manifest, std::string &error);
+	bool ManifestFromLocalArchives(
+		const std::filesystem::path &directory,
+		const std::string &version,
+		const std::string &platform,
+		Manifest &manifest,
+		std::string &error
+	);
 
 	// A downloader that copies `directory/<filename>` to the destination,
 	// for manifest entries whose `Url` is just an archive file name.

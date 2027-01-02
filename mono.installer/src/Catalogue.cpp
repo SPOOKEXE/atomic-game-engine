@@ -1,8 +1,7 @@
-#include <installer/Catalogue.hpp>
-
 #include <engine/core/Paths.hpp>
 
 #include <algorithm>
+#include <installer/Catalogue.hpp>
 
 namespace installer {
 	namespace {
@@ -10,19 +9,19 @@ namespace installer {
 #if defined(_WIN32)
 		constexpr std::string_view HostPlatform = "windows-x86_64";
 #elif defined(__APPLE__)
-#	if defined(__aarch64__) || defined(__arm64__)
+#if defined(__aarch64__) || defined(__arm64__)
 		constexpr std::string_view HostPlatform = "macos-arm64";
-#	else
+#else
 		constexpr std::string_view HostPlatform = "macos-x86_64";
-#	endif
+#endif
 #elif defined(__linux__)
-#	if defined(__x86_64__)
+#if defined(__x86_64__)
 		constexpr std::string_view HostPlatform = "linux-x86_64";
-#	elif defined(__aarch64__)
+#elif defined(__aarch64__)
 		constexpr std::string_view HostPlatform = "linux-arm64";
-#	else
+#else
 		constexpr std::string_view HostPlatform = "linux-x86_64";
-#	endif
+#endif
 #else
 		constexpr std::string_view HostPlatform = "linux-x86_64";
 #endif
@@ -31,7 +30,10 @@ namespace installer {
 
 	const std::vector<Component> &Components() {
 		static const std::vector<Component> components = {
-			{"runtime", "Runtime", "Play any exported game: the client and the launcher in one download.", {}},
+			{"runtime",
+			 "Runtime",
+			 "Play any exported game: the client and the launcher in one download.",
+			 {}},
 			{"client", "Client", "Play games and connect to servers over LAN or online.", {}},
 			{"server", "Server", "Host games for other clients on a LAN or over the internet.", {}},
 			{"cdn", "CDN", "Serve game content assets remotely. Minimal install: no game, no renderer.", {}},
@@ -64,10 +66,11 @@ namespace installer {
 
 	std::string ArchiveName(std::string_view id, std::string_view version, std::string_view platform) {
 		return "atomic-" + std::string(id) + "-" + std::string(version) + "-" + std::string(platform) + "." +
-			ArchiveExtension(platform);
+			   ArchiveExtension(platform);
 	}
 
-	bool Resolve(const std::vector<std::string> &selected, std::vector<Component> &resolved, std::string &error) {
+	bool
+	Resolve(const std::vector<std::string> &selected, std::vector<Component> &resolved, std::string &error) {
 		resolved.clear();
 		std::vector<std::string> visiting;
 		std::vector<std::string> done;

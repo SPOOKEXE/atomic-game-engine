@@ -2,12 +2,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <installer/BuildFromSource.hpp>
-
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <installer/BuildFromSource.hpp>
 #include <string>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("installer.build-from-source")
@@ -32,8 +33,12 @@ namespace {
 
 	// Records every command. The clone writes a VERSION file into the checkout.
 	CommandRunner Recording(std::vector<Call> &calls, const std::string &version = "0.29.0") {
-		return [version, &calls](const fs::path &program, const std::vector<std::string> &arguments,
-								 const fs::path &workingDirectory, std::string &) {
+		return [version, &calls](
+				   const fs::path &program,
+				   const std::vector<std::string> &arguments,
+				   const fs::path &workingDirectory,
+				   std::string &
+			   ) {
 			calls.push_back({program, arguments, workingDirectory});
 			if (program == "git" && arguments[0] == "clone") {
 				const fs::path checkout = arguments.back();
@@ -83,8 +88,18 @@ TEST_CASE("a source build clones, fetches vendors, builds and packages the selec
 	using Arguments = std::vector<std::string>;
 	const std::string build = (dir / "source" / ".cache" / "build" / "release").generic_string();
 	const auto package = [&](const std::string &platform) {
-		return Arguments{"-c", "alias.atomic-package=!bash scripts/release/package-components.sh", "atomic-package", build,
-						 "0.29.0", platform, (dir / "output").generic_string(), "runtime", "client", "server"};
+		return Arguments{
+			"-c",
+			"alias.atomic-package=!bash scripts/release/package-components.sh",
+			"atomic-package",
+			build,
+			"0.29.0",
+			platform,
+			(dir / "output").generic_string(),
+			"runtime",
+			"client",
+			"server"
+		};
 	};
 	std::string error;
 
@@ -93,18 +108,32 @@ TEST_CASE("a source build clones, fetches vendors, builds and packages the selec
 	REQUIRE(BuildFromSource(request, Recording(calls), error));
 	REQUIRE(calls.size() == 6);
 	CHECK(calls[0].Program == "git");
-	CHECK(calls[0].Arguments == Arguments{"clone", "--single-branch", "--branch", "main",
-										  "https://github.com/a/b.git", (dir / "source").string()});
+	CHECK(
+		calls[0].Arguments == Arguments{
+								  "clone",
+								  "--progress",
+								  "--filter=blob:none",
+								  "--branch",
+								  "main",
+								  "https://github.com/a/b.git",
+								  (dir / "source").string()
+							  }
+	);
 	CHECK(calls[1].Program == "git");
-	CHECK(calls[1].Arguments == Arguments{"submodule", "update", "--init", "--recursive", "--depth", "1"});
+	CHECK(
+		calls[1].Arguments ==
+		Arguments{"submodule", "update", "--progress", "--init", "--recursive", "--depth", "1"}
+	);
 	CHECK(calls[1].WorkingDirectory == dir / "source");
 	CHECK(calls[2].Program == "python3");
 	CHECK(calls[2].Arguments == Arguments{"mono.vendor/shaderc/utils/git-sync-deps"});
 	CHECK(calls[3].Program == "cmake");
 	CHECK(calls[3].Arguments == Arguments{"--preset", "release"});
 	CHECK(calls[4].Program == "cmake");
-	CHECK(calls[4].Arguments ==
-		  Arguments{"--build", "--preset", "release", "--target", "client", "launcher", "server"});
+	CHECK(
+		calls[4].Arguments ==
+		Arguments{"--build", "--preset", "release", "--target", "client", "launcher", "server"}
+	);
 	CHECK(calls[5].Program == "git");
 	CHECK(calls[5].Arguments == package("linux-x86_64"));
 
@@ -116,13 +145,15 @@ TEST_CASE("a source build clones, fetches vendors, builds and packages the selec
 	REQUIRE(calls.size() == 5);
 	CHECK(calls[2].Program == "python");
 	CHECK(calls[3].Program == "cmd");
-	CHECK(calls[3].Arguments ==
-		  Arguments{"/d", "/c", "set PRESET=release&& call scripts\\build-windows.bat client launcher server"});
+	CHECK(
+		calls[3].Arguments ==
+		Arguments{"/d", "/c", "set PRESET=release&& call scripts\\build-windows.bat client launcher server"}
+	);
 	CHECK(calls[4].Arguments == package("windows-x86_64"));
 	fs::remove_all(dir);
 }
 
-TEST_CASE("a chosen commit is checked out, and a branchless clone stays shallow", "[installer]") {
+TEST_CASE("a chosen commit is checked out, and a second build reuses the clone", "[installer]") {
 	const fs::path dir = Scratch("commit");
 	std::vector<Call> calls;
 	BuildRequest request;
@@ -135,19 +166,72 @@ TEST_CASE("a chosen commit is checked out, and a branchless clone stays shallow"
 	std::string error;
 	REQUIRE(BuildFromSource(request, Recording(calls), error));
 	REQUIRE(calls.size() == 7);
-	CHECK(std::find(calls[0].Arguments.begin(), calls[0].Arguments.end(), "--branch") ==
-		  calls[0].Arguments.end());
+	CHECK(
+		std::find(calls[0].Arguments.begin(), calls[0].Arguments.end(), "--branch") ==
+		calls[0].Arguments.end()
+	);
 	CHECK(calls[1].Program == "git");
-	CHECK(calls[1].Arguments == std::vector<std::string>({"checkout", "deadbeef"}));
+	CHECK(calls[1].Arguments == std::vector<std::string>({"checkout", "--detach", "deadbeef"}));
 	CHECK(calls[1].WorkingDirectory == dir / "source");
+
+	fs::create_directories(dir / "source" / ".git");
+	calls.clear();
+	request.Commit.clear();
+	request.Branch = "next";
+	REQUIRE(BuildFromSource(request, Recording(calls), error));
+	REQUIRE(calls.size() == 8);
+	CHECK(
+		calls[0].Arguments ==
+		std::vector<std::string>({"remote", "set-url", "origin", "https://github.com/a/b.git"})
+	);
+	CHECK(calls[1].Arguments == std::vector<std::string>({"fetch", "--progress", "origin"}));
+	CHECK(calls[2].Arguments == std::vector<std::string>({"checkout", "--detach", "origin/next"}));
+
+	// A folder with something else in it is left alone.
+	fs::remove_all(dir / "source" / ".git");
+	calls.clear();
+	CHECK_FALSE(BuildFromSource(request, Recording(calls), error));
+	CHECK(calls.empty());
+	fs::remove_all(dir);
+}
+
+TEST_CASE("the process runner finds programs on PATH, keeps their words and stops them", "[installer]") {
+	const fs::path dir = Scratch("runner");
+	RunnerSettings settings;
+	settings.Log = dir / "build.log";
+	std::string error;
+	// Git is what every build starts with, and its name has no folder.
+	CHECK(MakeProcessRunner(settings)("git", {"--version"}, dir, error));
+	INFO(error);
+	CHECK_FALSE(MakeProcessRunner(settings)("atomic-no-such-program", {"x"}, dir, error));
+	CHECK(error.find("cannot find") != std::string::npos);
+	CHECK_FALSE(MakeProcessRunner(settings)("git", {"no-such-command"}, dir, error));
+#if !defined(_WIN32)
+	CHECK(error.find("no-such-command") != std::string::npos);
+	std::ifstream log(settings.Log);
+	const std::string said((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+	CHECK(said.find("git version") != std::string::npos);
+
+	// The whole tree ends: the grandchild would write the file otherwise.
+	int asked = 0;
+	settings.Cancelled = [&asked] { return ++asked > 4; };
+	CHECK_FALSE(MakeProcessRunner(settings)("bash", {"-c", "(sleep 1; touch late) & wait"}, dir, error));
+	CHECK(error == "Cancelled.");
+	std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+	CHECK_FALSE(fs::exists(dir / "late"));
+#endif
 	fs::remove_all(dir);
 }
 
 TEST_CASE("a failed step stops the build", "[installer]") {
 	const fs::path dir = Scratch("failed");
 	std::vector<Call> calls;
-	const CommandRunner failing = [&calls](const fs::path &program, const std::vector<std::string> &arguments,
-										   const fs::path &workingDirectory, std::string &error) {
+	const CommandRunner failing = [&calls](
+									  const fs::path &program,
+									  const std::vector<std::string> &arguments,
+									  const fs::path &workingDirectory,
+									  std::string &error
+								  ) {
 		calls.push_back({program, arguments, workingDirectory});
 		error = "boom";
 		return false;
@@ -167,10 +251,13 @@ TEST_CASE("a failed step stops the build", "[installer]") {
 
 TEST_CASE("a local manifest lists only catalogue archives and digests them", "[installer]") {
 	const fs::path dir = Scratch("manifest");
-	for (const char *name : {"atomic-client-0.29.0-linux-x86_64.tar.gz",
-							 "atomic-cdn-0.29.0-linux-x86_64.tar.gz", "atomic-cdn-0.29.0-linux-x86_64.tar.gz.sha256",
-							 "atomic-installer-0.29.0-linux-x86_64.tar.gz", "atomic-client-0.28.0-linux-x86_64.tar.gz",
-							 "notes.txt"}) {
+	for (const char *name :
+		 {"atomic-client-0.29.0-linux-x86_64.tar.gz",
+		  "atomic-cdn-0.29.0-linux-x86_64.tar.gz",
+		  "atomic-cdn-0.29.0-linux-x86_64.tar.gz.sha256",
+		  "atomic-installer-0.29.0-linux-x86_64.tar.gz",
+		  "atomic-client-0.28.0-linux-x86_64.tar.gz",
+		  "notes.txt"}) {
 		std::ofstream out(dir / name);
 		out << "contents of " << name;
 	}

@@ -8,7 +8,8 @@
 // archive cannot write outside the component folder it was asked to fill.
 //
 // Zip is read with miniz; `.tar.gz` is gunzipped through miniz's raw
-// deflate and then read as tar blocks. No system `tar` or `unzip` is
+// deflate and read as tar blocks. Both go to disk as they are read, because a
+// component unpacks to half a gigabyte. No system `tar` or `unzip` is
 // invoked, which is what keeps the installer one binary on every platform.
 //
 // @tier L13 · client
@@ -26,6 +27,9 @@ namespace installer {
 	bool VerifySha256(const std::filesystem::path &path, const std::string &expected, std::string &error);
 
 	// Extract a `.zip` or `.tar.gz` archive into `dest`, refusing any
-	// member that would land outside it.
-	bool ExtractArchive(const std::filesystem::path &archive, const std::filesystem::path &dest, std::string &error);
+	// member that would land outside it. A file a `.tar.gz` marks as a program
+	// is one afterwards.
+	bool ExtractArchive(
+		const std::filesystem::path &archive, const std::filesystem::path &dest, std::string &error
+	);
 }

@@ -67,5 +67,6 @@ namespace installer {
 	// @param[out] resolved The components to install, dependencies first.
 	// @param[out] error Why nothing resolved: an unknown id, a cycle.
 	// @return False when the selection cannot be resolved.
-	bool Resolve(const std::vector<std::string> &selected, std::vector<Component> &resolved, std::string &error);
+	bool
+	Resolve(const std::vector<std::string> &selected, std::vector<Component> &resolved, std::string &error);
 }

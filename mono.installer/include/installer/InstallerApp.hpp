@@ -1,28 +1,30 @@
 #pragma once
 
-// The window: a checkbox per component, a release to check, an install
-// root, and the two buttons that act on the selection.
+// The window: a row per component with a checkbox, the release and the folder
+// they come from and go to, and the buttons that act on the ticked rows.
 //
-// Fetching a release and installing components run on a worker thread so
-// the window keeps drawing while a download is in flight. A job owns copies
-// of what it reads and hands back what to change, and the change is made
-// under the mutex a frame draws under. Everything below this file is
-// headless-testable; this one is only the window over it.
+// Fetching a release, installing and building run on a worker thread so the
+// window keeps drawing and can stop them. A job owns copies of what it reads and
+// hands back what to change, and the change is made under the mutex a frame
+// draws under. Everything below this file is headless-testable; this one is only
+// the window over it.
 //
 // @tier L13 · client
 // @since v0.29
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <vector>
-
+#include <installer/Download.hpp>
 #include <installer/Installer.hpp>
 #include <installer/Releases.hpp>
 #include <installer/Window.hpp>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace installer {
 
@@ -61,29 +63,45 @@ namespace installer {
 		// must not hold the mutex across anything slow.
 		void RunJob(const std::string &status, std::function<Changes(std::string &error)> job);
 
-		// Replaces the words shown beside "Working". Safe from the worker.
+		// Replaces the words that say what the job is doing. Safe from the worker.
 		void Report(const std::string &status);
 
 		// Makes `manifest` the one on offer, with what is installed ticked.
 		void Offer(const Manifest &manifest);
 
-		// The ids of the ticked components, or a message when there are none.
-		std::vector<std::string> Selection();
+		// Asks the running job to end. It does so at its next piece or step.
+		void StopJob();
 
-		void DrawJob();
+		// The ids of the ticked rows that `wanted` accepts.
+		std::vector<std::string> Selection(const std::function<bool(const std::string &id)> &wanted) const;
+
 		void Draw();
 		void DrawInstall();
+		void DrawComponents();
+		void DrawActions();
+		void DrawJob();
 		void DrawBuildFromSource();
-		void StartFetch(const std::string &tag = "");
-		void StartFetchVersions();
-		void StartInstall();
-		void StartUninstall();
+
+		// Reads what is in the install folder.
+		void ReadInstalled();
+
+		// Reads the release list and then the newest release.
+		void StartRefresh();
+		void StartSelect(const Release &release);
+		void StartInstall(const std::vector<std::string> &ids);
+		void StartUninstall(const std::vector<std::string> &ids);
 		void StartRefreshBranches();
 		void StartBuild();
 
 		Options Settings;
 		Window View;
 
+		// The releases with something for this platform, newest first, and the tag
+		// the selector shows.
+		std::vector<Release> Releases;
+		std::string SelectedTag;
+
+		// What the selected release offers, once it is known.
 		Manifest Current;
 		bool HasManifest = false;
 		// A manifest produced by a local build rather than fetched: its
@@ -91,25 +109,24 @@ namespace installer {
 		// install uses the local downloader instead of the network.
 		bool LocalManifest = false;
 		std::filesystem::path LocalDirectory;
+
+		std::string RootText;
 		bool DesktopShortcuts = true;
 		std::string OpenOnExit;
-		std::vector<bool> Checked;
+		std::set<std::string> Ticked;
 		InstallState Installed;
-		std::string Status = "Check for the latest release to see what can be installed.";
+		std::string Status;
 
-		// Release versions offered by the main tab's selector.
-		std::vector<std::string> VersionTags;
-		std::string SelectedTag;
-
-		// Build-from-Source tab state. The branch list and the latest
-		// commit are fetched from the GitHub API; a blank commit means
-		// "latest on the branch".
+		// Build from Source tab state. A blank commit means the latest on the
+		// branch.
+		bool AskedForBranches = false;
+		bool ShowInstallTab = false;
 		std::vector<std::string> SourceBranches;
 		std::string SourceBranch;
 		std::string SourceCommit;
 		std::string SourceDirText;
 		std::string OutputDirText;
-		std::vector<bool> SourceTargets;
+		std::set<std::string> SourceTargets;
 
 		// Guards every member above that a frame draws, and the four below. The
 		// worker clears `Working` under it as its last act, so joining a worker
@@ -119,6 +136,14 @@ namespace installer {
 		bool Working = false;
 		std::string JobStatus;
 		std::string JobError;
+
+		// How far the running download is, and whether the job should end.
+		std::atomic<uint64_t> DoneBytes{0};
+		std::atomic<uint64_t> TotalBytes{0};
+		std::atomic<bool> Stopping{false};
+
+		// One client for every request. The worker's.
+		Asker Ask;
 
 		int64_t FramesDrawn = 0;
 	};

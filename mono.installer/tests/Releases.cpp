@@ -24,28 +24,61 @@ namespace {
 	const std::string DigestB(64, 'b');
 } // namespace
 
-TEST_CASE("a release parses into a tag and its assets", "[installer]") {
-	Release release;
+TEST_CASE("the release list parses into tags and assets", "[installer]") {
+	std::vector<Release> releases;
 	std::string error;
-	REQUIRE(ParseRelease(ReleaseJson, release, error));
-	CHECK(release.Tag == "v0.29.0");
-	CHECK(release.Version == "0.29.0");
-	CHECK(release.Assets.size() == 5);
-	CHECK(release.Assets[0].Name == "atomic-client-0.29.0-linux-x86_64.tar.gz");
+	REQUIRE(
+		ParseReleases("[" + std::string(ReleaseJson) + R"(, {"tag_name": "v0.28.0"}, {}])", releases, error)
+	);
+	REQUIRE(releases.size() == 2);
+	CHECK(releases[0].Tag == "v0.29.0");
+	CHECK(releases[0].Version == "0.29.0");
+	CHECK(releases[0].Assets.size() == 5);
+	CHECK(releases[0].Assets[0].Name == "atomic-client-0.29.0-linux-x86_64.tar.gz");
+	CHECK(releases[1].Tag == "v0.28.0");
+	CHECK(FindRelease(releases, "v0.28.0") == &releases[1]);
+	CHECK(FindRelease(releases, "v0.1.0") == nullptr);
 
-	// The latest release is asked for as a list of one.
-	Release listed;
-	REQUIRE(ParseRelease("[" + std::string(ReleaseJson) + "]", listed, error));
-	CHECK(listed.Tag == "v0.29.0");
-	CHECK(listed.Assets.size() == 5);
-	CHECK_FALSE(ParseRelease("[]", listed, error));
+	CHECK_FALSE(ParseReleases("[]", releases, error));
+	CHECK_FALSE(ParseReleases("{}", releases, error));
+	CHECK_FALSE(ParseReleases("not json", releases, error));
 }
 
-TEST_CASE("a release without a tag is refused", "[installer]") {
-	Release release;
+TEST_CASE("a release from before component archives offers the folders of its one archive", "[installer]") {
+	const std::string json = R"([
+		{"tag_name": "v0.27.0", "assets": [
+			{"name": "atomic-0.27.0-linux-x86_64-dev.tar.gz", "browser_download_url": "dev", "digest": "sha256:)" +
+							 DigestB + R"("},
+			{"name": "atomic-0.27.0-linux-x86_64.tar.gz", "browser_download_url": "all", "size": 9, "digest": "sha256:)" +
+							 DigestA + R"("},
+			{"name": "atomic-client-0.27.0-linux-x86_64.AppImage", "browser_download_url": "app"}]},
+		{"tag_name": "v0.20.0", "assets": [
+			{"name": "atomic-0.20.0-windows-x86_64.zip", "browser_download_url": "windows"}]}])";
+	const TextFetcher fetch = [&json](const std::string &url, std::string &body, std::string &error) {
+		body = json;
+		error = "only the list may be fetched";
+		return url == ReleasesUrl("a/b");
+	};
+	std::vector<Release> releases;
 	std::string error;
-	CHECK_FALSE(ParseRelease(R"({"assets": []})", release, error));
-	CHECK_FALSE(error.empty());
+	REQUIRE(FetchReleases("a/b", "linux-x86_64", fetch, releases, error));
+	// The other one has nothing for this platform.
+	REQUIRE(releases.size() == 1);
+	Manifest manifest;
+	REQUIRE(LoadManifest(releases[0], "linux-x86_64", fetch, manifest, error));
+	CHECK(manifest.Version == "0.27.0");
+	REQUIRE(manifest.Components.size() == 5);
+	for (const ManifestComponent &component : manifest.Components) {
+		CHECK(component.Id != "runtime");
+		CHECK(component.Url == "all");
+		CHECK(component.Sha256 == DigestA);
+		CHECK(component.Folder == "atomic-0.27.0-linux-x86_64/" + component.Id);
+	}
+	CHECK_FALSE(FetchReleases("a/b", "macos-arm64", fetch, releases, error));
+
+	// An archive nobody gave a digest for is not offered.
+	REQUIRE(FetchReleases("a/b", "windows-x86_64", fetch, releases, error));
+	CHECK_FALSE(LoadManifest(releases[0], "windows-x86_64", fetch, manifest, error));
 }
 
 TEST_CASE("a sha256 sidecar yields its digest", "[installer]") {
@@ -54,9 +87,10 @@ TEST_CASE("a sha256 sidecar yields its digest", "[installer]") {
 }
 
 TEST_CASE("components come from verified assets for one platform only", "[installer]") {
-	Release release;
+	std::vector<Release> releases;
 	std::string error;
-	REQUIRE(ParseRelease(ReleaseJson, release, error));
+	REQUIRE(ParseReleases("[" + std::string(ReleaseJson) + "]", releases, error));
+	const Release &release = releases[0];
 	Manifest manifest;
 	const std::map<std::string, std::string> digests{
 		{"atomic-client-0.29.0-linux-x86_64.tar.gz", DigestA},
@@ -74,7 +108,8 @@ TEST_CASE("a manifest parses and rejects a bad digest", "[installer]") {
 	Manifest manifest;
 	const std::string good = R"({"version": "0.29.0", "platform": "linux-x86_64", "components": [
 		{"id": "client", "archive": "atomic-client-0.29.0-linux-x86_64.tar.gz",
-		 "url": "https://example.invalid/client.tar.gz", "sha256": ")" + DigestA + R"("}]})";
+		 "url": "https://example.invalid/client.tar.gz", "sha256": ")" +
+							 DigestA + R"("}]})";
 	REQUIRE(ParseManifest(good, manifest, error));
 	CHECK(manifest.Components.size() == 1);
 	CHECK(manifest.Components[0].Id == "client");
@@ -82,13 +117,20 @@ TEST_CASE("a manifest parses and rejects a bad digest", "[installer]") {
 	const std::string bad = R"({"version": "0.29.0", "platform": "linux-x86_64", "components": [
 		{"id": "client", "archive": "a.tar.gz", "url": "https://example.invalid/a", "sha256": "short"}]})";
 	CHECK_FALSE(ParseManifest(bad, manifest, error));
+
+	// The archive's name becomes a file on this machine.
+	std::string escaping = good;
+	escaping.replace(escaping.find("atomic-client-"), 6, "../../");
+	CHECK_FALSE(ParseManifest(escaping, manifest, error));
 }
 
 TEST_CASE("a release offers only what was built for this platform", "[installer]") {
 	const auto manifestFor = [](const std::string &platform) {
 		return R"({"version": "0.29.0", "platform": ")" + platform + R"(", "components": [
-			{"id": "client", "archive": "atomic-client-0.29.0-)" + platform + R"(.zip",
-			 "url": "https://example.invalid/)" + platform + R"(", "sha256": ")" + DigestA + R"("}]})";
+			{"id": "client", "archive": "atomic-client-0.29.0-)" +
+			   platform + R"(.zip",
+			 "url": "https://example.invalid/)" +
+			   platform + R"(", "sha256": ")" + DigestA + R"("}]})";
 	};
 	std::map<std::string, std::string> pages = {
 		{"manifest-linux", manifestFor("linux-x86_64")},
@@ -107,11 +149,13 @@ TEST_CASE("a release offers only what was built for this platform", "[installer]
 	Release release;
 	release.Tag = "v0.29.0";
 	release.Version = "0.29.0";
-	release.Assets = {{"manifest-linux-x86_64.json", "manifest-linux"},
-					  {"manifest-windows-x86_64.json", "manifest-windows"},
-					  {"atomic-client-0.29.0-windows-x86_64.zip", "client-windows"},
-					  {"atomic-client-0.29.0-windows-x86_64.zip.sha256", "client-windows.sha256"},
-					  {"atomic-client-0.29.0-linux-x86_64.tar.gz.sha256", "must not be fetched"}};
+	release.Assets = {
+		{"manifest-linux-x86_64.json", "manifest-linux", 0, {}},
+		{"manifest-windows-x86_64.json", "manifest-windows", 0, {}},
+		{"atomic-client-0.29.0-windows-x86_64.zip", "client-windows", 0, {}},
+		{"atomic-client-0.29.0-windows-x86_64.zip.sha256", "client-windows.sha256", 0, {}},
+		{"atomic-client-0.29.0-linux-x86_64.tar.gz.sha256", "must not be fetched", 0, {}}
+	};
 	Manifest manifest;
 	std::string error;
 	REQUIRE(LoadManifest(release, "windows-x86_64", fetch, manifest, error));
@@ -129,25 +173,9 @@ TEST_CASE("a release offers only what was built for this platform", "[installer]
 	CHECK_FALSE(LoadManifest(release, "macos-arm64", fetch, manifest, error));
 }
 
-TEST_CASE("release URLs are built from the repository and tag", "[installer]") {
-	CHECK(LatestReleaseUrl("SPOOKEXE/atomic-game-engine") ==
-		  "https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases?per_page=1");
-	CHECK(ReleaseUrl("SPOOKEXE/atomic-game-engine", "v0.28.0") ==
-		  "https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases/tags/v0.28.0");
-	CHECK(ReleasesUrl("SPOOKEXE/atomic-game-engine") ==
-		  "https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases?per_page=30");
-	CHECK(DownloadUrl("SPOOKEXE/atomic-game-engine", "v0.29.0", ManifestName("linux-x86_64")) ==
-		  "https://github.com/SPOOKEXE/atomic-game-engine/releases/download/v0.29.0/manifest-linux-x86_64.json");
-}
-
-TEST_CASE("release tags come from a releases list answer", "[installer]") {
-	std::vector<std::string> tags;
-	std::string error;
-	REQUIRE(ParseReleaseTags(R"([{"tag_name": "v0.29.0"}, {"tag_name": "v0.28.0", "draft": false}, {}])",
-							 tags, error));
-	REQUIRE(tags.size() == 2);
-	CHECK(tags[0] == "v0.29.0");
-	CHECK(tags[1] == "v0.28.0");
-	CHECK_FALSE(ParseReleaseTags("[]", tags, error));
-	CHECK_FALSE(ParseReleaseTags("not json", tags, error));
+TEST_CASE("the release list is asked for by repository", "[installer]") {
+	CHECK(
+		ReleasesUrl("SPOOKEXE/atomic-game-engine") ==
+		"https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases?per_page=100"
+	);
 }

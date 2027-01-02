@@ -2,10 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <installer/Shortcuts.hpp>
-
 #include <filesystem>
 #include <fstream>
+#include <installer/Shortcuts.hpp>
 
 TEST_SUITE_ID("installer.shortcuts")
 
@@ -33,9 +32,13 @@ TEST_CASE("a desktop entry names the staged executable", "[installer]") {
 	REQUIRE(InstallDesktopShortcut("client", "Client", executable, applications, error));
 #if defined(_WIN32)
 	CHECK(fs::file_size(applications / "Atomic Client.lnk") > 0);
+#elif defined(__APPLE__)
+	CHECK(fs::exists(applications / "Atomic Client.command"));
 #else
 	CHECK(fs::exists(applications / "atomic-client.desktop"));
 #endif
+	RemoveDesktopShortcut("client", applications);
+	CHECK(fs::is_empty(applications));
 	CHECK_FALSE(InstallDesktopShortcut("client", "Client", dir / "missing", applications, error));
 	CHECK_FALSE(error.empty());
 	fs::remove_all(dir);

@@ -1,18 +1,18 @@
+#include <engine/net/http/Server.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
-
-#include <installer/Archives.hpp>
-#include <installer/Installer.hpp>
-#include <installer/Releases.hpp>
-
-#include <engine/net/http/Server.hpp>
 
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <installer/Archives.hpp>
+#include <installer/Catalogue.hpp>
+#include <installer/Download.hpp>
+#include <installer/Installer.hpp>
+#include <installer/Releases.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -30,7 +30,8 @@ namespace {
 		uint32_t crc = 0xffffffffu;
 		for (unsigned char byte : data) {
 			crc ^= byte;
-			for (int bit = 0; bit < 8; ++bit) crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
+			for (int bit = 0; bit < 8; ++bit)
+				crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
 		}
 		return crc ^ 0xffffffffu;
 	}
@@ -41,11 +42,13 @@ namespace {
 	}
 
 	void Append(std::vector<std::byte> &out, const std::string &text) {
-		for (char c : text) out.push_back(static_cast<std::byte>(c));
+		for (char c : text)
+			out.push_back(static_cast<std::byte>(c));
 	}
 
 	void Put32(std::vector<std::byte> &out, uint32_t value) {
-		for (int shift = 0; shift < 32; shift += 8) out.push_back(static_cast<std::byte>((value >> shift) & 0xff));
+		for (int shift = 0; shift < 32; shift += 8)
+			out.push_back(static_cast<std::byte>((value >> shift) & 0xff));
 	}
 
 	std::vector<std::byte> MakeStoredZip(const std::string &name, const std::string &data) {
@@ -97,8 +100,8 @@ namespace {
 
 	// A stored zip with several entries, for archives that hold more than
 	// one program tree, as the runtime archive does.
-	std::vector<std::byte> MakeStoredZipEntries(
-		const std::vector<std::pair<std::string, std::string>> &entries) {
+	std::vector<std::byte>
+	MakeStoredZipEntries(const std::vector<std::pair<std::string, std::string>> &entries) {
 		std::vector<std::byte> out;
 		struct Record {
 			std::string name;
@@ -191,8 +194,15 @@ namespace {
 		fixture.manifest.Version = "0.29.0";
 		fixture.manifest.Platform = "linux-x86_64";
 		fixture.manifest.ReleaseTag = "v0.29.0";
-		fixture.manifest.Components.push_back({"client", "atomic-client-0.29.0-linux-x86_64.zip",
-											   "https://example.invalid/client.zip", hex, 0, {}});
+		fixture.manifest.Components.push_back(
+			{"client",
+			 "atomic-client-0.29.0-linux-x86_64.zip",
+			 "https://example.invalid/client.zip",
+			 hex,
+			 0,
+			 {},
+			 {}}
+		);
 		const fs::path source = fixture.source;
 		fixture.downloader = [source](const std::string &, const fs::path &dest, std::string &error) {
 			std::error_code ignored;
@@ -238,8 +248,15 @@ TEST_CASE("the runtime archive installs client and launcher under one root", "[i
 	manifest.Version = "0.29.0";
 	manifest.Platform = "linux-x86_64";
 	manifest.ReleaseTag = "v0.29.0";
-	manifest.Components.push_back({"runtime", "atomic-runtime-0.29.0-linux-x86_64.zip",
-								   "https://example.invalid/runtime.zip", hex, 0, {"client", "launcher"}});
+	manifest.Components.push_back(
+		{"runtime",
+		 "atomic-runtime-0.29.0-linux-x86_64.zip",
+		 "https://example.invalid/runtime.zip",
+		 hex,
+		 0,
+		 {"client", "launcher"},
+		 {}}
+	);
 	const Downloader downloader = [source](const std::string &, const fs::path &dest, std::string &error) {
 		std::error_code ignored;
 		fs::copy_file(source, dest, fs::copy_options::overwrite_existing, ignored);
@@ -300,7 +317,7 @@ TEST_CASE("uninstall removes the folder and the record", "[installer]") {
 }
 
 TEST_CASE("the fetch downloader installs over a real HTTP socket", "[installer]") {
-	// The one test that uses MakeFetchDownloader instead of a local copy:
+	// The one test that uses MakeFileFetcher(MakeNetworkAsker()) instead of a local copy:
 	// the archive is served from engine::net::http::Server on loopback and
 	// the install runs on a worker thread while this thread pumps the
 	// listener, the shape a real release download takes minus the network.
@@ -324,9 +341,14 @@ TEST_CASE("the fetch downloader installs over a real HTTP socket", "[installer]"
 	manifest.Platform = "linux-x86_64";
 	manifest.ReleaseTag = "v0.29.0";
 	manifest.Components.push_back(
-		{"client", "atomic-client-0.29.0-linux-x86_64.zip",
-		 "http://127.0.0.1:" + std::to_string(listener->Local().Port) + "/atomic-client-0.29.0-linux-x86_64.zip",
-		 hex, 0, {}}
+		{"client",
+		 "atomic-client-0.29.0-linux-x86_64.zip",
+		 "http://127.0.0.1:" + std::to_string(listener->Local().Port) +
+			 "/atomic-client-0.29.0-linux-x86_64.zip",
+		 hex,
+		 0,
+		 {},
+		 {}}
 	);
 
 	const fs::path root = dir / "root";
@@ -334,7 +356,7 @@ TEST_CASE("the fetch downloader installs over a real HTTP socket", "[installer]"
 	std::string installError;
 	std::atomic<bool> done{false};
 	std::thread worker([&] {
-		ok = Install(manifest, {"client"}, root, MakeFetchDownloader(), nullptr, installError);
+		ok = Install(manifest, {"client"}, root, MakeFileFetcher(MakeNetworkAsker()), nullptr, installError);
 		done = true;
 	});
 
@@ -363,55 +385,97 @@ TEST_CASE("the fetch downloader installs over a real HTTP socket", "[installer]"
 	fs::remove_all(dir);
 }
 
-TEST_CASE("the fetch downloader reads the real GitHub releases API", "[installer]") {
-	// Live network, on purpose: the loopback test above cannot prove the
-	// downloader trusts GitHub's certificate or that the parsers accept the
-	// real API answer. Set ATOMIC_LIVE_GITHUB=1 to run it; without the flag
-	// the test is skipped, never silently passed.
-	if (std::getenv("ATOMIC_LIVE_GITHUB") == nullptr) SKIP("set ATOMIC_LIVE_GITHUB=1 for the live GitHub test");
+TEST_CASE("a component installs from the real releases, new and old", "[installer]") {
+	// Live network, on purpose: nothing else can prove that GitHub's
+	// certificate is trusted, its redirects are followed and its archives are
+	// what the parsers expect. Set ATOMIC_LIVE_GITHUB=1 to run it; without the
+	// flag the test is skipped, never silently passed.
+	if (std::getenv("ATOMIC_LIVE_GITHUB") == nullptr)
+		SKIP("set ATOMIC_LIVE_GITHUB=1 for the live GitHub test");
 
 	const fs::path dir = Scratch("live-github");
-	const Downloader downloader = MakeFetchDownloader();
+	const Asker ask = MakeNetworkAsker();
+	const TextFetcher fetch = MakeTextFetcher(ask);
+	const std::string platform = DetectPlatform();
+	std::vector<Release> releases;
 	std::string error;
+	REQUIRE(FetchReleases("SPOOKEXE/atomic-game-engine", platform, fetch, releases, error));
+	// The second has one archive for everything.
+	for (const std::string &tag : {releases.front().Tag, std::string("v0.27.0")}) {
+		INFO(tag);
+		const Release *release = FindRelease(releases, tag);
+		REQUIRE(release != nullptr);
+		Manifest manifest;
+		const bool loaded = LoadManifest(*release, platform, fetch, manifest, error);
+		INFO(error);
+		REQUIRE(loaded);
+		const bool installed = Install(manifest, {"cdn"}, dir / "root", MakeFileFetcher(ask), nullptr, error);
+		INFO(error);
+		REQUIRE(installed);
+		InstallState state;
+		REQUIRE(LoadState(dir / "root", state, error));
+		CHECK("v" + state.Components.at("cdn").Version == tag);
+		CHECK(fs::exists(ExecutableOf(dir / "root", "cdn")));
+	}
+	fs::remove_all(dir);
+}
 
-	const fs::path list = dir / "releases.json";
-	REQUIRE(downloader(ReleasesUrl("SPOOKEXE/atomic-game-engine"), list, error));
-	std::ifstream listIn(list, std::ios::binary);
-	std::string listText((std::istreambuf_iterator<char>(listIn)), std::istreambuf_iterator<char>());
-	listIn.close();
-	std::vector<std::string> tags;
-	REQUIRE(ParseReleaseTags(listText, tags, error));
-	REQUIRE_FALSE(tags.empty());
-
-	const fs::path release = dir / "release.json";
-	REQUIRE(downloader(ReleaseUrl("SPOOKEXE/atomic-game-engine", tags.front()), release, error));
-	std::ifstream releaseIn(release, std::ios::binary);
-	std::string releaseText((std::istreambuf_iterator<char>(releaseIn)), std::istreambuf_iterator<char>());
-	releaseIn.close();
-	Release parsed;
-	REQUIRE(ParseRelease(releaseText, parsed, error));
-	CHECK(parsed.Tag == tags.front());
-	CHECK_FALSE(parsed.Assets.empty());
-
-	const fs::path latest = dir / "latest.json";
-	REQUIRE(downloader(LatestReleaseUrl("SPOOKEXE/atomic-game-engine"), latest, error));
-	std::ifstream latestIn(latest, std::ios::binary);
-	std::string latestText((std::istreambuf_iterator<char>(latestIn)), std::istreambuf_iterator<char>());
-	latestIn.close();
-	REQUIRE(ParseRelease(latestText, parsed, error));
-	CHECK(parsed.Tag == tags.front());
-
-	// A release predating per-component archives offers no components from
-	// its assets alone: synthesis must refuse rather than invent one.
-	const Release preComponent = [] {
-		Release r;
-		r.Tag = "v0.27.0";
-		r.Version = "0.27.0";
-		r.Assets = {{"atomic-0.27.0-linux-x86_64.tar.gz", "https://example.invalid/all.tar.gz", 1}};
-		return r;
-	}();
+TEST_CASE("components of one archive are fetched once, and a failure keeps the old one", "[installer]") {
+	const fs::path dir = Scratch("whole");
+	const fs::path root = dir / "root";
+	const fs::path source = dir / "atomic-0.27.0-linux-x86_64.zip";
+	{
+		std::ofstream out(source, std::ios::binary | std::ios::trunc);
+		const std::vector<std::byte> zip = MakeStoredZipEntries({
+			{"atomic-0.27.0-linux-x86_64/VERSION", "0.27.0"},
+			{"atomic-0.27.0-linux-x86_64/client/client", "old client"},
+			{"atomic-0.27.0-linux-x86_64/server/server", "old server"},
+		});
+		out.write(reinterpret_cast<const char *>(zip.data()), static_cast<std::streamsize>(zip.size()));
+	}
+	std::string hex, error;
+	REQUIRE(Sha256File(source, hex, error));
 	Manifest manifest;
-	CHECK_FALSE(ComponentsFromRelease(preComponent, "linux-x86_64", {}, manifest, error));
+	manifest.Version = "0.27.0";
+	manifest.Platform = "linux-x86_64";
+	manifest.ReleaseTag = "v0.27.0";
+	for (const std::string id : {"client", "server", "cdn"}) {
+		ManifestComponent component{id, source.filename().string(), "url", hex, 0, {}, {}};
+		component.Folder = "atomic-0.27.0-linux-x86_64/" + id;
+		manifest.Components.push_back(component);
+	}
+	int downloads = 0;
+	const Downloader downloader = [&](const std::string &, const fs::path &dest, std::string &) {
+		++downloads;
+		return fs::copy_file(source, dest);
+	};
+	REQUIRE(Install(manifest, {"client", "server"}, root, downloader, nullptr, error));
+	CHECK(downloads == 1);
+	CHECK(fs::file_size(root / "client" / "client") == 10);
+	CHECK(fs::exists(root / "server" / "server"));
+	CHECK_FALSE(fs::exists(root / ".installer-tmp"));
+
+	// What the archive lacks is not installed, and what was there is untouched.
+	CHECK_FALSE(Install(manifest, {"client", "cdn"}, root, downloader, nullptr, error));
+	CHECK(error.find("holds no 'cdn'") != std::string::npos);
+	CHECK(fs::file_size(root / "client" / "client") == 10);
+
+	InstallState state;
+	REQUIRE(LoadState(root, state, error));
+	CHECK(state.Components.size() == 2);
+	CHECK(DescribeComponent(state, &manifest, "client") == "Installed 0.27.0");
+	CHECK(DescribeComponent(state, nullptr, "client") == "Installed 0.27.0");
+	CHECK(DescribeComponent(state, &manifest, "cdn") == "Not installed");
+	CHECK(DescribeComponent(state, &manifest, "studio") == "Not in this release");
+	manifest.Components[0].Sha256 = std::string(64, '0');
+	CHECK(DescribeComponent(state, &manifest, "client") == "Installed 0.27.0, newer build available");
+	manifest.Version = "0.28.0";
+	CHECK(DescribeComponent(state, &manifest, "client") == "Installed 0.27.0, can change to 0.28.0");
+
+	// One name that is not ours and nothing at all is removed.
+	size_t removed = 0;
+	CHECK_FALSE(Uninstall(root, {"client", "../whole"}, removed, error));
+	CHECK(fs::exists(root / "client" / "client"));
 	fs::remove_all(dir);
 }
 

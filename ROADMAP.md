@@ -176,7 +176,7 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 
 ENGINE:
 - [_] replication needs to become a graph as well so we can do the more advanced logic mentioned in the "sword-art-online-inspired mmorpg game" with precision changing depending on bots and distance from player.
-- [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
+- [x] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 - [_] different type of game shaders; cartoon, outlines only, anime-aesthetic, toy-cartoon, cell-shaded, etc. these are built-in shaders which can be applied directly to the local camera (server and client and studio) that apply the effect on all rendering - works for wormholes/portals, foliage and all that.
 - [_] built-in color picker, gradient builder, etc. roblox reference but nicer looking and support algorithmic generation (via scripts, scripting bindings like ColorGradient.new/fromKeypoints, etc).
 - [_] revisit the the large demos with big bottleneck issues (the big bottleneck document) and improve it by making it scale with the card.

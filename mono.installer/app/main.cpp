@@ -8,10 +8,13 @@
 
 #include <cstdio>
 #include <filesystem>
-#include <string>
-
+#include <installer/Catalogue.hpp>
+#include <installer/Commands.hpp>
+#include <installer/Download.hpp>
 #include <installer/InstallerApp.hpp>
+#include <installer/Shortcuts.hpp>
 #include <installer/Window.hpp>
+#include <string>
 
 int main(int argc, char **argv) {
 	engine::core::Log::Initialise("installer");
@@ -23,8 +26,17 @@ int main(int argc, char **argv) {
 
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag("headless", "Run with no window (needs --frames)");
-	arguments.Value("repo", "OWNER/NAME", "GitHub repository to install from (default SPOOKEXE/atomic-game-engine)");
-	arguments.Value("root", "DIR", "Install root (default beside the installer)");
+	arguments.Flag("list", "Print the releases and what is installed, and exit");
+	arguments.Value(
+		"install", "IDS", "Install components without a window: runtime,client,server,cdn,studio,launcher"
+	);
+	arguments.Value("remove", "IDS", "Remove components without a window");
+	arguments.Value("release", "TAG", "Release to install from (default: the newest)");
+	arguments.Flag("no-shortcuts", "Make no shortcuts for what --install installs");
+	arguments.Value(
+		"repo", "OWNER/NAME", "GitHub repository to install from (default SPOOKEXE/atomic-game-engine)"
+	);
+	arguments.Value("root", "DIR", "Install root (default: atomic in the home folder)");
 	arguments.Value("platform", "LABEL", "Platform label to install for (default: this machine)");
 	arguments.Value("width", "PX", "Window width (default 900)");
 	arguments.Value("height", "PX", "Window height (default 640)");
@@ -70,6 +82,21 @@ int main(int argc, char **argv) {
 	if (const auto root = arguments.Get("root")) options.Root = std::filesystem::path(*root);
 	if (const auto platform = arguments.Get("platform")) options.Platform = *platform;
 
+	if (arguments.Has("list") || arguments.Has("install") || arguments.Has("remove")) {
+		installer::CommandRequest request;
+		request.Repo = options.Repo;
+		// A shortcut needs the whole path.
+		request.Root =
+			options.Root.empty() ? installer::DefaultRoot() : std::filesystem::absolute(options.Root);
+		request.Platform = options.Platform.empty() ? installer::DetectPlatform() : options.Platform;
+		request.Release = std::string(arguments.Get("release").value_or(""));
+		request.Install = installer::SplitNames(std::string(arguments.Get("install").value_or("")));
+		request.Remove = installer::SplitNames(std::string(arguments.Get("remove").value_or("")));
+		request.List = arguments.Has("list");
+		request.Shortcuts = !arguments.Has("no-shortcuts");
+		return installer::RunCommands(request, installer::MakeNetworkAsker());
+	}
+
 	if (options.Headless && options.MaximumFrames < 0) {
 		std::fprintf(stderr, "--headless needs --frames N: there is no window to close\n");
 		return 2;
@@ -79,7 +106,8 @@ int main(int argc, char **argv) {
 	std::string error;
 	if (!app.Initialise(options, error)) {
 		ENGINE_ERROR("the installer failed to start: {}", error);
-		if (!options.Headless) installer::ShowStartupError("The installer cannot open its window.\n\n" + error);
+		if (!options.Headless)
+			installer::ShowStartupError("The installer cannot open its window.\n\n" + error);
 		return 1;
 	}
 	return app.Run();
