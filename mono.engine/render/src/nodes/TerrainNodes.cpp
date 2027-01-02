@@ -249,7 +249,7 @@ namespace engine::render {
 		frame.Eye = Prepared.GroundEye;
 		frame.Slot = uint32_t(Input.TargetSlot);
 		frame.FocalPixels = State->FocalPixels;
-		frame.TurfDetail = QualityScalesOf(State->Quality).Detail;
+		frame.TurfDetail = QualityScalesOf(State->Quality).FarGrass;
 		frame.TurfBegins = QualityScalesOf(State->Quality).Cover;
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};

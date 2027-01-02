@@ -250,6 +250,7 @@ TEST_CASE("a quality level scales what a world asks for and writes nothing into 
 	}
 	// Nothing grows past where a layer of vegetation ends, so there is nothing to draw there.
 	CHECK(high.Cover == 1.0f);
+	CHECK(low.FarGrass < medium.FarGrass);
 	CHECK(low.Thinned > medium.Thinned);
 	CHECK(high.Thinned == 0.0f);
 

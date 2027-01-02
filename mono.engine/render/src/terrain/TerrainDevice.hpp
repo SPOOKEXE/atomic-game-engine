@@ -258,7 +258,8 @@ namespace engine::render {
 		// How many pixels a metre is one metre from the camera.
 		float FocalPixels = 0.0f;
 		// Of the far grass: what its pixels count for, and what the distance is multiplied by from
-		// which it stands. Less makes it thinner and ends it nearer. `QualityScales` has both.
+		// which it stands. Less makes it thinner and ends it nearer, and nought leaves it out.
+		// `QualityScales` has both.
 		float TurfDetail = 1.0f, TurfBegins = 1.0f;
 	};
 

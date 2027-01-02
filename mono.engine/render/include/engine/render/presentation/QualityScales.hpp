@@ -20,6 +20,8 @@ namespace engine::render {
 		// How far low plants reach, and where the far grass of the ground takes over from them.
 		// Trees and bushes keep their reach, since far woods begin where they end.
 		float Cover = 1.0f;
+		// How tall that far grass counts. Nought leaves the ground flat in its colour.
+		float FarGrass = 1.0f;
 		// The share of low plants that already end half that way, which thins them out.
 		float Thinned = 0.0f;
 		// Of `Lighting.ShadowDistance`.
