@@ -471,6 +471,12 @@ namespace engine::scene {
 		return built == nullptr ? std::span<const FoliageBatch>{} : built->Batches;
 	}
 
+	float FoliageDetail(uint32_t shown, float scale) {
+		constexpr float MEANT_FOR = 1440.0f, LEAST = 0.5f;
+		const float lines = float(shown) * std::sqrt(std::clamp(scale, 0.0f, 1.0f));
+		return std::clamp(lines / MEANT_FOR, LEAST, 1.0f);
+	}
+
 	size_t FoliageCount(const ecs::Store &store, ecs::Entity field) {
 		size_t count = 0;
 		for (const FoliageBatch &batch : FoliageBatchesOf(store, field))

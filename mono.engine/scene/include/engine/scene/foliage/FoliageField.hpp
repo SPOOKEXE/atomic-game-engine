@@ -160,6 +160,28 @@ namespace engine::scene {
 		std::vector<FoliageBatch> Batches;
 	};
 
+	// How a species without distances of its own gets them, for a picture of 1440 lines or
+	// more through a lens of 70 degrees.
+	//
+	// @since v0.29
+	//@{
+	// Where levels one to three start, in sizes of the plant.
+	inline constexpr std::array<float, FOLIAGE_LODS - 1> FOLIAGE_LEVEL_SIZES{9.0f, 24.0f, 60.0f};
+	// What `ImpostorDistance` is asked with: pixels one metre covers at a distance of one,
+	// and the pixels a triangle is meant to cover.
+	inline constexpr float FOLIAGE_FOCAL = 1028.0f;
+	inline constexpr float FOLIAGE_QUAD_AREA = 4.0f;
+	// How much nearer coarser levels start in a picture of fewer lines. More lines keep the
+	// distances, so 4K draws no more triangles. Half the distance is the least: a small
+	// picture is cheap, and with less a bush right before the camera takes its coarsest mesh.
+	//
+	// @param shown Lines of the finished picture.
+	// @param scale The share of them that is drawn. The finished picture is built up from
+	//        several frames and shows more than one, so the lines that count lie between
+	//        the two.
+	float FoliageDetail(uint32_t shown, float scale);
+	//@}
+
 	// How one kind of plant looks, moves and is placed.
 	//
 	// Meshes hold their own textures. A texture with alpha is cut out at
