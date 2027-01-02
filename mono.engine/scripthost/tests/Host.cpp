@@ -717,8 +717,6 @@ TEST_CASE("only the engine's own source has the engine level", "[script][host][s
 			limits.Capabilities = asked;
 			const auto runtime = MakeRuntime(store, language, limits);
 			CHECK_FALSE(runtime->Can(ScriptCapabilities::Engine));
-			// A plugin's own host comes by its own bit.
-			if (runtime->Can(ScriptCapabilities::PluginHost)) continue;
 			runtime->SetHost(&host);
 			CHECK_FALSE(runtime->LastError().empty());
 			CHECK(runtime->Run(Source(

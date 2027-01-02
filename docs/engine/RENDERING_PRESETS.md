@@ -187,11 +187,36 @@ adding frames while the view rests. Both blur sharp mirrors first, so keep
 What a world is drawn with, the first that applies:
 
 1. `client --rendering-profile`, and the choice made in Studio's picker.
-2. A `Lighting.RenderingProfile` that a player's own script set.
-3. The ray tracing settings of `Lighting`, when they are on.
-4. `Lighting.RenderingProfile` as the world has it, which is what a world falls back to
-   when the settings are off or a machine cannot run them.
-5. The world's own setting.
+2. The player's own choice of ray tracing, `scene::PlayerGraphics`, which no script reads or writes.
+3. A `Lighting.RenderingProfile` that a player's own script set.
+4. The ray tracing settings of `Lighting`, when they are on.
+5. `Lighting.RenderingProfile` as the world has it.
+6. The world's own setting.
+
+The player's choice is one of five:
+
+| Choice | Draws with |
+|---|---|
+| Game's choice | what the rest of the list says |
+| Off | a frame that traces no rays, by the next list |
+| Performance, Quality, Path traced | `RayTracedPerformance`, `RayTracedQuality`, `PathTraced`. The game's ray tracing settings do not apply |
+
+A player who turns rays off, and a machine that cannot trace them, get the first of these:
+
+1. The frame the game asked for, when it traces none.
+2. `Lighting.RenderingFallback`, which the author picks for this. It is saved and replicated, and a
+   joined player's script cannot change it. Studio lists only frames without rays. One that
+   traces is passed over, with one warning in the log.
+3. The game's own frame behind its ray tracing settings, when it traces none.
+4. `RasterUpscaled`, or `DefaultPBR` on a machine that cannot run it.
+
+A frame traces when it has a `ray-trace` or `path-trace` node, in a subgraph too, or when the frame
+it names for cameras or doorways does.
+
+A game with a frame of its own keeps it: the three traced choices are refused, and Off still
+applies. To keep your picture, give your frame a name of its own. One with the name of an
+engine frame counts as the engine's. A refused choice that an old settings file holds draws
+what the game asked for.
 
 They are saved and replicated, and the server's word holds: a joined player's script cannot
 change them, so a graphics menu sets `RenderingProfile`. The pictures of cameras in the world

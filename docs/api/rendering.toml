@@ -10,6 +10,7 @@ Sun, ambient light, shadows and ray tracing are properties of this service. Sky,
 - Most effect classes follow one rule: the first one under `Lighting` in tree order wins.
 - A client can change the sun and ambient light for its own player.
 - Set the `Raytrace*` properties on the server. A player's own graphics menu names a frame with `RenderingProfile` from a `LocalScript`.
+- Name a frame without rays in `RenderingFallback`, for players who turn rays off and machines that cannot trace them.
 """
 example = '''
 --!strict

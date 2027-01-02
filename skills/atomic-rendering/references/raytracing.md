@@ -51,10 +51,15 @@ change one setting and it reads `Custom`.
 ## Which wins
 
 1. `client --rendering-profile` or Studio's picker.
-2. `RenderingProfile` a player's own `LocalScript` set.
-3. The `Raytrace*` settings when on.
-4. The world's `RenderingProfile`.
-5. The world's own setting.
+2. The player's ray tracing choice in the engine's menu. No script reads or writes it.
+3. `RenderingProfile` a player's own `LocalScript` set.
+4. The `Raytrace*` settings when on.
+5. The world's `RenderingProfile`.
+6. The world's own setting.
+
+Without rays, by the player's choice or the machine's, the first that fits: the frame asked for if it
+traces none, `Lighting.RenderingFallback`, the game's own frame, `RasterUpscaled`, `DefaultPBR`. A game with a
+frame of its own name keeps it, and the menu offers no traced choice there.
 
 `RaytraceOptions` (deprecated instance) has the same settings without the prefix.
 

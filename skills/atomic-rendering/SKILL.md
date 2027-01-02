@@ -37,7 +37,7 @@ passes draw it. Units are metres. A headless client draws too:
 | A room lit from its door, baked | `LightProbeVolume`, `Bake light` in its Properties, or the `bake_light_probes` tool | `Size`, `Spacing` 2 m, `Baked`. Lights everything in the box, moving things too. Bake again after a change. |
 | Metal and gloss that reflect the room and not the sky, baked | `ReflectionProbe`, one a room, `Bake reflections` in its Properties, or the same tool | `Size` from wall to wall, since things are taken to stand on its sides. `Offset` is where the picture is taken, `Resolution` 256. Works with `ScreenSpaceReflections` or without. [BOUNCED_LIGHT.md](../../docs/engine/BOUNCED_LIGHT.md#what-shines-baked-too). |
 | See what baked probes hold | Studio, `View > Viewport Diagnostics > Baked Probes`, or select one | A ball a probe. Red stands inside of something, grey is not baked. |
-| Ray traced or path traced light | `Lighting.Raytrace*`, `Lighting.RenderingProfile` | [raytracing](references/raytracing.md). |
+| Ray traced or path traced light | `Lighting.Raytrace*`, `Lighting.RenderingProfile`, `Lighting.RenderingFallback` without rays | [raytracing](references/raytracing.md). |
 | Draw small and upscale, FSR, DLSS | `Lighting.Upscaler`, `UpscaleRenderScale`, `UpscaleTargetLines` | [raytracing](references/raytracing.md#upscaling-any-frame). |
 
 ### Air, glow and lens
